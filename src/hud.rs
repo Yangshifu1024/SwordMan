@@ -215,7 +215,7 @@ fn setup(
     crate::panels::setup(&mut cmd, font.clone().unwrap_or_default());
     town::atlas::setup(&mut cmd, font.clone());
     crate::settings::spawn(&mut cmd, font.clone());
-    for i in 0..93 {
+    for i in 0..crate::demon::pool_size() {
         cmd.spawn((
             Damage(i),
             Node {

@@ -90,7 +90,7 @@ struct Plate(Option<(Label, f32)>);
 struct Stem;
 
 pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
-    // A field can contain all 93 prewarmed monster models and one villager.
+    // Keep a place for the field NPC alongside the prewarmed monster pool.
     let ink = Color::srgba_u8(6, 24, 32, 227);
     let edge = Color::srgba_u8(6, 24, 32, 64);
     let wash = BackgroundGradient(vec![Gradient::Linear(LinearGradient::to_right(vec![
@@ -100,7 +100,7 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
         ColorStop::percent(edge, 100.),
     ]))]);
     let ignore = || (Pickable::IGNORE, FocusPolicy::Pass);
-    for _ in 0..94 {
+    for _ in 0..=crate::demon::pool_size() {
         cmd.spawn((
             Plate::default(),
             GlobalZIndex(-2),

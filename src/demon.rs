@@ -4,7 +4,12 @@ use crate::wild::Kind::{self, *};
 use crate::{
     character::LocalPlayer, court::geometry::Stonework, movement::Hero, scene::Arenas, town::Visit,
 };
-use bevy::prelude::*;
+use bevy::{
+    camera::{primitives::Aabb, visibility::VisibleEntities},
+    ecs::system::SystemParam,
+    prelude::*,
+};
+use std::any::TypeId;
 
 pub struct Models;
 impl Plugin for Models {
@@ -26,6 +31,95 @@ enum Part {
 }
 #[derive(Component)]
 pub(crate) struct Guard(pub usize);
+
+// Keep the normal startup pool, including in the empty-scene baseline.
+pub(crate) fn pool_size() -> usize {
+    let count = crate::capacity::requested().unwrap_or_default();
+    assert!(
+        count <= crate::wild::CAPACITY_LIMIT,
+        "not enough free station cells"
+    );
+    count.max(93)
+}
+
+/// Use in Last, after world camera culling and transform propagation. This
+/// measures complete on-screen models submitted for that camera, not pixel
+/// coverage after depth tests against other actors, scenery or the HUD.
+#[derive(SystemParam)]
+pub(crate) struct VisibleGuards<'w, 's> {
+    parts: Query<
+        'w,
+        's,
+        (
+            &'static Part,
+            &'static ChildOf,
+            &'static GlobalTransform,
+            &'static Aabb,
+        ),
+        With<Mesh3d>,
+    >,
+    guards: Query<'w, 's, &'static Guard>,
+    masks: Local<'s, Vec<u8>>,
+}
+
+impl VisibleGuards<'_, '_> {
+    /// Count living complete models and the subset actively pursuing the hero.
+    pub(crate) fn count(
+        &mut self,
+        camera: &Camera,
+        view: &GlobalTransform,
+        visible: &VisibleEntities,
+        arena: &crate::enemy::Arena,
+        hero: Vec3,
+    ) -> (usize, usize) {
+        if !camera.is_active {
+            return (0, 0);
+        }
+        self.masks.resize(arena.mobs.len(), 0);
+        self.masks.fill(0);
+        let clip = camera.clip_from_view() * view.to_matrix().inverse();
+        for &id in visible.iter(TypeId::of::<Mesh3d>()) {
+            let Ok((&part, parent, pose, bounds)) = self.parts.get(id) else {
+                continue;
+            };
+            let Ok(guard) = self.guards.get(parent.parent()) else {
+                continue;
+            };
+            let Some(mask) = self.masks.get_mut(guard.0) else {
+                continue;
+            };
+            // The world camera is orthographic. Transform the full local
+            // bounds, not just the pivot or the simulation's current feet.
+            let m = clip * pose.to_matrix();
+            let center = m.transform_point3(bounds.center.into());
+            let half = bounds.half_extents;
+            let radius =
+                (m.x_axis.abs() * half.x + m.y_axis.abs() * half.y + m.z_axis.abs() * half.z)
+                    .truncate();
+            if (center - radius).cmpge(vec3(-1., -1., 0.)).all()
+                && (center + radius).cmple(Vec3::ONE).all()
+            {
+                *mask |= match part {
+                    Part::Body => 1,
+                    Part::Arm(side) if side > 0. => 2,
+                    Part::Arm(_) => 4,
+                    Part::Boot(side) if side > 0. => 8,
+                    Part::Boot(_) => 16,
+                };
+            }
+        }
+        let mut total = 0;
+        let mut pursuing = 0;
+        for (&mask, mob) in self.masks.iter().zip(&arena.mobs) {
+            if mask == 0b11111 && mob.hp > 0 {
+                total += 1;
+                pursuing += usize::from(mob.home.is_some_and(|h| h.active) && mob.can_target(hero));
+            }
+        }
+        (total, pursuing)
+    }
+}
+
 #[derive(Resource)]
 struct ModelsByKind(Vec<[Handle<Mesh>; 5]>);
 // One immutable material for each tick of hit flash, shared across all
@@ -162,7 +256,7 @@ fn spawn(
             ..default()
         })
     }));
-    for index in 0..93 {
+    for index in 0..pool_size() {
         cmd.spawn((Guard(index), Transform::default(), Visibility::default()))
             .with_children(|root| {
                 for (part, mesh) in pieces.into_iter().zip(&models[0]) {
@@ -357,4 +451,77 @@ fn animate(
             t.rotation = Quat::from_rotation_z(angle);
         }
     }
+}
+
+#[test]
+fn capacity_counts_complete_living_models_from_the_current_camera_once() {
+    use crate::{
+        enemy::{Arena, Target},
+        scene::Region,
+        wild::{STATION, capacity},
+    };
+    use bevy::ecs::system::SystemState;
+
+    let hero = Region::Chama.origin() + vec3(STATION.x, 0., STATION.y);
+    let mut arena = capacity(1);
+    let mut world = World::new();
+    let guard = world
+        .spawn((Guard(0), Transform::default(), Visibility::Visible))
+        .id();
+    let mut visible = VisibleEntities::default();
+    let mut camera = Camera::default();
+    camera.computed.clip_from_view = Mat4::IDENTITY;
+    let mesh = TypeId::of::<Mesh3d>();
+    let pieces = [
+        Part::Body,
+        Part::Arm(1.),
+        Part::Arm(-1.),
+        Part::Boot(1.),
+        Part::Boot(-1.),
+    ];
+    let ids = pieces.map(|part| {
+        world
+            .spawn((
+                ChildOf(guard),
+                part,
+                Mesh3d::default(),
+                Aabb::from_min_max(vec3(-0.2, -0.2, 0.2), vec3(0.2, 0.2, 0.6)),
+                GlobalTransform::IDENTITY,
+            ))
+            .id()
+    });
+    let mut state = SystemState::<VisibleGuards>::new(&mut world);
+    let mut measure = |w: &World, camera: &Camera, list: &VisibleEntities, arena: &Arena| {
+        state
+            .get(w)
+            .unwrap()
+            .count(camera, &GlobalTransform::IDENTITY, list, arena, hero)
+    };
+    for &part in &ids[..4] {
+        visible.push(part, mesh);
+    }
+    visible.push(ids[0], mesh); // A duplicate body cannot replace a missing boot.
+    assert_eq!(measure(&world, &camera, &visible, &arena), (0, 0));
+    visible.push(ids[4], mesh);
+    assert_eq!(measure(&world, &camera, &visible, &arena), (1, 0));
+    arena.wild.as_mut().unwrap().prepare(
+        &mut arena.mobs,
+        &[Target {
+            id: crate::character::CharacterId(1),
+            pos: hero,
+            combat: &mut default(),
+        }],
+    );
+    assert_eq!(measure(&world, &camera, &visible, &arena), (1, 1));
+    // A sliver of the arm crosses the edge even though its pivot is inside.
+    world
+        .entity_mut(ids[1])
+        .insert(GlobalTransform::from_translation(vec3(0.9, 0., 0.)));
+    assert_eq!(measure(&world, &camera, &visible, &arena), (0, 0));
+    world.entity_mut(ids[1]).insert(GlobalTransform::IDENTITY);
+    camera.is_active = false;
+    assert_eq!(measure(&world, &camera, &visible, &arena), (0, 0));
+    camera.is_active = true;
+    arena.mobs[0].hp = 0;
+    assert_eq!(measure(&world, &camera, &visible, &arena), (0, 0));
 }

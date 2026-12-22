@@ -266,6 +266,65 @@ impl Arena {
 pub const BOSS_HOME: Vec2 = Vec2::new(6., 222.);
 pub const SUN_HOME: Vec2 = Vec2::new(0., 222.);
 
+pub(crate) const STATION: Vec2 = Vec2::new(5., 199.);
+// 7 rows of 17 and 8 staggered rows of 16, less the player's cell.
+// This bounds the initial layout, not the number visible or in pursuit.
+pub(crate) const CAPACITY_LIMIT: usize = 7 * 17 + 8 * 16 - 1;
+
+/// Only the capacity replay uses this arena. Expand outwards at the normal
+/// 1.56 m separation distance. All loads share the same prefix of spawns.
+pub(crate) fn capacity(count: usize) -> Arena {
+    assert!(count <= CAPACITY_LIMIT, "not enough free station cells");
+    let region = Region::Chama;
+    let mut arena = Arena::default();
+    let mut pairs = Vec::with_capacity(CAPACITY_LIMIT / 2);
+    for row in 0_i32..=7 {
+        for x in ((-16 + row % 2)..=16).step_by(2) {
+            if row == 0 && x <= 0 {
+                continue;
+            }
+            // Keep opposite pairs together. Integer squared distances avoid
+            // breaking ties differently because of floating-point rounding.
+            let offset = vec2(x as f32, row as f32 * 3_f32.sqrt()) * (1.56 / 2.);
+            pairs.push((x * x + 3 * row * row, offset));
+        }
+    }
+    pairs.sort_by_key(|&(radius, _)| radius);
+    let sites = pairs
+        .into_iter()
+        .flat_map(|(_, d)| [STATION + d, STATION - d]);
+    for (i, pos) in sites.take(count).enumerate() {
+        assert!(region.spawnable(pos) && region.clear_line(pos, STATION));
+        // One pack. The closest bandits raise the ordinary shared alert
+        // on the first simulation step. Never override the leash or AI.
+        let home = Home {
+            region,
+            pos,
+            pack: 0,
+            zone: 7,
+            chase: false,
+            active: false,
+            wait: 0,
+        };
+        let mut mob = home.spawn(pos, Bandit, 13, (i % 6) as u8 * 6);
+        mob.face = (STATION - pos).normalize();
+        // No despawn/replacement waves in the timed fight. HP is finite:
+        // all incoming damage, interruption and launch paths still apply.
+        mob.max = 1_000_000;
+        mob.hp = mob.max;
+        arena.mobs.push(mob);
+    }
+    arena.wild = Some(Population {
+        region,
+        full_ai: 0,
+        visible: 0,
+        alerts: vec![false],
+        tick: 0,
+        seed: 0x7942_351d,
+    });
+    arena
+}
+
 impl Region {
     pub(crate) const fn boss_home(self) -> Option<Vec2> {
         match self {
@@ -436,6 +495,50 @@ mod tests {
             pos,
             combat,
         }
+    }
+
+    #[test]
+    fn capacity_uses_live_unique_unobstructed_bandits_including_beyond_melee_range() {
+        let origin = Region::Chama.origin();
+        let player = origin + vec3(STATION.x, 0., STATION.y);
+        let mut combat = Combat::default();
+        let mut full = capacity(CAPACITY_LIMIT);
+        for count in [0, 1, 8, 93, CAPACITY_LIMIT] {
+            let mut arena = capacity(count);
+            assert_eq!(arena.mobs.len(), count);
+            let population = arena.wild.as_mut().unwrap();
+            population.prepare(&mut arena.mobs, &[target(&mut combat, player)]);
+            assert_eq!(population.full_ai, count);
+            let mut ids = HashSet::new();
+            for (index, mob) in arena.mobs.iter().enumerate() {
+                assert_eq!(mob.pos, full.mobs[index].pos);
+                assert!(ids.insert(mob.id()));
+                assert_eq!(
+                    (mob.kind, mob.level, mob.defense(), mob.strike_damage()),
+                    (Bandit, 13, 13, 18)
+                );
+                assert_eq!((mob.hp, mob.max), (1_000_000, 1_000_000));
+                assert!(mob.home.unwrap().active && mob.can_target(player));
+                assert!(mob.pos.xz().distance(player.xz()) >= 1.559);
+                for other in &arena.mobs[..index] {
+                    assert!(mob.pos.xz().distance(other.pos.xz()) >= 1.559);
+                }
+            }
+        }
+        let distant = full.mobs.last().unwrap();
+        assert!(distant.pos.xz().distance(player.xz()) > distant.reach());
+        full.wild
+            .as_mut()
+            .unwrap()
+            .prepare(&mut full.mobs, &[target(&mut combat, player)]);
+        assert!(full.mobs.last().unwrap().can_target(player));
+        assert!(!full.mobs.last().unwrap().can_target(player + Vec3::Z * 32.));
+    }
+
+    #[test]
+    #[should_panic(expected = "not enough free station cells")]
+    fn capacity_never_stacks_overflow_or_substitutes_a_lower_count() {
+        capacity(CAPACITY_LIMIT + 1);
     }
 
     #[test]

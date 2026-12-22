@@ -1,6 +1,7 @@
 mod auto;
 mod balance;
 mod bestiary;
+mod capacity;
 mod capture;
 mod character;
 mod chime;
@@ -135,7 +136,9 @@ fn main() {
     let bestiary = std::env::args().any(|a| a == "--bestiary-preview");
     let benchmark = std::env::args().any(|a| a == "--field-profile");
     let auto_preview = std::env::args().any(|a| a == "--auto-preview");
-    let warm = background
+    let load = capacity::requested();
+    let warm = load.is_some()
+        || background
         || auto_preview
         || king
         || skills
@@ -159,7 +162,8 @@ fn main() {
                 "--loading-preview" | "--login-preview" | "--settings-preview"
             )
         });
-    if !background
+    if load.is_none()
+        && !background
         && preview
         && !profile
         && !benchmark
@@ -192,7 +196,9 @@ fn main() {
     nameplates::install(&mut app);
     chime::install(&mut app);
     auto::install(&mut app);
-    if background {
+    if let Some(n) = load {
+        capacity::install(&mut app, n);
+    } else if background {
         auto::background::install(&mut app);
     } else if auto_preview {
         auto::preview::install(&mut app);
