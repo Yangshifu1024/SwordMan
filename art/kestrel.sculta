@@ -1,0 +1,131 @@
+# Kestrel. Z up, X forward, -Y toward camera. Mesh name prefix is the
+# joint in tools/bake-kestrel.py. Each rigid piece uses its own joint frame.
+units("m")
+def ink(m) = m | mat("Night",color=(0.115,0.115,0.21),roughness=0.95)
+def coal(m) = m | mat("Hair",color=(0.075,0.057,0.115),roughness=0.92)
+def blue(m) = m | mat("Indigo",color=(0.21,0.25,0.405),roughness=0.9)
+def jade(m) = m | mat("Malachite",color=(0.035,0.56,0.58),roughness=0.82)
+def tide(m) = m | mat("Peacock",color=(0.05,0.32,0.39),roughness=0.9)
+def mint(m) = m | mat("Seafoam",color=(0.33,0.88,0.78),roughness=0.85)
+def gold(m) = m | mat("Saffron",color=(1,0.67,0.20),emissive=(0.18,0.065,0.008),roughness=0.6)
+def bone(m) = m | mat("Linen",color=(1,0.89,0.67),roughness=0.95)
+def red(m) = m | mat("Cinnabar",color=(1,0.215,0.109),emissive=(0.25,0.006,0.002),roughness=0.85)
+def wine(m) = m | mat("Lacquer",color=(0.62,0.065,0.095))
+def ring(r,s,h,z) = cone(r,s,h,segs=10) | move(0,0,z)
+def panel(a,b,c,d,e,t) = extrude2d([a,b,c,d,e],-t,t) | rot(90,0,0)
+# Silk, folded lapel, quilted obi and belt clasp
+Chest_coat = tide(ring(0.158,0.228,0.345,0.231)) | scale(0.78,1,1)
+Chest_yoke = jade(ring(0.227,0.15,0.105,0.455)) | scale(0.8,1,1)
+Chest_lapel = bone(box(0.06,0.36,0.415) | rot(21,6,0) | move(0.126,0,0.276))
+Chest_fold = jade(box(0.105,0.38,0.39) | rot(28,5,0) | move(0.119,0.02,0.273))
+Chest_back = jade(ring(0.16,0.212,0.27,0.236)) | scale(0.82,1,1) | move(-0.035,0,0)
+Pelvis_knot = wine(ring(0.188,0.18,0.15,0.077)) | scale(0.92,1.13,1)
+Pelvis_sash = ink(ring(0.196,0.19,0.09,0.075)) | scale(0.94,1.14,1)
+Pelvis_cord = gold(ring(0.199,0.197,0.022,0.08)) | scale(0.95,1.14,1)
+Pelvis_clasp = gold(box(0.082,0.032,0.082) | rot(0,45,0) | move(0.065,-0.207,0.08))
+Pelvis_stone = jade(box(0.044,0.034,0.044) | rot(0,45,0) | move(0.065,-0.216,0.08))
+Pelvis_robe = tide(ring(0.25,0.178,0.205,-0.074)) | scale(0.94,1.1,1)
+Pelvis_border = gold(ring(0.254,0.25,0.022,-0.168)) | scale(0.94,1.1,1)
+Coat_tail = jade(panel((0.03,0.03),(-0.09,0.055),(-0.32,-0.24),(-0.45,-0.40),(-0.037,-0.30),0.052))
+Coat_piping = mint(panel((-0.45,-0.40),(-0.422,-0.365),(-0.035,-0.27),(-0.028,-0.29),(-0.037,-0.304),0.054))
+Coat_lining = tide(panel((0.02,0.02),(-0.14,0.05),(-0.38,-0.29),(-0.504,-0.37),(-0.025,-0.27),0.045)) | move(0,0.36,0)
+# Hood and layered scarf
+Chest_neck = ink(ring(0.108,0.108,0.19,0.53))
+Chest_collar = wine(ring(0.19,0.23,0.103,0.519)) | rot(0,-7,0) | move(0.045,0,0)
+Chest_scarf = red(ring(0.218,0.205,0.093,0.561)) | rot(0,8,0) | move(-0.082,0,0)
+Chest_tie = red(cyl(0.085,0.14,axis=y,segs=7,at=(-0.191,-0.055,0.545)))
+RibbonA_fabric = red(panel((0.028,0.051),(-0.102,0.07),(-0.355,0.044),(-0.346,-0.072),(0.015,-0.067),0.026))
+RibbonB_fabric = red(panel((0.027,0.055),(-0.151,0.067),(-0.333,0.044),(-0.332,-0.052),(0.018,-0.059),0.024))
+RibbonC_fork = red(panel((0.022,0.045),(-0.39,0.088),(-0.27,0.003),(-0.323,-0.053),(0.032,-0.052),0.022))
+RibbonC_trim = gold(box(0.019,0.047,0.119) | rot(0,-16,0) | move(-0.174,0,0.009))
+RibbonD_flare = wine(panel((0.02,0.047),(-0.27,0.075),(-0.76,-0.05),(-0.58,-0.112),(0,-0.042),0.025))
+# Faceted half mask and a narrow amber eye visible beneath the brim
+Head_hair = coal(ring(0.172,0.246,0.33,0.19)) | move(-0.044,0,0)
+Head_face = mat(ring(0.164,0.208,0.22,0.183),"Ochre",color=(0.99,0.616,0.345)) | move(0.066,0,0)
+Head_mask = ink(ring(0.161,0.216,0.143,0.104)) | move(0.056,0,0)
+Head_rim = blue(ring(0.214,0.219,0.023,0.166)) | move(0.056,0,0)
+Head_nose = ink(box(0.098,0.128,0.071) | rot(0,25,0) | move(0.235,0,0.136))
+_lash = coal(panel((0.102,0.258),(0.247,0.221),(0.211,0.19),(0.171,0.19),(0.144,0.218),0.017)) | rot(0,0,38) | move(0.057,-0.258,0)
+_eye = mat(panel((0.142,0.229),(0.219,0.216),(0.206,0.199),(0.173,0.20),(0.152,0.214),0.01),"Sun",color=(1,0.95,0.7),emissive=(1,0.68,0.24)) | rot(0,0,38) | move(0.070,-0.27,0)
+Head_lash = _lash | mirror(y)
+Head_eye = _eye | mirror(y)
+_lock = coal(panel((-0.045,0.31),(0.149,0.30),(0.075,0.084),(0.052,0.145),(-0.084,0.055),0.029)) | move(0,-0.19,0)
+Head_lock = _lock | mirror(y)
+Head_tuft = coal(panel((-0.142,0.32),(-0.305,0.255),(-0.39,0.104),(-0.257,0.162),(-0.176,0.04),0.07))
+# Reed hat with upturned lip, red binding and amber finial
+Hat_canopy = mat(cone(0.505,0.081,0.213,segs=14),"Petrol",color=(0.067,0.255,0.32)) | move(0,0,0.108)
+Hat_edge = gold(cone(0.519,0.503,0.025,segs=14))
+Hat_shadow = ink(cone(0.457,0.505,0.038,segs=14)) | move(0,0,-0.023)
+Hat_band = red(cone(0.198,0.12,0.04,segs=14)) | move(0,0,0.177)
+Hat_top = gold(cone(0.087,0.052,0.04,segs=10)) | move(0,0,0.232)
+Hat_clasp = gold(box(0.072,0.035,0.072) | rot(0,45,0) | move(-0.05,-0.411,0.06))
+Pendant_beads = gold(cyl(0.016,0.13,segs=6)) | move(0,0,-0.064)
+Pendant_tassel = red(cone(0.034,0.014,0.145,segs=6)) | move(0,0,-0.190)
+# Both sleeves, articulated vambraces and stitched gloves
+ArmR_silk = jade(ring(0.113,0.089,0.248,-0.142))
+ArmR_cuff = tide(ring(0.115,0.118,0.052,-0.264))
+ArmR_braid = mint(ring(0.119,0.119,0.017,-0.242))
+ArmR_guard = ink(ring(0.143,0.107,0.108,-0.02))
+ArmR_plate = blue(ring(0.15,0.136,0.066,-0.093))
+ArmR_trim = gold(ring(0.154,0.15,0.016,-0.128))
+ArmR_cap = blue(ring(0.143,0.082,0.071,0.047))
+ArmR_badge = gold(box(0.064,0.032,0.064) | rot(0,45,0) | move(0,-0.135,-0.03))
+ArmL_silk = ArmR_silk
+ArmL_cuff = ArmR_cuff
+ArmL_braid = ArmR_braid
+ArmL_guard = ArmR_guard
+ArmL_plate = ArmR_plate
+ArmL_trim = ArmR_trim
+ArmL_cap = ArmR_cap
+ArmL_badge = ArmR_badge | move(0,0.27,0)
+WristR_elbow = ink(ring(0.077,0.079,0.136,-0.012))
+WristR_wrap = bone(ring(0.07,0.083,0.175,-0.104))
+WristR_plate = ink(ring(0.066,0.085,0.166,-0.166))
+WristR_decal = gold(ring(0.077,0.075,0.023,-0.228))
+WristR_rim = gold(ring(0.088,0.089,0.016,-0.094))
+WristL_elbow = WristR_elbow
+WristL_wrap = WristR_wrap
+WristL_plate = WristR_plate
+WristL_decal = WristR_decal
+WristL_rim = WristR_rim
+HandR_glove = ink(box(0.159,0.159,0.15) | bevel(all,0.04))
+HandR_thumb = blue(box(0.072,0.08,0.09) | bevel(all,0.02)) | move(0.034,-0.059,0.023)
+HandR_band = tide(box(0.065,0.162,0.14) | bevel(all,0.019))
+HandL_glove = HandR_glove
+HandL_thumb = HandR_thumb | move(0,0.119,0)
+HandL_band = HandR_band
+# Loose pleated trousers, knee guards, wraps and boots
+ThighR_silk = blue(ring(0.151,0.13,0.263,-0.166)) | scale(1.09,0.89,1)
+ThighR_knee = ink(ring(0.099,0.15,0.127,-0.341)) | scale(1.08,0.87,1)
+ThighR_panel = jade(ring(0.166,0.13,0.222,-0.108)) | scale(1.12,0.94,1)
+ThighR_edge = mint(ring(0.168,0.167,0.025,-0.219)) | scale(1.12,0.94,1)
+ThighL_silk = ThighR_silk
+ThighL_knee = ThighR_knee
+ThighL_panel = tide(ring(0.166,0.13,0.222,-0.108)) | scale(1.12,0.94,1)
+ThighL_edge = ThighR_edge
+ShinR_sock = ink(ring(0.064,0.098,0.415,-0.175))
+ShinR_bandage = bone(ring(0.08,0.106,0.127,-0.112))
+ShinR_wrap = tide(ring(0.112,0.112,0.027,-0.079)) | rot(0,10,0)
+ShinR_boot = coal(ring(0.079,0.096,0.23,-0.266))
+ShinR_brace = blue(ring(0.083,0.108,0.11,-0.193))
+ShinR_edge = gold(ring(0.086,0.086,0.018,-0.317))
+ShinL_sock = ShinR_sock
+ShinL_bandage = ShinR_bandage
+ShinL_wrap = ShinR_wrap
+ShinL_boot = ShinR_boot
+ShinL_brace = ShinR_brace
+ShinL_edge = ShinR_edge
+FootR_shoe = coal(box(0.305,0.176,0.129) | bevel(all,0.033)) | move(0.066,0,-0.022)
+FootR_sole = blue(box(0.32,0.184,0.035) | bevel(vertical,0.039)) | move(0.066,0,-0.085)
+FootR_toe = gold(box(0.042,0.15,0.053) | bevel(vertical,0.02)) | move(0.2,0,-0.043)
+FootL_shoe = FootR_shoe
+FootL_sole = FootR_sole
+FootL_toe = FootR_toe
+# Extra folds and brass fittings readable from the side
+FootR_lace = gold(box(0.022,0.169,0.043) | rot(0,-23,0)) | move(0.111,0,0.009)
+FootL_lace = FootR_lace
+Pelvis_rivet = gold(cyl(0.032,0.072,segs=8,axis=y)) | move(-0.099,-0.193,0.087)
+Chest_stripe = gold(box(0.019,0.032,0.302) | rot(0,-33,0)) | move(0.02,-0.185,0.269)
+Hat_rib = gold(box(0.126,0.019,0.012) | rot(0,26,0)) | move(0.39,0,0.066)
+ArmR_crest = mint(box(0.027,0.036,0.027) | rot(0,45,0) | move(0,-0.137,-0.03))
+ArmL_crest = ArmR_crest | move(0,0.274,0)

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Measure actual disk blocks, including hard links only once. Scope to this checkout.
+set -eu
+cd "$(dirname "$0")/.."
+limit=${TARGET_MIB:-5120}
+case "$limit" in ''|*[!0-9]*|0) echo 'TARGET_MIB must be a positive integer' >&2; exit 2;; esac
+case "${1:-}" in ""|--apply|--full) ;; *) echo 'Usage: tools/target-budget [--apply|--full]' >&2; exit 2;; esac
+[ ! -L target ] || { echo 'Refusing symlinked target' >&2; exit 1; }
+[ -d target ] || { echo 'No target directory'; exit 0; }
+measure() {
+  kib=$(du -sk target | cut -f1)
+  echo "target: $((kib/1024)) MiB / $limit MiB"
+}
+measure
+if [ "$kib" -le "$((limit*1024))" ]; then exit 0; fi
+clean() { cargo clean --offline --target-dir "$PWD/target" "$@"; }
+case "${1:-}" in
+  --apply) clean --workspace ;;
+  --full) clean; exit 0 ;;
+  *) echo 'Workspace only (--apply):'; clean --workspace --dry-run
+     echo 'Entire local target including dependencies (--full):'; clean --dry-run
+     exit 0 ;;
+esac
+if [ -d target ]; then
+  measure
+  if [ "$kib" -gt "$((limit*1024))" ]; then
+    echo 'Still above budget. --full also clears dependencies and requires a rebuild.'
+  fi
+fi

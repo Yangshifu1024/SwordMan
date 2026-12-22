@@ -1,0 +1,3 @@
+[alias]
+space = "clean --target-dir target --dry-run"
+trim = "clean --target-dir target --workspace"

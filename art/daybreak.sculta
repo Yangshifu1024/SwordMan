@@ -1,0 +1,32 @@
+# Daybreak, two-handed jian. X forward, broad face in XY, metres.
+# Gloves grip the cord at x = -0.146 and +0.146, pivot between them.
+def brass(m) = m | mat("SunBrass",color=(1,0.655,0.135),roughness=0.53,emissive=(0.25,0.095,0.015))
+def night(m) = m | mat("BluedSteel",color=(0.079,0.162,0.245),roughness=0.58)
+def amber(m) = m | mat("SunInlay",color=(1,0.87,0.42),emissive=(0.75,0.45,0.065))
+def ruby(m) = m | mat("Garnet",color=(0.955,0.127,0.054),emissive=(0.46,0.03,0.01),roughness=0.35)
+
+# A faceted blade with two bright cutting edges and a raised blue spine.
+edge = extrude2d([(0.316,-0.115),(0.458,-0.165),(1.35,-0.128),(1.62085,0),(1.35,0.128),(0.458,0.165),(0.316,0.115)],-0.019,0.019) | bevel(all,0.012) | mat("Ice",color=(0.865,1,1),emissive=(0.705,0.95,1))
+steel = extrude2d([(0.32,-0.101),(0.469,-0.133),(1.348,-0.098),(1.54,0),(1.348,0.098),(0.469,0.133),(0.32,0.101)],-0.037,0.037) | bevel(all,0.017) | mat("Glacier",color=(0.22,0.654,0.78),emissive=(0.06,0.29,0.41))
+spine = night(extrude2d([(0.326,-0.078),(0.486,-0.103),(1.322,-0.063),(1.466,0),(1.322,0.063),(0.486,0.103),(0.326,0.078)],-0.047,0.047) | bevel(all,0.009))
+# The sun, the eclipse, and its long ray.
+sun = brass(extrude2d([(0.407,0),(0.561,-0.079),(0.719,0),(0.561,0.079)],-0.052,0.052))
+eclipse = night(extrude2d([(0.479,0),(0.561,-0.041),(0.643,0),(0.561,0.041)],-0.055,0.055))
+spark = amber(cyl(0.025,0.114,segs=8,at=(0.561,0,0)))
+ray = brass(extrude2d([(0.667,0),(0.778,-0.015),(1.249,0),(0.778,0.015)],-0.052,0.052))
+star = amber(extrude2d([(1.255,0),(1.307,-0.027),(1.363,0),(1.307,0.027)],-0.053,0.053))
+
+# Long lacquer-bound haft and octagonal counterweight.
+grip = cyl(0.0418,0.559,axis=x,segs=10,at=(0.003,0,0)) | mat("MulberryCord",color=(0.28,0.083,0.132))
+cord = night(cyl(0.044,0.021,axis=x,segs=10,at=(-0.239,0,0)) | pattern_linear(12,step=(0.043,0,0)))
+gripring = brass(cyl(0.047,0.026,axis=x,segs=10))
+ferrule = brass(cyl(0.057,0.043,axis=x,segs=10,at=(-0.255,0,0)))
+pommel = brass(cyl(0.085,0.072,axis=x,segs=8,at=(-0.304,0,0)) | bevel(all,0.012))
+cap = night(cyl(0.086,0.032,axis=x,segs=8,at=(-0.3,0,0)))
+seat = brass(cyl(0.076,0.043,axis=x,segs=8,at=(0.251,0,0)))
+
+# Swept double-wing quillons, dark enamel returns and diamond-cut jewel.
+guard = brass(extrude2d([(0.21,0),(0.255,-0.124),(0.382,-0.255),(0.407,-0.159),(0.343,-0.083),(0.42,0),(0.343,0.083),(0.407,0.159),(0.382,0.255),(0.255,0.124)],-0.061,0.061) | bevel(all,0.01))
+wings = night(extrude2d([(0.257,0),(0.283,-0.101),(0.369,-0.197),(0.373,-0.154),(0.316,-0.07),(0.363,0),(0.316,0.07),(0.373,0.154),(0.369,0.197),(0.283,0.101)],-0.064,0.064))
+bezel = amber(cyl(0.094,0.144,segs=4,at=(0.318,0,0)))
+gem = ruby(cyl(0.066,0.17,segs=4,at=(0.318,0,0)) | bevel(all,0.013))

@@ -1,0 +1,7 @@
+# Two metres of upper gallery railing, origin at the floor.
+base = wood(box(2,0.19,0.18,z0=0))
+balusters = vermilion(box(0.102,0.116,0.71,at=[(i*0.32,0,0.427) for i in range(-3,4)]))
+handrail = wood(box(2,0.21,0.146,z0=0.733))
+trim = brass(box(2,0.222,0.052,z0=0.88))
+crest = teal(dia(0,-0.095,0.447,0.34,0.354,0.046))
+glint = honey(dia(0,-0.159,0.447,0.163,0.2,0.026))

@@ -1,0 +1,7 @@
+# Three metre octagonal lacquered pillar and cloud bracket.
+plinth = stone(cone(0.318,0.276,0.354,segs=8,z0=0))
+post = vermilion(cyl(0.184,2.59,segs=8,z0=0.31))
+band = brass(cyl(0.213,0.104,segs=8,at=[(0,0,0.4),(0,0,2.47)]))
+support = wood(box(0.61,0.52,0.21,at=(0,0,2.688)))
+transom = teal(box(0.86,0.62,0.154,at=(0,0,2.855)))
+gilt = honey(box(1.03,0.62,0.063,at=(0,0,2.97)))

@@ -1,0 +1,17 @@
+[package]
+name = "swordman"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "complex_script_segmentation"] }
+avian3d = { version = "0.8", default-features = false, features = ["3d", "parry-f32"] }
+
+# Persist Bevy physical key codes by name across keyboard layouts.
+bevy_input = { version = "0.20.1", default-features = false, features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+debug = 0

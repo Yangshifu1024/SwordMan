@@ -1,0 +1,405 @@
+//! Active settings are separate from the menu draft. Only Apply writes to disk.
+mod menu;
+use bevy::{
+    anti_alias::fxaa::Fxaa,
+    light::{DirectionalLightShadowMap, ShadowFilteringMethod},
+    prelude::*,
+    window::PresentMode,
+};
+pub use menu::Menu;
+pub(crate) use menu::spawn;
+use serde::{Deserialize, Serialize};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Aa {
+    Off,
+    Fxaa,
+    Msaa4,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shadows {
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quality {
+    pub aa: Aa,
+    pub shadows: Shadows,
+}
+
+impl Quality {
+    const HIGH: Self = Self {
+        aa: Aa::Msaa4,
+        shadows: Shadows::High,
+    };
+    const MEDIUM: Self = Self {
+        aa: Aa::Fxaa,
+        shadows: Shadows::Medium,
+    };
+    const LOW: Self = Self {
+        aa: Aa::Off,
+        shadows: Shadows::Off,
+    };
+}
+
+#[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(default)]
+pub struct Settings {
+    /// Up, left, down, right, jump, chain, heavy, dash.
+    pub keys: [KeyCode; 8],
+    pub fps_limit: u16,
+    pub show_fps: bool,
+    pub vsync: bool,
+    pub quality: Quality,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        use KeyCode::*;
+        Self {
+            keys: [KeyW, KeyA, KeyS, KeyD, Space, KeyJ, KeyK, KeyL],
+            fps_limit: 90,
+            show_fps: true,
+            vsync: true,
+            quality: Quality::HIGH,
+        }
+    }
+}
+
+fn reserved(key: KeyCode) -> bool {
+    use KeyCode::*;
+    matches!(
+        key,
+        Escape | KeyE | KeyF | KeyR | KeyM | Tab | Unidentified(_) | SuperLeft | SuperRight
+    )
+}
+
+impl Settings {
+    fn validate(self) -> io::Result<Self> {
+        if !matches!(self.fps_limit, 60 | 90 | 120)
+            || self
+                .keys
+                .iter()
+                .enumerate()
+                .any(|(i, k)| reserved(*k) || self.keys[..i].contains(k))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid frame rate or bindings",
+            ));
+        }
+        Ok(self)
+    }
+
+    fn rebind(&mut self, index: usize, key: KeyCode) -> Result<bool, ()> {
+        if reserved(key) {
+            return Err(());
+        }
+        if let Some(other) = self.keys.iter().position(|&bound| bound == key) {
+            self.keys.swap(index, other);
+            Ok(index != other)
+        } else {
+            self.keys[index] = key;
+            Ok(false)
+        }
+    }
+
+    pub fn key_label(&self, index: usize) -> String {
+        let name = format!("{:?}", self.keys[index]);
+        let label = name
+            .strip_prefix("Key")
+            .or_else(|| name.strip_prefix("Digit"))
+            .unwrap_or(&name);
+        match label {
+            "ArrowUp" => "↑",
+            "ArrowDown" => "↓",
+            "ArrowLeft" => "←",
+            "ArrowRight" => "→",
+            "ControlLeft" => "L Ctrl",
+            "ControlRight" => "R Ctrl",
+            "ShiftLeft" => "L Shift",
+            "ShiftRight" => "R Shift",
+            "AltLeft" => "L Alt",
+            "AltRight" => "R Alt",
+            "Backspace" => "Bksp",
+            "NumpadEnter" => "Num Enter",
+            "PageDown" => "PgDn",
+            "PageUp" => "PgUp",
+            "Space" => "Space",
+            "Backquote" => "\u{0060}",
+            "Backslash" => "\\",
+            "BracketLeft" => "[",
+            "BracketRight" => "]",
+            "Semicolon" => ";",
+            "Comma" => ",",
+            "Period" => ".",
+            "Slash" => "/",
+            "Quote" => "'",
+            "Minus" => "-",
+            "Equal" => "=",
+            _ => label,
+        }
+        .to_owned()
+    }
+
+    pub fn move_label(&self) -> String {
+        let labels = std::array::from_fn::<_, 4, _>(|i| self.key_label(i));
+        labels.join(if labels.iter().all(|s| s.chars().count() == 1) {
+            ""
+        } else {
+            " "
+        })
+    }
+
+    fn load(path: &Path) -> io::Result<Self> {
+        let settings: Self = serde_json::from_slice(&fs::read(path)?)?;
+        settings.validate()
+    }
+
+    fn save(self, path: &Path) -> io::Result<()> {
+        self.validate()?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, serde_json::to_vec_pretty(&self)?)?;
+        fs::rename(tmp, path)
+    }
+}
+
+fn settings_path() -> PathBuf {
+    let base = if cfg!(target_os = "macos") {
+        env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    } else if cfg!(windows) {
+        env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+    };
+    base.unwrap_or_else(|| PathBuf::from("."))
+        .join("SwordMan/settings-v1.json")
+}
+
+#[derive(Resource)]
+struct Store(PathBuf);
+
+pub fn install(app: &mut App, scripted: bool) {
+    let preview = std::env::args().any(|a| a == "--settings-preview");
+    let path = if preview {
+        PathBuf::from("target/settings-preview/settings-v1.json")
+    } else {
+        settings_path()
+    };
+    if !scripted {
+        if preview {
+            app.init_resource::<crate::demo::Recording>().add_systems(
+                PreUpdate,
+                preview_inputs
+                    .run_if(not(resource_exists::<crate::loading::Loading>))
+                    .after(bevy::input::InputSystems)
+                    .before(bevy::ui::UiSystems::Focus),
+            );
+        }
+        match Settings::load(&path) {
+            Ok(settings) => {
+                app.insert_resource(settings);
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => warn!("Using defaults for {}: {e}", path.display()),
+        }
+        app.insert_resource(Store(path)).add_systems(
+            PreUpdate,
+            menu::input
+                .after(bevy::ui::UiSystems::Focus)
+                .run_if(not(resource_exists::<crate::loading::Loading>)),
+        );
+    }
+    app.add_systems(Update, apply_graphics.run_if(resource_changed::<Settings>));
+    app.add_systems(Update, menu::draw.run_if(menu::needs_draw));
+}
+
+fn apply_graphics(
+    settings: Res<Settings>,
+    mut window: Single<&mut Window>,
+    mut camera: Single<(&mut Msaa, &mut Fxaa, &mut ShadowFilteringMethod), With<Camera3d>>,
+    mut sun: Single<&mut DirectionalLight>,
+    mut map: ResMut<DirectionalLightShadowMap>,
+) {
+    let present = if settings.vsync {
+        PresentMode::Fifo
+    } else {
+        PresentMode::AutoNoVsync
+    };
+    if window.present_mode != present {
+        window.present_mode = present;
+    }
+    let Quality { aa, shadows } = settings.quality;
+    let (msaa, fxaa, filtering) = &mut *camera;
+    msaa.set_if_neq(if aa == Aa::Msaa4 {
+        Msaa::Sample4
+    } else {
+        Msaa::Off
+    });
+    if fxaa.enabled != (aa == Aa::Fxaa) {
+        fxaa.enabled = aa == Aa::Fxaa;
+    }
+    filtering.set_if_neq(if shadows == Shadows::High {
+        ShadowFilteringMethod::Gaussian
+    } else {
+        ShadowFilteringMethod::Hardware2x2
+    });
+    if sun.shadow_maps_enabled != (shadows != Shadows::Off) {
+        sun.shadow_maps_enabled = shadows != Shadows::Off;
+    }
+    let size = match shadows {
+        Shadows::High => 2048,
+        Shadows::Medium => 1024,
+        Shadows::Low | Shadows::Off => 512,
+    };
+    if map.size != size {
+        map.size = size;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn settings_roundtrip_and_guard_bad_files() {
+        let path = env::temp_dir().join(format!("swordman-settings-{}.json", std::process::id()));
+        let mut prefs = Settings::default();
+        assert_eq!(prefs.rebind(0, KeyCode::KeyJ), Ok(true));
+        assert_eq!(prefs.keys[5], KeyCode::KeyW);
+        assert_eq!(prefs.rebind(1, KeyCode::KeyM), Err(()));
+        prefs.rebind(1, KeyCode::ArrowLeft).unwrap();
+        prefs.save(&path).unwrap();
+        prefs.quality = Quality::MEDIUM;
+        prefs.show_fps = false;
+        prefs.fps_limit = 120;
+        prefs.vsync = false;
+        prefs.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), prefs);
+        prefs.keys[2] = prefs.keys[1];
+        assert!(prefs.save(&path).is_err());
+        fs::write(&path, b"{").unwrap();
+        assert!(Settings::load(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+}
+
+// Drive the same controls as the player. Never load or save personal settings here.
+fn preview_inputs(
+    mut frame: Local<usize>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    buttons: Query<(&menu::Action, &UiGlobalTransform)>,
+    mut window: Single<&mut Window>,
+    mut cmd: Commands,
+    pending: Query<(), With<bevy::render::view::screenshot::Screenshot>>,
+    mut exit: MessageWriter<AppExit>,
+    active: Res<Settings>,
+    hero: Res<crate::movement::Hero>,
+    arena: Res<crate::enemy::Arena>,
+    mut frozen: Local<Option<(Vec3, Vec<Vec3>)>>,
+) {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    use menu::Action::*;
+    let i = *frame;
+    *frame += 1;
+    *keys = default();
+    *mouse = default();
+    let key = match i {
+        45 | 165 => Some(KeyCode::Escape),
+        57 => Some(KeyCode::KeyU),
+        61 => Some(KeyCode::Tab),
+        _ => None,
+    };
+    if let Some(k) = key {
+        keys.press(k);
+    }
+    let click = match i {
+        54 => Some(Bind(5)),
+        68 => Some(Sync(false)),
+        70 => Some(Rate(60)),
+        72 => Some(Show(false)),
+        74 => Some(Preset(Quality::MEDIUM)),
+        76 => Some(Apply),
+        105 => Some(Preset(Quality::LOW)),
+        107 => Some(Rate(120)),
+        109 => Some(Apply),
+        124 => Some(Sync(true)),
+        126 => Some(Preset(Quality::HIGH)),
+        128 => Some(Shadow(Shadows::Low)),
+        130 => Some(Show(true)),
+        132 => Some(Rate(90)),
+        134 => Some(Apply),
+        _ => None,
+    };
+    if let Some(action) = click {
+        let (_, transform) = buttons.iter().find(|(a, _)| **a == action).unwrap();
+        window.set_physical_cursor_position(Some(transform.translation.as_dvec2()));
+        mouse.press(MouseButton::Left);
+    }
+    if i == 48 {
+        *frozen = Some((hero.feet(1.), arena.mobs.iter().map(|m| m.pos).collect()));
+    }
+    if matches!(i, 94 | 122 | 159) {
+        let (h, mobs) = frozen.as_ref().unwrap();
+        assert_eq!(*h, hero.feet(1.));
+        assert_eq!(*mobs, arena.mobs.iter().map(|m| m.pos).collect::<Vec<_>>());
+        eprintln!("Applied {i}: {active:?}");
+        assert_eq!(active.keys[5], KeyCode::KeyU);
+        assert_eq!(
+            active.fps_limit,
+            match i {
+                94 => 60,
+                122 => 120,
+                _ => 90,
+            }
+        );
+        assert_eq!(active.show_fps, i == 159);
+        assert_eq!(active.vsync, i == 159);
+        assert_eq!(
+            *active,
+            Settings::load(Path::new("target/settings-preview/settings-v1.json")).unwrap()
+        );
+        assert_eq!(
+            active.quality,
+            match i {
+                94 => Quality::MEDIUM,
+                122 => Quality::LOW,
+                _ => Quality {
+                    aa: Aa::Msaa4,
+                    shadows: Shadows::Low
+                },
+            }
+        );
+    }
+    let name = match i {
+        51 => "controls",
+        56 => "bind",
+        66 => "graphics",
+        94 => "medium",
+        122 => "low",
+        159 => "custom",
+        180 => "resume",
+        _ => {
+            if i > 182 && pending.is_empty() {
+                exit.write(AppExit::Success);
+            }
+            return;
+        }
+    };
+    std::fs::create_dir_all("target/settings-preview").unwrap();
+    cmd.spawn(Screenshot::primary_window())
+        .observe(save_to_disk(format!("target/settings-preview/{name}.png")));
+}

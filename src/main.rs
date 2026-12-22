@@ -1,0 +1,109 @@
+mod combat;
+mod court;
+mod demo;
+mod demon;
+mod enemy;
+mod feedback;
+mod hud;
+mod loading;
+mod movement;
+mod pacing;
+mod profile;
+mod settings;
+mod town;
+mod view;
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+fn main() {
+    let launched = std::time::Instant::now();
+    let demo = std::env::args().any(|a| a == "--demo");
+    let battle_demo = std::env::args().any(|a| a == "--battle-demo");
+    let practice = std::env::args().any(|a| a == "--practice");
+    let battle = std::env::args().any(|a| a == "--battle");
+    let mut app = App::new();
+    app.add_plugins((
+        DefaultPlugins
+            .set(bevy::pbr::PbrPlugin {
+                use_gpu_instance_buffer_builder: !cfg!(target_os = "macos"),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "SwordMan   /   第一章 · 青墨镇".into(),
+                    resolution: if demo || battle_demo {
+                        (800, 450)
+                    } else {
+                        (1152, 648)
+                    }
+                    .into(),
+                    ..default()
+                }),
+                ..default()
+            }),
+        PhysicsPlugins::default(),
+        movement::Movement,
+        view::Presentation,
+        hud::Hud,
+        demon::Models,
+        feedback::Feedback,
+        town::Qingmo,
+    ))
+    .add_systems(Startup, (court::colliders, court::build));
+    #[cfg(target_os = "macos")]
+    {
+        // The town has only sunlight and ambient light. One CPU cluster
+        // avoids dispatching the GPU light grid on Metal.
+        app.add_systems(
+            PreStartup,
+            |mut c: ResMut<bevy::light::cluster::GlobalClusterSettings>| c.gpu_clustering = None,
+        );
+        // Match PbrPlugin both at plugin finalization and after the device
+        // initializes. A mismatch creates indirect phases with no instances.
+        use bevy::render::{
+            RenderApp, RenderStartup,
+            batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport},
+            init_gpu_resource,
+        };
+        let cpu = GpuPreprocessingSupport {
+            max_supported_mode: GpuPreprocessingMode::None,
+        };
+        app.sub_app_mut(RenderApp).insert_resource(cpu).add_systems(
+            RenderStartup,
+            (move |mut mode: ResMut<GpuPreprocessingSupport>| *mode = cpu)
+                .after(init_gpu_resource::<GpuPreprocessingSupport>),
+        );
+    }
+    if battle_demo || battle {
+        app.insert_resource(enemy::Arena::battle());
+    } else if !demo && !practice {
+        app.insert_resource(town::Visit::start())
+            .insert_resource(movement::Hero::in_town(town::SPAWN));
+    }
+    let profile = std::env::args().any(|a| a == "--profile");
+    let scripted = demo
+        || battle_demo
+        || profile
+        || std::env::args().any(|a| matches!(a.as_str(), "--town-preview" | "--preview"));
+    settings::install(&mut app, scripted);
+    if !scripted || profile {
+        loading::install(&mut app, launched);
+    }
+    if !demo && !battle_demo && !std::env::args().any(|a| a == "--continuous") {
+        pacing::install(&mut app);
+    }
+    if profile {
+        profile::install(&mut app, launched);
+    } else if demo || battle_demo {
+        demo::install(&mut app, battle_demo);
+    } else if std::env::args().any(|a| a == "--town-preview") {
+        demo::tour(&mut app);
+    } else if std::env::args().any(|a| a == "--preview") {
+        app.add_systems(Update, demo::preview);
+    }
+    app.run();
+}
+
+#[cfg(test)]
+mod tests;

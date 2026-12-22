@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="418" viewBox="0 0 1080 418" role="img" aria-labelledby="title desc">
+  <title id="title">SwordMan 美术规范 · 基准色卡</title>
+  <desc id="desc">三行依次是剑客、武器与装备、敌人与攻击预警。每块颜色下方标明 sRGB 十六进制色值。</desc>
+  <style>
+    text { font-family: "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; font-size: 17px; fill: #f9f4e5 }
+    .hex { font-family: Menlo,Consolas,monospace; font-size: 16px; fill: #bdcbd5 }
+    .id { font-family: Menlo,Consolas,monospace; font-size: 15px; fill: #ffcf72 }
+    .swatch { stroke: #ffffff; stroke-opacity: .18; stroke-width: 1 }
+  </style>
+  <rect width="1080" height="418" rx="8" fill="#111827"/>
+  <path d="M24 145H1056M24 273H1056" stroke="#344054"/>
+  <g transform="translate(0 27)">
+    <text class="id" x="24" y="24">01</text>
+    <text x="24" y="54" font-weight="600">剑客「隼」</text>
+    <g transform="translate(150 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#1D1D36"/>
+      <text y="78">夜色</text><text class="hex" y="100">#1D1D36</text>
+    </g>
+    <g transform="translate(303 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#364067"/>
+      <text y="78">靛蓝</text><text class="hex" y="100">#364067</text>
+    </g>
+    <g transform="translate(456 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#0D5263"/>
+      <text y="78">孔雀青</text><text class="hex" y="100">#0D5263</text>
+    </g>
+    <g transform="translate(609 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#098F94"/>
+      <text y="78">石绿</text><text class="hex" y="100">#098F94</text>
+    </g>
+    <g transform="translate(762 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#FF371C"/>
+      <text y="78">朱红</text><text class="hex" y="100">#FF371C</text>
+    </g>
+    <g transform="translate(915 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#FFAB33"/>
+      <text y="78">金边</text><text class="hex" y="100">#FFAB33</text>
+    </g>
+  </g>
+  <g transform="translate(0 155)">
+    <text class="id" x="24" y="24">02</text>
+    <text x="24" y="54" font-weight="600">武器与装备</text>
+    <g transform="translate(150 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#121A33"/>
+      <text y="78">黑曜甲</text><text class="hex" y="100">#121A33</text>
+    </g>
+    <g transform="translate(303 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#13758C"/>
+      <text y="78">珐琅青</text><text class="hex" y="100">#13758C</text>
+    </g>
+    <g transform="translate(456 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#38A7C7"/>
+      <text y="78">冰蓝钢</text><text class="hex" y="100">#38A7C7</text>
+    </g>
+    <g transform="translate(609 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#DDFFFF"/>
+      <text y="78">刃口</text><text class="hex" y="100">#DDFFFF</text>
+    </g>
+    <g transform="translate(762 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#FFA722"/>
+      <text y="78">黄铜</text><text class="hex" y="100">#FFA722</text>
+    </g>
+    <g transform="translate(915 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#FFDE6B"/>
+      <text y="78">日纹</text><text class="hex" y="100">#FFDE6B</text>
+    </g>
+  </g>
+  <g transform="translate(0 283)">
+    <text class="id" x="24" y="24">03</text>
+    <text x="24" y="54" font-weight="600">敌人与预警</text>
+    <g transform="translate(150 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#181329"/>
+      <text y="78">墨色</text><text class="hex" y="100">#181329</text>
+    </g>
+    <g transform="translate(303 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#A72D40"/>
+      <text y="78">赤甲</text><text class="hex" y="100">#A72D40</text>
+    </g>
+    <g transform="translate(456 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#6D2F58"/>
+      <text y="78">精英紫</text><text class="hex" y="100">#6D2F58</text>
+    </g>
+    <g transform="translate(609 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#FF5627"/>
+      <text y="78">炎色</text><text class="hex" y="100">#FF5627</text>
+    </g>
+    <g transform="translate(762 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#C51131"/>
+      <text y="78">危险区域</text><text class="hex" y="100">#C51131</text>
+    </g>
+    <g transform="translate(915 0)">
+      <rect class="swatch" width="139" height="53" rx="4" fill="#FF9144"/>
+      <text y="78">蓄力进度</text><text class="hex" y="100">#FF9144</text>
+    </g>
+  </g>
+</svg>

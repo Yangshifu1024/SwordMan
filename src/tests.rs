@@ -1,0 +1,667 @@
+use crate::{
+    court, demo,
+    movement::{Hero, Movement, SPEED},
+    town, view,
+};
+use KeyCode::*;
+use avian3d::prelude::PhysicsPlugins;
+use bevy::{prelude::*, time::TimeUpdateStrategy};
+use std::time::Duration;
+
+fn world() -> App {
+    game(false)
+}
+fn game(in_town: bool) -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        TransformPlugin,
+        PhysicsPlugins::default(),
+        Movement,
+    ))
+    .init_resource::<ButtonInput<KeyCode>>()
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1. / 60.,
+    )))
+    .add_systems(Startup, court::colliders)
+    .add_systems(Update, view::follow);
+    app.world_mut()
+        .spawn((Camera3d::default(), Transform::default()));
+    if in_town {
+        app.add_systems(Startup, town::test_colliders)
+            .insert_resource(town::Visit::start())
+            .insert_resource(Hero::in_town(town::SPAWN));
+    }
+    app.finish();
+    app.cleanup();
+    for _ in 0..6 {
+        app.update();
+    }
+    app
+}
+
+fn advance(app: &mut App, frames: usize, input: &[KeyCode]) {
+    for _ in 0..frames {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        for key in [
+            KeyA, KeyS, KeyD, KeyW, Space, KeyR, KeyJ, KeyK, KeyL, KeyM, KeyE, KeyF, Tab, Escape,
+        ] {
+            if input.contains(&key) {
+                keys.press(key);
+            } else {
+                keys.release(key);
+            }
+        }
+        app.update();
+    }
+}
+
+fn hero(app: &App) -> &Hero {
+    app.world().resource::<Hero>()
+}
+fn feet(app: &App) -> Vec3 {
+    hero(app).feet(1.)
+}
+fn camera(app: &mut App) -> Vec3 {
+    let world = app.world_mut();
+    world
+        .query_filtered::<&Transform, With<Camera3d>>()
+        .single(world)
+        .unwrap()
+        .translation
+}
+
+#[test]
+fn equal_speed_in_all_screen_directions() {
+    let mut app = world();
+    for (keys, x, z) in [
+        (&[KeyW][..], 0., -1.),
+        (&[KeyS], 0., 1.),
+        (&[KeyA], -1., 0.),
+        (&[KeyD], 1., 0.),
+        (&[KeyW, KeyD], 1., -1.),
+        (&[KeyW, KeyA], -1., -1.),
+        (&[KeyS, KeyA], -1., 1.),
+        (&[KeyS, KeyD], 1., 1.),
+    ] {
+        advance(&mut app, 1, &[KeyR]);
+        advance(&mut app, 12, keys);
+        let a = feet(&app);
+        advance(&mut app, 30, keys);
+        let expected = Vec3::new(x, 0., z).normalize() * SPEED * 0.5;
+        assert!(
+            (feet(&app) - a).abs_diff_eq(expected, 0.005),
+            "{keys:?} {:?}",
+            feet(&app) - a
+        );
+        assert!(hero(&app).grounded);
+    }
+}
+
+#[test]
+fn hold_does_not_repeat_and_third_jump_is_rejected() {
+    let mut app = world();
+    advance(&mut app, 18, &[Space]);
+    assert!((1.3..1.45).contains(&feet(&app).y));
+    assert_eq!(hero(&app).jumps(), 1);
+    advance(&mut app, 1, &[]);
+    advance(&mut app, 12, &[Space]);
+    assert_eq!(hero(&app).jumps(), 0);
+    advance(&mut app, 1, &[]);
+    let v = hero(&app).vertical_speed();
+    advance(&mut app, 1, &[Space]);
+    assert!(hero(&app).vertical_speed() < v);
+    assert!(feet(&app).y > 2.5);
+    advance(&mut app, 54, &[Space]);
+    assert!(hero(&app).grounded);
+    assert_eq!(hero(&app).jumps(), 2);
+}
+
+#[test]
+fn air_momentum_camera_and_reset() {
+    let mut app = world();
+    let start = camera(&mut app);
+    advance(&mut app, 30, &[KeyS, KeyA]);
+    let takeoff = feet(&app);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 17, &[]);
+    assert!((feet(&app) - takeoff).xz().length() > 1.25);
+    let travel = camera(&mut app) - start;
+    assert!(travel.x < -2. && travel.z > 2. && travel.y < 0.5);
+    advance(&mut app, 1, &[KeyR]);
+    assert!(feet(&app).length() < 0.02 && camera(&mut app).abs_diff_eq(start, 0.02));
+}
+
+#[test]
+fn high_platform_requires_second_jump() {
+    let mut app = world();
+    advance(&mut app, 60, &[KeyD]);
+    advance(&mut app, 50, &[KeyW, Space]);
+    assert!(
+        feet(&app).z > -2.2 && hero(&app).grounded,
+        "{:?}",
+        feet(&app)
+    );
+    advance(&mut app, 1, &[KeyW]);
+    advance(&mut app, 17, &[KeyW, Space]);
+    advance(&mut app, 1, &[KeyW]);
+    advance(&mut app, 24, &[KeyW, Space]);
+    advance(&mut app, 20, &[]);
+    assert!(
+        (feet(&app).y - 2.15).abs() < 0.02 && hero(&app).grounded,
+        "{:?}",
+        feet(&app)
+    );
+}
+
+#[test]
+fn demo_visits_both_platforms() {
+    let mut app = world();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(demo::interval()));
+    for i in 0..270 {
+        app.insert_resource(demo::keys_at(i));
+        app.update();
+        if i == 97 {
+            assert!((feet(&app).y - 2.15).abs() < 0.02 && hero(&app).grounded);
+        }
+        if i == 205 {
+            assert!((feet(&app).y - 1.).abs() < 0.02 && hero(&app).grounded);
+        }
+    }
+}
+
+#[test]
+fn walls_slide_without_restoring_a_spent_jump() {
+    let mut app = world();
+    advance(&mut app, 120, &[KeyD]);
+    let corner = feet(&app);
+    assert!((8.6..8.7).contains(&corner.x));
+    advance(&mut app, 1, &[KeyD, KeyS, Space]);
+    advance(&mut app, 16, &[KeyD, KeyS]);
+    advance(&mut app, 16, &[KeyD, KeyS, Space]);
+    assert_eq!(hero(&app).jumps(), 0);
+    assert!((feet(&app).x - corner.x).abs() < 0.01 && feet(&app).z > 1.5);
+    for _ in 0..120 {
+        advance(&mut app, 1, &[KeyD, KeyS]);
+        let p = feet(&app);
+        assert!(p.x < 8.7 && p.z < 7.5 && p.y > -0.005);
+    }
+    assert!(hero(&app).grounded);
+}
+
+#[test]
+fn late_jump_off_a_ledge_keeps_the_air_jump() {
+    let mut app = world();
+    advance(&mut app, 60, &[KeyA]);
+    advance(&mut app, 12, &[KeyW]);
+    advance(&mut app, 47, &[KeyW, Space]);
+    assert!(hero(&app).grounded && feet(&app).y > 0.99);
+    for _ in 0..52 {
+        advance(&mut app, 1, &[KeyS]);
+        if !hero(&app).grounded {
+            break;
+        }
+    }
+    assert!(!hero(&app).grounded);
+    advance(&mut app, 2, &[KeyS]);
+    advance(&mut app, 1, &[KeyS, Space]);
+    assert!(hero(&app).vertical_speed() > 8.);
+    assert_eq!(hero(&app).jumps(), 1);
+}
+
+#[test]
+fn press_just_before_landing_is_buffered_once() {
+    let mut app = world();
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 17, &[]);
+    advance(&mut app, 1, &[Space]);
+    for _ in 0..50 {
+        advance(&mut app, 1, &[]);
+        if feet(&app).y < 0.42 {
+            break;
+        }
+    }
+    assert!(!hero(&app).grounded && hero(&app).jumps() == 0);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 6, &[]);
+    assert!(hero(&app).vertical_speed() > 5.);
+    assert_eq!(hero(&app).jumps(), 1);
+    advance(&mut app, 42, &[]);
+    assert!(hero(&app).grounded);
+}
+
+use crate::{
+    combat::{Strike, in_sector},
+    enemy::{Arena, Demon},
+};
+fn guards(app: &mut App, points: &[(f32, f32)]) {
+    app.world_mut().resource_mut::<Arena>().mobs = points
+        .iter()
+        .map(|&(x, z)| Demon::new(x, z, 96, 240))
+        .collect();
+}
+fn mobs(app: &App) -> &[Demon] {
+    &app.world().resource::<Arena>().mobs
+}
+
+#[test]
+fn battle_route() {
+    let mut app = world();
+    app.insert_resource(Arena::battle());
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(demo::interval()));
+    let mut seen = [false; 9];
+    let mut most = 0;
+    for i in 0..demo::BATTLE_FRAMES {
+        app.insert_resource(demo::battle_keys(i));
+        app.update();
+        let c = &hero(&app).combat;
+        if let Some(a) = c.swing
+            && a.hits != 0
+        {
+            seen[a.kind as usize] = true;
+        }
+        most = most.max(c.chain);
+    }
+    assert_eq!(seen, [true; 9]);
+    assert!(most >= 15);
+    assert!(hero(&app).combat.life > 0 && hero(&app).combat.life < 100);
+    assert_eq!(app.world().resource::<Arena>().remaining(), 0);
+}
+
+#[test]
+fn sector_boundaries() {
+    for i in 0..8 {
+        let dir = Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4);
+        assert!(in_sector(dir * 2.2, dir, 2.22, 120.));
+        assert!(in_sector(
+            dir.rotate(Vec2::from_angle(59_f32.to_radians())),
+            dir,
+            2.22,
+            120.
+        ));
+        assert!(!in_sector(
+            dir.rotate(Vec2::from_angle(61_f32.to_radians())),
+            dir,
+            2.22,
+            120.
+        ));
+        assert!(!in_sector(dir * 2.3, dir, 2.22, 120.));
+        assert!(!in_sector(-dir, dir, 2.22, 120.));
+    }
+}
+
+#[test]
+fn light_attack_hits_a_crowd_once_and_can_turn_in_hit_stop() {
+    let mut app = world();
+    guards(
+        &mut app,
+        &[(1.5, 0.55), (1.38, -0.92), (-1., 0.), (0., 1.5)],
+    );
+    advance(&mut app, 1, &[KeyJ]);
+    advance(&mut app, 7, &[]);
+    assert_eq!(hero(&app).combat.stop, 3);
+    assert_eq!(
+        mobs(&app).iter().map(|m| m.hp).collect::<Vec<_>>(),
+        [86, 86, 96, 96]
+    );
+    advance(&mut app, 1, &[KeyA]);
+    assert_eq!(hero(&app).combat.face, Vec2::NEG_X);
+    advance(&mut app, 4, &[]);
+    advance(&mut app, 8, &[KeyD]);
+    assert_eq!(
+        mobs(&app).iter().map(|m| m.hp).collect::<Vec<_>>(),
+        [86, 86, 86, 96]
+    );
+}
+
+#[test]
+fn full_chain_then_wave() {
+    let mut app = world();
+    guards(&mut app, &[(1.55, 0.3), (-2.6, 0.)]);
+    for _ in 0..110 {
+        advance(&mut app, 1, &[KeyJ]);
+        if hero(&app).combat.chain == 6 {
+            break;
+        }
+    }
+    assert_eq!(hero(&app).combat.chain, 6);
+    assert_eq!(hero(&app).combat.swing.unwrap().kind, Strike::Air3);
+    assert!(hero(&app).combat.hang > 0 && mobs(&app)[0].hang > 0);
+    assert!(!hero(&app).grounded && hero(&app).jumps() == 1);
+    advance(&mut app, 1, &[KeyK, KeyJ]);
+    for _ in 0..40 {
+        advance(&mut app, 1, &[]);
+        if hero(&app).combat.wave.is_some() {
+            break;
+        }
+    }
+    assert!(hero(&app).grounded && hero(&app).combat.wave.is_some());
+    assert_eq!(mobs(&app)[0].hp, 0);
+    assert_eq!(mobs(&app)[1].hp, 60);
+    assert!(mobs(&app)[1].vel.y > 0. && mobs(&app)[1].vel.x < 0.);
+    advance(&mut app, 26, &[]);
+    assert_eq!(mobs(&app)[1].hp, 60);
+}
+
+#[test]
+fn hold_direction_through_launch_and_three_air_cuts() {
+    for d in [1.3, 2.1, 2.6] {
+        let mut app = world();
+        guards(&mut app, &[(d, 0.)]);
+        for _ in 0..94 {
+            advance(&mut app, 1, &[KeyD, KeyJ]);
+            if hero(&app).combat.chain == 6 {
+                break;
+            }
+        }
+        assert_eq!(
+            hero(&app).combat.chain,
+            6,
+            "{d}: {:?} vs {:?}",
+            feet(&app),
+            mobs(&app)[0].pos
+        );
+        assert!(feet(&app).x < mobs(&app)[0].pos.x);
+    }
+}
+
+#[test]
+fn delayed_keypresses_chain_and_whiff_does_not_launch() {
+    let mut app = world();
+    for i in 0..50 {
+        let keys: &[KeyCode] = if [0, 8, 22].contains(&i) {
+            &[KeyJ]
+        } else {
+            &[]
+        };
+        advance(&mut app, 1, keys);
+        assert!(hero(&app).grounded);
+        if i == 33 {
+            assert_eq!(hero(&app).combat.swing.unwrap().kind, Strike::Rising);
+        }
+    }
+    guards(&mut app, &[(1.53, 0.)]);
+    advance(&mut app, 8, &[]);
+    for i in 0..90 {
+        let keys: &[KeyCode] = if [0, 11, 25, 41, 53, 67].contains(&i) {
+            &[KeyJ]
+        } else {
+            &[]
+        };
+        advance(&mut app, 1, keys);
+    }
+    assert_eq!(mobs(&app)[0].hp, 18);
+}
+
+#[test]
+fn heavy_combo_and_dash_cancel_after_active_frames() {
+    let mut app = world();
+    guards(&mut app, &[(2., 0.)]);
+    advance(&mut app, 1, &[KeyJ]);
+    advance(&mut app, 10, &[]);
+    advance(&mut app, 1, &[KeyK]);
+    advance(&mut app, 6, &[]);
+    assert_eq!(hero(&app).combat.swing.unwrap().kind, Strike::Heavy);
+    advance(&mut app, 1, &[KeyL]);
+    advance(&mut app, 34, &[]);
+    assert_eq!(hero(&app).combat.swing.unwrap().kind, Strike::Dash);
+    assert_eq!(mobs(&app)[0].hp, 42);
+    advance(&mut app, 5, &[]);
+    assert!(feet(&app).x > 1.);
+    advance(&mut app, 32, &[]);
+    advance(&mut app, 1, &[KeyL, KeyJ]);
+    assert_eq!(hero(&app).combat.swing.unwrap().kind, Strike::Light);
+    advance(&mut app, 87, &[]);
+    advance(&mut app, 1, &[KeyL]);
+    assert_eq!(hero(&app).combat.swing.unwrap().kind, Strike::Dash);
+}
+
+#[test]
+fn hostile_guard_commits_to_a_dodgeable_attack() {
+    for dodge in [false, true] {
+        let mut app = world();
+        app.world_mut().resource_mut::<Arena>().mobs = vec![Demon::new(3.8, 0., 96, 0)];
+        for _ in 0..100 {
+            advance(&mut app, 1, &[]);
+            if mobs(&app)[0].windup > 0 {
+                break;
+            }
+        }
+        assert_eq!(mobs(&app)[0].windup, 34);
+        let facing = mobs(&app)[0].face;
+        let input: &[KeyCode] = if dodge { &[KeyS] } else { &[] };
+        advance(&mut app, 34, input);
+        assert_eq!(facing, mobs(&app)[0].face);
+        assert_eq!(hero(&app).combat.life, if dodge { 100 } else { 90 });
+    }
+}
+
+#[test]
+fn defeat_and_restart() {
+    let mut app = world();
+    app.insert_resource(Arena::battle());
+    app.world_mut().resource_mut::<Hero>().combat.life = 1;
+    advance(&mut app, 110, &[]);
+    assert_eq!(hero(&app).combat.life, 0);
+    advance(&mut app, 10, &[KeyJ]);
+    assert!(hero(&app).combat.swing.is_none());
+    advance(&mut app, 1, &[KeyR]);
+    assert_eq!(hero(&app).combat.life, 100);
+    assert_eq!(mobs(&app).len(), 4);
+    assert_eq!(hero(&app).combat.chain, 0);
+}
+
+#[test]
+fn eight_way_wasd_attacks_use_the_last_direction() {
+    let mut app = world();
+    for (keys, x, z) in [
+        (&[KeyW][..], 0., -1.),
+        (&[KeyA], -1., 0.),
+        (&[KeyS], 0., 1.),
+        (&[KeyD], 1., 0.),
+        (&[KeyW, KeyA], -1., -1.),
+        (&[KeyW, KeyD], 1., -1.),
+        (&[KeyS, KeyA], -1., 1.),
+        (&[KeyS, KeyD], 1., 1.),
+    ] {
+        advance(&mut app, 1, &[KeyR]);
+        let dir = Vec2::new(x, z).normalize();
+        let p = dir * 1.7;
+        guards(&mut app, &[(p.x, p.y), (-p.x, -p.y)]);
+        advance(&mut app, 2, keys);
+        advance(&mut app, 1, &[KeyJ]);
+        advance(&mut app, 10, &[]);
+        assert!(hero(&app).combat.face.abs_diff_eq(dir, 0.001));
+        assert_eq!((mobs(&app)[0].hp, mobs(&app)[1].hp), (86, 96));
+    }
+}
+
+#[test]
+fn jump_dodges_an_incoming_guard_and_plunge_beats_buffered_slashes() {
+    let mut app = world();
+    app.world_mut().resource_mut::<Arena>().mobs = vec![Demon::new(1.3, 0., 96, 0)];
+    advance(&mut app, 16, &[]);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 18, &[]);
+    assert!(mobs(&app)[0].slash > 0);
+    assert_eq!(hero(&app).combat.life, 100);
+    for keys in [&[KeyJ][..], &[], &[KeyJ], &[], &[KeyK]] {
+        advance(&mut app, 1, keys);
+    }
+    assert!(hero(&app).combat.diving());
+    advance(&mut app, 1, &[Space, KeyL]);
+    assert!(hero(&app).combat.diving() && hero(&app).jumps() == 1);
+    for _ in 0..30 {
+        if hero(&app).grounded {
+            break;
+        }
+        assert_eq!(mobs(&app)[0].hp, 96);
+        advance(&mut app, 1, &[]);
+    }
+    assert_eq!(mobs(&app)[0].hp, 60);
+}
+
+#[test]
+fn pursuing_guard_can_vault_onto_high_terrace() {
+    let mut app = world();
+    advance(&mut app, 60, &[KeyD]);
+    advance(&mut app, 1, &[KeyW, Space]);
+    advance(&mut app, 17, &[KeyW]);
+    advance(&mut app, 1, &[KeyW, Space]);
+    advance(&mut app, 32, &[KeyW]);
+    advance(&mut app, 12, &[]);
+    assert!(feet(&app).y > 2.1);
+    app.world_mut().resource_mut::<Arena>().mobs = vec![Demon::new(5.4, 1., 96, 0)];
+    for _ in 0..240 {
+        advance(&mut app, 1, &[]);
+        if hero(&app).combat.life < 100 {
+            break;
+        }
+    }
+    assert!(mobs(&app)[0].pos.y > 2.1, "{:?}", mobs(&app)[0].pos);
+    assert_eq!(hero(&app).combat.life, 90);
+}
+
+fn town_pos(app: &App) -> Vec2 {
+    town::Visit::local(hero(app))
+}
+fn stand(app: &mut App, p: Vec2) {
+    app.insert_resource(Hero::in_town(p));
+    advance(app, 3, &[]);
+    assert!(
+        hero(app).grounded && town_pos(app).distance(p) < 0.02,
+        "{p:?}"
+    );
+}
+
+#[test]
+fn inn_to_plaza_and_court_on_foot() {
+    use crate::enemy::Arena;
+    let mut app = game(true);
+    assert!(town_pos(&app).distance(town::SPAWN) < 0.02);
+    assert_eq!(hero(&app).combat.face, Vec2::NEG_Y);
+    assert_eq!(app.world().resource::<Arena>().remaining(), 0);
+    advance(&mut app, 560, &[KeyW]);
+    assert!(
+        (3.55..3.72).contains(&town_pos(&app).y),
+        "{:?}",
+        town_pos(&app)
+    );
+    advance(&mut app, 83, &[KeyA]);
+    advance(&mut app, 274, &[KeyW]);
+    advance(&mut app, 432, &[KeyA]);
+    advance(&mut app, 55, &[KeyW]);
+    advance(&mut app, 8, &[]);
+    assert!(
+        town::Visit::entrance(town_pos(&app)),
+        "{:?}",
+        town_pos(&app)
+    );
+    for (key, n) in [(KeyE, 4), (KeyF, 0), (KeyE, 4)] {
+        advance(&mut app, 1, &[key]);
+        assert!(!app.world().resource::<town::Visit>().town);
+        assert!(feet(&app).length() < 0.05);
+        assert_eq!(app.world().resource::<Arena>().remaining(), n);
+        advance(&mut app, 12, &[KeyJ]);
+        advance(&mut app, 1, &[Tab]);
+        assert!(app.world().resource::<town::Visit>().town);
+        assert!(town_pos(&app).distance(town::COURT) < 0.02);
+        assert!(hero(&app).combat.swing.is_none());
+        assert_eq!(app.world().resource::<Arena>().remaining(), 0);
+        advance(&mut app, 4, &[]);
+    }
+    advance(&mut app, 1, &[KeyR]);
+    assert!(town_pos(&app).distance(town::SPAWN) < 0.02);
+}
+
+#[test]
+fn three_bridges_banks_wharf_and_walls() {
+    let mut app = game(true);
+    for z in [-21., 0., 24.] {
+        stand(&mut app, vec2(18., z));
+        advance(&mut app, 246, &[KeyD]);
+        assert!(
+            town_pos(&app).x > 38. && hero(&app).grounded,
+            "bridge {z} {:?}",
+            town_pos(&app)
+        );
+    }
+    for z in [-29., -10., 10., 30.] {
+        stand(&mut app, vec2(18., z));
+        advance(&mut app, 15, &[KeyD, Space]);
+        advance(&mut app, 2, &[KeyD]);
+        advance(&mut app, 70, &[KeyD, Space]);
+        assert!((21.6..22.).contains(&town_pos(&app).x));
+    }
+    for (x, end) in [(48., 49.), (60., 51.), (72., 48.), (54., 43.)] {
+        stand(&mut app, vec2(x, 40.));
+        advance(&mut app, 160, &[KeyS]);
+        assert!((town_pos(&app).y - end + 0.32).abs() < 0.025);
+    }
+    stand(&mut app, vec2(0., -49.));
+    advance(&mut app, 120, &[KeyW]);
+    assert!((-55.1..-54.7).contains(&town_pos(&app).y));
+}
+
+#[test]
+fn town_map_pauses_and_restores_focus() {
+    let mut app = game(true);
+    let start = camera(&mut app);
+    advance(&mut app, 1, &[KeyM]);
+    advance(&mut app, 19, &[KeyW, KeyJ, Space]);
+    assert!(app.world().resource::<town::Visit>().map);
+    assert!(town_pos(&app).distance(town::SPAWN) < 0.01);
+    assert!(camera(&mut app).y > 130.);
+    advance(&mut app, 1, &[Escape]);
+    assert!(!app.world().resource::<town::Visit>().map);
+    assert!(camera(&mut app).abs_diff_eq(start, 0.01));
+    advance(&mut app, 2, &[KeyE]);
+    assert!(app.world().resource::<town::Visit>().reading);
+    advance(&mut app, 1, &[KeyW]);
+    assert!(!app.world().resource::<town::Visit>().reading);
+    advance(&mut app, 10, &[Space]);
+    advance(&mut app, 7, &[]);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 16, &[]);
+    assert!(feet(&app).y > 2.4);
+}
+
+#[test]
+fn running_animation_tracks_rendered_distance_between_ticks() {
+    let mut app = game(true);
+    advance(&mut app, 35, &[KeyW]);
+    let start = hero(&app).stride_at(1.);
+    advance(&mut app, 1, &[KeyW]);
+    let h = hero(&app);
+    assert!(h.running());
+    for alpha in [0., 0.25, 0.5, 0.75, 1.] {
+        let moved = h.feet(alpha).xz().distance(h.feet(0.).xz());
+        assert!((h.stride_at(alpha) - start - moved).abs() < 0.00001);
+    }
+}
+
+#[test]
+fn custom_keys_drive_movement_jump_and_all_three_attacks() {
+    use crate::{combat::Strike, settings::Settings};
+    for (button, expected) in [
+        (KeyA, Strike::Light),
+        (KeyS, Strike::Heavy),
+        (KeyD, Strike::Dash),
+    ] {
+        let mut app = world();
+        app.world_mut().resource_mut::<Settings>().keys =
+            [KeyJ, KeyK, KeyL, Space, KeyW, KeyA, KeyS, KeyD];
+        let start = feet(&app);
+        advance(&mut app, 12, &[KeyJ, Space]);
+        let end = feet(&app);
+        assert!(end.x > start.x + 0.3 && end.z < start.z - 0.3);
+        assert!(hero(&app).grounded && hero(&app).combat.swing.is_none());
+        advance(&mut app, 1, &[button]);
+        assert_eq!(hero(&app).combat.swing.unwrap().kind, expected);
+    }
+    let mut app = world();
+    app.world_mut().resource_mut::<Settings>().keys.swap(0, 4);
+    advance(&mut app, 3, &[KeyW]);
+    assert!(!hero(&app).grounded);
+}

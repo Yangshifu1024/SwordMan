@@ -1,0 +1,366 @@
+use crate::{
+    combat::Strike,
+    movement::{Hero, JUMP_SPEED},
+};
+use avian3d::prelude::SpatialQuery;
+use bevy::animation::AnimationTargetId;
+use bevy::{
+    asset::io::embedded::EmbeddedAssetRegistry,
+    camera::ScalingMode,
+    core_pipeline::tonemapping::Tonemapping,
+    light::{CascadeShadowConfigBuilder, NotShadowCaster},
+    prelude::*,
+    world_serialization::WorldInstanceReady,
+};
+use std::{f32::consts::FRAC_PI_2, path::Path};
+
+const MODEL: &str = "embedded://swordman/kestrel.glb";
+pub(crate) const PITCH: f32 = 39_f32.to_radians();
+pub struct Presentation;
+impl Plugin for Presentation {
+    fn build(&self, app: &mut App) {
+        app.world()
+            .resource::<EmbeddedAssetRegistry>()
+            .insert_asset(
+                "assets/kestrel.glb".into(),
+                Path::new("swordman/kestrel.glb"),
+                &include_bytes!("../assets/kestrel.glb")[..],
+            );
+        app.insert_resource(GlobalAmbientLight {
+            brightness: 670.,
+            color: Color::srgb(0.86, 0.92, 1.),
+            ..default()
+        })
+        .add_systems(Startup, setup)
+        .add_systems(Update, (pose, follow, markers));
+    }
+}
+
+#[derive(Component)]
+struct Kestrel(Handle<Gltf>);
+
+#[derive(Component)]
+struct Rig {
+    layers: [Layer; 2],
+}
+struct Layer {
+    clips: Vec<AnimationNodeIndex>,
+    weights: Vec<f32>,
+}
+
+#[derive(Component)]
+enum Marker {
+    Foot,
+    Landing,
+    AirStep,
+}
+
+fn setup(
+    mut cmd: Commands,
+    assets: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    cmd.spawn((
+        Camera3d::default(),
+        if cfg!(target_os = "macos") {
+            bevy::light::cluster::ClusterConfig::Single
+        } else {
+            default()
+        },
+        bevy::anti_alias::fxaa::Fxaa {
+            enabled: false,
+            ..default()
+        },
+        bevy::light::ShadowFilteringMethod::default(),
+        Tonemapping::Linear,
+        Projection::from(OrthographicProjection {
+            scaling_mode: ScalingMode::AutoMin {
+                min_width: 10.,
+                min_height: 10.3,
+            },
+            ..OrthographicProjection::default_3d()
+        }),
+        Transform::from_rotation(Quat::from_rotation_x(-PITCH)),
+    ));
+    cmd.spawn((
+        DirectionalLight {
+            illuminance: 5300.,
+            shadow_maps_enabled: true,
+            color: Color::srgb(1., 0.946, 0.878),
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            num_cascades: 1,
+            minimum_distance: 8.,
+            maximum_distance: 43.,
+            ..default()
+        }
+        .build(),
+        Transform::from_xyz(-5., 9., 4.).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    cmd.spawn((
+        Kestrel(assets.load(MODEL)),
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
+        Transform::default(),
+    ))
+    .observe(bind);
+
+    for (kind, mesh, color) in [
+        (
+            Marker::Foot,
+            Mesh::from(Circle::new(0.405)),
+            Color::srgba_u8(13, 30, 49, 113),
+        ),
+        (
+            Marker::Landing,
+            Mesh::from(Annulus::new(0.38, 0.425)),
+            Color::srgb_u8(138, 255, 242),
+        ),
+        (
+            Marker::AirStep,
+            Mesh::from(Annulus::new(0.43, 0.47)),
+            Color::srgb_u8(255, 230, 148),
+        ),
+    ] {
+        cmd.spawn((
+            kind,
+            Mesh3d(meshes.add(mesh)),
+            NotShadowCaster,
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: color,
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            })),
+            Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+        ));
+    }
+}
+
+fn bind(
+    event: On<WorldInstanceReady>,
+    mut cmd: Commands,
+    children: Query<&Children>,
+    roots: Query<&Kestrel>,
+    gltfs: Res<Assets<Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    players: Query<(), With<AnimationPlayer>>,
+    joints: Query<(&Name, Option<&AnimationTargetId>)>,
+) {
+    let model = gltfs.get(&roots.get(event.entity).unwrap().0).unwrap();
+    let mut graph = AnimationGraph::new();
+    for id in children.iter_descendants(event.entity) {
+        let Ok((name, joint)) = joints.get(id) else {
+            continue;
+        };
+        if name.as_str() == "Grip" {
+            cmd.entity(id).insert(crate::feedback::Grip);
+        }
+        if let Some(joint) = joint {
+            let legs = ["Thigh", "Shin", "Foot"]
+                .iter()
+                .any(|p| name.starts_with(p));
+            graph.add_target_to_mask_group(*joint, if legs { 0 } else { 1 });
+        }
+    }
+    // Run the legs independently while the arms swing. The two jump samples
+    // let the second takeoff blend from any point of the first jump.
+    let layers = [1, 2].map(|mask| {
+        let clips: Vec<_> = ["Idle", "Run", "Jump", "Jump", "Land"]
+            .into_iter()
+            .chain(Strike::ALL.map(|k| k.data().clip))
+            .map(|name| {
+                graph.add_clip_with_mask(model.named_animations[name].clone(), mask, 1., graph.root)
+            })
+            .collect();
+        let mut weights = vec![0.; clips.len()];
+        weights[0] = 1.;
+        Layer { clips, weights }
+    });
+    let player = children
+        .iter_descendants(event.entity)
+        .find(|&id| players.contains(id))
+        .expect("Kestrel animation root");
+    cmd.entity(player)
+        .insert((AnimationGraphHandle(graphs.add(graph)), Rig { layers }));
+}
+
+fn pose(
+    hero: Res<Hero>,
+    fixed: Res<Time<Fixed>>,
+    time: Res<Time>,
+    mut model: Single<&mut Transform, With<Kestrel>>,
+    mut rigs: Query<(&mut Rig, &mut AnimationPlayer)>,
+) {
+    let alpha = if hero.combat.stop > 0 {
+        1.
+    } else {
+        fixed.overstep_fraction()
+    };
+    model.translation = hero.feet(alpha);
+    // A slight side-on guard keeps the blade visible when running along the view axis.
+    let guard_angle = 0.36 * hero.yaw.sin().powi(6);
+    let attack = hero.combat.swing;
+    let dir = hero.combat.face;
+    let yaw = if attack.is_some() {
+        (-dir.y).atan2(dir.x)
+    } else {
+        hero.yaw - guard_angle
+    };
+    model.rotation = Quat::from_rotation_y(yaw);
+    if hero.combat.life == 0 {
+        model.rotation *= Quat::from_rotation_z(-1.32);
+    }
+
+    let (clip, frame) = if !hero.grounded {
+        let index = if hero.jumps() == 0 { 3 } else { 2 };
+        (
+            index,
+            ((JUMP_SPEED - hero.vertical_speed()) * 2.).clamp(0., 36.),
+        )
+    } else if hero.landing > 0 {
+        (4, (7 - hero.landing) as f32)
+    } else if hero.running() {
+        (1, (hero.stride_at(alpha) * 60. / 5.) % 28.)
+    } else {
+        (0, (time.elapsed_secs() * 60.) % 144.)
+    };
+    for (mut rig, mut player) in &mut rigs {
+        for (idx, layer) in rig.layers.iter_mut().enumerate() {
+            let (clip, frame) = match attack {
+                Some(a)
+                    if idx == 0
+                        || a.kind.aerial()
+                        || a.diving()
+                        || hero.combat.lifted()
+                        || (hero.grounded
+                            && (!hero.running() || a.kind == Strike::Plunge && a.t <= 18)) =>
+                {
+                    if idx == 1 && a.kind == Strike::Rising && a.hits == 0 && a.t > 7 {
+                        (0, 0.)
+                    } else {
+                        (5 + a.kind as usize, a.animation_frame())
+                    }
+                }
+                _ => (clip, frame),
+            };
+            let blend = if hero.combat.stop > 0 {
+                1.
+            } else {
+                1. - (-time.delta_secs() * if clip >= 4 { 65. } else { 26. }).exp()
+            };
+            let Layer { clips, weights } = layer;
+            for (i, (&node, weight)) in clips.iter().zip(weights.iter_mut()).enumerate() {
+                *weight *= 1. - blend;
+                if i == clip {
+                    *weight += blend;
+                    player
+                        .play(node)
+                        .pause()
+                        .set_seek_time(frame / 60.)
+                        .set_weight(*weight);
+                } else if *weight > 0.001 {
+                    player.play(node).pause().set_weight(*weight);
+                } else {
+                    player.stop(node);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn follow(
+    mut hero: ResMut<Hero>,
+    fixed: Res<Time<Fixed>>,
+    time: Res<Time>,
+    mut camera: Single<&mut Transform, With<Camera3d>>,
+    visit: Res<crate::town::Visit>,
+    mut atlas: Local<bool>,
+) {
+    if visit.map {
+        let angle = crate::town::OVERHEAD;
+        camera.rotation = Quat::from_rotation_x(-angle);
+        camera.translation =
+            crate::town::ORIGIN + vec3(4., 0., 3.) + vec3(0., angle.sin(), angle.cos()) * 180.;
+        *atlas = true;
+        return;
+    }
+    if *atlas {
+        hero.reset = true;
+        *atlas = false;
+    }
+    let pitch = if visit.town {
+        crate::town::PITCH
+    } else {
+        PITCH
+    };
+    camera.rotation = Quat::from_rotation_x(-pitch);
+    let feet = hero.feet(fixed.overstep_fraction());
+    let mut focus = feet;
+    if visit.town {
+        // Ease north a little so the three storeys fit above the approaching hero.
+        let distance = (feet - crate::town::ORIGIN).xz().distance(vec2(0., -55.));
+        let t = ((20. - distance) / 15.).clamp(0., 1.);
+        focus.z -= 5.4 * t * t * (3. - 2. * t);
+    }
+    // Track terrain height, but only partly track the arc to keep the landing in view.
+    focus.y = 1.34 + hero.support_y.lerp(feet.y, 0.2);
+    let target = focus + Vec3::new(0., pitch.sin(), pitch.cos()) * 25.;
+    if hero.reset {
+        camera.translation = target;
+        hero.reset = false;
+    } else {
+        let dt = time.delta_secs();
+        let next = camera.translation.lerp(target, 1. - (-12. * dt).exp());
+        camera.translation =
+            next.with_y(camera.translation.y.lerp(target.y, 1. - (-6. * dt).exp()));
+    }
+}
+
+fn markers(
+    hero: Res<Hero>,
+    fixed: Res<Time<Fixed>>,
+    query: SpatialQuery,
+    mut marks: Query<(
+        &Marker,
+        &mut Transform,
+        &mut Visibility,
+        &MeshMaterial3d<StandardMaterial>,
+    )>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let feet = hero.feet(fixed.overstep_fraction());
+    let origin = feet + Vec3::Y * 0.12;
+    let floor = query
+        .cast_ray(origin, Dir3::NEG_Y, 12., false, &default())
+        .map(|hit| origin.y - hit.distance)
+        .unwrap_or(0.);
+    for (kind, mut transform, mut visibility, material) in &mut marks {
+        transform.translation = feet.with_y(floor + 0.032);
+        *visibility = Visibility::Visible;
+        match kind {
+            Marker::Foot => {}
+            Marker::Landing => {
+                transform.translation.y += 0.004;
+                if hero.grounded {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            Marker::AirStep => {
+                if let Some((pos, age)) = hero.double_origin {
+                    let phase = age as f32 / 16.;
+                    transform.translation = pos + Vec3::Y * 0.05;
+                    transform.scale = Vec3::splat(0.75 + phase * 1.2);
+                    materials
+                        .get_mut(&material.0)
+                        .unwrap()
+                        .base_color
+                        .set_alpha(1. - phase);
+                } else {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+        }
+    }
+}

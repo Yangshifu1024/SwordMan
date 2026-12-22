@@ -1,0 +1,188 @@
+//! Feed key edges into the same input path the interactive build uses.
+use crate::movement::read_keys;
+use bevy::{
+    app::RunFixedMainLoopSystems,
+    prelude::*,
+    render::view::screenshot::{Screenshot, save_to_disk},
+    time::TimeUpdateStrategy,
+};
+use std::{path::Path, time::Duration};
+
+const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/demo");
+const BATTLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/battle-demo");
+#[derive(Resource, Default)]
+pub struct Recording(bool);
+// Exactly two rounded fixed deltas, including the first recorded frame.
+pub const BATTLE_FRAMES: usize = 210;
+pub fn interval() -> Duration {
+    Duration::from_secs_f64(1. / 60.) * 2
+}
+pub fn install(app: &mut App, battle: bool) {
+    app.insert_resource(Recording(battle));
+    std::fs::create_dir_all(if battle { BATTLE } else { DIR }).expect("demo output directory");
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(interval()))
+        .add_systems(
+            RunFixedMainLoop,
+            record
+                .before(read_keys)
+                .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+        );
+}
+
+pub fn keys_at(i: usize) -> ButtonInput<KeyCode> {
+    use KeyCode::*;
+    let mut keys = ButtonInput::default();
+    let pressed: &[KeyCode] = match i {
+        24..54 => &[KeyD],
+        54..80 => &[KeyW],
+        98..121 => &[KeyS, KeyA],
+        121..161 => &[KeyA],
+        161..171 => &[KeyW, KeyA],
+        171..182 => &[KeyW],
+        206..235 => &[KeyS, KeyD],
+        235..246 => &[KeyD],
+        _ => &[],
+    };
+    for &key in pressed {
+        keys.press(key);
+    }
+    if matches!(i, 54 | 63 | 162) {
+        keys.press(Space);
+    }
+    keys
+}
+
+pub fn battle_keys(i: usize) -> ButtonInput<KeyCode> {
+    use KeyCode::*;
+    let mut keys = ButtonInput::default();
+    let input: &[KeyCode] = match i {
+        0 => &[KeyR],
+        16..58 => &[KeyJ],
+        58 => &[KeyK],
+        85 => &[KeyS, KeyD, KeyL],
+        108 => &[KeyS, KeyA, KeyK],
+        134 => &[KeyA, KeyJ],
+        135..161 => &[KeyJ],
+        161 => &[KeyK],
+        _ => &[],
+    };
+    for &k in input {
+        keys.press(k);
+    }
+    if (17..58).contains(&i) || (135..161).contains(&i) {
+        keys.clear_just_pressed(KeyJ);
+    }
+    keys
+}
+
+fn record(
+    mode: Res<Recording>,
+    mut cmd: Commands,
+    mut frame: Local<usize>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    pending: Query<(), With<Screenshot>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    *frame += 1;
+    let Some(i) = frame.checked_sub(100) else {
+        return;
+    };
+    if i >= if mode.0 { BATTLE_FRAMES } else { 270 } {
+        if pending.is_empty() {
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+    *keys = if mode.0 { battle_keys(i) } else { keys_at(i) };
+    cmd.spawn(Screenshot::primary_window())
+        .observe(save_to_disk(
+            Path::new(if mode.0 { BATTLE } else { DIR }).join(format!("{i:03}.png")),
+        ));
+}
+
+pub fn preview(
+    mut cmd: Commands,
+    mut frame: Local<usize>,
+    pending: Query<(), With<Screenshot>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    *frame += 1;
+    if *frame == 105 {
+        cmd.spawn(Screenshot::primary_window())
+            .observe(save_to_disk(Path::new(DIR).with_file_name("preview.png")));
+    }
+    if *frame > 115 && pending.is_empty() {
+        exit.write(AppExit::Success);
+    }
+}
+
+// Capture the town at gameplay scale. Use the normal input path to enter and
+// leave the court so a visit also exercises the resident guard and HUD pools.
+pub fn town_preview(
+    mut cmd: Commands,
+    mut frame: Local<usize>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut hero: ResMut<crate::movement::Hero>,
+    pending: Query<(), With<Screenshot>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use crate::town::{COURT, SPAWN};
+    use KeyCode::*;
+    let views = [
+        ("inn", Some(SPAWN), None),
+        ("map", None, Some(KeyM)),
+        ("facade", Some(vec2(-11.9, 47.34)), Some(KeyM)),
+        ("plaza", Some(vec2(-3., 5.)), None),
+        ("tower", Some(vec2(1., -53.)), None),
+        ("market", Some(vec2(55., 0.)), None),
+        ("mill", Some(vec2(37., -35.)), None),
+        ("dock", Some(vec2(60., 46.)), None),
+        ("willow", Some(vec2(30., 24.)), None),
+        ("lane", Some(vec2(-48., 43.)), None),
+        ("forge", Some(vec2(-47., -2.)), None),
+        ("smithy", Some(vec2(-48.4, -5.75)), None),
+        ("bridge", Some(vec2(27., 0.)), None),
+        ("cover", Some(vec2(-12., 37.)), None),
+        ("gate", Some(COURT), None),
+        ("battle", None, Some(KeyE)),
+        ("return", None, Some(Tab)),
+        ("practice", None, Some(KeyF)),
+    ];
+    *frame += 1;
+    let Some(n) = frame.checked_sub(80) else {
+        return;
+    };
+    let Some(&(name, pos, key)) = views.get(n / 16) else {
+        if pending.is_empty() {
+            exit.write(AppExit::Success);
+        }
+        return;
+    };
+    *keys = ButtonInput::default();
+    if n % 16 == 0 {
+        if let Some(p) = pos {
+            *hero = crate::movement::Hero::in_town(p);
+        }
+        if let Some(k) = key {
+            keys.press(k);
+        }
+    }
+    if n % 16 == 13 {
+        cmd.spawn(Screenshot::primary_window())
+            .observe(save_to_disk(
+                Path::new(DIR)
+                    .with_file_name("qingmo")
+                    .join(format!("{name}.png")),
+            ));
+    }
+}
+
+pub fn tour(app: &mut App) {
+    std::fs::create_dir_all(Path::new(DIR).with_file_name("qingmo")).expect("town preview folder");
+    app.insert_resource(Recording(false)).add_systems(
+        RunFixedMainLoop,
+        town_preview
+            .before(read_keys)
+            .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+    );
+}

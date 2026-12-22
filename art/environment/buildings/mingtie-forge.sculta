@@ -1,0 +1,36 @@
+# Mingtie Smithy. Open working bays and asymmetric steel-blue roof with a copper cap.
+base = stone(box(12.682,6.993,0.253,z0=0) | bevel(vertical,0.09))
+hall = slate(box(12.558,5.263,2.931,at=(0,0.746,1.68)))
+frieze = wood(box(12.746,5.529,0.415,at=(0,0.742,2.935)))
+steelband = bronze(box(12.827,5.561,0.141,at=(0,0.74,2.719)))
+#@place pillar -6.041 -3.184 0 1.111
+#@place pillar -2.344 -3.184 0 1.111
+#@place pillar 1.657 -3.184 0 1.111
+#@place pillar 6.041 -3.184 0 1.111
+#@place lattice -4.08 -1.938 1.589 1.144
+#@place lattice 3.915 -1.938 1.589 1.144
+slats = wood(box(0.47,0.157,2.721,at=[(0.52*i-1.927,-1.966,1.684) for i in range(7)]))
+curtain = rust(box(0.613,0.088,1.147,at=[(0.665*i-1.66,-3.276,2.657) for i in range(5)]))
+marks = honey(box(0.521,0.108,0.111,at=[(0.665*i-1.66,-3.297,2.239) for i in range(5)]))
+frontbeam = wood(box(13.164,0.412,0.333,at=(0,-3.161,3.338)))
+ironpins = brass(cyl(0.088,0.144,segs=6,axis=y,at=[(i*0.719,-3.382,3.336) for i in range(-8,9)]))
+#@roof smith 7.16 4.197 1.71 0.448 3.648 slate celadon
+# Raised ridge vent for hot air.
+vent = wood(box(4.781,1.77,0.922,at=(1.127,0,5.431)))
+slots = fire(box(0.335,0.114,0.454,at=[(i*0.582-0.913,-0.89,5.547) for i in range(8)]))
+hood = rust(box(5.321,2.226,0.319,at=(1.127,0,6.021)) | bevel(vertical,0.141))
+ventedge = brass(box(5.417,2.307,0.101,at=(1.127,0,5.841)) | bevel(vertical,0.133))
+# Broad crossed hammers at the front of the eave.
+plate = bronze(cyl(1.18,0.206,segs=8,axis=y,at=(0,-4.237,3.735)))
+disc = shadow(cyl(1.037,0.182,segs=8,axis=y,at=(0,-4.301,3.735)))
+haft = oak(bar(-0.609,3.141,0.569,4.293,0.079,-4.447))
+haftleft = brass(bar(0.609,3.141,-0.569,4.293,0.079,-4.49))
+hammer = edge(box(0.791,0.18,0.373) | rot(0,41,0) | move(0.463,-4.458,4.196))
+hammerleft = edge(box(0.799,0.18,0.382) | rot(0,-41,0) | move(-0.463,-4.459,4.196))
+#@place lantern -2.946 -3.706 2.633 0.864
+#@place lantern 4.938 -3.706 2.633 0.864
+# End framing and long vents visible from the alleys.
+endbeams = wood(box(12.64,0.194,2.585,at=[(0,-1.633+i*1.544,1.533) for i in range(4)]))
+hatches = bronze(box(12.617,2.779,1.249,at=(0,0.663,1.66)))
+vents = shadow(box(12.676,2.484,0.183,at=[(0,0.668,1.273+i*0.387) for i in range(3)]))
+rear = wood(box(0.21,0.078,2.44,at=[(i*2.041,3.383,1.517) for i in range(-3,4)]))

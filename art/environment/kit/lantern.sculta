@@ -1,0 +1,7 @@
+# Origin at the light centre.
+lamp = fire(revolve([(0.145,-0.411),(0.261,-0.316),(0.324,-0.138),(0.324,0.138),(0.261,0.316),(0.145,0.411)],segs=10))
+band = honey(cyl(0.33,0.076,segs=10))
+cap = brass(cyl(0.193,0.081,segs=10,at=[(0,0,-0.414),(0,0,0.414)]))
+sling = shadow(cyl(0.028,0.34,segs=5,z0=0.44))
+knot = honey(cone(0.069,0.102,0.12,segs=6,z0=-0.548))
+silk = vermilion(cone(0.089,0.054,0.31,segs=7,z0=-0.837))

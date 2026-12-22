@@ -1,0 +1,62 @@
+# Tingyu Inn | 12.6 x 7.6 m. Five lanterns, moon lattice and a vermilion veranda.
+plinth = stone(box(12.59,7.59,0.413,z0=0) | bevel(vertical,0.14))
+course = edge(box(12.659,7.633,0.112,z0=0.409))
+lower = paper(box(12.33,7.33,2.813,z0=0.504))
+sill = wood(box(12.57,7.56,0.389,z0=0.57))
+door = wood(box(2.594,0.257,2.681,at=(0,-3.695,1.673)))
+panels = vermilion(box(1.066,0.1,2.33,at=[(-0.57,-3.822,1.62),(0.57,-3.822,1.62)]))
+handles = brass(cyl(0.114,0.122,segs=8,axis=y,at=[(-0.219,-3.899,1.51),(0.219,-3.899,1.51)]))
+steps = stone(box(3.141,1.206,0.211,at=(0,-4.227,0.105)))
+threshold = edge(box(2.925,0.672,0.166,at=(0,-4.013,0.278)))
+beam = wood(box(12.92,7.91,0.486,z0=2.895))
+lintel = teal(box(12.894,7.99,0.145,z0=3.201))
+#@place pillar -6.094 -3.641 0 1.015
+#@place pillar -1.51 -3.8 0 1.015
+#@place pillar 1.51 -3.8 0 1.015
+#@place pillar 6.094 -3.641 0 1.015
+#@place lattice -3.83 -3.744 1.858 1.15
+#@place lattice 3.83 -3.744 1.858 1.15
+studs = wood(box(12.55,0.145,2.575,at=[(0,1.16*i,1.989) for i in range(-3,4)]))
+#@place lantern -5.238 -4.334 2.53 0.94
+#@place lantern -2.628 -4.334 2.53 0.94
+#@place lantern 0 -4.334 2.53 0.94
+#@place lantern 2.628 -4.334 2.53 0.94
+#@place lantern 5.238 -4.334 2.53 0.94
+#@roof veranda 7.27 4.739 1.32 0.667 3.474 rust clay
+upper = paper(box(10.77,5.93,3.326,z0=4.01))
+floor = wood(box(11.56,7.24,0.317,z0=4.187))
+deck = oak(box(11.683,7.48,0.171,z0=4.443))
+#@place rail -4.5 -3.706 4.551 1
+#@place rail -2.25 -3.706 4.551 1
+#@place rail 0 -3.706 4.551 1
+#@place rail 2.25 -3.706 4.551 1
+#@place rail 4.5 -3.706 4.551 1
+#@place lattice -3.74 -2.995 5.969 1.09
+#@place lattice 3.74 -2.995 5.969 1.09
+verandapost = vermilion(cyl(0.142,2.73,segs=8,at=[(x*1.89,-3.366,5.842) for x in range(-3,4)]))
+moonwall = wood(box(3.704,0.225,2.595,at=(0,-3.055,5.93)))
+moon = honey(cyl(1.045,0.16,segs=20,axis=y,at=(0,-3.147,5.949)))
+moongrid = teal(box(0.099,0.136,1.877,at=[(x*0.411,-3.222,5.953) for x in range(-1,2)]))
+cross = teal(box(1.91,0.142,0.081,at=[(0,-3.226,5.549),(0,-3.226,6.349)]))
+rim = brass(pipe(1.189,1.034,0.242,segs=20) | rot(90,0,0) | move(0,-3.249,5.949))
+rafters = wood(box(11.821,7.387,0.278,z0=7.124))
+goldstripe = brass(box(11.868,7.453,0.064,z0=7.104))
+#@place lantern -5.359 -3.795 6.341 0.851
+#@place lantern 5.359 -3.795 6.341 0.851
+#@roof hall 6.659 4.123 1.877 0.767 7.516 rust clay
+# A roof-top moon with a bright tilting swallow.
+haloring = brass(pipe(0.653,0.536,0.186,segs=16) | rot(90,0,0) | move(0,0,10.021))
+swallow = shadow(extrude2d([(-1.09,10.43),(-0.35,10.197),(0,9.843),(0.38,10.12),(1.21,10.212),(0.456,9.946),(0,9.638),(-0.473,10.004)],-0.101,0.121) | rot(90,0,0) | move(0,-0.19,0))
+# Vertical indigo wine banner on the street-facing corner.
+bracket = wood(box(2.22,0.178,0.195,at=(5.231,-4.369,5.89)))
+flag = teal(box(1.094,0.094,2.395,at=(5.341,-4.387,4.641)))
+hem = honey(box(1.12,0.114,0.136,at=[(5.341,-4.391,3.593),(5.341,-4.391,5.645)]))
+jug = paper(dia(5.341,-4.472,4.55,0.414,0.505,0.039))
+jugneck = paper(box(0.274,0.079,0.409,at=(5.341,-4.473,5.046)))
+jugtie = fire(box(0.417,0.106,0.115,at=(5.341,-4.542,5.067)))
+# Smaller upper side windows and rear woodwork.
+endstuds = wood(box(10.938,0.18,2.619,at=[(0,i*1.427,5.842) for i in range(-2,3)]))
+endpanes = honey(box(10.85,4.467,1.255,at=(0,0,5.917)))
+endbars = wood(box(10.9,0.081,1.283,at=[(0,i*0.366,5.918) for i in range(-6,7)]))
+rearstuds = wood(box(0.184,0.159,2.52,at=[(i*1.986,3.665,1.873) for i in range(-3,4)]))
+rearstudshigh = wood(box(0.184,0.16,2.58,at=[(i*1.717,2.983,5.893) for i in range(-3,4)]))

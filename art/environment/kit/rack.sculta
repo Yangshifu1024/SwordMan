@@ -1,0 +1,10 @@
+# Five swords, 3.76 m rack with bronze collars.
+legs = wood(box(0.147,0.294,1.58,at=[(-1.73,0,0.79),(1.73,0,0.79)]))
+bases = stone(box(0.313,0.549,0.184,at=[(-1.73,0,0.092),(1.73,0,0.092)]))
+beams = wood(box(3.688,0.197,0.165,at=[(0,0,0.264),(0,0,1.315)]))
+caps = brass(box(0.196,0.327,0.137,at=[(-1.73,0,1.51),(1.73,0,1.51)]))
+blade = edge(extrude2d([(-0.114,0.32),(0,0.102),(0.114,0.32),(0.114,1.551),(-0.114,1.551)],0.12,0.19) | rot(90,0,0) | move(-1.26,0,0) | pattern_linear(5,step=(0.63,0,0)))
+fuller = teal(box(0.082,0.021,1.166,at=[(0.63*i,-0.193,0.936) for i in range(-2,3)]))
+guards = brass(box(0.462,0.14,0.092,at=[(0.63*i,-0.15,1.557) for i in range(-2,3)]))
+grip = shadow(cyl(0.058,0.476,segs=6,at=[(0.63*i,-0.15,1.836) for i in range(-2,3)]))
+pommel = brass(cyl(0.097,0.092,segs=6,at=[(0.63*i,-0.15,2.05) for i in range(-2,3)]))
