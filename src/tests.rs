@@ -1,5 +1,8 @@
+mod campaign;
 mod input;
 mod instances;
+mod journey;
+mod regions;
 
 use crate::{
     court, demo,

@@ -5,6 +5,7 @@ use crate::{
     inventory::{Bag, Item, Stack},
     movement::Hero,
     progression::Progress,
+    quests::Quests,
     scene::Scene,
     town::Visit,
 };
@@ -23,7 +24,6 @@ pub struct Journal {
     pub rare: Option<Item>,
     pub sand_chime: bool,
     pub milestone: Option<String>,
-    cargo: u32,
 }
 impl Journal {
     pub fn note(&mut self, line: String) {
@@ -44,7 +44,14 @@ impl Journal {
             });
         }
     }
-    fn pickup(&mut self, bag: &mut Bag, scene: Scene, pos: Vec3, manual: bool) {
+    fn pickup(
+        &mut self,
+        bag: &mut Bag,
+        quests: &mut Quests,
+        scene: Scene,
+        pos: Vec3,
+        manual: bool,
+    ) {
         let mut received = Vec::new();
         let mut full = false;
         for d in &mut self.drops {
@@ -61,11 +68,16 @@ impl Journal {
             if !manual && !bag.filter.allows(d.stack.item) {
                 continue;
             }
-            let count = bag.pickup(&mut d.stack, manual);
+            // Several foxes can drop tags in one swing. Credit each successful
+            // pickup before checking the next, including stacks from older kills.
+            let mut offered = d.stack;
+            if offered.item == Item::Quest {
+                offered.count = offered.count.min(quests.cargo_remaining());
+            }
+            let count = bag.pickup(&mut offered, manual);
             if count > 0 {
-                if d.stack.item == Item::Quest {
-                    self.cargo += count;
-                }
+                d.stack.count -= count;
+                quests.collect(d.stack.item, count);
                 received.push(format!("{}  +{}", d.stack.item.name(), count));
                 if d.stack.item.quality() == crate::inventory::Quality::Rare
                     || d.stack.item == Item::Sand
@@ -73,9 +85,12 @@ impl Journal {
                     self.rare = Some(d.stack.item);
                 }
             }
-            full |= d.stack.count > 0;
+            full |= offered.count > 0;
         }
-        self.drops.retain(|d| d.stack.count > 0 && d.ttl > 0);
+        let needs_cargo = quests.needs_cargo();
+        self.drops.retain(|d| {
+            d.stack.count > 0 && d.ttl > 0 && (d.stack.item != Item::Quest || needs_cargo)
+        });
         for line in received {
             self.note(line);
         }
@@ -92,7 +107,7 @@ pub fn settle(
         &mut Visit,
         &mut Hero,
         &mut Progress,
-        &mut crate::quests::Quests,
+        &mut Quests,
         &mut Bag,
         &mut Journal,
     )>,
@@ -149,16 +164,14 @@ pub fn settle(
         }
         let manual = std::mem::take(&mut h.pickup);
         if h.combat.life > 0 && !log.drops.is_empty() {
-            log.pickup(&mut bag, v.scene, h.feet(1.), manual);
-            if log.cargo > 0 {
-                q.collect(Item::Quest, std::mem::take(&mut log.cargo));
-            }
+            log.pickup(&mut bag, &mut q, v.scene, h.feet(1.), manual);
         }
     }
 }
 #[test]
 fn partial_loot_stays_in_the_same_scene_and_f_bypasses_filter() {
     let mut log = Journal::default();
+    let mut quests = Quests::default();
     let mut bag = Bag {
         slots: vec![Stack::new(Item::RareGear, 1); 99],
         ..Bag::default()
@@ -174,17 +187,71 @@ fn partial_loot_stays_in_the_same_scene_and_f_bypasses_filter() {
             Stack::new(Item::RareGear, 1),
         ],
     );
-    log.pickup(&mut bag, Scene::Town, Vec3::ZERO, false);
+    log.pickup(&mut bag, &mut quests, Scene::Town, Vec3::ZERO, false);
     assert_eq!(
         (bag.gold, bag.count(Item::Sand), log.drops.len()),
         (4, 999, 2)
     );
     bag.slots.clear();
-    log.pickup(&mut bag, Scene::Court(0), Vec3::ZERO, true);
+    log.pickup(&mut bag, &mut quests, Scene::Court(0), Vec3::ZERO, true);
     assert_eq!(log.drops.len(), 2);
-    log.pickup(&mut bag, Scene::Town, Vec3::ZERO, false);
+    log.pickup(&mut bag, &mut quests, Scene::Town, Vec3::ZERO, false);
     assert_eq!(log.drops.len(), 1);
-    log.pickup(&mut bag, Scene::Town, Vec3::ZERO, true);
+    log.pickup(&mut bag, &mut quests, Scene::Town, Vec3::ZERO, true);
     assert_eq!(bag.count(Item::RareGear), 1);
     assert!(log.drops.is_empty());
+}
+
+#[test]
+fn simultaneous_fox_drops_stop_at_the_remaining_cargo_even_after_full_bag_and_filter() {
+    use crate::{
+        inventory::CAPACITY,
+        quests::{Npc, Quest},
+        scene::Region,
+    };
+    let scene = Scene::Field(Region::Chama);
+    for manual in [false, true] {
+        let mut quests = Quests::default();
+        quests.refresh(5);
+        let mut bag = Bag {
+            slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+            ..default()
+        };
+        let mut log = Journal::default();
+        log.scatter(scene, Vec3::ZERO, vec![Stack::new(Item::Quest, 2)]);
+        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, false);
+        assert_eq!(quests.cargo_remaining(), 3);
+        assert_eq!(log.drops[0].stack.count, 2);
+        bag.slots.pop();
+        bag.filter.blocked_items.insert(Item::Quest);
+        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, false);
+        assert_eq!(bag.count(Item::Quest), 0);
+        assert_eq!(quests.cargo_remaining(), 3);
+        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, true);
+        assert_eq!(quests.cargo_remaining(), 1);
+        if !manual {
+            bag.filter.blocked_items.clear();
+        }
+        // Nearby tags compete for one remaining slot. A distant tag must
+        // disappear too, while the unrelated distant loot stays in place.
+        log.scatter(
+            scene,
+            Vec3::ZERO,
+            vec![Stack::new(Item::Quest, 2), Stack::new(Item::Quest, 1)],
+        );
+        log.scatter(
+            scene,
+            Vec3::X * 10.,
+            vec![Stack::new(Item::Quest, 1), Stack::new(Item::Sand, 1)],
+        );
+        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, manual);
+        assert_eq!(bag.count(Item::Quest), 3);
+        assert_eq!(quests.ready(Npc::Boatman), Some(Quest::Cargo));
+        assert_eq!(log.drops.len(), 1);
+        assert_eq!(log.drops[0].stack, Stack::new(Item::Sand, 1));
+        assert_eq!(
+            log.lines.back().unwrap(),
+            &format!("{}  +1", Item::Quest.name())
+        );
+    }
 }

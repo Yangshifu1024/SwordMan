@@ -270,9 +270,12 @@ impl Quests {
         self.rescued
     }
     pub fn needs_cargo(&self) -> bool {
-        self.active
-            .get(&Quest::Cargo)
-            .is_some_and(|&n| n < Quest::Cargo.details().target)
+        self.cargo_remaining() > 0
+    }
+    pub(crate) fn cargo_remaining(&self) -> u32 {
+        self.active.get(&Quest::Cargo).map_or(0, |&n| {
+            u32::from(Quest::Cargo.details().target.saturating_sub(n))
+        })
     }
 
     /// Returns the first newly accepted quest for a short notification.
