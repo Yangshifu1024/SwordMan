@@ -1,12 +1,9 @@
-//! Character, moves, manual and quest journal. Values come directly from the
+//! Character, qigong and quest journal. Values come directly from the
 //! profile, including all derived attributes and the attack's effective range.
 use super::{Profile, QIGONG, SEALS, paper::*};
 use crate::{
-    character::Character,
-    combat::Strike,
     progression::{MAX_RANK, Progress, Stats},
     quests::{Quest, Stage},
-    settings::Settings,
 };
 use bevy::prelude::*;
 const CHAPTERS: [&str; 4] = ["外功", "内功", "身法", "剑意"];
@@ -148,90 +145,6 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         format!("重剑武诀    第 {} 阶", progress.tier() + 1),
     );
     ui.primary(28., 449., 199., "Enter     查看武功");
-    ui.close();
-}
-
-pub fn skills(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings) {
-    ui.title(
-        "重 剑 武 诀",
-        &format!("{}    ·    第 {} 阶", c.name, p.tier() + 1),
-    );
-    let next = if p.tier() == 6 {
-        "已达当前最高阶".into()
-    } else {
-        format!("下一阶    Lv.{}", (p.tier() + 1) * 30)
-    };
-    ui.right(556., 22., 275., 36., 16., GOLD, next);
-    let old = Progress {
-        level: (p.tier() as u16 * 30).saturating_sub(1).max(1),
-        ..p.clone()
-    };
-    for (i, kind) in c.slots().into_iter().enumerate() {
-        let (now, prev) = (kind.skill(p), kind.skill(&old));
-        let y = 87. + i as f32 * 114.;
-        ui.gradient(28., y, 808., 104., PANEL, INK, false);
-        ui.rect(28., y, 3., 104., TRIM[i]);
-        ui.image(47., y + 7., 64., 64., ui.skills.0[p.tier()][i].clone());
-        ui.key(36., y + 74., 86., &settings.key_label(i + 5));
-        ui.text(134., y + 12., 23., PAPER, now.name);
-        ui.text(134., y + 49., 15., JADE, now.effect);
-        ui.text(
-            134.,
-            y + 75.,
-            14.,
-            MUTED,
-            format!(
-                "攻击范围    {:.2} 米    ·    {:.0}°",
-                now.reach, now.degrees
-            ),
-        );
-        ui.rect(470., y + 16., 1., 72., LINE);
-        if p.tier() > 0 {
-            ui.text(493., y + 15., 15., GOLD, format!("上一阶    {}", prev.name));
-            ui.text(493., y + 46., 14., MUTED, prev.effect);
-            ui.text(
-                493.,
-                y + 74.,
-                14.,
-                MUTED,
-                format!(
-                    "原范围    {:.2} 米    ·    {:.0}°",
-                    prev.reach, prev.degrees
-                ),
-            );
-        } else {
-            ui.text(
-                493.,
-                y + 18.,
-                15.,
-                GOLD,
-                ["挑飞衔接", "空中变化", "突进追击"][i],
-            );
-            ui.text(
-                493.,
-                y + 52.,
-                15.,
-                MUTED,
-                [
-                    "第三斩命中挑飞，继续连按追斩",
-                    "在空中施放，落地震退周围敌人",
-                    "向移动方向突进，在终点斩击",
-                ][i],
-            );
-        }
-    }
-    ui.primary(28., 449., 188., "Enter     查看属性");
-    ui.text(
-        248.,
-        457.,
-        15.,
-        MUTED,
-        format!(
-            "震地半径  {:.1} 米     ·     突进距离  {:.1} 米",
-            Strike::Plunge.skill(p).reach,
-            Strike::Dash.skill(p).distance
-        ),
-    );
     ui.close();
 }
 

@@ -272,3 +272,87 @@ fn trade_failure_survives_idle_frames_until_the_player_revises_the_order() {
     assert_eq!((bag.gold, bag.count(Item::SmallPill)), (0, 1));
     assert!(!ui.panels().failed);
 }
+
+#[test]
+fn manual_lists_all_forms_and_previews_without_spending_or_equipping() {
+    use manual::Selection;
+    let mut ui = Ui::new();
+    let mut trained = Progress {
+        level: 90,
+        ..default()
+    };
+    trained.qigong[12] = 10;
+    trained.qigong[14] = 14;
+    *ui.app.world_mut().get_mut::<Progress>(ui.actor).unwrap() = trained.clone();
+    ui.key(KeyP);
+    assert!(ui.panels().page == Some(Page::Skills));
+    assert_eq!(ui.panels().form, Selection::current(&trained));
+    let slots = ui.get::<Character>().slots();
+    for (tier, level) in crate::progression::SKILL_LEVELS.into_iter().enumerate() {
+        let preview = Progress {
+            level,
+            ..trained.clone()
+        };
+        for (slot, kind) in slots.into_iter().enumerate() {
+            let form = Selection { tier, slot };
+            ui.click(Action::Form(form));
+            assert_eq!(ui.panels().form, form);
+            let skill = kind.skill(&preview);
+            let world = ui.app.world_mut();
+            let texts: Vec<_> = world
+                .query::<&Text>()
+                .iter(world)
+                .map(|t| t.0.as_str())
+                .collect();
+            assert!(texts.contains(&skill.effect));
+            assert!(texts.contains(&skill.name));
+            assert_eq!(skill.tier, tier);
+            if slot == 1 {
+                let radius = crate::combat::Strike::Plunge.skill(&preview).reach;
+                assert!(texts.iter().any(|s| s.contains(&format!("{radius:.2} 米"))));
+            }
+        }
+    }
+    ui.key(ArrowRight);
+    ui.key(ArrowDown);
+    assert_eq!(ui.panels().form, Selection::default());
+    ui.key(ArrowLeft);
+    ui.key(ArrowUp);
+    assert_eq!(ui.panels().form, Selection { tier: 6, slot: 2 });
+    ui.key(KeyP);
+    assert!(ui.panels().page.is_none());
+    assert_eq!(ui.get::<Progress>(), &trained);
+    ui.key(KeyC);
+    ui.key(KeyP);
+    assert_eq!(ui.panels().form, Selection::current(&trained));
+    ui.key(Escape);
+    assert!(ui.panels().page.is_none());
+}
+
+#[test]
+fn manual_respects_custom_bindings_and_max_tier() {
+    let mut ui = Ui::new();
+    ui.app.world_mut().resource_mut::<Settings>().extra[10] = KeyU;
+    ui.app.world_mut().resource_mut::<Settings>().keys[6] = KeyY;
+    ui.app
+        .world_mut()
+        .get_mut::<Progress>(ui.actor)
+        .unwrap()
+        .level = 200;
+    ui.key(KeyP);
+    assert!(ui.panels().page.is_none());
+    ui.key(KeyU);
+    assert!(ui.panels().page == Some(Page::Skills));
+    assert_eq!(ui.panels().form.tier, 6);
+    let world = ui.app.world_mut();
+    let texts: Vec<_> = world
+        .query::<&Text>()
+        .iter(world)
+        .map(|t| t.0.as_str())
+        .collect();
+    for expected in ["Y", "已达当前最高阶", "万川归海", "一剑开山", "长虹贯日"] {
+        assert!(texts.contains(&expected));
+    }
+    ui.key(KeyU);
+    assert!(ui.panels().page.is_none());
+}

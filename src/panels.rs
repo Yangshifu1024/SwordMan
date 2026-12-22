@@ -1,5 +1,6 @@
 //! Local overlays consume their own keys before the fixed simulation samples input.
 mod dialogue;
+mod manual;
 mod model;
 pub(crate) mod model_preview;
 mod spin;
@@ -40,6 +41,7 @@ pub struct Panels {
     page: Option<Page>,
     closing: bool,
     selected: usize,
+    form: manual::Selection,
     inspect: Option<usize>,
     clicked: Option<paper::Action>,
     failed: bool,
@@ -49,6 +51,11 @@ pub struct Panels {
     remaining: f32,
 }
 impl Panels {
+    fn show_skills(&mut self, p: &Progress) {
+        self.page = Some(Page::Skills);
+        self.form = manual::Selection::current(p);
+        self.dialogue = None;
+    }
     fn close(&mut self) {
         self.page = None;
         self.closing = true;
@@ -174,6 +181,10 @@ pub fn input(
     let keys = if let Some(action) = panels.clicked.take() {
         match action {
             Action::Key(k) => pointer_keys.press(k),
+            Action::Form(form) => {
+                panels.form = form;
+                return;
+            }
             Action::Train(i) => {
                 panels.selected = i;
                 panels.status.clear();
@@ -204,7 +215,9 @@ pub fn input(
     };
     let pressed = |idx: usize| keys.just_pressed(settings.extra[idx]);
     if active.is_none() {
-        if pressed(6) {
+        if pressed(10) {
+            panels.show_skills(&p);
+        } else if pressed(6) {
             panels.page = Some(Page::Character)
         } else if pressed(5) {
             panels.page = Some(Page::Bag)
@@ -234,6 +247,7 @@ pub fn input(
     }
     if active != Some(Page::Talk)
         && (keys.just_pressed(Escape)
+            || active == Some(Page::Skills) && pressed(10)
             || active == Some(Page::Bag) && pressed(5)
             || matches!(active, Some(Page::Character | Page::Skills)) && pressed(6)
             || active == Some(Page::Training) && pressed(7)
@@ -243,12 +257,16 @@ pub fn input(
         return;
     }
     let enter = keys.just_pressed(Enter);
-    if matches!(active, Some(Page::Character | Page::Skills)) && enter {
-        panels.page = Some(if active == Some(Page::Character) {
-            Page::Skills
+    if active == Some(Page::Character) && (enter || pressed(10)) {
+        panels.show_skills(&p);
+        return;
+    }
+    if active == Some(Page::Skills) {
+        if enter {
+            panels.page = Some(Page::Character);
         } else {
-            Page::Character
-        });
+            panels.form.navigate(keys);
+        }
         return;
     }
     if active == Some(Page::Tasks) {
@@ -338,7 +356,7 @@ pub fn input(
             return;
         }
         Ok(Effect::Skills) => {
-            panels.page = Some(Page::Skills);
+            panels.show_skills(&p);
             return;
         }
         Ok(Effect::Save(msg)) => msg,
@@ -493,6 +511,7 @@ struct Sheet {
     scale: f32,
     dialogue: Option<Dialogue>,
     selected: usize,
+    form: manual::Selection,
     inspect: Option<usize>,
     status: String,
     failed: bool,
@@ -534,6 +553,7 @@ fn draw(
         page,
         dialogue: panels.dialogue.clone(),
         selected: panels.selected,
+        form: panels.form,
         inspect: panels.inspect,
         status: panels.status.clone(),
         failed: panels.failed,
@@ -564,7 +584,7 @@ fn draw(
                 Page::Training => {
                     sheets::training(&mut ui, p, sheet.selected, &sheet.status, sheet.failed)
                 }
-                Page::Skills => sheets::skills(&mut ui, c, p, &settings),
+                Page::Skills => manual::render(&mut ui, c, p, &settings, sheet.form),
                 Page::Tasks => sheets::tasks(&mut ui, &sheet.profile, sheet.inspect),
                 Page::Talk => {
                     if let Some(d) = &sheet.dialogue {

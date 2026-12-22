@@ -30,6 +30,7 @@ pub enum Action {
     Adjust(usize),
     Quick,
     Train(usize),
+    Form(super::manual::Selection),
     Inspect(usize),
 }
 

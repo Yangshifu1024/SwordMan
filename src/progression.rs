@@ -3,6 +3,7 @@ use bevy::prelude::Component;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_LEVEL: u16 = 200;
+pub const SKILL_LEVELS: [u16; 7] = [1, 30, 60, 90, 120, 150, 180];
 pub const MAX_RANK: u8 = 20;
 pub const MAX_ENHANCEMENT: u8 = 100;
 
@@ -153,7 +154,9 @@ impl Progress {
     }
 
     pub fn tier(&self) -> usize {
-        usize::from(self.level / 30)
+        SKILL_LEVELS
+            .partition_point(|&lv| lv <= self.level)
+            .saturating_sub(1)
     }
 
     pub fn look(&self) -> u16 {

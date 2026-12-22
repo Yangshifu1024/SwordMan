@@ -423,16 +423,22 @@ fn service_keys(
         25 => Some(KeyG),
         35 => Some(KeyT),
         99 => Some(KeyC),
+        110 | 112 => Some(ArrowUp),
+        114 | 119 => Some(ArrowRight),
+        124 | 130 => Some(KeyP),
         _ => None,
     };
     if let Some(k) = key {
         keys.press(k);
     }
-    if matches!(n, 4 | 9 | 14 | 19 | 30 | 38 | 56 | 62 | 86 | 96 | 102 | 108) {
+    if matches!(
+        n,
+        4 | 9 | 14 | 19 | 30 | 38 | 56 | 62 | 86 | 96 | 102 | 108 | 117 | 122 | 127 | 133
+    ) {
         cmd.spawn(Screenshot::primary_window())
             .observe(save_to_disk(format!("target/service-{n}.png")));
     }
-    if n > 115 && pending.is_empty() {
+    if n > 138 && pending.is_empty() {
         let saved = session.store.load(LOCAL).unwrap().unwrap().data;
         assert_eq!(
             (p.enhancement, p.qigong[0], b.count(Item::Jinchuang)),

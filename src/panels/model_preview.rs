@@ -84,7 +84,7 @@ fn drive(
             (tr.translation + Vec2::X * node.size().x * offset).as_dvec2(),
         ));
         mouse.press(MouseButton::Left);
-        if n % 4 == 0 && n < 36 {
+        if n.is_multiple_of(4) && n < 36 {
             let angle = (n - 4) / 4;
             if n > 4 {
                 assert!((spin.radians - TAU * (n - 5) as f32 / 32.).cos() > 0.9999);

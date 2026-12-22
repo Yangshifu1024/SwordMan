@@ -132,7 +132,7 @@ impl Menu {
         let mut rows: Vec<Vec<Action>> = Vec::new();
         if self.page == Page::Keys {
             for indices in KEY_ROWS {
-                rows.push(indices.map(Bind).to_vec());
+                rows.push(indices.iter().copied().map(Bind).collect());
             }
         } else {
             for (_, _, choices) in video_rows() {
@@ -332,11 +332,8 @@ pub(super) fn input(
                 Notice::Changed
             };
         }
-        Quit => {
-            menu.quit_from = Some(QuitOrigin::Menu);
-            return;
-        }
-        ConfirmExit | CancelQuit => return,
+        Quit => menu.quit_from = Some(QuitOrigin::Menu),
+        ConfirmExit | CancelQuit => {}
         Bind(i) => {
             menu.capture = Some(i);
             menu.notice = Notice::Hint;
@@ -407,16 +404,17 @@ pub(super) struct CopyText(bool);
 
 type Choice = (Action, &'static str, &'static str);
 // The keyboard navigator follows the same row order as the rendered grid.
-const KEY_ROWS: [[usize; 3]; 6] = [
-    [0, 4, 12],
-    [1, 5, 13],
-    [2, 6, 14],
-    [3, 7, 15],
-    [10, 8, 16],
-    [11, 9, 17],
+const KEY_ROWS: &[&[usize]] = &[
+    &[0, 4, 13],
+    &[1, 5, 14],
+    &[2, 6, 18],
+    &[3, 7, 15],
+    &[10, 8, 16],
+    &[11, 9, 17],
+    &[12],
 ];
 
-const KEY_NAMES: [(&str, &str); 18] = [
+const KEY_NAMES: [(&str, &str); 19] = [
     ("向上", "Move up"),
     ("向左", "Move left"),
     ("向下", "Move down"),
@@ -435,6 +433,7 @@ const KEY_NAMES: [(&str, &str); 18] = [
     ("气功", "Training"),
     ("任务", "Quests"),
     ("大地图", "Map"),
+    ("武功", "Skills"),
 ];
 type VideoRow = (&'static str, &'static str, &'static [Choice]);
 fn video_rows() -> [VideoRow; 6] {
@@ -739,24 +738,24 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                                 for (zh, en) in [
                                     ("行走与交互", "EXPLORATION"),
                                     ("身法与武功", "COMBAT"),
-                                    ("界面与离场", "INTERFACE"),
+                                    ("角色与界面", "INTERFACE"),
                                 ] {
                                     head.spawn(row(174., 26.)).with_children(|part| {
                                         part.spawn(s.text(zh, en, 15., GOLD));
                                     });
                                 }
                             });
-                            for indices in KEY_ROWS {
-                                ui.spawn(row(564., 36.)).with_children(|r| {
-                                    for j in indices {
-                                        r.spawn(row(174., 36.)).with_children(|c| {
+                            for &indices in KEY_ROWS {
+                                ui.spawn(row(564., 32.)).with_children(|r| {
+                                    for &j in indices {
+                                        r.spawn(row(174., 32.)).with_children(|c| {
                                             c.spawn(s.text(
                                                 KEY_NAMES[j].0,
                                                 KEY_NAMES[j].1,
                                                 14.,
                                                 PAPER,
                                             ));
-                                            s.button(c, (Bind(j), "", ""), 86., 34.);
+                                            s.button(c, (Bind(j), "", ""), 86., 30.);
                                         });
                                     }
                                 });
@@ -985,6 +984,19 @@ mod tests {
             input.press(key);
         }
         app.update();
+    }
+
+    #[test]
+    fn every_binding_appears_once_in_the_controls_grid() {
+        let mut grid: Vec<_> = KEY_ROWS
+            .iter()
+            .flat_map(|row| row.iter().copied())
+            .collect();
+        grid.sort_unstable();
+        assert_eq!(grid, (0..KEY_NAMES.len()).collect::<Vec<_>>());
+        assert_eq!(grid.len(), Settings::default().bindings().count());
+        assert_eq!(KEY_NAMES[18].0, "武功");
+        assert_eq!(Settings::default().key_label(18), "P");
     }
 
     fn menu_app() -> (App, Entity) {

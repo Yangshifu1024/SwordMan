@@ -6,6 +6,87 @@ use bevy::ui::FocusPolicy;
 const TRIM: Color = Color::srgb_u8(159, 132, 86);
 const LINE: Color = Color::srgb_u8(62, 108, 108);
 const DEEP: Color = Color::srgb_u8(5, 23, 30);
+// Leave the same 700-unit footprint reserved by world-space nameplates.
+const WIDTHS: [u16; 6] = [108, 108, 108, 108, 132, 96];
+const ICON: u16 = 42;
+
+pub(super) fn countdown(ticks: u16) -> String {
+    if ticks == 0 {
+        return String::new();
+    }
+    // At 60 Hz even the last tick must read 0.1s, never 0.0s.
+    let tenths = ticks.div_ceil(6);
+    format!("{}.{}s", tenths / 10, tenths % 10)
+}
+
+pub(super) fn caption(
+    slot: usize,
+    settings: &Settings,
+    hero: &Hero,
+    chain: bool,
+    stock: u32,
+) -> String {
+    let key = settings.key_label([5, 6, 7, 4, 8, 9][slot]);
+    match slot {
+        0 => {
+            let step = if hero.grounded {
+                match hero.combat.swing.as_ref().map(|s| s.kind) {
+                    Some(Strike::Light) => 1,
+                    Some(Strike::Return) => 2,
+                    Some(Strike::Rising) => 3,
+                    _ => 0,
+                }
+            } else {
+                hero.combat.air_count
+            };
+            let hint = match (chain, hero.grounded) {
+                (true, _) => "  续",
+                (false, false) => "  空",
+                _ => "",
+            };
+            if step > 0 {
+                format!("{key}{hint} {step}/3")
+            } else {
+                format!("{key}{hint}")
+            }
+        }
+        1 if !hero.grounded => format!("{key}  震地"),
+        4 if stock > 0 => format!("{key}  ×{stock}"),
+        _ => key,
+    }
+}
+
+pub(super) fn key_size(slot: usize, caption: &str) -> f32 {
+    // A rebound key can be considerably wider than J/K/L.
+    let units: f32 = caption
+        .chars()
+        .map(|ch| match ch {
+            ' ' => 0.3,
+            _ if ch.is_ascii() => 0.62,
+            _ => 1.,
+        })
+        .sum();
+    ((WIDTHS[slot] - ICON - 8) as f32 / units.max(1.)).clamp(8., 13.)
+}
+
+#[test]
+fn air_and_medicine_cues_keep_the_rebound_keys_and_last_cooldown_tick() {
+    let mut settings = Settings::default();
+    settings.keys[5] = KeyCode::KeyU;
+    settings.keys[6] = KeyCode::KeyI;
+    settings.extra[0] = KeyCode::KeyO;
+    let mut hero = Hero::default();
+    assert_eq!(caption(0, &settings, &hero, false, 0), "U");
+    hero.grounded = false;
+    hero.combat.air_count = 2;
+    assert_eq!(caption(0, &settings, &hero, true, 0), "U  续 2/3");
+    assert_eq!(caption(1, &settings, &hero, false, 0), "I  震地");
+    assert_eq!(caption(4, &settings, &hero, false, 9900), "O  ×9900");
+    assert_eq!(countdown(MEDICINE_TICKS), "3.0s");
+    assert_eq!(countdown(COOLDOWN.into()), "0.5s");
+    assert_eq!(countdown(1), "0.1s");
+    assert_eq!(countdown(0), "");
+}
 
 #[derive(Component)]
 pub(super) struct DisplayArea;
@@ -275,7 +356,7 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems) {
             Node {
                 align_items: AlignItems::Center,
                 padding: UiRect::all(px(5)),
-                column_gap: px(4),
+                column_gap: px(3),
                 border: UiRect::all(px(1)),
                 ..default()
             },
@@ -290,36 +371,70 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems) {
                 ui.spawn((
                     Slot(i),
                     Node {
-                        width: px(if i == 4 { 124 } else { 106 }),
+                        width: px(WIDTHS[i]),
                         height: px(50),
                         align_items: AlignItems::Center,
-                        column_gap: px(4),
-                        justify_content: JustifyContent::Center,
+                        padding: UiRect::horizontal(px(2)),
+                        column_gap: px(2),
                         border: UiRect::all(px(1)),
                         ..default()
                     },
                     BorderColor::all(LINE),
-                    BackgroundColor(Color::srgb_u8(15, 48, 55)),
-                    mask(0.),
+                    trim(),
                 ))
                 .with_children(|ui| {
                     ui.spawn((
                         Symbol(i),
-                        ImageNode::new(icon.clone()),
+                        ImageNode::new(icon.clone()).with_mode(NodeImageMode::Stretch),
                         Node {
-                            width: px(34),
-                            height: px(34),
+                            width: px(ICON),
+                            height: px(ICON),
+                            flex_shrink: 0.,
                             ..default()
                         },
-                    ));
+                    ))
+                    .with_children(|ui| {
+                        // The opaque miniature sits under its radial wipe. Keep
+                        // the countdown above both, clear of the binding and name.
+                        ui.spawn((
+                            Shade(i),
+                            Node {
+                                width: percent(100),
+                                height: percent(100),
+                                border: UiRect::all(px(1)),
+                                border_radius: BorderRadius::all(px(6)),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::End,
+                                ..layer()
+                            },
+                            BorderColor {
+                                top: Color::srgb_u8(225, 193, 129),
+                                left: Color::srgb_u8(181, 155, 100),
+                                bottom: Color::srgb_u8(119, 95, 65),
+                                right: TRIM,
+                            },
+                            mask(0.),
+                        ))
+                        .with_child((
+                            Field::Countdown(i),
+                            Node {
+                                padding: UiRect::horizontal(px(3)),
+                                margin: UiRect::bottom(px(2)),
+                                ..default()
+                            },
+                            BackgroundColor(INK),
+                            label(13., PAPER),
+                        ));
+                    });
                     ui.spawn(Node {
+                        flex_grow: 1.,
                         align_items: AlignItems::Center,
                         flex_direction: FlexDirection::Column,
                         row_gap: px(2),
                         ..default()
                     })
                     .with_children(|ui| {
-                        ui.spawn((Field::Key(i), label(12., GOLD)));
+                        ui.spawn((Field::Key(i), label(13., GOLD)));
                         ui.spawn((Field::Skill(i), label(14., PAPER)));
                     });
                 });

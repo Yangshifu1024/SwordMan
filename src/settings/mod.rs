@@ -64,8 +64,8 @@ impl Quality {
 pub struct Settings {
     /// Up, left, down, right, jump, chain, heavy, dash.
     pub keys: [KeyCode; 8],
-    /// Medicine, recall, interact, secondary, leave, bag, stats, training, quests, map.
-    pub extra: [KeyCode; 10],
+    /// Medicine, recall, interact, secondary, leave, bag, stats, training, quests, map, skills.
+    pub extra: [KeyCode; 11],
     pub fps_limit: u16,
     pub show_fps: bool,
     pub vsync: bool,
@@ -77,7 +77,9 @@ impl Default for Settings {
         use KeyCode::*;
         Self {
             keys: [KeyW, KeyA, KeyS, KeyD, Space, KeyJ, KeyK, KeyL],
-            extra: [KeyQ, KeyR, KeyE, KeyF, Tab, KeyB, KeyC, KeyG, KeyT, KeyM],
+            extra: [
+                KeyQ, KeyR, KeyE, KeyF, Tab, KeyB, KeyC, KeyG, KeyT, KeyM, KeyP,
+            ],
             fps_limit: 90,
             show_fps: true,
             vsync: true,
@@ -196,22 +198,29 @@ impl Settings {
     }
 
     fn load(path: &Path) -> io::Result<Self> {
-        let raw: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
-        let legacy = raw.get("extra").is_none();
+        let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+        let defaults = Self::default();
+        // Only migrate known formats. Other array lengths are invalid.
+        let kept = match raw.get_mut("extra") {
+            None => 0,
+            Some(serde_json::Value::Array(extra)) if extra.len() == 10 => {
+                extra.push(serde_json::to_value(defaults.extra[10])?);
+                10
+            }
+            _ => return serde_json::from_value::<Self>(raw)?.validate(),
+        };
         let mut settings: Self = serde_json::from_value(raw)?;
-        if legacy {
-            // An old custom binding may already use Q, B, C, G or T.
-            // Give the new action a displaced default, preserving all eight originals.
-            let mut free = Self::default()
-                .keys
-                .into_iter()
-                .filter(|k| !settings.keys.contains(k));
-            for key in &mut settings.extra {
-                if settings.keys.contains(key) {
-                    *key = free
-                        .next()
-                        .expect("every collision displaces one original key");
-                }
+        // Every custom binding that uses a new key displaces at least one
+        // original default. Reuse those defaults without changing any old key.
+        let (existing, added) = settings.extra.split_at_mut(kept);
+        let taken = |k: &KeyCode| settings.keys.contains(k) || existing.contains(k);
+        let mut free = defaults
+            .bindings()
+            .take(settings.keys.len() + kept)
+            .filter(|k| !taken(k));
+        for key in added {
+            if taken(key) {
+                *key = free.next().expect("a displaced default must exist");
             }
         }
         settings.validate()
@@ -359,6 +368,7 @@ mod tests {
         let path = env::temp_dir().join(format!("swordman-legacy-{}.json", std::process::id()));
         let mut custom = Settings::default();
         custom.keys[0] = KeyQ;
+        custom.keys[2] = KeyP;
         custom.keys[7] = KeyB;
         let mut old = serde_json::to_value(custom).unwrap();
         old.as_object_mut().unwrap().remove("extra");
@@ -367,7 +377,9 @@ mod tests {
         assert_eq!(prefs.keys, custom.keys);
         assert_eq!(
             prefs.extra,
-            [KeyW, KeyR, KeyE, KeyF, Tab, KeyL, KeyC, KeyG, KeyT, KeyM]
+            [
+                KeyW, KeyR, KeyE, KeyF, Tab, KeyS, KeyC, KeyG, KeyT, KeyM, KeyL
+            ]
         );
         assert_eq!(prefs.rebind(9, KeyJ), Ok(true));
         assert_eq!(
@@ -382,6 +394,37 @@ mod tests {
         prefs.extra[0] = prefs.keys[0];
         assert!(prefs.save(&path).is_err());
         assert_eq!(Settings::load(&path).unwrap().extra[0], KeyW);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn adding_skills_preserves_previous_bindings_and_video_settings() {
+        use KeyCode::*;
+        let path = env::temp_dir().join(format!("swordman-skills-{}.json", std::process::id()));
+        let mut previous = Settings {
+            fps_limit: 120,
+            quality: Quality::MEDIUM,
+            ..default()
+        };
+        // Both an unoccupied P and a custom map on P must migrate cleanly.
+        for (map, skills) in [(KeyM, KeyP), (KeyP, KeyM)] {
+            previous.extra[9] = map;
+            let mut old = serde_json::to_value(previous).unwrap();
+            old["extra"].as_array_mut().unwrap().pop();
+            fs::write(&path, old.to_string()).unwrap();
+            let mut current = Settings::load(&path).unwrap();
+            let mut expected = previous;
+            expected.extra[10] = skills;
+            assert_eq!(current, expected);
+            assert_eq!(current.rebind(18, KeyC), Ok(true));
+            assert_eq!((current.extra[6], current.extra[10]), (skills, KeyC));
+            assert_eq!(current.key_label(18), "C");
+            current.save(&path).unwrap();
+            assert_eq!(Settings::load(&path).unwrap(), current);
+            old["extra"].as_array_mut().unwrap().pop();
+            fs::write(&path, old.to_string()).unwrap();
+            assert!(Settings::load(&path).is_err());
+        }
         fs::remove_file(path).unwrap();
     }
 }
@@ -413,7 +456,8 @@ fn preview_inputs(
         45 | 149 | 165 => Some(KeyCode::Escape),
         57 => Some(KeyCode::KeyU),
         60 => Some(KeyCode::KeyY),
-        61 => Some(KeyCode::Tab),
+        63 => Some(KeyCode::KeyI),
+        64 => Some(KeyCode::Tab),
         140 => {
             keys.press(KeyCode::ControlLeft);
             Some(KeyCode::KeyQ)
@@ -426,6 +470,7 @@ fn preview_inputs(
     let click = match i {
         54 => Some(Bind(5)),
         58 => Some(Bind(9)),
+        61 => Some(Bind(18)),
         68 => Some(Sync(false)),
         70 => Some(Rate(60)),
         72 => Some(Show(false)),
@@ -457,6 +502,7 @@ fn preview_inputs(
         eprintln!("Applied {i}: {active:?}");
         assert_eq!(active.keys[5], KeyCode::KeyU);
         assert_eq!(active.extra[1], KeyCode::KeyY);
+        assert_eq!(active.extra[10], KeyCode::KeyI);
         assert_eq!(
             active.fps_limit,
             match i {

@@ -14,7 +14,7 @@ cargo build --release --locked
 - **登录和预热**　输入或随机生成 1～8 字名号，回车进入。输入法选字期间先处理候选字。预热从启动开始，提前确认时显示章节加载页。角色档案和场景均就绪才接受游戏输入。正式角色档案与设置文件并存，目录见[运行说明](../README.md)。
 - **键盘退出**　登录页按 Esc、Enter。游戏内先收起面板和地图，按 Esc、↑ 选中退出游戏，回车打开确认，再按回车退出。Esc 取消确认。Ctrl+Q 等快捷键也可从面板直接打开退出确认。
 - **初战**　按 M 查看地图。从南门按 E 进入茶马古道。断辕坡击杀十只灰脊狼，拾取物品，按 R 站定 5 秒回听雨客栈。靠近顾三娘按 E 交付。方向键选择，Enter 查看或确认，Esc 逐层返回。委托自动接取。按 T 打开委托簿，可直接按 Enter 轮换追踪，也可点选任务或按上下键查阅后单独追踪或取消。
-- **补给与成长**　B 行囊，Q 快捷药，按 C 查看人物，按住鼠标左键左右拖动旋转模型，Enter 切换武功。按 G 查阅十六门气功，点选或用方向键预览属性变化，再确认投点。到鸣铁铺强化，百草集买药，青岚庭找教头洗点。强化与换装相互独立。常用服务与任务交付分开选择。
+- **补给与成长**　B 行囊，Q 快捷药，按 C 查看人物，按住鼠标左键左右拖动旋转模型，Enter 切换武功。P 可直接查看三门七阶，点选或用方向键查阅每一式。按 G 查阅十六门气功，点选或用方向键预览属性变化，再确认投点。到鸣铁铺强化，百草集买药，青岚庭找教头洗点。强化与换装相互独立。常用服务与任务交付分开选择。
 - **追查线索**　茶田货签从狐类掉落后需要拾取。落铃驿击败铁辕后找马夫。松烟岭、白芦渡两条线索可自由排序，分别交付后开放北闸。沉砚妖王被击败后可以回城，也可在距战场中心 4～8 米处按 E 再战。
 - **演武**　庭门 E 挑战、F 练习，Tab 离场，Esc 菜单重新演武。按住 J 挑飞，第三次空斩命中后按 K 震地，再用方向键接 L。R 在演武场禁用。直接运行 `--practice` 或 `--battle` 可跳过登录，不会写入正式角色档案。
 
@@ -31,6 +31,7 @@ cargo build --release --locked
 | 探索镜头 · `810cbc0` | [镜头模式](../src/view.rs) | 青墨镇和四处野外共用 47° 俯角，最小纵向视野 16.2 m。过门、归燕诀和开关地图后复核。演武与全景独立 |
 | 姓名等级 · `d95948d` | [随动名牌](../src/nameplates.rs) | 怪物等级取自战斗实例。服务人物和普通居民的等级只作显示。密集重叠时优先保留血条和角色轮廓，名牌可侧移或暂隐 |
 | 前景遮挡 · `f3f365b` | [透明材质与深度处理](../src/town/occlusion.rs) | 预热时绘制表层深度和半透明材质。遮挡时 140 ms 降到 36% 不透明度，离开后 220 ms 恢复投影与原材质。开地图与切场景时重算 |
+| 动作条与武功 | [图标](../src/hud/icons.rs)、[武功总览](../src/panels/manual.rs)、[改键](../src/settings/mod.rs) | 启动时缓存 43 张图标，包含 21 式、14 个空中变招、跳跃、归燕诀和 6 种药品。详情保留当前气功加成，查阅其他阶位不改变实战招式。旧设置保留原绑定 |
 | 角色模型 | [预览场景](../src/panels/model.rs)、[拖动](../src/panels/spin.rs)、[装备](../src/outfit.rs) | 复用剑客模型、装备与剑光，独立播放待机。离屏相机仅在场景预热和人物页启用。[Lv.50 +15](world/screens/seals.png) · [Lv.200 +100 背面](world/screens/character-back.png) |
 | 游戏界面 | [常驻 HUD](../src/hud/bar.rs)、[人物与委托](../src/panels/sheets.rs)、[对话](../src/panels/dialogue.rs)、[报价](../src/services/quote.rs) | 鼠标和键盘共用交易与修炼校验。改数量重新报价，确认后才扣费。预热和登录共用原有启动流程。名号、属性与追踪按本地角色状态更新 |
 
@@ -48,7 +49,7 @@ python3 tools/check-grip.py
 python3 tools/bake-environment.py --check
 ```
 
-当前 155 项常规与 5 项长时回归通过。[六项委托联测](../src/quests.rs)用分批经验模拟中间狩猎，按两种线索顺序分别完成全章，各经过四次文件写入和重载。除连续巡猎到 Lv.15 外，未实测全章游玩时长。握剑检查 776 项通过，11 个烘焙环境模型与源文件一致。以下参数逐项传给 `./target/release/swordman`。预览和压测自动退出，截图及统计留在 `target/`。
+当前 163 项常规与 5 项长时回归通过。[六项委托联测](../src/quests.rs)用分批经验模拟中间狩猎，按两种线索顺序分别完成全章，各经过四次文件写入和重载。除连续巡猎到 Lv.15 外，未实测全章游玩时长。握剑检查 776 项通过，11 个烘焙环境模型与源文件一致。以下参数逐项传给 `./target/release/swordman`。预览和压测自动退出，截图及统计留在 `target/`。
 
 | 实机入口 | 本轮检查内容 |
 | --- | --- |
@@ -57,7 +58,7 @@ python3 tools/bake-environment.py --check
 | `--battle-demo`、`--demo` | 战斗 210 帧，移动 270 帧。P0 时与原战斗基准逐帧一致，后续 HUD 已更新 |
 | `--journey-preview`、`--field-preview` | 行囊、服药、武功、归燕诀、四张野外地图、怪物预警与高等级战斗。对照 `field-187.png` 与 `field-199.png` 的茶棚材质和投影 |
 | `--character-preview` | 鼠标拖动四组实装角色各一圈，覆盖 Lv.1 +0、Lv.50 +15、Lv.200 +0 与 +100。检查八向、场景角色朝向和相机停用 |
-| `--service-preview` | 隔离角色在鸣铁铺从 +14 升至 +15，修炼一点、查看任务、买药、读回存档、检查名帖和武功进阶对比 |
+| `--service-preview` | 隔离角色在鸣铁铺从 +14 升至 +15，修炼一点、查看任务、买药、读回存档、检查名帖、当前与未解锁的武功对比，复测 P 独立开关 |
 | `--residents-preview`、`--wardrobe-preview` | 12 处人物站位与八向合影共 20 张。四组角色装备、动作及低画质归燕诀共 68 张 |
 | `--profile`、`--field-profile` | 前者配合 `python3 tools/perf-report.py` 复测五个原场景。后者记录真实分布、自然战斗、36 怪围攻及 93 怪震地 |
 
@@ -74,7 +75,7 @@ python3 tools/bake-environment.py --check
 | 探索与遮挡 | [客栈前的名牌](world/screens/arrival.png)、[客栈背后的半透明屋檐](world/screens/cover.png) |
 | 野外敌人 | [断辕坡灰脊狼](world/screens/wolves.png)、[响石桥弓手](world/screens/archer.png)、[沉砚妖王](world/screens/gorge.png) 保留兵种轮廓与地面预警 |
 | 人物与服务 | [十位常驻人物与两处野外站位合影](world/screens/residents.png)、[鸣铁铺报价](world/screens/forge.png)、[气功](world/screens/training.png)、[双印名帖](world/screens/seals.png) |
-| 交互与进阶 | [人物对话](world/screens/dialogue.png)、[委托详情](world/screens/quests.png)、[武功对比](world/screens/skills.png) |
+| 交互与进阶 | [人物对话](world/screens/dialogue.png)、[委托详情](world/screens/quests.png)、[武功总览](world/screens/skills.png)、[空中动作条](air-chain.png) |
 
 四组装备采样的双手与护手误差小于 1 毫米，震地接触帧剑尖高于脚底 4 毫米。没有逐一截图全部 41 × 21 种搭配。未在 Windows 和 Linux 上复测输入法、系统字体、淬锋砂提示音和渲染表现。
 

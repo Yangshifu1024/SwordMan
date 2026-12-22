@@ -195,69 +195,6 @@ fn paint(item: Option<Item>) -> Image {
     )
 }
 
-/// Reuse inventory facets for the six action slots. J and K have airborne variants.
-pub(crate) fn emblem(index: usize, tier: usize) -> Image {
-    let mut c = Canvas(vec![0; SIDE * SIDE * 4]);
-    let ice = 0xc5ffff;
-    let teal = 0x34899b;
-    match index {
-        0 | 6 => {
-            c.facet(ice, &[(3, 36), (21, 16), (44, 6), (25, 22)]);
-            c.facet(JADE, &[(3, 36), (25, 22), (44, 6), (27, 26)]);
-            c.facet(teal, &[(11, 43), (28, 30), (44, 16), (31, 33)]);
-            if index == 6 {
-                c.facet(GOLD, &[(6, 23), (12, 5), (23, 3)]);
-            }
-        }
-        1 | 7 => {
-            c.facet(GOLD, &[(5, 8), (10, 4), (39, 33), (35, 37)]);
-            c.facet(LIGHT, &[(16, 24), (25, 15), (44, 32), (32, 42)]);
-            c.facet(0xce7132, &[(16, 24), (25, 15), (31, 21), (22, 30)]);
-            if index == 7 {
-                c.facet(ice, &[(4, 33), (29, 44), (10, 43)]);
-                c.diamond(ice, 39, 9, 5);
-            }
-        }
-        2 => {
-            for n in [0, 15] {
-                c.facet(JADE, &[(5 + n, 7), (27 + n, 24), (14 + n, 24)]);
-                c.facet(ice, &[(14 + n, 24), (27 + n, 24), (5 + n, 41)]);
-            }
-        }
-        3 => {
-            for n in [0, 14] {
-                c.facet(ice, &[(24, 3 + n), (42, 21 + n), (24, 14 + n)]);
-                c.facet(JADE, &[(6, 21 + n), (24, 3 + n), (24, 14 + n)]);
-            }
-        }
-        _ => {
-            c.facet(ice, &[(2, 6), (26, 19), (22, 26)]);
-            c.facet(JADE, &[(22, 24), (46, 7), (30, 29)]);
-            c.facet(teal, &[(23, 22), (28, 28), (10, 42)]);
-            c.facet(JADE, &[(25, 20), (31, 45), (21, 26)]);
-            c.diamond(LIGHT, 25, 17, 5);
-        }
-    }
-    // The three attacks gain one gold notch per breakthrough. Leave the
-    // airborne silhouette and the key label untouched.
-    for n in 0..tier as i32 {
-        let x = 24 + 7 * n - ((tier as i32 - 1) * 7) / 2;
-        c.diamond(INK, x, 44, 4);
-        c.diamond(LIGHT, x, 44, 3);
-    }
-    Image::new(
-        Extent3d {
-            width: SIDE as u32,
-            height: SIDE as u32,
-            ..default()
-        },
-        TextureDimension::D2,
-        c.0,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-}
-
 /// Name-card seals. Opposing fish are cut out of round cinnabar; the pine,
 /// ridgeline and river are printed in positive relief on a square of paper.
 pub(crate) fn seal(product: crate::inventory::Product) -> Image {

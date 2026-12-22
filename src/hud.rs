@@ -1,7 +1,9 @@
 mod bar;
+mod icons;
 use crate::{
     character::{Character, LocalPlayer},
-    inventory::Bag,
+    combat::{COOLDOWN, Strike},
+    inventory::{Bag, Item, MEDICINE_TICKS},
     loot::Journal,
     movement::Hero,
     progression::Progress,
@@ -17,6 +19,7 @@ use bevy::{
     prelude::*,
     ui::{AngularColorStop, ConicGradient},
 };
+use std::collections::BTreeMap;
 
 /// Logical pixels per design unit. The action strip, chart and labels
 /// reserve space against the same reference viewport.
@@ -55,6 +58,7 @@ enum Field {
     Name,
     Level,
     Key(usize),
+    Countdown(usize),
     Life,
     Action,
     Result,
@@ -66,9 +70,13 @@ enum Field {
 #[derive(Component)]
 struct Slot(usize);
 #[derive(Component)]
+struct Shade(usize);
+#[derive(Component)]
 struct Symbol(usize);
 #[derive(Resource)]
 pub(crate) struct Emblems(pub [[Handle<Image>; 8]; 7]);
+#[derive(Resource)]
+struct MedicineIcons(BTreeMap<Item, Handle<Image>>);
 #[derive(Resource)]
 pub(crate) struct Ink {
     pub body: Handle<Font>,
@@ -223,25 +231,55 @@ fn setup(
             },
         ));
     }
-    // The jump, medicine placeholder and recall artwork are shared across tiers.
-    let base: [_; 8] = std::array::from_fn(|i| images.add(crate::satchel::icons::emblem(i, 0)));
+    let (icons, medicines) = load_icons(&mut images);
+    bar::spawn(&mut cmd, &ink, &icons);
+    cmd.insert_resource(ink);
+    cmd.insert_resource(icons);
+    cmd.insert_resource(medicines);
+}
+
+fn load_icons(images: &mut Assets<Image>) -> (Emblems, MedicineIcons) {
+    let medicines = MedicineIcons(
+        Item::MEDICINES
+            .into_iter()
+            .map(|item| (item, images.add(icons::medicine(item))))
+            .collect(),
+    );
+    // Jump, quick item and recall share one texture each across all tiers.
+    let base: [_; 8] = std::array::from_fn(|i| match i {
+        4 => medicines.0[&Item::default()].clone(),
+        _ => images.add(icons::emblem(i, 0)),
+    });
     let icons = Emblems(std::array::from_fn(|tier| {
         std::array::from_fn(|i| {
             if tier == 0 || (3..=5).contains(&i) {
                 base[i].clone()
             } else {
-                images.add(crate::satchel::icons::emblem(i, tier))
+                images.add(icons::emblem(i, tier))
             }
         })
     }));
-    bar::spawn(&mut cmd, &ink, &icons);
-    cmd.insert_resource(ink);
-    cmd.insert_resource(icons);
+    (icons, medicines)
+}
+
+#[test]
+fn action_art_is_cached_once_per_form_and_quick_item() {
+    let mut images = Assets::default();
+    let (icons, medicines) = load_icons(&mut images);
+    assert_eq!(images.len(), 7 * 5 + 2 + Item::MEDICINES.len());
+    for item in Item::MEDICINES {
+        assert!(images.contains(&medicines.0[&item]));
+    }
+    for tier in &icons.0 {
+        assert_eq!(tier[3], icons.0[0][3]);
+        assert_eq!(tier[4], medicines.0[&Item::default()]);
+        assert_eq!(tier[5], icons.0[0][5]);
+    }
 }
 
 fn mask(fraction: f32) -> BackgroundGradient {
     let angle = fraction * std::f32::consts::TAU;
-    let dark = Color::srgba_u8(2, 9, 21, 235);
+    let dark = Color::srgba_u8(2, 9, 21, 202);
     ConicGradient::new(
         default(),
         vec![
@@ -256,14 +294,15 @@ fn mask(fraction: f32) -> BackgroundGradient {
 
 fn update(
     icons: Res<Emblems>,
-    medicines: Res<crate::satchel::icons::Icons>,
+    medicines: Res<MedicineIcons>,
     mut symbols: Query<(&Symbol, &mut ImageNode)>,
     player: Single<(&Character, &Hero, &Visit, &Progress, &Bag, &Journal), With<LocalPlayer>>,
     arenas: Res<Arenas>,
     settings: Res<Settings>,
-    mut slots: Query<(&Slot, &mut BorderColor, &mut BackgroundGradient)>,
+    mut slots: Query<(&Slot, &mut BorderColor)>,
+    mut shades: Query<(&Shade, &mut BackgroundGradient)>,
     mut meters: Query<(&Meter, &mut Node), Without<Field>>,
-    mut fields: Query<(&Field, &mut Text, &mut Node, &mut TextColor)>,
+    mut fields: Query<(&Field, &mut Text, &mut Node, &mut TextColor, &mut TextFont)>,
 ) {
     let (actor, h, v, p, bag, log) = player.into_inner();
     let c = &h.combat;
@@ -274,6 +313,7 @@ fn update(
     let count = arena.remaining();
     let air = !h.grounded;
     let chain = c.can_chain(air);
+    let stock = bag.count(bag.quick);
     let site = town::nearest(Visit::local(h));
     let gate = crate::scene::Region::near_gate(Visit::local(h));
     let region = if let crate::scene::Scene::Field(r) = v.scene {
@@ -283,6 +323,7 @@ fn update(
     };
     let key = |i: usize| settings.key_label(i);
     let cooldown = |i: usize| match i {
+        0 if chain => 0,
         0..=2 => u16::from(c.cooldown[i]),
         4 => bag.medicine_cd,
         _ => 0,
@@ -291,7 +332,7 @@ fn update(
         c.life == 0
             || match i {
                 3 => h.jumps() == 0,
-                4 => bag.count(bag.quick) == 0 || c.life >= max,
+                4 => stock == 0 || c.life >= max,
                 5 => {
                     h.recall.ticks == 0
                         && crate::recall::unavailable(h, v, actor.inn, arena).is_some()
@@ -311,7 +352,7 @@ fn update(
     }
     for (Symbol(i), mut img) in &mut symbols {
         let handle = if *i == 4 {
-            &medicines.0[&Some(bag.quick)]
+            &medicines.0[&bag.quick]
         } else {
             &icons.0[p.tier()][if *i < 2 && air { 6 + *i } else { *i }]
         };
@@ -319,7 +360,7 @@ fn update(
             img.image = handle.clone();
         }
         let tint = if disabled(*i) {
-            Color::srgba(0.7, 0.7, 0.7, 0.6)
+            Color::srgba(0.72, 0.76, 0.78, 0.8)
         } else {
             Color::WHITE
         };
@@ -327,13 +368,7 @@ fn update(
             img.color = tint;
         }
     }
-    for (Slot(i), mut border, mut shade) in &mut slots {
-        let cd = cooldown(*i);
-        let f = if *i == 5 {
-            cast
-        } else {
-            cd as f32 / if *i == 4 { 180. } else { 30. }
-        };
+    for (Slot(i), mut border) in &mut slots {
         border.set_if_neq(BorderColor::all(if *i == 0 && chain {
             GOLD
         } else if disabled(*i) {
@@ -341,9 +376,16 @@ fn update(
         } else {
             Color::srgb_u8(58, 106, 104)
         }));
+    }
+    for (Shade(i), mut shade) in &mut shades {
+        let f = match *i {
+            5 => cast,
+            4 => cooldown(*i) as f32 / MEDICINE_TICKS as f32,
+            _ => cooldown(*i) as f32 / COOLDOWN as f32,
+        };
         shade.set_if_neq(mask(f));
     }
-    for (field, mut text, mut node, mut tint) in &mut fields {
+    for (field, mut text, mut node, mut tint, mut font) in &mut fields {
         let value = match *field {
             Field::Name => actor.name.clone(),
             Field::Level => format!("Lv.{}   巅峰 {}", p.level, p.prestige),
@@ -417,10 +459,11 @@ fn update(
             }
             Field::Guide if v.reading => site.note.into(),
             Field::Guide if v.in_town() => format!(
-                "{}  移动    {}  见闻    {}  角色    {}  行囊    {}  地图    {}  气功    {}  任务    Esc  设置",
+                "{}  移动    {}  见闻    {}  角色    {}  武功    {}  行囊    {}  地图    {}  气功    {}  任务    Esc  设置",
                 settings.move_label(),
                 key(10),
                 key(14),
+                key(18),
                 key(13),
                 key(17),
                 key(15),
@@ -451,28 +494,24 @@ fn update(
                     tint.0 = color;
                 }
                 match i {
-                    0 if air && c.air_count > 0 => format!("空斩 {}/3", c.air_count),
                     0..=2 => {
                         let skill = actor.slots()[i].skill(p);
                         skill.name.to_owned()
                     }
                     3 => format!("跳跃 {}/2", h.jumps()),
-                    4 if bag.count(bag.quick) == 0 => "缺药".into(),
-                    4 => format!("{} ×{}", bag.quick.name(), bag.count(bag.quick)),
+                    4 if stock == 0 => "缺药".into(),
+                    4 => bag.quick.name().into(),
                     _ => "归燕诀".into(),
                 }
             }
+            Field::Countdown(i) => bar::countdown(cooldown(i)),
             Field::Key(i) => {
-                let cd = cooldown(i);
-                let label = key([5, 6, 7, 4, 8, 9][i]);
-                let extra = if i == 0 && chain {
-                    "  续".into()
-                } else if cd > 0 {
-                    format!("  {:.1}s", (cd as f32 / 6.).ceil() / 10.)
-                } else {
-                    String::new()
-                };
-                format!("{label}{extra}")
+                let caption = bar::caption(i, &settings, h, chain, stock);
+                let size = bevy::text::FontSize::Px(bar::key_size(i, &caption));
+                if font.font_size != size {
+                    font.font_size = size;
+                }
+                caption
             }
             _ => String::new(),
         };
