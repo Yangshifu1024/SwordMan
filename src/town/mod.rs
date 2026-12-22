@@ -278,11 +278,20 @@ fn y(h: f32) -> Vec3 {
 }
 
 #[derive(Component, Clone, Copy)]
+pub(crate) struct Townsperson {
+    pub name: &'static str,
+    pub level: u16,
+}
+#[derive(Component, Clone, Copy)]
 enum Motion {
     Wheel,
     Drift(f32),
     Pulse(f32),
-    Stroll { length: f32, phase: f32 },
+    Stroll {
+        length: f32,
+        phase: f32,
+        person: Townsperson,
+    },
     Smoke(f32),
     Stream,
 }
@@ -388,6 +397,9 @@ pub fn build(
             e.insert(c);
         }
         if let Some(anim) = p.motion {
+            if let Motion::Stroll { person, .. } = anim {
+                e.insert(person);
+            }
             e.insert(Moving {
                 anim,
                 base: ORIGIN + p.pos,
@@ -424,7 +436,7 @@ fn animate(
                 tr.rotation = Quat::from_rotation_x(0.037 * (t * 1.2 + a).sin());
             }
             Motion::Pulse(a) => tr.scale.y = 0.87 + 0.22 * (t * 6. + a).sin(),
-            Motion::Stroll { length, phase } => {
+            Motion::Stroll { length, phase, .. } => {
                 let a = phase + t * 0.41;
                 tr.translation =
                     *base + vec3(length * a.sin(), 0.036 * (t * 8. + phase).sin().abs(), 0.);

@@ -66,9 +66,9 @@ pub fn nearby(hero: &Hero, visit: &Visit) -> Option<Npc> {
 }
 
 #[derive(Component)]
-struct Resident {
-    scene: Scene,
-    npc: Npc,
+pub(crate) struct Resident {
+    pub scene: Scene,
+    pub npc: Npc,
     rest: f32,
 }
 #[derive(Component)]

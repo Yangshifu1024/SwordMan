@@ -25,7 +25,7 @@ enum Part {
     Boot(f32),
 }
 #[derive(Component)]
-struct Guard(usize);
+pub(crate) struct Guard(pub usize);
 #[derive(Resource)]
 struct ModelsByKind(Vec<[Handle<Mesh>; 5]>);
 #[derive(Component)]

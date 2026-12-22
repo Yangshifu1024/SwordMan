@@ -14,6 +14,12 @@ use bevy::{
     ui::{AngularColorStop, ConicGradient},
 };
 
+/// Logical pixels per design unit. The action strip, chart and labels
+/// reserve space against the same reference viewport.
+pub(crate) fn scale(view: Vec2) -> f32 {
+    (view.x / 1152.).min(view.y / 648.).min(1.22)
+}
+
 pub struct Hud;
 impl Plugin for Hud {
     fn build(&self, app: &mut App) {
@@ -163,6 +169,7 @@ fn setup(
     if boot.is_some() {
         crate::loading::spawn(&mut cmd, &mut images, font.clone(), visit.in_town());
     }
+    crate::nameplates::setup(&mut cmd, font.clone().unwrap_or_default());
     crate::compass::setup(&mut cmd, font.clone().unwrap_or_default());
     crate::satchel::setup(&mut cmd, font.clone().unwrap_or_default());
     crate::panels::setup(&mut cmd, font.clone().unwrap_or_default());
@@ -650,7 +657,7 @@ fn numbers(
             let phase = 1. - m.number_time as f32 / 20.;
             node.display = Display::Flex;
             node.left = px(p.x + if m.face.x > 0. { -53. } else { 31. });
-            node.top = px(p.y - 20. - phase * 20.);
+            node.top = px(p.y - 42. - phase * 20.);
             let value = if m.critical {
                 format!("会心 {}", m.damage)
             } else {

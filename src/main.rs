@@ -16,6 +16,7 @@ mod loading;
 mod login;
 mod loot;
 mod movement;
+mod nameplates;
 mod outfit;
 mod pacing;
 mod panels;
@@ -141,6 +142,7 @@ fn main() {
     outfit::install(&mut app);
     panels::install(&mut app);
     compass::install(&mut app);
+    nameplates::install(&mut app);
     chime::install(&mut app);
     if benchmark {
         field_profile::install(&mut app);

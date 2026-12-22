@@ -60,6 +60,24 @@ impl Npc {
     pub fn site(self) -> &'static str {
         self.identity().1
     }
+    /// Display only. Meeting, buying from or turning in to an NPC is never
+    /// gated by the level shown in their nameplate or conversation.
+    pub fn display_level(self) -> u16 {
+        match self {
+            Self::Inn => 12,
+            Self::Clerk => 8,
+            Self::Keeper => 40,
+            Self::Coach => 50,
+            Self::Smith => 35,
+            Self::Granny => 6,
+            Self::Ink => 25,
+            Self::Herbalist => 28,
+            Self::Trader => 16,
+            Self::Boatman => 20,
+            Self::Driver => 10,
+        }
+    }
+
     pub fn role(self) -> &'static str {
         self.identity().2
     }
