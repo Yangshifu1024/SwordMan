@@ -2,12 +2,19 @@
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
+| 确认游戏玩法、成长与经济规则 | [游戏设计文档 v1.3](game-design.md) · [武功进阶](game-design.md#skill-progression) · [分阶段验收案例](game-design.md#delivery) |
+| 查询 NPC、商品价格与回城规则 | [青墨镇人物](world/qingmo-services.md#people) · [商品与费用](world/qingmo-services.md#goods) · [R 归燕诀](world/qingmo-services.md#recall) |
+| 扩展武器、门派和联网能力 | [门派配置](gameplay-architecture.md#schools) · [单机与联机架构](gameplay-architecture.md#authority) · [代码迁移与验收](gameplay-architecture.md#migration) |
+| 查看登录页和角色命名流程 | [登录与取名](game-design.md#login) · [离线交互原型](ui/login.html) |
 | 启动、试玩、录制演示 | [项目入口与按键](../README.md) |
 | 设计角色、武器、敌人和特效 | [美术规范与验收基准](art-style-guide.md) |
 | 首次加载、画面呈现和最新实测 | [Metal System Trace 与加载界面](metal-performance.md) |
 | 查阅第一轮优化和复测方法 | [五场景帧时间分析和复测步骤](performance.md) |
 | 调整青墨镇和规划章节 | [当前开放范围、地标和章节设想](world/qingmo.md) |
+| 制作首张野外地图 | [茶马古道地形与场景稿](world/chama.md) · [分群与重生参数](game-design.md#spawns) |
 | 增加建筑、制作通用部件 | [Sculta 资源库、源文件、导出与放置](environment/README.md) |
+
+后续开发以[游戏设计文档](game-design.md)中的已确认决策为依据。查当前可玩行为时看项目说明，查模型、武器和特效时看美术规范。调整平衡数值时同步更新设计文档中的首轮参数和对应验收案例。
 
 ## 已验证的制作经验
 

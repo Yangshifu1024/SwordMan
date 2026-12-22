@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SwordMan · 青墨镇</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --paper: #fff1d4;
+    --gold: #f3c57d;
+    --muted: #bdd3cb;
+    --jade: #90ead5;
+    --song: "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif;
+    --unit: clamp(13px, min(1.23vw,2.24vh),23px);
+    font: 500 var(--unit)/1.55 "PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    color: var(--paper);
+    background:#071b29;
+  }
+  * { box-sizing:border-box }
+  body, h1, p { margin:0 }
+  [hidden] { display:none !important }
+  body {
+    background:linear-gradient(90deg,rgba(3,19,31,.56),rgba(4,22,30,.22) 32%,transparent 58%),
+      linear-gradient(0deg,rgba(3,18,26,.47),transparent 21%),
+      url("qingmo-dawn.png") 64% center / cover no-repeat;
+    min-height:100vh;
+    min-height:100svh;
+    position:relative;
+    isolation:isolate;
+    display:flex;
+    align-items:center;
+    padding:4.4rem 0 5.6rem 8vw;
+  }
+  button,input { font:inherit; color:inherit; background:none; border:none; border-radius:0; padding:0 }
+  button { display:inline-flex; align-items:center; gap:.5rem; cursor:pointer; min-height:2rem }
+  button:hover { color:#fff5dc }
+  button:focus-visible { outline:2px solid var(--jade); outline-offset:.27rem }
+  button:active { transform:translateY(1px) }
+  svg { width:1.15rem; height:1.15rem; vertical-align:middle; flex:none }
+  main { width:24rem; max-width:calc(100vw - 4rem); text-shadow:0 2px 8px #03203166 }
+  .brand { display:flex; align-items:center; gap:.78rem; letter-spacing:.36em; font:600 1.02rem Georgia,serif; color:var(--gold) }
+  .brand svg { width:2.45rem; height:2.78rem }
+  h1 { display:flex; align-items:center; gap:1.15rem; font:900 4.3rem/1.32 var(--song); letter-spacing:.05em; margin:1.25rem 0 .78rem }
+  .seal { font:700 1rem/1.2 var(--song); writing-mode:vertical-rl; letter-spacing:.13em; color:#ffe6bf;
+    background:#b9452b; padding:.38em .22em .26em; outline:1px solid #f9aa78; outline-offset:-.17em;
+    border:1px solid #cd5631; border-radius:.19rem; transform:rotate(4deg); text-shadow:none }
+  .line { display:flex; align-items:center; gap:.55rem; height:.8rem; margin-bottom:1.75rem; color:var(--gold) }
+  .line:after,.line:before { content:""; height:1px; background:linear-gradient(90deg,#f4c582ad,#f4c58211); flex:1 }
+  .line:before { flex:0 0 2.8rem; background:var(--gold) }
+  .line i { width:.48rem; height:.48rem; border:1px solid; transform:rotate(45deg); outline:1px solid #f4c58266; outline-offset:.16rem }
+  .upper { display:flex; align-items:center; justify-content:space-between; margin:.1rem 0 .72rem }
+  label, .upper>span { font:700 1.24rem var(--song); letter-spacing:.15em }
+  .subtle { font-size:.9rem; color:var(--muted); letter-spacing:.04em }
+  .subtle:hover { color:var(--gold) }
+  .field { display:flex; align-items:center; gap:.5rem; min-height:3.8rem; padding:0 1.02rem;
+    border:1px solid #6b8e8f; background:linear-gradient(108deg,#041720aa,#12323eae);
+    box-shadow:inset 0 1px 7px #06191f88 }
+  .field:focus-within { border-color:var(--jade); box-shadow:0 0 .9rem #85e8cf1c,inset .2rem 0 #8be2cc }
+  .field.invalid { border-color:#ffac86; box-shadow:inset .2rem 0 #ffac86 }
+  input { width:100%; min-width:0; line-height:2; outline:none; caret-color:var(--jade); font-size:1.35rem; letter-spacing:.055em }
+  input::placeholder { color:#abc1c0; opacity:.82; font-size:1.04rem; letter-spacing:.1em }
+  output { font-size:.85rem; white-space:nowrap; color:var(--muted); font-variant-numeric:tabular-nums }
+  .hint { margin-top:.6rem; min-height:1.8rem; font-size:.88rem; letter-spacing:.035em; color:var(--muted) }
+  .error { color:#ffb793 !important }
+  .primary {
+    --trim:polygon(0 .65rem,.65rem 0,calc(100% - .65rem) 0,100% .65rem,100% calc(100% - .65rem),calc(100% - .65rem) 100%,.65rem 100%,0 calc(100% - .65rem));
+    position:relative; isolation:isolate; justify-content:center; width:100%; min-height:3.74rem;
+    letter-spacing:.27em; text-indent:.27em; font:900 1.34rem var(--song); color:#172f33;
+    background:#ffe4a6; clip-path:var(--trim); margin-top:1.4rem;
+  }
+  .primary:before,.primary:after { content:""; position:absolute; inset:1px; background:#775940; clip-path:var(--trim); z-index:-1 }
+  .primary:after { inset:3px; background:linear-gradient(110deg,#e4ad60,#ffdda0 53%,#e5ac61) }
+  .primary i { position:absolute; width:.49rem; height:.49rem; border:1px solid #855a32; transform:rotate(45deg) }
+  .primary i:first-child { left:1.5rem }
+  .primary i:last-child { right:1.5rem }
+  .primary:hover,.primary:focus-visible { color:#08232c; background:#faffec }
+  .primary:hover:after,.primary:focus-visible:after { background:linear-gradient(110deg,#efbd75,#ffedbd 53%,#f6bd72) }
+  .primary:focus-visible:before { background:#0a5654 }
+  .under { display:flex; align-items:center; justify-content:center; gap:.52rem; color:#aec9c5; font-size:.84rem; margin-top:1rem; min-height:2rem }
+  .under svg { width:1rem; height:1rem }
+  .footer { position:absolute; bottom:5%; right:4%; display:flex; align-items:center; gap:1rem; text-shadow:0 2px 8px #061a20; font:600 1.18rem var(--song); letter-spacing:.2em }
+  .footer small { color:#f8d499; font-size:.8rem }
+  .footer b { color:var(--gold); font:400 .67rem Georgia }
+  #savedName { font:800 2.1rem var(--song); letter-spacing:.1em; overflow-wrap:anywhere; color:var(--gold) }
+  .identity { display:flex; align-items:center; min-height:3.8rem; border-block:1px solid #9abbb259; padding:.4rem 0 }
+  #arrival p { color:var(--muted); font-size:1.2rem; margin:1.4rem 0; line-height:1.9 }
+  #greeting { font:700 1.74rem var(--song); color:var(--gold); overflow-wrap:anywhere }
+  @media (max-aspect-ratio: 6/5) {
+    :root { --unit:clamp(14px,2.4vw,20px) }
+    body { background-position:73% 30%; background-size:auto,auto,auto max(68svh,70vw); background-color:#071c29;
+      align-items:flex-end; justify-content:center; padding:35svh 1.4rem 2rem; background-position:0 0,0 0,77% 0 }
+    body:before { content:""; z-index:-1; position:absolute; inset:0; background:linear-gradient(180deg,transparent 20%,#071c2977 33%,#071c29f5 55%,#071c29 67%) }
+    main { width:min(100%,26rem); max-width:100% }
+    h1 { font-size:clamp(38px,13vw,4.1rem); margin:.6rem 0 }
+    .line { margin-bottom:.85rem }
+    .footer { left:5%; top:3%; bottom:auto; right:auto }
+  }
+  @media (max-height:540px) and (min-aspect-ratio: 6/5) {
+    :root { --unit:clamp(10px,2.4vh,13px) }
+    body { padding-block:2rem; padding-left:6vw }
+    .line { margin-bottom:1rem }
+    h1 { margin:.35rem 0 }
+  }
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0">
+  <defs>
+    <symbol id="crest" viewBox="0 0 48 54">
+      <path d="M24 2 46 25 24 49 2 25Z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M24 8 40 25 24 43 8 25Z" fill="#155853" stroke="#95daca" stroke-width="1.5"/>
+      <path d="M24 0 27 10 26 31H22L21 10Z" fill="#fff1cb"/>
+      <path d="M24 0V31H22L21 10Z" fill="#e6a851"/>
+      <path d="M13 28 24 30 35 28 32 32 26 33V46L24 52 22 46V33L16 32Z" fill="currentColor"/>
+      <path d="M24 26 28 30 24 34 20 30Z" fill="#e45934"/>
+    </symbol>
+    <symbol id="dice" viewBox="0 0 24 24">
+      <g transform="rotate(-16 12 12)"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <g fill="currentColor"><circle cx="8" cy="8" r="1.45"/><circle cx="16" cy="8" r="1.45"/><circle cx="12" cy="12" r="1.45"/><circle cx="8" cy="16" r="1.45"/><circle cx="16" cy="16" r="1.45"/></g></g>
+    </symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M5 20a2.5 2.5 0 0 1 0-5h14V3H5a2.5 2.5 0 0 0-2.5 2.5v12A2.5 2.5 0 0 0 5 20Zm0 0h15m-3-5v5M7 3v12M11 7h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="pen" viewBox="0 0 24 24"><path d="m4 15 12-12 5 5L9 20l-6 1Zm10-10 5 5M4 15l5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  </defs>
+</svg>
+<main>
+  <div class="brand"><svg aria-hidden="true"><use href="#crest"/></svg>SWORDMAN</div>
+  <h1><span id="heading">初入江湖</span><span class="seal" aria-hidden="true">青墨</span></h1>
+  <div class="line"><i></i></div>
+  <form id="naming" novalidate>
+    <div class="upper">
+      <label for="name">江湖名号</label>
+      <button type="button" id="random" class="subtle"><svg aria-hidden="true"><use href="#dice"/></svg>随机取名</button>
+    </div>
+    <div id="field" class="field">
+      <input id="name" type="text" placeholder="请写下你的名字" required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="hint">
+      <output id="count" for="name">0 / 8</output>
+    </div>
+    <p class="hint" id="hint" aria-live="polite"></p>
+    <button class="primary" type="submit"><i></i><span id="submitText">踏入江湖</span><i></i></button>
+    <div class="under" id="local"><svg aria-hidden="true"><use href="#save"/></svg>名号仅保存在本机</div>
+    <div class="under" id="editActions" hidden><button type="button" id="cancel" class="subtle">取消修改</button></div>
+  </form>
+  <section id="returning" hidden>
+    <div class="upper">
+      <span>江湖名号</span>
+      <button id="rename" class="subtle"><svg aria-hidden="true"><use href="#pen"/></svg>更改名号</button>
+    </div>
+    <div class="identity"><div id="savedName"></div></div>
+    <p class="hint">第一章　·　青墨镇　·　听雨客栈</p>
+    <button id="resume" class="primary"><i></i>继续闯荡<i></i></button>
+    <div class="under"><svg aria-hidden="true"><use href="#save"/></svg>本机存档</div>
+  </section>
+  <section id="arrival" hidden>
+    <div id="greeting"></div>
+    <p>听雨客栈的掌柜收起长凳，望向北门。<br>「没听见钟，我还当是天亮早了。」</p>
+    <button id="back" class="primary"><i></i>返回登录页<i></i></button>
+    <div class="under">交互原型　·　入镇预览</div>
+  </section>
+</main>
+<div class="footer"><small>第 一 章</small><b>◆</b>青墨镇</div>
+<script>
+  'use strict';
+  // Only this offline prototype reads this key. It never opens the game's saves.
+  const key = 'swordman.design.login.v1';
+  const el = id => document.getElementById(id);
+  const input = el('name');
+  const valid = s => /^[\p{Unified_Ideograph}〇A-Za-z0-9]{1,8}$/u.test(s);
+  let saved = '';
+  let composing = false;
+  let justCommitted = false;
+  let mode = '';
+  try {
+    const prior = localStorage.getItem(key);
+    if (prior && valid(prior)) saved = prior;
+  } catch { /* A write attempt will report the storage restriction. */ }
+
+  function hint(message = '') {
+    el('hint').textContent = message || '1–8 个字，可用汉字、英文字母或数字';
+    el('hint').classList.toggle('error', Boolean(message));
+    el('field').classList.toggle('invalid', Boolean(message));
+    input.setAttribute('aria-invalid', String(Boolean(message)));
+  }
+
+  function check(submit = false) {
+    const name = input.value.trim();
+    const length = [...name].length;
+    el('count').value = length + ' / 8';
+    let message = '';
+    if (!length && submit) message = '请先留下你的江湖名号。';
+    else if (length > 8) message = '名号最多 8 个字，请删去 ' + (length - 8) + ' 个字。';
+    else if (length && !valid(name)) message = '请使用汉字、英文字母或数字，名号中间不能留空。';
+    hint(message);
+    return message ? '' : name;
+  }
+
+  function show(next) {
+    mode = next;
+    const editing = next === 'edit';
+    el('naming').hidden = next !== 'new' && !editing;
+    el('returning').hidden = next !== 'return';
+    el('arrival').hidden = next !== 'arrival';
+    el('heading').textContent = {new:'初入江湖',edit:'更改名号',return:'重返江湖',arrival:'青墨镇'}[next];
+    el('savedName').textContent = saved;
+    el('greeting').textContent = saved + '少侠，里面请！';
+    el('submitText').textContent = editing ? '保存名号' : '踏入江湖';
+    el('local').hidden = editing;
+    el('editActions').hidden = !editing;
+    if (!el('naming').hidden) {
+      input.value = editing ? saved : '';
+      check();
+      input.focus();
+      if (editing) input.select();
+    } else {
+      el(next === 'return' ? 'resume' : 'back').focus({preventScroll:true});
+    }
+  }
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+    justCommitted = true;
+    setTimeout(() => { justCommitted = false; }, 0);
+    check();
+  });
+  input.addEventListener('input', () => { if (!composing) check(); });
+  input.addEventListener('keydown', event => {
+    if (event.isComposing || composing || event.keyCode === 229) return;
+    if (event.key === 'Enter' && justCommitted) event.preventDefault();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || composing || justCommitted || event.isComposing) return;
+    if (mode === 'edit' || mode === 'arrival') show('return');
+  });
+  el('random').onclick = () => {
+    const choices = ['沈听澜','叶知秋','柳青川','陆行舟','萧晚照','苏枕月','林见山','顾长风','谢微雨','温岚'];
+    const pool = choices.filter(name => name !== input.value && name !== saved);
+    input.value = pool[Math.floor(Math.random()*pool.length)];
+    check();
+    input.focus();
+    input.select();
+  };
+  el('naming').onsubmit = event => {
+    event.preventDefault();
+    if (composing || justCommitted) return;
+    const name = check(true);
+    if (!name) { input.focus(); return; }
+    try { localStorage.setItem(key,name); }
+    catch {
+      hint('无法保存名号，请允许本地存储后重试。');
+      input.focus();
+      return;
+    }
+    saved = name;
+    show(mode === 'edit' ? 'return' : 'arrival');
+  };
+  el('resume').onclick = () => show('arrival');
+  el('back').onclick = el('cancel').onclick = () => show('return');
+  el('rename').onclick = () => show('edit');
+  show(saved ? 'return' : 'new');
+</script>
+</body>
+</html>

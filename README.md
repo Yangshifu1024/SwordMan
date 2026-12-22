@@ -4,7 +4,7 @@ SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作�
 
 ![听雨客栈前的出生点](docs/world/screens/inn.jpg)
 
-[城镇全景](docs/world/screens/map.jpg) · [九处地标与实机截图](docs/world/qingmo.md) · [环境模型资源库](docs/environment/README.md) · [开发手册](docs/README.md)
+[游戏设计文档](docs/game-design.md) · [城镇全景](docs/world/screens/map.jpg) · [九处地标与实机截图](docs/world/qingmo.md) · [环境模型资源库](docs/environment/README.md) · [开发手册](docs/README.md)
 
 ## 启动
 
@@ -16,7 +16,7 @@ cargo run --release --locked
 
 编译完成后也可以直接运行 `./target/release/swordman`。开发时可附加 `--practice` 直达无怪演武场，或用 `--battle` 直接挑战四名守卫。
 
-当前工程只有一个游戏入口 [src/main.rs](src/main.rs)。[隼的 GLB](assets/kestrel.glb) 在编译时嵌入程序，包含角色、双手重剑和 13 段动画。当前版本只使用基础装备，尚未接入关卡进度、成长、掉落或强化。
+当前工程只有一个游戏入口 [src/main.rs](src/main.rs)。[隼的 GLB](assets/kestrel.glb) 在编译时嵌入程序，包含角色、双手重剑和 13 段动画。当前版本只使用基础装备，尚未接入关卡进度、成长、掉落或强化。下文按键与招式数据描述当前原型，后续玩法、目标参数与验收案例见[游戏设计文档](docs/game-design.md)。
 
 启动时先显示章节插画。程序会等到角色骨骼和模型就绪，再在插画下绘制实际场景，确认可见网格和渲染管线连续多帧稳定后开放操作。加载期间游戏时间暂停。若加载时间过长，界面会提示按 Esc 退出。
 
