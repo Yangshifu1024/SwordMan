@@ -6,9 +6,11 @@ mod scenery;
 use crate::{
     character::LocalPlayer,
     court::geometry::{Stonework, polar},
-    movement::Hero,
     scene::{Region, Scene},
-    town::Visit,
+    town::{
+        Visit,
+        occlusion::{Cover, Finishes},
+    },
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -16,7 +18,7 @@ use std::{f32::consts::TAU, sync::LazyLock};
 
 pub fn install(app: &mut App) {
     app.add_systems(Startup, colliders)
-        .add_systems(Update, (build, reveal).chain());
+        .add_systems(Update, build);
 }
 
 fn at(x: f32, z: f32) -> Vec3 {
@@ -411,26 +413,12 @@ pub fn colliders(mut cmd: Commands) {
     }
 }
 
-#[derive(Component)]
-struct Cover {
-    region: Region,
-    center: Vec3,
-    half: Vec3,
-}
-
-#[derive(Resource)]
-struct Paint {
-    matte: Handle<StandardMaterial>,
-    ghost: Handle<StandardMaterial>,
-}
-
 fn build(
     mut cmd: Commands,
     visit: Single<&Visit, With<LocalPlayer>>,
     mut loaded: Local<Vec<Region>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    paint: Option<Res<Paint>>,
+    finishes: Res<Finishes>,
 ) {
     let Scene::Field(region) = visit.scene else {
         return;
@@ -439,27 +427,7 @@ fn build(
         return;
     }
     loaded.push(region);
-    let matte = if let Some(paint) = paint {
-        paint.matte.clone()
-    } else {
-        let base = StandardMaterial {
-            perceptual_roughness: 0.94,
-            reflectance: 0.15,
-            ..default()
-        };
-        let matte = materials.add(base.clone());
-        let ghost = materials.add(StandardMaterial {
-            base_color: Color::srgba(1., 1., 1., 0.055),
-            alpha_mode: AlphaMode::Blend,
-            unlit: true,
-            ..base
-        });
-        cmd.insert_resource(Paint {
-            matte: matte.clone(),
-            ghost,
-        });
-        matte
-    };
+    let matte = finishes.solid(visit.scene);
     let mut land = Stonework::default();
     ground::draw(&mut land, region);
     for &lot in region.lots() {
@@ -480,11 +448,7 @@ fn build(
             Mesh3d(meshes.add(model.finish())),
             MeshMaterial3d(matte.clone()),
             Transform::from_translation(region.origin()),
-            Cover {
-                region,
-                center,
-                half,
-            },
+            Cover::field(region, center, half),
         ));
     }
     for mesh in land.spatial_batches(30.) {
@@ -496,46 +460,13 @@ fn build(
     }
 }
 
-fn reveal(
-    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
-    paint: Option<Res<Paint>>,
-    mut cmd: Commands,
-    mut q: Query<(Entity, &Cover, &mut MeshMaterial3d<StandardMaterial>)>,
-) {
-    let (hero, visit) = player.into_inner();
-    let (Some(paint), Scene::Field(region)) = (paint, visit.scene) else {
-        return;
-    };
-    let p = hero.feet(1.) - region.origin();
-    let slope = visit.camera_mode().pitch().tan();
-    for (entity, cover, mut mat) in &mut q {
-        if cover.region != region {
-            continue;
-        }
-        let d = cover.center - p;
-        let near = (d.z - cover.half.z).max(0.);
-        let fade = !visit.map
-            && d.x.abs() < cover.half.x + 0.55
-            && d.z + cover.half.z > 0.
-            && near * slope < d.y + cover.half.y + 0.25;
-        let target = if fade { &paint.ghost } else { &paint.matte };
-        if mat.0 != *target {
-            mat.0 = target.clone();
-            if fade {
-                cmd.entity(entity).insert(bevy::light::NotShadowCaster);
-            } else {
-                cmd.entity(entity).remove::<bevy::light::NotShadowCaster>();
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         character::{Character, CharacterId, WeaponId},
         input::{Actions, InputQueue, PlayerCommand},
+        movement::Hero,
     };
 
     #[test]

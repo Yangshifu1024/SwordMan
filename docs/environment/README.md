@@ -32,7 +32,7 @@
 
 ## 游戏镜头验收
 
-[客栈正面](../world/screens/facade.jpg) · [北门悬钟](../world/screens/tower.jpg) · [锻炉与铺面](../world/screens/smithy.jpg) · [客栈背面遮挡测试](../world/screens/cover.jpg)
+[客栈正面](../world/screens/facade.jpg) · [北门悬钟](../world/screens/tower.jpg) · [锻炉与铺面](../world/screens/smithy.jpg) · [客栈背面遮挡测试](../world/screens/cover.png)
 
 ## 编辑与重建
 

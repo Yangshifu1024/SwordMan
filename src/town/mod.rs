@@ -4,7 +4,9 @@ pub(crate) mod atlas;
 pub(crate) mod buildings;
 mod landscape;
 mod models;
+pub(crate) mod occlusion;
 use models::Model;
+use occlusion::Cover;
 pub(crate) mod props;
 mod streets;
 
@@ -300,11 +302,6 @@ struct Moving {
     anim: Motion,
     base: Vec3,
 }
-#[derive(Component, Clone, Copy)]
-struct Cover {
-    center: Vec3,
-    half: Vec3,
-}
 struct Piece {
     mesh: Stonework,
     pos: Vec3,
@@ -329,10 +326,7 @@ impl Town {
             mesh,
             pos,
             turn,
-            cover: Some(Cover {
-                center: pos + y(half.y),
-                half,
-            }),
+            cover: Some(Cover::town(pos, half)),
             motion: None,
         });
     }
@@ -354,29 +348,16 @@ impl Town {
         t
     }
 }
-#[derive(Resource)]
-struct Finishes(Handle<StandardMaterial>, Handle<StandardMaterial>);
 pub fn build(
     mut cmd: Commands,
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    finishes: Res<occlusion::Finishes>,
 ) {
     let mut town = Town::landscape();
     spawn_blocks(&mut cmd, &town);
-    let matte = StandardMaterial {
-        perceptual_roughness: 0.93,
-        reflectance: 0.15,
-        ..default()
-    };
-    let solid = materials.add(matte.clone());
-    let glass = materials.add(StandardMaterial {
-        alpha_mode: AlphaMode::Blend,
-        base_color: Color::srgba(1., 1., 1., 0.023),
-        unlit: true,
-        ..matte
-    });
-    town.spawn_models(&mut cmd, &assets, &solid);
+    let solid = finishes.solid(Scene::Town);
+    town.spawn_models(&mut cmd, &assets, solid);
     // Coarse cells let the camera and shadow frustum cull distant forests
     // without submitting dozens of tiny batches in the atlas.
     for ground in town.ground.spatial_batches(64.) {
@@ -406,7 +387,6 @@ pub fn build(
             });
         }
     }
-    cmd.insert_resource(Finishes(solid, glass));
 }
 fn spawn_blocks(cmd: &mut Commands, t: &Town) {
     for &(p, size, a) in &t.blocks {
@@ -455,42 +435,13 @@ fn animate(
         }
     }
 }
-// Project the player's head and feet towards the camera through the building bounds.
-fn reveal(
-    hero: Single<&Hero, With<LocalPlayer>>,
-    visit: Single<&Visit, With<LocalPlayer>>,
-    paint: Res<Finishes>,
-    mut cmd: Commands,
-    mut q: Query<(Entity, &Cover, &mut MeshMaterial3d<StandardMaterial>)>,
-) {
-    if !visit.in_town() {
-        return;
-    }
-    let p = hero.feet(1.) - ORIGIN;
-    for (entity, c, mut mat) in &mut q {
-        let near = (c.center.z - c.half.z - p.z).max(0.);
-        let hide = !visit.map
-            && (p.x - c.center.x).abs() < c.half.x + 0.62
-            && c.center.z + c.half.z > p.z - 0.1
-            && p.y + near * PITCH.tan() < c.center.y + c.half.y + 0.18;
-        let handle = if hide { &paint.1 } else { &paint.0 };
-        if mat.0 != *handle {
-            mat.0 = handle.clone();
-            if hide {
-                cmd.entity(entity).insert(bevy::light::NotShadowCaster);
-            } else {
-                cmd.entity(entity).remove::<bevy::light::NotShadowCaster>();
-            }
-        }
-    }
-}
-
 pub struct Qingmo;
 impl Plugin for Qingmo {
     fn build(&self, app: &mut App) {
         models::register(app.world().resource());
+        occlusion::install(app);
         app.add_systems(Startup, build)
-            .add_systems(Update, (reveal, animate, atlas::lens))
+            .add_systems(Update, (animate, atlas::lens))
             .add_systems(
                 PostUpdate,
                 (atlas::labels, atlas::landscape)

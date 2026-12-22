@@ -43,6 +43,9 @@ fn advance(
         (100, Reed, 22., 60., 30),
         (120, Gorge, 6., 219., 50),
         (150, Chama, 5., 193., 200),
+        // See the same tea shed between the camera and the hero, then behind them.
+        (180, Chama, 22., 89., 10),
+        (192, Chama, 22., 95., 10),
     ];
     for (start, r, x, z, level) in route {
         if n == start {
@@ -70,11 +73,14 @@ fn advance(
     if n == 151 {
         keys.press(KeyCode::KeyK);
     }
-    if matches!(n, 5 | 17 | 30 | 48 | 68 | 87 | 109 | 130 | 158 | 172) {
+    if matches!(
+        n,
+        5 | 17 | 30 | 48 | 68 | 87 | 109 | 130 | 158 | 172 | 187 | 199
+    ) {
         cmd.spawn(Screenshot::primary_window())
             .observe(save_to_disk(format!("target/field-{n}.png")));
     }
-    if n >= 185 && pending.is_empty() {
+    if n >= 208 && pending.is_empty() {
         exit.write(AppExit::Success);
     }
 }

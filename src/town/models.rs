@@ -88,10 +88,7 @@ impl Town {
                 Mesh3d(handle),
                 MeshMaterial3d(mat.clone()),
                 Transform::from_translation(ORIGIN + pos),
-                Cover {
-                    center: pos + y(half.y),
-                    half,
-                },
+                Cover::town(pos, half),
             ));
         }
     }
