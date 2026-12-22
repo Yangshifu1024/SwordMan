@@ -1,36 +1,37 @@
 //! Long-lived identity is separate from the replaceable movement and combat pose.
 use crate::{combat::Strike, input::InputCursor, movement::Hero, town::Visit};
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 /// The offline session controls one entity. This marker is never a save key.
 #[derive(Resource)]
 pub struct LocalPlayer;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CharacterId(pub u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeaponId(pub u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InnId(pub u64);
 
 impl InnId {
     pub const RAIN: Self = Self(1);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum School {
     Swordsman,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Weapon {
     Daybreak(WeaponId),
 }
 
 #[derive(Component, Debug, PartialEq, Eq)]
-#[require(Hero, Visit, InputCursor)]
+#[require(Hero, Visit, InputCursor, crate::progression::Progress)]
 pub struct Character {
     pub id: CharacterId,
     pub name: String,

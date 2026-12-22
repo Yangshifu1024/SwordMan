@@ -83,6 +83,7 @@ impl InputQueue {
 #[derive(Default)]
 pub struct Keyboard {
     sequence: u64,
+    wait_release: bool,
     direction: Vec2,
 }
 
@@ -138,6 +139,8 @@ impl Keyboard {
 #[derive(SystemParam)]
 pub struct ClientState<'w, 's> {
     menu: Res<'w, Menu>,
+    login: Option<Res<'w, crate::login::Login>>,
+    panels: Option<Res<'w, crate::panels::Panels>>,
     loading: Option<Res<'w, Loading>>,
     windows: Query<'w, 's, &'static Window>,
     recording: Option<Res<'w, Recording>>,
@@ -153,7 +156,16 @@ pub fn read_keys(
     mut queue: ResMut<InputQueue>,
 ) {
     let (character, cursor, mut visit) = local.into_inner();
+    if client.login.is_some() || client.panels.as_ref().is_some_and(|p| p.blocks()) {
+        keyboard.wait_release = true;
+    }
+    if keyboard.wait_release && !keys.any_pressed(settings.keys) {
+        keyboard.wait_release = false;
+    }
     let blocked = client.loading.is_some()
+        || client.login.is_some()
+        || keyboard.wait_release
+        || client.panels.as_ref().is_some_and(|p| p.blocks())
         || client.menu.blocks_game()
         || client.recording.is_none() && client.windows.iter().any(|w| !w.focused);
     // Map and menu are local UI. They must respond even on a frame with no tick.

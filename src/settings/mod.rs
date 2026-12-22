@@ -1,5 +1,7 @@
 //! Active settings are separate from the menu draft. Only Apply writes to disk.
 mod menu;
+#[derive(SystemSet, Hash, Debug, Clone, Eq, PartialEq)]
+pub(crate) struct MenuInput;
 use crate::{character::LocalPlayer, movement::Hero, scene::Arenas, town::Visit};
 use bevy::{
     anti_alias::fxaa::Fxaa,
@@ -176,7 +178,7 @@ impl Settings {
     }
 }
 
-fn settings_path() -> PathBuf {
+pub(crate) fn settings_path() -> PathBuf {
     let base = if cfg!(target_os = "macos") {
         env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
     } else if cfg!(windows) {
@@ -220,6 +222,9 @@ pub fn install(app: &mut App, scripted: bool) {
         app.insert_resource(Store(path)).add_systems(
             PreUpdate,
             menu::input
+                .in_set(MenuInput)
+                .run_if(not(resource_exists::<crate::login::Login>))
+                .run_if(crate::panels::closed)
                 .after(bevy::ui::UiSystems::Focus)
                 .run_if(not(resource_exists::<crate::loading::Loading>)),
         );

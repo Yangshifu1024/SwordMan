@@ -1,6 +1,6 @@
 use crate::{
     character::{Character, LocalPlayer},
-    combat::{LIFE, Strike::*},
+    combat::Strike::*,
     enemy::GUARDS,
     movement::Hero,
     scene::Arenas,
@@ -153,6 +153,7 @@ fn setup(
     if boot.is_some() {
         crate::loading::spawn(&mut cmd, &mut images, font.clone(), visit.in_town());
     }
+    crate::panels::setup(&mut cmd, font.clone().unwrap_or_default());
     town::atlas::setup(&mut cmd, font.clone());
     crate::settings::spawn(&mut cmd, font.clone());
     cmd.spawn((
@@ -310,7 +311,7 @@ fn setup(
 }
 
 fn update(
-    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    player: Single<(&Hero, &Visit, &crate::progression::Progress), With<LocalPlayer>>,
     arenas: Res<Arenas>,
     lang: Res<Language>,
     settings: Res<crate::settings::Settings>,
@@ -332,7 +333,8 @@ fn update(
         (Without<LifeBar>, Without<Pip>),
     >,
 ) {
-    let (hero, visit) = player.into_inner();
+    let (hero, visit, progress) = player.into_inner();
+    let max_life = progress.stats().max_life;
     let arena = arenas.get(visit.scene);
     let tr = |zh, en| if lang.0 { zh } else { en };
     let c = &hero.combat;
@@ -348,7 +350,7 @@ fn update(
         if let Some(p) = pip {
             bg.0 = if hero.jumps() >= p.0 { JADE } else { EMPTY };
         } else if let Some(mut bar) = node {
-            bar.width = percent(c.life as f32 * 100. / LIFE as f32);
+            bar.width = percent(c.life as f32 * 100. / max_life as f32);
             bg.0 = if c.invulnerable > 36 || c.life <= 25 {
                 RED
             } else {
@@ -385,7 +387,7 @@ fn update(
                     guide
                 }
             }
-            Field::Life => format!("{} / {LIFE}", c.life),
+            Field::Life => format!("{} / {max_life}", c.life),
             Field::Enemies => {
                 if visit.in_town() {
                     tr("安全区", "Safe").to_owned()

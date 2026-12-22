@@ -8,11 +8,16 @@ mod feedback;
 mod hud;
 mod input;
 mod loading;
+mod login;
 mod movement;
 mod pacing;
+mod panels;
 mod profile;
+mod progression;
+mod save;
 mod scene;
 mod settings;
+mod storage;
 mod town;
 mod view;
 
@@ -98,6 +103,16 @@ fn main() {
     if !demo && !battle_demo && !std::env::args().any(|a| a == "--continuous") {
         pacing::install(&mut app);
     }
+    if !scripted
+        && !battle
+        && !practice
+        && !std::env::args()
+            .any(|a| matches!(a.as_str(), "--settings-preview" | "--loading-preview"))
+    {
+        save::install(&mut app);
+        login::install(&mut app);
+    }
+    panels::install(&mut app);
     if profile {
         profile::install(&mut app, launched);
     } else if demo || battle_demo {
