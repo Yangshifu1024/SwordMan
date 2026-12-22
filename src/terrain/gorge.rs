@@ -2,7 +2,7 @@
 use super::{Camp, Kind, Kind::*, Plan, Stonework, TAU, at, polar, y};
 use crate::wild::{
     BOSS_HOME,
-    Kind::{Armored, Beast, Boss, Wraith},
+    Kind::{Boss, InkHound, InkSpirit, Stele},
 };
 use bevy::prelude::*;
 
@@ -44,20 +44,20 @@ pub(super) const PLAN: Plan = Plan {
         ("沉砚妖王", BOSS_HOME),
     ],
     camps: &[
-        Camp::new(MAIN[2], 30, 3, &[Beast, Wraith, Wraith]),
-        Camp::new(MAIN[3], 32, 4, &[Wraith, Beast]),
-        Camp::new(LEDGE[1], 33, 4, &[Wraith, Armored, Beast]),
-        Camp::new(LEDGE[2], 34, 5, &[Beast, Wraith, Beast]),
-        Camp::new(MAIN[4], 35, 5, &[Armored, Wraith, Beast]),
-        Camp::new(QUARRY[1], 37, 5, &[Beast, Wraith]),
-        Camp::new(MAIN[5], 38, 6, &[Wraith, Beast, Wraith, Armored]),
-        Camp::new(QUARRY[2], 39, 6, &[Wraith, Armored, Wraith]),
-        Camp::new(MAIN[6], 40, 6, &[Wraith, Armored, Beast]),
-        Camp::new(TOMB[1], 41, 6, &[Armored, Beast, Wraith]),
-        Camp::new(MAIN[7], 42, 6, &[Beast, Armored, Wraith, Armored]),
-        Camp::new(TOMB[2], 44, 7, &[Wraith, Armored, Wraith]),
-        Camp::new(QUARRY[3], 46, 7, &[Beast, Wraith, Armored]),
-        Camp::new(MAIN[8], 48, 8, &[Armored, Wraith, Armored, Beast]),
+        Camp::new(MAIN[2], 30, 3, &[InkHound, InkSpirit, InkSpirit]),
+        Camp::new(MAIN[3], 32, 4, &[InkSpirit, InkHound]),
+        Camp::new(LEDGE[1], 33, 4, &[InkSpirit, Stele, InkHound]),
+        Camp::new(LEDGE[2], 34, 5, &[InkHound, InkSpirit, InkHound]),
+        Camp::new(MAIN[4], 35, 5, &[Stele, InkSpirit, InkHound]),
+        Camp::new(QUARRY[1], 37, 5, &[InkHound, InkSpirit]),
+        Camp::new(MAIN[5], 38, 6, &[InkSpirit, InkHound, InkSpirit, Stele]),
+        Camp::new(QUARRY[2], 39, 6, &[InkSpirit, Stele, InkSpirit]),
+        Camp::new(MAIN[6], 40, 6, &[InkSpirit, Stele, InkHound]),
+        Camp::new(TOMB[1], 41, 6, &[Stele, InkHound, InkSpirit]),
+        Camp::new(MAIN[7], 42, 6, &[InkHound, Stele, InkSpirit, Stele]),
+        Camp::new(TOMB[2], 44, 7, &[InkSpirit, Stele, InkSpirit]),
+        Camp::new(QUARRY[3], 46, 7, &[InkHound, InkSpirit, Stele]),
+        Camp::new(MAIN[8], 48, 8, &[Stele, InkSpirit, Stele, InkHound]),
         Camp::new(BOSS_HOME, 50, 1, &[Boss]),
     ],
 };

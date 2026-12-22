@@ -1,14 +1,19 @@
 //! Five rigid parts per creature. Backs and muzzle point along local X.
 //! Silhouettes carry species and attack role even with nameplates hidden.
+mod regional;
+
 use super::*;
 use crate::wild::Kind::{self, *};
 
 pub fn beast(k: Kind) -> bool {
-    matches!(k, Wolf | Fox | WolfKing | Beast)
+    matches!(k, Wolf | Fox | WolfKing | Beast | Tusk | InkHound)
 }
 
 pub fn make(k: Kind, part: Part) -> Mesh {
     let mut s = Stonework::default();
+    if regional::draw(&mut s, k, part) {
+        return s.finish();
+    }
     if beast(k) {
         quadruped(&mut s, k, part)
     } else {

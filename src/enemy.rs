@@ -242,7 +242,12 @@ impl Demon {
         self.elite
             || matches!(
                 self.kind,
-                Kind::WolfKing | Kind::Chief | Kind::Iron | Kind::Boss
+                Kind::WolfKing
+                    | Kind::Chief
+                    | Kind::Iron
+                    | Kind::AxeChief
+                    | Kind::Claw
+                    | Kind::Boss
             )
     }
     pub fn scale(&self) -> f32 {
@@ -255,25 +260,6 @@ impl Demon {
             self.armor
         }
     }
-    pub fn reach(&self) -> f32 {
-        match self.kind {
-            Kind::Wolf | Kind::WolfKing => 2.4 * self.scale(),
-            Kind::Archer => 7.6,
-            Kind::Iron | Kind::Boss => 2.8,
-            _ => 1.62 * self.scale(),
-        }
-    }
-    pub fn charge(&self) -> u8 {
-        match self.kind {
-            Kind::Wolf | Kind::WolfKing => 22,
-            Kind::Fox => 18,
-            Kind::Archer => 44,
-            Kind::Iron | Kind::Boss => 42,
-            _ if self.elite() => 29,
-            _ => 34,
-        }
-    }
-
     fn advance(&mut self, targets: &mut [Target<'_>], separation: Vec2) {
         self.previous = self.pos;
         self.flash = self.flash.saturating_sub(1);
@@ -373,7 +359,7 @@ impl Demon {
         }
         self.windup_target = None;
         self.slash = 10;
-        self.rest = 46;
+        self.rest = self.attack().recovery;
         if let Some(t) = target {
             let diff = t.pos - self.pos;
             let inside = if let Some(width) = self.line_width() {
@@ -386,7 +372,7 @@ impl Demon {
                 return;
             }
         }
-        if self.overhead && matches!(self.kind, Kind::Iron | Kind::Boss) {
+        if self.overhead && self.attack().braced {
             self.rest = 90;
         }
     }
@@ -425,8 +411,7 @@ impl Demon {
             self.fallen = 20;
             return;
         }
-        let armored =
-            matches!(self.kind, Kind::Iron | Kind::Boss) && (1..=14).contains(&self.windup);
+        let armored = self.attack().braced && (1..=14).contains(&self.windup);
         if path
             || armored
             || self.elite() && matches!(kind, Strike::Light | Strike::Return | Strike::Dash)

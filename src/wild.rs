@@ -2,7 +2,6 @@
 //! home and countdown, even if the arena's storage is reordered.
 use crate::{
     enemy::{Arena, Demon, Target},
-    inventory::EnemyRank,
     scene::Region,
 };
 use bevy::prelude::*;
@@ -23,37 +22,20 @@ pub enum Kind {
     Beast,
     Wraith,
     Boss,
+    Tusk,
+    Charcoal,
+    AxeChief,
+    Hook,
+    ReedBow,
+    Claw,
+    InkHound,
+    Stele,
+    InkSpirit,
 }
+mod species;
 use Kind::*;
 
 impl Kind {
-    pub fn name(self) -> &'static str {
-        match self {
-            Guard => "演武守卫",
-            Wolf => "灰脊狼",
-            Fox => "赤尾狐",
-            Bandit => "环刀匪",
-            Archer => "短弓手",
-            Raider => "水匪",
-            Armored => "重甲山匪",
-            WolfKing => "狼王",
-            Chief => "山匪头目",
-            Iron => "铁辕",
-            Beast => "山兽",
-            Wraith => "墨妖",
-            Boss => "沉砚妖王",
-        }
-    }
-
-    pub fn rank(self) -> EnemyRank {
-        match self {
-            Armored | Beast => EnemyRank::Enhanced,
-            WolfKing | Chief | Iron => EnemyRank::Elite,
-            Boss => EnemyRank::Boss,
-            _ => EnemyRank::Normal,
-        }
-    }
-
     fn delay(self, roll: u32) -> u16 {
         self.rank().encounter().delay(roll)
     }
@@ -131,7 +113,12 @@ impl Home {
         m.face = (self.region.entry() - pos).normalize_or(Vec2::NEG_Y);
         m.kind = kind;
         m.level = level;
-        m.armor = i32::from(level) + if kind == Armored { 18 } else { 0 };
+        m.armor = i32::from(level)
+            + if matches!(kind, Armored | Stele) {
+                18
+            } else {
+                0
+            };
         m.home = Some(self);
         m
     }
@@ -313,7 +300,11 @@ impl Population {
             if m.hp == 0 {
                 continue;
             }
-            let radius = if m.kind == Archer { 8. } else { 5.8 };
+            let radius = match m.kind {
+                Archer | InkSpirit => 8.,
+                ReedBow => 9.,
+                _ => 5.8,
+            };
             self.alerts[home.pack] |= targets.iter().any(|a| {
                 a.combat.life > 0
                     && home.in_bounds(home.local(a.pos))
@@ -355,29 +346,12 @@ impl Population {
 }
 
 impl Demon {
-    pub fn line_width(&self) -> Option<f32> {
-        match self.kind {
-            Wolf | WolfKing => Some(0.54 * self.scale()),
-            Archer => Some(0.35),
-            Iron | Boss if self.overhead => Some(0.72),
-            _ => None,
-        }
-    }
-
-    pub fn threat(&self) -> f32 {
-        match self.kind {
-            Chief | Iron | Boss => 145.,
-            Fox => 75.,
-            _ => crate::enemy::THREAT,
-        }
-    }
-
     pub(crate) fn can_target(&self, pos: Vec3) -> bool {
         self.home.is_none_or(|h| h.accepts(pos))
     }
 
     pub(crate) fn clear_shot(&self, pos: Vec3) -> bool {
-        self.kind != Archer || self.home.is_some_and(|h| h.clear(self.pos, pos))
+        !self.attack().projectile || self.home.is_some_and(|h| h.clear(self.pos, pos))
     }
 
     pub(crate) fn return_home(&mut self) {
@@ -397,7 +371,7 @@ impl Demon {
             Guard if self.elite() => 15,
             Guard => 10,
             Boss => 40 + 3 * i32::from(self.level),
-            WolfKing | Chief | Iron => 12 + 2 * i32::from(self.level),
+            WolfKing | Chief | Iron | AxeChief | Claw => 12 + 2 * i32::from(self.level),
             _ => 5 + i32::from(self.level),
         }
     }

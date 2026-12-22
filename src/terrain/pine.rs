@@ -1,7 +1,7 @@
 //! Songyan Ridge. The western charcoal trail branches from the approach.
 //! At the eastern fork a raised timber path and a sheltered low road reconnect.
 use super::{Camp, Kind, Kind::*, Plan};
-use crate::wild::Kind::{Bandit, Beast, Chief, Wolf};
+use crate::wild::Kind::{AxeChief, Charcoal, Tusk, Wolf};
 use bevy::prelude::*;
 
 const MAIN: &[Vec2] = &[
@@ -63,25 +63,25 @@ pub(super) const PLAN: Plan = Plan {
         ("云松栈道", vec2(56., 113.)),
         ("落松坳", MAIN[7]),
         ("山寨", MAIN[9]),
-        ("山匪头目", ELITE),
+        (AxeChief.name(), ELITE),
     ],
     camps: &[
-        Camp::new(MAIN[2], 12, 3, &[Wolf, Beast]),
-        Camp::new(MAIN[3], 14, 4, &[Bandit, Wolf]),
-        Camp::new(KILNS[1], 15, 4, &[Wolf, Beast]),
-        Camp::new(HIGH[1], 16, 3, &[Bandit, Wolf]),
-        Camp::new(MAIN[4], 17, 5, &[Beast, Wolf, Bandit]),
-        Camp::new(KILNS[2], 18, 5, &[Wolf, Beast, Wolf]),
-        Camp::new(LOW[1], 19, 5, &[Beast, Bandit]),
-        Camp::new(MAIN[5], 20, 6, &[Bandit, Wolf, Beast]),
-        Camp::new(KILNS[3], 21, 6, &[Wolf, Beast, Beast]),
-        Camp::new(MAIN[6], 22, 7, &[Beast, Wolf, Bandit]),
-        Camp::new(LOW[3], 23, 6, &[Bandit, Beast]),
-        Camp::new(MAIN[7], 24, 8, &[Wolf, Beast, Bandit]),
-        Camp::new(HIGH[6], 25, 4, &[Bandit, Wolf]),
-        Camp::new(MAIN[8], 26, 8, &[Beast, Wolf, Bandit]),
-        Camp::new(MAIN[9], 28, 8, &[Bandit, Bandit, Beast]),
-        Camp::new(ELITE, 30, 1, &[Chief]),
+        Camp::new(MAIN[2], 12, 3, &[Wolf, Tusk]),
+        Camp::new(MAIN[3], 14, 4, &[Charcoal, Wolf]),
+        Camp::new(KILNS[1], 15, 4, &[Wolf, Tusk]),
+        Camp::new(HIGH[1], 16, 3, &[Charcoal, Wolf]),
+        Camp::new(MAIN[4], 17, 5, &[Tusk, Wolf, Charcoal]),
+        Camp::new(KILNS[2], 18, 5, &[Wolf, Tusk, Wolf]),
+        Camp::new(LOW[1], 19, 5, &[Tusk, Charcoal]),
+        Camp::new(MAIN[5], 20, 6, &[Charcoal, Wolf, Tusk]),
+        Camp::new(KILNS[3], 21, 6, &[Wolf, Tusk, Tusk]),
+        Camp::new(MAIN[6], 22, 7, &[Tusk, Wolf, Charcoal]),
+        Camp::new(LOW[3], 23, 6, &[Charcoal, Tusk]),
+        Camp::new(MAIN[7], 24, 8, &[Wolf, Tusk, Charcoal]),
+        Camp::new(HIGH[6], 25, 4, &[Charcoal, Wolf]),
+        Camp::new(MAIN[8], 26, 8, &[Tusk, Wolf, Charcoal]),
+        Camp::new(MAIN[9], 28, 8, &[Charcoal, Charcoal, Tusk]),
+        Camp::new(ELITE, 30, 1, &[AxeChief]),
     ],
 };
 

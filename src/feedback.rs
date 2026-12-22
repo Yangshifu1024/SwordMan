@@ -526,7 +526,7 @@ fn draw(
         .iter()
         .filter(|m| m.hp > 0 && m.pos.distance_squared(feet) < 19. * 19.)
     {
-        let p = m.previous.lerp(m.pos, alpha) + Vec3::Y * 1.86 * m.scale() + up * 0.14;
+        let p = m.previous.lerp(m.pos, alpha) + Vec3::Y * m.bar_height() + up * 0.14;
         let width = 1.03 * m.scale();
         let fill = m.hp as f32 / m.max as f32;
         brush.bar(p, width + 0.056, 0.137, [0.015, 0.009, 0.027, 1.]);

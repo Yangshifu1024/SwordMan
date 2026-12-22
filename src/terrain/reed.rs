@@ -1,6 +1,6 @@
 //! Bailu Crossing. A footbridge and a shallow ford link the two banks.
 use super::{Camp, Channel, Kind, Kind::*, Plan, Stonework, at, scenery, y};
-use crate::wild::Kind::{Archer, Iron, Raider, Wraith};
+use crate::wild::Kind::{Claw, Hook, ReedBow, Wraith};
 use bevy::prelude::*;
 
 const MAIN: &[Vec2] = &[
@@ -68,26 +68,26 @@ pub(super) const PLAN: Plan = Plan {
         ("苇洲", FENS[2]),
         ("水寨", STOCKADE[1]),
         ("南汊", MAIN[9]),
-        ("铁辕", MAIN[10]),
+        (Claw.name(), MAIN[10]),
     ],
     camps: &[
-        Camp::new(MAIN[2], 15, 3, &[Raider, Wraith, Raider]),
-        Camp::new(MARSH[1], 16, 4, &[Wraith, Raider]),
-        Camp::new(MAIN[3], 17, 4, &[Raider, Archer, Raider]),
-        Camp::new(MARSH[2], 18, 5, &[Raider, Wraith, Raider, Archer]),
-        Camp::new(MAIN[5], 20, 5, &[Wraith, Raider]),
-        Camp::new(FORD[1], 21, 4, &[Archer, Raider]),
-        Camp::new(MAIN[6], 23, 6, &[Raider, Raider, Wraith]),
-        Camp::new(FENS[1], 24, 4, &[Archer, Wraith]),
-        Camp::new(FENS[2], 25, 6, &[Raider, Wraith, Raider]),
-        Camp::new(MAIN[7], 26, 6, &[Wraith, Raider, Archer]),
-        Camp::new(FENS[3], 27, 7, &[Wraith, Wraith, Raider]),
-        Camp::new(STOCKADE[1], 28, 5, &[Raider, Archer, Archer]),
-        Camp::new(MAIN[8], 29, 7, &[Raider, Raider, Archer, Wraith]),
-        Camp::new(FENS[4], 30, 7, &[Wraith, Raider]),
-        Camp::new(MAIN[9], 32, 8, &[Raider, Archer, Wraith, Raider]),
-        Camp::new(STOCKADE[2], 33, 7, &[Archer, Raider, Raider]),
-        Camp::new(MAIN[10], 35, 1, &[Iron]),
+        Camp::new(MAIN[2], 15, 3, &[Hook, Wraith, Hook]),
+        Camp::new(MARSH[1], 16, 4, &[Wraith, Hook]),
+        Camp::new(MAIN[3], 17, 4, &[Hook, ReedBow, Hook]),
+        Camp::new(MARSH[2], 18, 5, &[Hook, Wraith, Hook, ReedBow]),
+        Camp::new(MAIN[5], 20, 5, &[Wraith, Hook]),
+        Camp::new(FORD[1], 21, 4, &[ReedBow, Hook]),
+        Camp::new(MAIN[6], 23, 6, &[Hook, Hook, Wraith]),
+        Camp::new(FENS[1], 24, 4, &[ReedBow, Wraith]),
+        Camp::new(FENS[2], 25, 6, &[Hook, Wraith, Hook]),
+        Camp::new(MAIN[7], 26, 6, &[Wraith, Hook, ReedBow]),
+        Camp::new(FENS[3], 27, 7, &[Wraith, Wraith, Hook]),
+        Camp::new(STOCKADE[1], 28, 5, &[Hook, ReedBow, ReedBow]),
+        Camp::new(MAIN[8], 29, 7, &[Hook, Hook, ReedBow, Wraith]),
+        Camp::new(FENS[4], 30, 7, &[Wraith, Hook]),
+        Camp::new(MAIN[9], 32, 8, &[Hook, ReedBow, Wraith, Hook]),
+        Camp::new(STOCKADE[2], 33, 7, &[ReedBow, Hook, Hook]),
+        Camp::new(MAIN[10], 35, 1, &[Claw]),
     ],
 };
 
@@ -314,7 +314,7 @@ mod tests {
             assert!(!terrain::on_reed_bank(point, vec2(point.x, MID)));
             assert!(mob.reach() < RIVER.south - RIVER.north);
             assert!(point.distance(crate::residents::FERRY) > mob.reach());
-            if mob.kind == Archer {
+            if mob.kind == ReedBow {
                 banks[usize::from(point.y > RIVER.south)] = true;
             }
         }

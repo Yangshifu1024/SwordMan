@@ -1,4 +1,6 @@
 mod balance;
+mod bestiary;
+mod capture;
 mod character;
 mod chime;
 mod combat;
@@ -116,13 +118,24 @@ fn main() {
     let service = std::env::args().any(|a| a == "--service-preview");
     let wardrobe = std::env::args().any(|a| a == "--wardrobe-preview");
     let character = std::env::args().any(|a| a == "--character-preview");
+    let bestiary = std::env::args().any(|a| a == "--bestiary-preview");
     let benchmark = std::env::args().any(|a| a == "--field-profile");
-    let warm =
-        service || field || residents || journey || profile || benchmark || wardrobe || character;
+    let warm = bestiary
+        || service
+        || field
+        || residents
+        || journey
+        || profile
+        || benchmark
+        || wardrobe
+        || character;
     let scripted = warm
         || demo
         || battle_demo
         || std::env::args().any(|a| matches!(a.as_str(), "--town-preview" | "--preview"));
+    if scripted && !profile && !benchmark && std::env::args().any(|a| a == "--offscreen") {
+        capture::install(&mut app);
+    }
     settings::install(&mut app, scripted);
     if !scripted || warm {
         loading::install(&mut app, launched);
@@ -147,7 +160,9 @@ fn main() {
     compass::install(&mut app);
     nameplates::install(&mut app);
     chime::install(&mut app);
-    if benchmark {
+    if bestiary {
+        bestiary::install(&mut app);
+    } else if benchmark {
         field_profile::install(&mut app);
     } else if character {
         panels::model_preview::install(&mut app);

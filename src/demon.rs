@@ -150,9 +150,7 @@ fn spawn(
     ];
     let models = [false, true].map(|elite| pieces.map(|part| meshes.add(mesh(part, elite))));
     let mut models = models.to_vec();
-    for k in [
-        Wolf, Fox, Bandit, Archer, Raider, Armored, WolfKing, Chief, Iron, Beast, Wraith, Boss,
-    ] {
+    for k in Kind::FIELD {
         debug_assert_eq!(models.len(), k as usize + 1);
         models.push(pieces.map(|part| meshes.add(field::make(k, part))));
     }
@@ -280,7 +278,13 @@ fn animate(
                 ),
                 Part::Arm(s) => (
                     vec3(0., 0.99 + bob, s * 0.425),
-                    if s > 0. {
+                    if m.kind == ReedBow && s > 0. {
+                        -0.24 * (1. - lift) - 0.09 * walk + 0.21 * strike
+                    } else if m.kind == Claw {
+                        0.22 + 0.85 * lift - 1.18 * strike - 0.17 * s * walk
+                    } else if m.kind == InkSpirit {
+                        -0.1 + 0.64 * lift - 0.35 * strike
+                    } else if s > 0. {
                         0.3 + 1.11 * lift - 1.6 * strike - 0.24 * walk
                     } else {
                         -0.27 + 0.26 * walk - 0.48 * lift

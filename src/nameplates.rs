@@ -307,7 +307,7 @@ fn project(
                     && let Some(mob) = arena.mobs.get(*index)
                     && let Some(label) = Label::enemy(mob)
                 {
-                    add(label, tr.translation(), 1.86 * mob.scale(), 0.26);
+                    add(label, tr.translation(), mob.bar_height(), 0.26);
                 }
             }
         }
