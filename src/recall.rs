@@ -58,18 +58,10 @@ pub fn unavailable(
     if matches!(v.scene, Scene::Court(_)) {
         return Some("演武中无法施展");
     }
-    if arena
-        .wild
-        .as_ref()
-        .is_some_and(|pop| pop.region == crate::scene::Region::Gorge)
-        && arena
-            .mobs
-            .iter()
-            .any(|m| m.kind == crate::wild::Kind::Boss && m.hp > 0)
-        && (h.feet(1.) - crate::scene::Region::Gorge.origin())
-            .xz()
-            .distance(crate::wild::BOSS_HOME)
-            < 14.
+    if let Some(pop) = &arena.wild
+        && let Some(center) = pop.region.boss_home()
+        && (h.feet(1.) - pop.region.origin()).xz().distance(center) < 14.
+        && arena.mobs.iter().any(|m| m.kind.is_boss() && m.hp > 0)
     {
         return Some("决战中无法施展");
     }
@@ -185,24 +177,37 @@ fn bind_confirm_cancel_save_and_damage_on_the_last_tick() {
 
 #[test]
 fn defeated_boss_releases_recall_until_a_rematch_starts() {
-    use crate::{enemy::Arena, scene::Region::Gorge, wild::BOSS_HOME};
-    let mut arena = Arena::wild(Gorge);
-    let v = Visit {
-        scene: Scene::Field(Gorge),
-        ..default()
+    use crate::{
+        enemy::Arena,
+        scene::Region::{Gorge, Sun},
+        wild::Kind,
     };
-    let h = Hero::field(Gorge, BOSS_HOME);
-    assert_eq!(
-        unavailable(&h, &v, InnId::RAIN, &arena),
-        Some("决战中无法施展")
-    );
-    arena
-        .mobs
-        .iter_mut()
-        .find(|m| m.kind == crate::wild::Kind::Boss)
-        .unwrap()
-        .hp = 0;
-    assert_eq!(unavailable(&h, &v, InnId::RAIN, &arena), None);
-    assert!(arena.reset_boss());
-    assert!(unavailable(&h, &v, InnId::RAIN, &arena).is_some());
+    for (r, kind, level) in [(Gorge, Kind::Boss, 50), (Sun, Kind::SunLord, 100)] {
+        let mut arena = Arena::wild(r);
+        let v = Visit {
+            scene: Scene::Field(r),
+            ..default()
+        };
+        let center = r.boss_home().unwrap();
+        let h = Hero::field(r, center);
+        assert_eq!(
+            unavailable(&h, &v, InnId::RAIN, &arena),
+            Some("决战中无法施展")
+        );
+        assert!(!arena.reset_boss());
+        let boss = arena.mobs.iter_mut().find(|m| m.kind == kind).unwrap();
+        let id = boss.id();
+        boss.hp = 0;
+        for _ in 0..1800 {
+            arena.vacant_tick();
+        }
+        assert_eq!(unavailable(&h, &v, InnId::RAIN, &arena), None);
+        assert!(arena.reset_boss());
+        let boss = arena.mobs.iter().find(|m| m.kind == kind).unwrap();
+        assert_ne!(id, boss.id());
+        assert_eq!(boss.level, level);
+        assert_eq!(boss.hp, boss.max);
+        assert_eq!((boss.pos - r.origin()).xz(), center);
+        assert!(unavailable(&h, &v, InnId::RAIN, &arena).is_some());
+    }
 }

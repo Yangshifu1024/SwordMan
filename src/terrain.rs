@@ -9,6 +9,7 @@ mod preparation;
 mod reed;
 mod scenery;
 mod structures;
+mod sun;
 
 use crate::{
     court::geometry::{Stonework, polar},
@@ -124,6 +125,7 @@ fn plan(region: Region) -> Option<&'static Plan> {
         Region::Gorge => Some(&gorge::PLAN),
         Region::Canyon => Some(&canyon::PLAN),
         Region::Dunes => Some(&dunes::PLAN),
+        Region::Sun => Some(&sun::PLAN),
         Region::Chama => None,
     }
 }
@@ -197,6 +199,8 @@ enum Kind {
     RampDown,
     Railing,
     Palm,
+    Sluice,
+    SunColumn,
     WaterJar,
 }
 use Kind::*;
@@ -298,6 +302,7 @@ pub(crate) fn perch(region: Region, local: Vec2) -> bool {
 fn clearing(region: Region, p: Vec2) -> bool {
     match region {
         Region::Gorge => gorge::clearing(p),
+        Region::Sun => sun::clearing(p),
         Region::Canyon => canyon::firing_lane(p),
         _ => false,
     }
@@ -380,6 +385,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
         Region::Gorge => gorge::landmarks(&mut add),
         Region::Canyon => canyon::landmarks(&mut add),
         Region::Dunes => dunes::landmarks(&mut add),
+        Region::Sun => sun::landmarks(&mut add),
     }
     // A reproducible field layout shared by graphics and headless worlds.
     // Keep adjoining clearings and the forks themselves open for combat.
@@ -413,6 +419,9 @@ fn landmarks(region: Region) -> Vec<Lot> {
                 Region::Dunes if r < 0.18 => (Cliff, 4.8, 1.3 + rand() * 1.6),
                 Region::Dunes if r < 0.41 => (Cliff, 2.9, 0.82 + rand() * 0.54),
                 Region::Dunes => continue,
+                Region::Sun if r < 0.22 => (SunColumn, 1.64, 1.4 + rand() * 4.2),
+                Region::Sun if r < 0.74 => (Cliff, 3.14, 1.2 + rand() * 2.2),
+                Region::Sun => continue,
                 _ if r < 0.4 => (Rock, 2.8, 1.1 + rand() * 2.),
                 _ if r > 0.88 => (Gold, 0.52, 4.2 + rand()),
                 _ => (Pine, 0.62, 3.8 + rand() * 2.3),
@@ -613,7 +622,7 @@ mod tests {
 
     #[test]
     fn western_roads_connect_every_camp_and_have_accessible_landmarks() {
-        for r in [Region::Canyon, Region::Dunes] {
+        for r in [Region::Canyon, Region::Dunes, Region::Sun] {
             let plan = plan(r).unwrap();
             let main = plan.roads[0].0;
             for &(branch, _) in &plan.roads[1..] {

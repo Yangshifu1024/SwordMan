@@ -4,6 +4,7 @@ pub(crate) mod atlas;
 pub(crate) mod buildings;
 pub(crate) mod chixia;
 mod landscape;
+mod layers;
 mod models;
 pub(crate) mod occlusion;
 use models::Model;
@@ -40,6 +41,13 @@ impl Visit {
         Self {
             scene: Scene::Town,
             ..default()
+        }
+    }
+    pub fn home(&self) -> City {
+        if matches!(self.scene, Scene::Court(_)) {
+            self.court_origin
+        } else {
+            self.scene.home()
         }
     }
     pub fn in_town(&self) -> bool {
@@ -80,8 +88,8 @@ impl Visit {
                 } else if local.y < 8. && local.x.abs() < 6. {
                     *self = Self::in_city(r.city().home());
                     hero.relocate(Hero::in_city(r.city(), r.gate()));
-                } else if r == Region::Gorge
-                    && (4.0..=8.).contains(&local.distance(crate::wild::BOSS_HOME))
+                } else if let Some(center) = r.boss_home()
+                    && (4.0..=8.).contains(&local.distance(center))
                 {
                     arenas.get_mut(self.scene).reset_boss();
                 } else if hero.grounded
@@ -323,6 +331,7 @@ enum Motion {
 }
 #[derive(Component)]
 struct Moving {
+    scene: Scene,
     anim: Motion,
     base: Vec3,
 }
@@ -385,13 +394,21 @@ pub fn build(
         let origin = scene.origin();
         spawn_blocks(&mut cmd, &town, origin);
         let solid = finishes.solid(scene);
+        let root = cmd
+            .spawn((
+                layers::CityLayer(scene),
+                Transform::default(),
+                Visibility::Hidden,
+            ))
+            .id();
         if scene == Scene::Town {
-            town.spawn_models(&mut cmd, &assets, solid);
+            town.spawn_models(&mut cmd, &assets, solid, root);
         }
         // Coarse cells let the camera and shadow frustum cull distant forests
         // without submitting dozens of tiny batches in the atlas.
         for ground in town.ground.spatial_batches(64.) {
             cmd.spawn((
+                ChildOf(root),
                 Mesh3d(meshes.add(ground.finish())),
                 MeshMaterial3d(solid.clone()),
                 Transform::from_translation(origin),
@@ -399,6 +416,7 @@ pub fn build(
         }
         for p in town.pieces.drain(..) {
             let mut e = cmd.spawn((
+                ChildOf(root),
                 Mesh3d(meshes.add(p.mesh.finish())),
                 MeshMaterial3d(solid.clone()),
                 Transform::from_translation(origin + p.pos)
@@ -412,6 +430,7 @@ pub fn build(
                     e.insert(person);
                 }
                 e.insert(Moving {
+                    scene,
                     anim,
                     base: origin + p.pos,
                 });
@@ -463,7 +482,10 @@ fn animate(
         return;
     }
     let t = time.elapsed_secs();
-    for (Moving { anim, base }, mut tr) in &mut q {
+    for (Moving { scene, anim, base }, mut tr) in &mut q {
+        if visit.scene != *scene {
+            continue;
+        }
         match *anim {
             Motion::Wheel => {
                 tr.rotation = Quat::from_rotation_y(1.0) * Quat::from_rotation_x(t * 0.46)
@@ -497,6 +519,8 @@ impl Plugin for Qingmo {
     fn build(&self, app: &mut App) {
         models::register(app.world().resource());
         occlusion::install(app);
+        layers::install(app);
+        chixia::install(app);
         app.add_systems(Startup, build)
             .add_systems(Update, (animate, atlas::lens))
             .add_systems(

@@ -6,10 +6,13 @@ use crate::{
     enemy::Arena,
     movement::Hero,
     progression::Progress,
-    scene::{Arenas, Region::Gorge, Scene},
+    scene::{
+        Arenas,
+        Region::{Gorge, Sun},
+        Scene,
+    },
     settings::{Aa, Quality, Settings, Shadows},
     town::Visit,
-    wild::{BOSS_HOME, Kind},
 };
 use bevy::{
     prelude::*,
@@ -46,7 +49,7 @@ fn advance(
     pending: Query<(), With<Screenshot>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if take.cut == 6 {
+    if take.cut == 12 {
         take.tail += 1;
         if take.tail == 1 {
             local.into_inner().0.combat.life = 0;
@@ -61,30 +64,46 @@ fn advance(
         return;
     }
     let (mut h, mut v, mut p) = local.into_inner();
-    let low = take.cut >= 3;
+    let low = take.cut >= 6;
     let phase = take.cut % 3;
-    let (level, hp, pattern) = [
-        (30, 100, Pattern::Split),
-        (40, 61, Pattern::Tide),
-        (50, 27, Pattern::Finish),
-    ][phase];
+    let (region, name, shots) = if take.cut % 6 < 3 {
+        (
+            Gorge,
+            "king",
+            [
+                (30, 100, Pattern::Split),
+                (40, 61, Pattern::Tide),
+                (50, 27, Pattern::Finish),
+            ],
+        )
+    } else {
+        (
+            Sun,
+            "sun-lord",
+            [
+                (80, 100, Pattern::Gate),
+                (90, 61, Pattern::Wave),
+                (100, 27, Pattern::Seal),
+            ],
+        )
+    };
+    let (level, hp, pattern) = shots[phase];
     if take.frames == 0 {
-        if take.cut == 3 {
+        if take.cut == 6 {
             settings.quality = Quality {
                 aa: Aa::Off,
                 shadows: Shadows::Off,
             };
         }
-        v.scene = Scene::Field(Gorge);
+        v.scene = Scene::Field(region);
         *p = Progress { level, ..default() };
-        h.reset_to(Hero::field(Gorge, BOSS_HOME + vec2(-0.5, 2.35)));
+        h.reset_to(Hero::field(
+            region,
+            region.boss_home().unwrap() + vec2(-0.5, 2.35),
+        ));
         h.combat.life = p.stats().max_life;
-        let mut arena = Arena::wild(Gorge);
-        let king = arena
-            .mobs
-            .iter_mut()
-            .find(|m| m.kind == Kind::Boss)
-            .unwrap();
+        let mut arena = Arena::wild(region);
+        let king = arena.mobs.iter_mut().find(|m| m.kind.is_boss()).unwrap();
         king.hp = king.max * hp / 100;
         *arenas.get_mut(v.scene) = arena;
     }
@@ -97,7 +116,7 @@ fn advance(
         .get(v.scene)
         .mobs
         .iter()
-        .find(|m| m.kind == Kind::Boss)
+        .find(|m| m.kind.is_boss())
         .unwrap();
     if king.sequence.pattern != pattern {
         return;
@@ -119,6 +138,8 @@ fn advance(
     if let Some(label) = shot {
         let q = if low { "low" } else { "high" };
         cmd.spawn(Screenshot::primary_window())
-            .observe(save_to_disk(format!("target/king-{level}-{q}-{label}.png")));
+            .observe(save_to_disk(format!(
+                "target/{name}-{level}-{q}-{label}.png"
+            )));
     }
 }

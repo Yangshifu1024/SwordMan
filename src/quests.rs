@@ -1,10 +1,11 @@
-//! First-chapter quest state. Kill credit, collected quantities, permanent
+//! City-specific quest state. Kill credit, collected quantities, permanent
 //! story flags and one-time reward claims have separate lifetimes.
+mod chixia;
 mod story;
 use crate::{
     inventory::{Bag, Item, Stack},
     progression::Progress,
-    scene::Region,
+    scene::{City, Region},
     wild::Kind,
 };
 use bevy::prelude::Component;
@@ -119,6 +120,12 @@ pub enum Quest {
     Pine,
     Reed,
     Gorge,
+    Letter,
+    Cart,
+    WaterMap,
+    Oasis,
+    Sluice,
+    Sun,
 }
 
 pub(crate) struct Details {
@@ -141,6 +148,39 @@ impl Quest {
         Self::Reed,
         Self::Gorge,
     ];
+    pub const fn at(city: City) -> [Self; 6] {
+        match city {
+            City::Qingmo => Self::ALL,
+            City::Chixia => [
+                Self::Letter,
+                Self::Cart,
+                Self::WaterMap,
+                Self::Oasis,
+                Self::Sluice,
+                Self::Sun,
+            ],
+        }
+    }
+    pub const fn city(self) -> City {
+        match self {
+            Self::Wolves | Self::Caravan | Self::Cargo | Self::Pine | Self::Reed | Self::Gorge => {
+                City::Qingmo
+            }
+            Self::Letter | Self::Cart | Self::WaterMap | Self::Oasis | Self::Sluice | Self::Sun => {
+                City::Chixia
+            }
+        }
+    }
+    fn prerequisite(self) -> Option<Quest> {
+        match self {
+            Self::Cart => Some(Self::Letter),
+            Self::WaterMap => Some(Self::Cart),
+            Self::Oasis => Some(Self::WaterMap),
+            Self::Sluice => Some(Self::Oasis),
+            Self::Sun => Some(Self::Sluice),
+            _ => None,
+        }
+    }
     pub fn details(self) -> Details {
         let (name, level, task, target, npc, xp, gold, item, count) = match self {
             Self::Wolves => (
@@ -209,6 +249,72 @@ impl Quest {
                 Item::LargePill,
                 5,
             ),
+            Self::Letter => (
+                "复航来信",
+                50,
+                "赤霞驿 · 交付来信",
+                1,
+                Npc::Clerk,
+                4000,
+                260,
+                Item::LargePill,
+                3,
+            ),
+            Self::Cart => (
+                "断辕失货",
+                51,
+                "赤岩峡道 · 赤岩双刃客",
+                12,
+                Npc::Trader,
+                12_000,
+                480,
+                Item::LargePill,
+                5,
+            ),
+            Self::WaterMap => (
+                "半卷水图",
+                60,
+                "赤岩峡道 · 崖哨掷矛手",
+                5,
+                Npc::Ink,
+                18_000,
+                620,
+                Item::LargePill,
+                6,
+            ),
+            Self::Oasis => (
+                "绿洲盐痕",
+                65,
+                "流沙古道 · 绿洲吹箭客",
+                12,
+                Npc::Boatman,
+                22_000,
+                780,
+                Item::LargePill,
+                8,
+            ),
+            Self::Sluice => (
+                "铜枢重启",
+                80,
+                "日轮遗址 · 铜枢卫",
+                12,
+                Npc::Ink,
+                30_000,
+                1050,
+                Item::JadePill,
+                5,
+            ),
+            Self::Sun => (
+                "日轮开闸",
+                95,
+                "日轮遗址 · 日轮闸主",
+                1,
+                Npc::Keeper,
+                42_000,
+                1600,
+                Item::JadePill,
+                8,
+            ),
         };
         Details {
             name,
@@ -245,6 +351,11 @@ pub struct Quests {
     muted: bool,
     iron_down: bool,
     rescued: bool,
+    // Original fields stay untouched so saves can resume the first city's
+    // exact tracking selection after a round trip to the second.
+    chixia_tracked: Option<Quest>,
+    chixia_muted: bool,
+    sun_defeated: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -258,6 +369,16 @@ pub enum Stage {
 impl Quests {
     pub fn validate(&self) -> Result<(), String> {
         if self.rescued && !self.iron_down
+            || self.tracked.is_some_and(|q| q.city() != City::Qingmo)
+            || self
+                .chixia_tracked
+                .is_some_and(|q| q.city() != City::Chixia)
+            || self.active.get(&Quest::Letter).is_some_and(|&n| n != 1)
+            || self.claimed.contains(&Quest::Sun) && !self.sun_defeated
+            || self
+                .active
+                .get(&Quest::Sun)
+                .is_some_and(|&n| n != u16::from(self.sun_defeated))
             || self
                 .active
                 .iter()
@@ -282,7 +403,7 @@ impl Quests {
         match q {
             Quest::Pine | Quest::Reed => self.rescued,
             Quest::Gorge => self.north_open(),
-            _ => true,
+            _ => q.prerequisite().is_none_or(|p| self.claimed.contains(&p)),
         }
     }
     pub fn pine_unlocked(&self) -> bool {
@@ -308,15 +429,26 @@ impl Quests {
 
     /// Returns the first newly accepted quest for a short notification.
     pub fn refresh(&mut self, level: u16) -> Option<Quest> {
+        self.refresh_at(City::Qingmo, level)
+    }
+
+    pub fn refresh_at(&mut self, city: City, level: u16) -> Option<Quest> {
         let mut first = None;
-        for q in Quest::ALL {
+        for q in Quest::at(city) {
             if level >= q.details().level
                 && self.available(q)
                 && !self.claimed.contains(&q)
                 && !self.active.contains_key(&q)
             {
-                self.active
-                    .insert(q, u16::from(q == Quest::Caravan && self.rescued));
+                // The letter travels with the player. Neither it nor the
+                // water-map clues are first-chapter cargo inventory items.
+                let met = match q {
+                    Quest::Letter => true,
+                    Quest::Caravan => self.rescued,
+                    Quest::Sun => self.sun_defeated,
+                    _ => false,
+                };
+                self.active.insert(q, u16::from(met));
                 first.get_or_insert(q);
             }
         }
@@ -339,6 +471,14 @@ impl Quests {
             (Region::Pine, _) => self.add(Quest::Pine, 1),
             (Region::Reed, _) => self.add(Quest::Reed, 1),
             (Region::Gorge, Kind::Boss) => self.add(Quest::Gorge, 1),
+            (Region::Canyon, Kind::CliffBlade) => self.add(Quest::Cart, 1),
+            (Region::Canyon, Kind::CliffDart) => self.add(Quest::WaterMap, 1),
+            (Region::Dunes, Kind::Blowgun) => self.add(Quest::Oasis, 1),
+            (Region::Sun, Kind::BronzeGuard) => self.add(Quest::Sluice, 1),
+            (Region::Sun, Kind::SunLord) => {
+                self.sun_defeated = true;
+                self.add(Quest::Sun, 1);
+            }
             _ => {}
         }
     }
@@ -366,16 +506,20 @@ impl Quests {
         self.active.get(&q) == Some(&q.details().target)
     }
 
-    pub(crate) fn deliveries(&self, npc: Npc) -> impl Iterator<Item = Quest> + '_ {
-        Quest::ALL
+    pub(crate) fn deliveries_at(&self, city: City, npc: Npc) -> impl Iterator<Item = Quest> + '_ {
+        Quest::at(city)
             .into_iter()
             .filter(move |&q| self.complete(q) && q.details().npc == npc)
     }
 
     pub fn ready(&self, npc: Npc) -> Option<Quest> {
-        self.deliveries(npc).next()
+        self.ready_at(City::Qingmo, npc)
+    }
+    pub fn ready_at(&self, city: City, npc: Npc) -> Option<Quest> {
+        self.deliveries_at(city, npc).next()
     }
 
+    #[cfg(test)]
     pub fn deliver(
         &mut self,
         q: Quest,
@@ -383,7 +527,20 @@ impl Quests {
         progress: &mut Progress,
         bag: &mut Bag,
     ) -> Result<(), String> {
+        self.deliver_at(City::Qingmo, q, npc, progress, bag)
+    }
+    pub fn deliver_at(
+        &mut self,
+        city: City,
+        q: Quest,
+        npc: Npc,
+        progress: &mut Progress,
+        bag: &mut Bag,
+    ) -> Result<(), String> {
         let d = q.details();
+        if q.city() != city {
+            return Err(format!("请前往{}交付这份委托", q.city().name()));
+        }
         if self.claimed.contains(&q) {
             return Err("这份酬谢已经领取".into());
         }
@@ -399,41 +556,64 @@ impl Quests {
         progress.gain(d.xp);
         self.active.remove(&q);
         self.claimed.insert(q);
-        if self.tracked == Some(q) {
-            self.tracked = None;
+        if self.tracking(city).0 == Some(q) {
+            self.track(city, None, false);
         }
-        self.refresh(progress.level);
+        self.refresh_at(city, progress.level);
         Ok(())
     }
 
-    fn pending(&self) -> impl Iterator<Item = Quest> + '_ {
-        Quest::ALL
+    fn tracking(&self, city: City) -> (Option<Quest>, bool) {
+        match city {
+            City::Qingmo => (self.tracked, self.muted),
+            City::Chixia => (self.chixia_tracked, self.chixia_muted),
+        }
+    }
+    fn track(&mut self, city: City, quest: Option<Quest>, muted: bool) {
+        match city {
+            City::Qingmo => (self.tracked, self.muted) = (quest, muted),
+            City::Chixia => (self.chixia_tracked, self.chixia_muted) = (quest, muted),
+        }
+    }
+
+    fn pending(&self, city: City) -> impl Iterator<Item = Quest> + '_ {
+        Quest::at(city)
             .into_iter()
             .filter(|&q| self.available(q) && !self.claimed.contains(&q))
     }
-
+    #[cfg(test)]
     pub fn current(&self) -> Option<Quest> {
-        if self.muted {
+        self.current_at(City::Qingmo)
+    }
+    pub fn current_at(&self, city: City) -> Option<Quest> {
+        let (tracked, muted) = self.tracking(city);
+        if muted {
             return None;
         }
-        self.tracked
+        tracked
             .filter(|&q| self.available(q) && !self.claimed.contains(&q))
-            .or_else(|| self.pending().find(|&q| self.active.contains_key(&q)))
-            .or_else(|| self.pending().next())
+            .or_else(|| self.pending(city).find(|&q| self.active.contains_key(&q)))
+            .or_else(|| self.pending(city).next())
     }
 
+    #[cfg(test)]
     pub fn cycle(&mut self) {
-        let next = if let Some(current) = self.current() {
-            self.pending().skip_while(|&q| q != current).nth(1)
-        } else {
-            self.pending().next()
-        };
-        self.muted = next.is_none();
-        self.tracked = next;
+        self.cycle_at(City::Qingmo)
     }
-
+    pub fn cycle_at(&mut self, city: City) {
+        let next = if let Some(current) = self.current_at(city) {
+            self.pending(city).skip_while(|&q| q != current).nth(1)
+        } else {
+            self.pending(city).next()
+        };
+        self.track(city, next, next.is_none());
+    }
+    #[cfg(test)]
     pub fn destination(&self) -> Option<Npc> {
-        self.current()
+        self.destination_at(City::Qingmo)
+    }
+    pub fn destination_at(&self, city: City) -> Option<Npc> {
+        self.current_at(city)
             .filter(|&q| self.complete(q))
             .map(|q| q.details().npc)
     }
@@ -442,6 +622,9 @@ impl Quests {
         let d = q.details();
         if self.claimed.contains(&q) {
             return "已完成".into();
+        }
+        if q.city() == City::Chixia {
+            return self.chixia_status(q, level);
         }
         if !self.available(q) {
             return if q == Quest::Gorge {
@@ -483,10 +666,17 @@ impl Quests {
         )
     }
 
+    #[cfg(test)]
     pub fn tracker(&self, level: u16) -> Option<(&'static str, String)> {
-        match self.current() {
+        self.tracker_at(City::Qingmo, level)
+    }
+    pub fn tracker_at(&self, city: City, level: u16) -> Option<(&'static str, String)> {
+        match self.current_at(city) {
             Some(q) => Some((q.name(), self.status(q, level))),
-            None if self.muted => None,
+            None if self.tracking(city).1 => None,
+            None if city == City::Chixia => {
+                Some(("第二章委托已全部完成", "赤霞城 · 水渠复流".into()))
+            }
             None => Some(("第一章委托已全部完成", String::new())),
         }
     }
@@ -518,9 +708,10 @@ impl Quests {
     }
 
     pub fn follow(&mut self, q: Quest) {
-        if self.pending().any(|p| p == q) {
-            self.muted = self.current() == Some(q);
-            self.tracked = (!self.muted).then_some(q);
+        let city = q.city();
+        if self.pending(city).any(|p| p == q) {
+            let muted = self.current_at(city) == Some(q);
+            self.track(city, (!muted).then_some(q), muted);
         }
     }
 }

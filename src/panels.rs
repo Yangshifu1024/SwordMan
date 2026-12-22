@@ -242,11 +242,11 @@ pub fn input(
         return;
     }
     if active == Some(Page::Tasks) {
-        let all = crate::quests::Quest::ALL;
+        let all = crate::quests::Quest::at(v.home());
         if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
             let focus = panels
                 .inspect
-                .or_else(|| all.iter().position(|&t| Some(t) == q.current()))
+                .or_else(|| all.iter().position(|&t| Some(t) == q.current_at(v.home())))
                 .unwrap_or(0);
             let step = if keys.just_pressed(ArrowDown) {
                 1
@@ -258,7 +258,7 @@ pub fn input(
             if let Some(i) = panels.inspect {
                 q.follow(all[i]);
             } else {
-                q.cycle();
+                q.cycle_at(v.home());
             }
         }
         return;
@@ -337,7 +337,7 @@ pub fn input(
             panels.mark = None;
             panels.notify(format!(
                 "驿车抵达{}    归燕诀仍指向{}",
-                v.scene.home().name(),
+                v.home().name(),
                 c.inn.destination().unwrap().0
             ));
         }

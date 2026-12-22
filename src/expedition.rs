@@ -9,7 +9,7 @@ use crate::{
         Scene,
     },
     town::Visit,
-    wild::{BOSS_HOME, Kind},
+    wild::BOSS_HOME,
 };
 use bevy::{
     prelude::*,
@@ -40,6 +40,7 @@ const FIELD: Tour = Tour {
         (192, Chama, 22., 95., 10),
         (212, Canyon, -6., 38., 51),
         (230, Dunes, 22., 90., 70),
+        (248, Sun, 0., 112., 87),
     ],
     buttons: &[
         (7, 20, KeyCode::KeyJ),
@@ -63,6 +64,7 @@ const FIELD: Tour = Tour {
         (199, "field-199"),
         (220, "field-canyon"),
         (238, "field-dunes"),
+        (256, "field-sun"),
     ],
 };
 
@@ -198,6 +200,42 @@ const DUNE_ROAD: Tour = Tour {
     ],
 };
 
+const SUN_COURT: Tour = Tour {
+    cuts: &[
+        (1, Sun, 0., 5., 80),
+        (31, Sun, -7., 37., 80),
+        (46, Sun, -28., 76., 85),
+        (78, Sun, 0., 112., 87),
+        (97, Sun, 43., 158., 94),
+        (118, Sun, 0., 177., 98),
+        (141, Sun, 0., 195., 100),
+        (
+            160,
+            Sun,
+            crate::wild::SUN_HOME.x - 2.1,
+            crate::wild::SUN_HOME.y - 1.,
+            100,
+        ),
+    ],
+    buttons: &[
+        (12, 12, KeyCode::KeyM),
+        (24, 24, KeyCode::KeyM),
+        (48, 73, KeyCode::KeyS),
+        (85, 90, KeyCode::KeyJ),
+    ],
+    shots: &[
+        (8, "sun-entry"),
+        (18, "sun-map"),
+        (38, "sun-aqueduct"),
+        (69, "sun-columns"),
+        (87, "sun-mirror"),
+        (105, "sun-sluice"),
+        (129, "sun-keeper"),
+        (149, "sun-gate"),
+        (166, "sun-boss"),
+    ],
+};
+
 fn route(flag: &str) -> Option<Tour> {
     match flag {
         "--field-preview" => Some(FIELD),
@@ -206,6 +244,7 @@ fn route(flag: &str) -> Option<Tour> {
         "--gorge-preview" => Some(INK_GORGE),
         "--canyon-preview" => Some(RED_CANYON),
         "--dunes-preview" => Some(DUNE_ROAD),
+        "--sun-preview" => Some(SUN_COURT),
         _ => None,
     }
 }
@@ -259,8 +298,10 @@ fn advance(
             };
             h.reset_to(Hero::field(r, vec2(x, z)));
             h.combat.life = p.stats().max_life;
-            if r == Gorge && BOSS_HOME.distance(vec2(x, z)) < 5. {
-                let dir = (BOSS_HOME - vec2(x, z)).normalize_or(Vec2::Y);
+            if let Some(center) = r.boss_home()
+                && center.distance(vec2(x, z)) < 5.
+            {
+                let dir = (center - vec2(x, z)).normalize_or(Vec2::Y);
                 h.combat.face = dir;
                 h.yaw = (-dir.y).atan2(dir.x);
             }
@@ -309,7 +350,9 @@ fn advance(
     let mut last = tour.shots.last().unwrap().0;
     // When finishing at the boss, observe the live attack clock. Its first
     // wind-up can start at different times as sight lines or pursuit evolve.
-    if let Some(&(arrival, Gorge, ..)) = tour.cuts.last()
+    if let Some(&(arrival, r, x, z, _)) = tour.cuts.last()
+        && let Some(center) = r.boss_home()
+        && center.distance(vec2(x, z)) < 5.
         && n >= arrival
     {
         if warning.is_none() {
@@ -317,11 +360,15 @@ fn advance(
                 .get(v.scene)
                 .mobs
                 .iter()
-                .find(|m| m.kind == Kind::Boss)
+                .find(|m| m.kind.is_boss())
                 .unwrap();
             if (5..=boss.charge() / 2).contains(&boss.windup) {
                 cmd.spawn(Screenshot::primary_window())
-                    .observe(save_to_disk("target/gorge-warning.png"));
+                    .observe(save_to_disk(if r == Sun {
+                        "target/sun-warning.png"
+                    } else {
+                        "target/gorge-warning.png"
+                    }));
                 *warning = Some(n);
             } else {
                 assert!(n < arrival + 120, "no visible boss wind-up in four seconds");
@@ -337,7 +384,7 @@ fn advance(
 
 #[test]
 fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
-    for tour in [RIDGE, MARSH, INK_GORGE, RED_CANYON, DUNE_ROAD] {
+    for tour in [RIDGE, MARSH, INK_GORGE, RED_CANYON, DUNE_ROAD, SUN_COURT] {
         assert_eq!(tour.cuts.first().unwrap().0, 1);
         for &(_, r, x, z, level) in tour.cuts {
             // A zero-height footbridge is walkable, but deliberately not

@@ -111,9 +111,7 @@ impl Dialogue {
         }
         let mut options = Vec::with_capacity(6);
         let west = p.city == crate::scene::City::Chixia;
-        if !west {
-            options.extend(p.quests.deliveries(self.npc).map(Claim));
-        }
+        options.extend(p.quests.deliveries_at(p.city, self.npc).map(Claim));
         match self.npc {
             Npc::Inn => options.extend([Bind, Rest]),
             Npc::Clerk if west => {

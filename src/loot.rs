@@ -116,7 +116,7 @@ pub fn settle(
         return;
     }
     for (c, mut v, mut h, mut p, mut q, mut bag, mut log) in &mut actors {
-        q.refresh(p.level);
+        q.refresh_at(v.home(), p.level);
         if let Scene::Field(region) = v.scene {
             let arena = arenas.get(v.scene);
             let before = (!h.combat.kills.is_empty()).then(|| p.clone());
@@ -137,7 +137,7 @@ pub fn settle(
                 log.scatter(v.scene, m.pos, stacks);
                 log.note(format!("{}  经验 +{xp}", m.kind.name()));
                 if p.gain(xp) > 0
-                    && let Some(new) = q.refresh(p.level)
+                    && let Some(new) = q.refresh_at(v.home(), p.level)
                 {
                     log.note(format!("新任务   {}", new.name()));
                 }

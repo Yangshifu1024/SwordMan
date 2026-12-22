@@ -122,11 +122,11 @@ pub(super) fn sync(
     };
     let defeated = region.is_some() && h.combat.life == 0;
     let boss = region.filter(|_| !defeated).and_then(|_| {
-        arenas.get(v.scene).mobs.iter().find(|m| {
-            m.kind == crate::wild::Kind::Boss
-                && m.hp > 0
-                && m.pos.distance_squared(h.feet(1.)) < 144.
-        })
+        arenas
+            .get(v.scene)
+            .mobs
+            .iter()
+            .find(|m| m.kind.is_boss() && m.hp > 0 && m.pos.distance_squared(h.feet(1.)) < 144.)
     });
     for (part, mut node, text, bg) in &mut parts {
         let show = match part {

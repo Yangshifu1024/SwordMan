@@ -74,6 +74,7 @@ impl Town {
         cmd: &mut Commands,
         assets: &AssetServer,
         mat: &Handle<StandardMaterial>,
+        root: Entity,
     ) {
         for &(model, pos) in &self.models {
             let (path, _) = model.asset();
@@ -84,6 +85,7 @@ impl Town {
             let handle = assets.load(primitive.from_asset(format!("embedded://{path}")));
             let half = model.visual_extent() * 0.5;
             cmd.spawn((
+                ChildOf(root),
                 Name::new(path),
                 Mesh3d(handle),
                 MeshMaterial3d(mat.clone()),

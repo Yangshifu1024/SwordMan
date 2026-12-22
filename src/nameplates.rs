@@ -73,7 +73,7 @@ impl Label {
                 m.kind.name()
             },
             level: m.level,
-            rank: if m.kind == Kind::Boss {
+            rank: if m.kind.is_boss() {
                 Rank::Boss
             } else if m.elite() {
                 Rank::Elite

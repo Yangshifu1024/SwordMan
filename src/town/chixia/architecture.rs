@@ -68,12 +68,11 @@ pub(super) fn build(t: &mut Town) {
 fn house(t: &mut Town, p: Vec3, w: f32, d: f32, stories: i32, landmark: bool) {
     let mut s = Stonework::default();
     let h = stories as f32 * 3.18 + 0.37;
+    let design = (p.x * 7. + p.z * 13.).abs() as usize;
     let color = if landmark {
         LIME
-    } else if p.x < 0. {
-        0xd49659
     } else {
-        0xdfaa6f
+        [0xcc8b59, 0xd69d62, 0xdfab71, 0xd98d53][design % 4]
     };
     let face = d * 0.5;
     s.block(y(h * 0.5), vec3(w, h, d), color);
@@ -144,6 +143,46 @@ fn house(t: &mut Town, p: Vec3, w: f32, d: f32, stories: i32, landmark: bool) {
             s.block(q - y(0.78), vec3(1.72, 0.13, 0.64), OCHRE);
         }
     }
+    if !landmark {
+        // The overhead camera sees the roof on the near side of each lane.
+        // Clay vents, reed mats and drying dates spare the open walking lanes.
+        let roof = y(h + 0.07);
+        let tint = [0xba7946, 0x986448, 0xc69257, 0xb57e4f][design % 4];
+        s.block(roof, vec3(w - 0.86, 0.056, d - 0.68), tint);
+        for sign in [-1., 1.] {
+            let q = roof + at(sign * (w * 0.5 - 0.86), -d * 0.27);
+            s.taper(q, q + y(0.79), 0.31, 0.26, 7, RUST);
+            s.taper(q + y(0.79), q + y(0.91), 0.29, 0.33, 7, SAND);
+            s.taper(q + y(0.91), q + y(0.93), 0.21, 0.21, 7, NIGHT);
+        }
+        if (p.z + p.x).abs() as i32 % 3 != 0 {
+            let q = roof + at(-w * 0.18, -0.29) + y(0.062);
+            for i in 0..8 {
+                s.block(
+                    q + at(0., i as f32 * 0.211 - 0.78),
+                    vec3(2.2, 0.085, 0.204),
+                    if i % 2 == 0 { OCHRE } else { SAND },
+                );
+            }
+            for x in [-0.86, 0.86] {
+                s.block(q + at(x, 0.) + y(0.065), vec3(0.069, 0.065, 1.86), TIMBER);
+            }
+            for j in 0..3 {
+                let a = roof + at(0.73 + (j % 2) as f32 * 1.42, j as f32 * 1.21 - 1.18);
+                s.taper(a, a + y(0.21), 0.48, 0.57, 8, TIMBER);
+                s.taper(a + y(0.21), a + y(0.25), 0.59, 0.59, 8, SAND);
+                s.crown(
+                    a + y(0.26),
+                    0.48,
+                    if j == 0 {
+                        [0x734c21, 0xb77730, 0xe69832]
+                    } else {
+                        [0x843325, 0xaa4025, 0xca5830]
+                    },
+                );
+            }
+        }
+    }
     if stories > 1 {
         let q = vec3(0., 3.35, face + 0.42);
         s.block(q, vec3(w + 0.52, 0.31, 1.44), TIMBER);
@@ -160,6 +199,16 @@ fn house(t: &mut Town, p: Vec3, w: f32, d: f32, stories: i32, landmark: bool) {
         }
         buildings::roof(&mut s, y(h + 0.67), w + 0.85, d + 0.7, 1.12, INDIGO);
         crest(&mut s, vec3(0., h + 1.67, 0.), 0.62);
+        // Recessed brass-and-lacquer sign above the entrance.
+        let q = vec3(0., h - 0.85, face + 0.13);
+        s.block(q, vec3(2.8, 0.8, 0.15), TIMBER);
+        s.block(q + at(0., 0.085), vec3(2.68, 0.68, 0.062), BRASS);
+        s.block(q + at(0., 0.127), vec3(2.52, 0.55, 0.044), NIGHT);
+        for x in [-0.72, 0., 0.72] {
+            let a = q + at(x, 0.16);
+            let (r, v) = (Vec3::X * 0.23, y(0.21));
+            s.quad([a - r, a - v, a + r, a + v], 1., LIME);
+        }
     } else {
         s.block(vec3(0., 2.61, face + 0.22), vec3(2.97, 0.35, 0.64), INDIGO);
         s.block(vec3(0., 2.83, face + 0.25), vec3(3.19, 0.095, 0.82), BRASS);
@@ -312,6 +361,36 @@ fn gate(t: &mut Town, p: Vec3, turn: f32) {
         }
         s.block(col + vec3(0., 2.51, 1.81), vec3(1.39, 3.5, 0.104), INDIGO);
         crest(&mut s, col + vec3(0., 2.65, 1.98), 0.51);
+        for z in [2.9, 3.75] {
+            let q = col + at(0.88 * side, z);
+            s.taper(q - y(0.06), q + y(0.41), 0.45, 0.41, 7, RUST);
+            s.taper(q + y(0.41), q + y(0.51), 0.43, 0.47, 7, BRASS);
+            s.crown(q + y(0.58), 0.47, [0x41593a, 0x68843d, 0x90a548]);
+        }
+        let q = col + vec3(0.77 * side, 0., 2.51);
+        s.taper(q, q + y(4.15), 0.068, 0.048, 6, TIMBER);
+        s.taper(q + y(4.11), q + y(4.44), 0.16, 0.022, 5, BRASS);
+        s.block(q + y(3.82), vec3(1.47, 0.09, 0.086), TIMBER);
+        for j in 0..7 {
+            let a = q + at(0.16 * (j as f32 - 3.), 0.);
+            let top = a + y(3.8);
+            let bottom = a + y(1.85 + 0.28 * (j as f32 - 3.).abs()) + at(0.18, 0.23);
+            let d = Vec3::X * 0.081;
+            for face in [-1., 1.] {
+                s.quad(
+                    [bottom - d, bottom + d, top + d, top - d],
+                    face,
+                    match j {
+                        0 | 6 => BRASS,
+                        1 | 5 => RUST,
+                        _ => 0xb53f28,
+                    },
+                );
+            }
+            if j % 2 == 1 {
+                s.taper(bottom - y(0.17), bottom, 0.047, 0.02, 5, BRASS);
+            }
+        }
         buildings::lamp(&mut s, col + vec3(-1.42 * side, 3.7, 2.05), 1.3);
         let door = at(side * 1.46, 0.);
         s.block(door + y(2.21), vec3(2.89, 4.42, 1.), TIMBER);

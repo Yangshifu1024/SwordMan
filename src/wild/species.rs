@@ -47,15 +47,48 @@ impl Attack {
 impl Kind {
     // The render cache follows the enum's order. All non-court entries need
     // five rigid meshes, including those first encountered after travelling.
-    pub const FIELD: [Kind; 28] = [
-        Wolf, Fox, Bandit, Archer, Raider, Armored, WolfKing, Chief, Iron, Beast, Wraith, Boss,
-        Tusk, Charcoal, AxeChief, Hook, ReedBow, Claw, InkHound, Stele, InkSpirit, Warden,
-        CliffBlade, CliffDart, CliffChief, SandRam, Blowgun, DuneChief,
+    pub const FIELD: [Kind; 32] = [
+        Wolf,
+        Fox,
+        Bandit,
+        Archer,
+        Raider,
+        Armored,
+        WolfKing,
+        Chief,
+        Iron,
+        Beast,
+        Wraith,
+        Boss,
+        Tusk,
+        Charcoal,
+        AxeChief,
+        Hook,
+        ReedBow,
+        Claw,
+        InkHound,
+        Stele,
+        InkSpirit,
+        Warden,
+        CliffBlade,
+        CliffDart,
+        CliffChief,
+        SandRam,
+        Blowgun,
+        DuneChief,
+        BronzeGuard,
+        SunMirror,
+        SealKeeper,
+        SunLord,
     ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Guard => "演武守卫",
+            BronzeGuard => "铜枢卫",
+            SunMirror => "镜轮傀儡",
+            SealKeeper => "镇闸力士",
+            SunLord => "日轮闸主",
             SandRam => "盘角沙羚",
             Blowgun => "绿洲吹箭客",
             DuneChief => "逐沙双月将",
@@ -93,11 +126,10 @@ impl Kind {
 
     pub const fn rank(self) -> EnemyRank {
         match self {
-            Armored | Beast | Tusk | Stele | SandRam => EnemyRank::Enhanced,
-            WolfKing | Chief | Iron | AxeChief | Claw | Warden | CliffChief | DuneChief => {
-                EnemyRank::Elite
-            }
-            Boss => EnemyRank::Boss,
+            Armored | Beast | Tusk | Stele | SandRam | SunMirror => EnemyRank::Enhanced,
+            WolfKing | Chief | Iron | AxeChief | Claw | Warden | CliffChief | DuneChief
+            | SealKeeper => EnemyRank::Elite,
+            Boss | SunLord => EnemyRank::Boss,
             _ => EnemyRank::Normal,
         }
     }
@@ -120,6 +152,10 @@ impl Demon {
             SandRam => 1.59,
             Blowgun => 1.91,
             DuneChief => 2.13,
+            BronzeGuard => 1.9,
+            SunMirror => 2.13,
+            SealKeeper => 2.3,
+            SunLord => 2.71,
             _ => 1.86,
         };
         h * self.scale()
@@ -155,6 +191,20 @@ impl Demon {
                 47,
             )
             .braced(),
+            BronzeGuard => Attack::new(Sector(125.), 2.04, 27, 38),
+            SunMirror => Attack::new(Lane(0.44), 8.47, 50, 52).projectile(),
+            SealKeeper => Attack::new(
+                if self.overhead {
+                    Lane(0.91)
+                } else {
+                    Sector(153.)
+                },
+                3.23,
+                43,
+                53,
+            )
+            .braced(),
+            SunLord => self.sequence.pattern.attack(),
             Wolf | WolfKing => Attack::new(Lane(0.54 * scale), 2.4 * scale, 22, 46),
             Fox => Attack::new(Sector(75.), 1.62 * scale, 18, 46),
             Archer => Attack::new(Lane(0.35), 7.6, 44, 46).projectile(),
@@ -255,7 +305,10 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
             assert!(spec.reach > 0. && spec.charge > 0 && spec.recovery > 0);
             assert_eq!(
                 spec.projectile,
-                matches!(k, Archer | ReedBow | InkSpirit | CliffDart | Blowgun)
+                matches!(
+                    k,
+                    Archer | ReedBow | InkSpirit | CliffDart | Blowgun | SunMirror
+                )
             );
             match spec.area {
                 Area::Ring(inner) => assert!(inner > 0. && inner < spec.reach),
@@ -274,6 +327,7 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
         (Region::Pine, [Tusk, Charcoal, AxeChief]),
         (Region::Reed, [Hook, ReedBow, Claw]),
         (Region::Gorge, [InkHound, Stele, InkSpirit]),
+        (Region::Sun, [BronzeGuard, SunMirror, SealKeeper]),
         (Region::Dunes, [SandRam, Blowgun, DuneChief]),
         (Region::Canyon, [CliffBlade, CliffDart, CliffChief]),
     ] {

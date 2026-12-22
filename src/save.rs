@@ -410,6 +410,31 @@ pub fn service_preview(app: &mut App) {
             &[Stack::new(Item::Sand, 36), Stack::new(Item::Jinchuang, 2)],
         )
         .unwrap();
+    if std::env::args().any(|arg| arg == "--city-restored") {
+        use crate::{
+            quests::Quest,
+            scene::{City::Chixia, Region},
+            wild::Kind,
+        };
+        p.progress.level = 100;
+        p.quests.refresh_at(Chixia, p.progress.level);
+        for q in Quest::at(Chixia) {
+            let d = q.details();
+            for _ in 0..d.target {
+                match q {
+                    Quest::Cart => p.quests.kill(Region::Canyon, Kind::CliffBlade),
+                    Quest::WaterMap => p.quests.kill(Region::Canyon, Kind::CliffDart),
+                    Quest::Oasis => p.quests.kill(Region::Dunes, Kind::Blowgun),
+                    Quest::Sluice => p.quests.kill(Region::Sun, Kind::BronzeGuard),
+                    Quest::Sun => p.quests.kill(Region::Sun, Kind::SunLord),
+                    _ => {}
+                }
+            }
+            p.quests
+                .deliver_at(Chixia, q, d.npc, &mut p.progress, &mut p.bag)
+                .unwrap();
+        }
+    }
     p.bag.unlocked.extend([
         crate::inventory::Product::FishSeal,
         crate::inventory::Product::PineSeal,
@@ -449,6 +474,14 @@ fn service_keys(
         use crate::scene::Scene;
         let key = match n {
             6 | 60 | 115 => Some(KeyE),
+            117 if session
+                .data
+                .quests
+                .ready_at(crate::scene::City::Chixia, Npc::Clerk)
+                .is_some() =>
+            {
+                Some(ArrowDown)
+            }
             11 | 17 | 65 | 70 | 120 | 125 => Some(Enter),
             31 | 39 => Some(KeyM),
             79 => Some(Escape),

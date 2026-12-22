@@ -36,6 +36,7 @@ pub(crate) fn snapshot(
     data.progress = p.clone();
     data.bag = b.clone();
     data.quests = q.clone();
+    data.city = v.home();
     if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
         data.city = v.scene.home();
         data.safe = v.position(h).to_array();
@@ -88,7 +89,7 @@ impl Order {
         match *self {
             Self::Buy(product, _) | Self::Quick(product) => stock(npc, scene).contains(&product),
             Self::Sell(_) => npc == Npc::Trader,
-            Self::Claim(q) => scene == Scene::Town && npc == q.details().npc,
+            Self::Claim(q) => scene.is_city() && q.city() == scene.home() && npc == q.details().npc,
             Self::Bind | Self::Rest => npc == Npc::Inn,
             Self::Respec => npc == Npc::Coach,
             Self::Enhance => npc == Npc::Smith,
@@ -119,7 +120,7 @@ impl Order {
             }
             Claim(q) => {
                 p.quests
-                    .deliver(q, q.details().npc, &mut p.progress, &mut p.bag)?;
+                    .deliver_at(p.city, q, q.details().npc, &mut p.progress, &mut p.bag)?;
                 format!("{}    {}", q.name(), q.reward())
             }
             Bind => {
@@ -168,6 +169,7 @@ impl Order {
                     return Err("请在城镇驿站乘车".into());
                 }
                 p.city = p.city.other();
+                p.quests.refresh_at(p.city, p.progress.level);
                 p.safe = crate::town::chixia::ARRIVAL.to_array();
                 return Ok(Effect::CoachRide);
             }

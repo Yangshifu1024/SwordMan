@@ -315,7 +315,7 @@ pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, fa
     ui.key(28., 456., 82., "↑ ↓ ← →");
     ui.text(122., 458., 15., MUTED, "选择气功");
     if status.is_empty() {
-        ui.text(260., 458., 14., MUTED, "青岚庭教头可为你重置气功");
+        ui.text(260., 458., 14., MUTED, "城中教头可为你重置气功");
     } else {
         ui.text(220., 458., 14., if failed { RED } else { JADE }, status);
     }
@@ -335,16 +335,17 @@ fn stage_tag(stage: Stage) -> (&'static str, Color) {
 pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
     let q = &p.quests;
     let level = p.progress.level;
-    let tracked = q.current();
+    let all = Quest::at(p.city);
+    let tracked = q.current_at(p.city);
     let selected = inspect
-        .and_then(|i| Quest::ALL.get(i).copied())
+        .and_then(|i| all.get(i).copied())
         .or(tracked)
-        .unwrap_or(Quest::Wolves);
-    let done = Quest::ALL
+        .unwrap_or(all[0]);
+    let done = all
         .into_iter()
         .filter(|&k| q.stage(k, level) == Stage::Done)
         .count();
-    ui.title("江 湖 委 托", "第一章    ·    青墨镇");
+    ui.title("江 湖 委 托", p.city.title());
     ui.right(
         380.,
         22.,
@@ -357,18 +358,11 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
             p.name,
             level,
             done,
-            Quest::ALL.len()
+            all.len()
         ),
     );
-    ui.bar(
-        698.,
-        60.,
-        131.,
-        3.,
-        done as f32 / Quest::ALL.len() as f32,
-        JADE,
-    );
-    for (i, quest) in Quest::ALL.into_iter().enumerate() {
+    ui.bar(698., 60., 131., 3., done as f32 / all.len() as f32, JADE);
+    for (i, quest) in all.into_iter().enumerate() {
         let y = 88. + i as f32 * 56.;
         let focused = quest == selected;
         let tracking = tracked == Some(quest);
@@ -438,7 +432,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         31.,
         14.,
         JADE,
-        format!("{}   ·   {}", d.npc.site(), d.npc.name()),
+        format!("{}   ·   {}", d.npc.at(p.city).1, d.npc.at(p.city).0),
     );
     ui.text(369., 223., 17., PAPER, d.task);
     let count = match stage {
@@ -472,7 +466,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         let (line, color) =
             match q
                 .clone()
-                .deliver(selected, d.npc, &mut preview, &mut p.bag.clone())
+                .deliver_at(p.city, selected, d.npc, &mut preview, &mut p.bag.clone())
             {
                 Err(reason) => (format!("{reason}，可稍后交付"), RED),
                 Ok(()) if preview.level > level => (

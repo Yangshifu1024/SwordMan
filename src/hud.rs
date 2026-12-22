@@ -434,7 +434,8 @@ fn update(
                 format!("{}   ·   {}", v.scene.home().name(), site.name)
             }
             Field::Action => format!(
-                "青岚庭   ·   {}     {} 连击",
+                "{}   ·   {}     {} 连击",
+                crate::quests::Npc::Coach.at(v.home()).1,
                 if arena.mobs.is_empty() {
                     "演练".into()
                 } else {
@@ -463,9 +464,7 @@ fn update(
             Field::Guide if let Some(r) = region => {
                 let pos = (h.feet(1.) - r.origin()).xz();
                 if let Some(boss) = arena.mobs.iter().find(|m| {
-                    m.kind == crate::wild::Kind::Boss
-                        && m.hp > 0
-                        && m.pos.distance_squared(h.feet(1.)) < 144.
+                    m.kind.is_boss() && m.hp > 0 && m.pos.distance_squared(h.feet(1.)) < 144.
                 }) {
                     if boss.windup > 0 || boss.slash > 0 {
                         boss.sequence.pattern.cue().into()
@@ -474,14 +473,11 @@ fn update(
                     }
                 } else if pos.y < 8. && pos.x.abs() < 6. {
                     format!("{}   原路返回{}", key(10), r.city().home().name())
-                } else if r == crate::scene::Region::Gorge
-                    && pos.distance(crate::wild::BOSS_HOME) < 8.
-                    && arena
-                        .mobs
-                        .iter()
-                        .any(|m| m.kind == crate::wild::Kind::Boss && m.hp == 0)
+                } else if let Some(home) = r.boss_home()
+                    && pos.distance(home) < 8.
+                    && let Some(dead) = arena.mobs.iter().find(|m| m.kind.is_boss() && m.hp == 0)
                 {
-                    format!("退至四米外    {}    再战沉砚妖王", key(10))
+                    format!("退至四米外    {}    再战{}", key(10), dead.kind.name())
                 } else if c.life > 0
                     && h.grounded
                     && let Some((name, _)) = quests.discovery(r, pos)

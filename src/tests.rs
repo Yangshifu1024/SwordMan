@@ -3,6 +3,7 @@ mod input;
 mod instances;
 mod journey;
 mod regions;
+mod sun_campaign;
 
 use crate::{
     court, demo,

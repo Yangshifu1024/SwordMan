@@ -6,18 +6,7 @@ use crate::quests::Stage;
 impl Dialogue {
     pub(crate) fn greeting(&self, p: &Profile) -> &'static str {
         if p.city == crate::scene::City::Chixia {
-            return match self.npc {
-                Npc::Inn => "西风大，先解了斗笠，喝碗温水。",
-                Npc::Clerk => "东边的驿车到了？水囊怎么全是空的？",
-                Npc::Keeper => "沙下是旧渠，过了北门别离水道太远。",
-                Npc::Coach => "地上铺了细沙，脚下一慢便露了破绽。",
-                Npc::Smith => "沙里刃口易卷，淬上几分就好。",
-                Npc::Granny => "去年这个时候，渠里的水还到桥墩呢。",
-                Npc::Ink => "水尺见底已经七天了。",
-                Npc::Herbalist => "日头毒，带足了还丹再出城。",
-                Npc::Trader => "驼队丢的东西，竟没一件是金银。",
-                _ => "马驮不动水了，得靠这几峰骆驼。",
-            };
+            return p.quests.chixia_greeting(self.npc);
         }
         if self.npc == Npc::Clerk && p.progress.level >= 50 {
             return "驿车已备好，持这封信去赤霞城问水。";
@@ -58,7 +47,7 @@ impl Dialogue {
 
     pub(super) fn subject(&self, p: &Profile) -> &'static str {
         if p.city == crate::scene::City::Chixia {
-            return "打听断水案";
+            return p.quests.chixia_subject(self.npc);
         }
         use Npc::*;
         let q = &p.quests;
@@ -83,10 +72,7 @@ impl Dialogue {
 
     pub(super) fn talk(&self, p: &Profile) -> String {
         if p.city == crate::scene::City::Chixia {
-            return format!(
-                "{}\n驿车在城中，药市在东岸。\n要改归燕诀的落脚处，去南边的迎沙客栈。",
-                self.greeting(p)
-            );
+            return p.quests.chixia_talk(self.npc, p.progress.level);
         }
         use Npc::*;
         let q = &p.quests;

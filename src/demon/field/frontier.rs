@@ -9,6 +9,8 @@ use std::f32::consts::TAU;
 
 mod canyon;
 mod dunes;
+mod sun;
+mod sun_lord;
 
 const INDIGO: u32 = 0x1e2d49;
 const PORCELAIN: u32 = 0x4ed6cf;
@@ -26,6 +28,8 @@ pub(super) fn draw(s: &mut Stonework, k: Kind, part: Part) -> bool {
     match k {
         CliffBlade | CliffDart | CliffChief => canyon::draw(s, k, part),
         SandRam | Blowgun | DuneChief => dunes::draw(s, k, part),
+        BronzeGuard | SunMirror | SealKeeper => sun::draw(s, k, part),
+        SunLord => sun_lord::draw(s, part),
         _ => return false,
     }
     true
@@ -61,6 +65,8 @@ pub(in crate::demon) fn pose(
     match m.kind {
         CliffBlade | CliffDart | CliffChief => canyon::pose(m, part, motion),
         SandRam | Blowgun | DuneChief => dunes::pose(m, part, motion),
+        BronzeGuard | SunMirror | SealKeeper => sun::pose(m, part, motion),
+        SunLord => sun_lord::pose(m, part, motion),
         _ => None,
     }
 }

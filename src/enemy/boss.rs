@@ -12,6 +12,11 @@ pub(crate) enum Pattern {
     Tide,
     Cross,
     Finish,
+    Gate,
+    Ray,
+    Wave,
+    Ratchet,
+    Seal,
 }
 
 #[derive(Default)]
@@ -30,6 +35,11 @@ impl Pattern {
             Self::Tide => Attack::new(Ring(1.8), 5.5, 64, 62),
             Self::Cross => Attack::new(Sector(188.), 3.05, 34, 18),
             Self::Finish => Attack::new(Lane(0.83), 4.25, 37, 96),
+            Self::Gate => Attack::new(Sector(216.), 3.26, 49, 50),
+            Self::Ray => Attack::new(Lane(0.54), 4.6, 43, 55),
+            Self::Wave => Attack::new(Ring(2.16), 6.25, 67, 58),
+            Self::Ratchet => Attack::new(Sector(145.), 3.32, 32, 20),
+            Self::Seal => Attack::new(Lane(0.90), 5.2, 46, 108),
         }
         .braced()
     }
@@ -40,6 +50,11 @@ impl Pattern {
             Self::Tide => "墨浪 · 贴身避让",
             Self::Cross => "连扫",
             Self::Finish => "断砚 · 侧闪反击",
+            Self::Gate => "横闸 · 绕背",
+            Self::Ray => "日矢 · 侧闪",
+            Self::Wave => "涌流 · 贴身避让",
+            Self::Ratchet => "扳闸",
+            Self::Seal => "封渠 · 侧移反击",
         }
     }
 }
@@ -62,16 +77,22 @@ impl Demon {
             self.sequence.phase = phase;
             self.sequence.cursor = 0;
         }
-        let plan: &[Pattern] = match phase {
-            1 => &[Split, Sweep],
-            2 => &[Tide, Sweep, Split],
+        let plan: &[Pattern] = match (self.kind, phase) {
+            (Kind::SunLord, 1) => &[Gate, Ray],
+            (Kind::SunLord, 2) => &[Wave, Ray, Gate],
+            (Kind::SunLord, _) => &[Ratchet, Seal, Wave, Gate],
+            (_, 1) => &[Split, Sweep],
+            (_, 2) => &[Tide, Sweep, Split],
             _ => &[Cross, Finish, Tide],
         };
         self.sequence.pattern = plan[self.sequence.cursor as usize % plan.len()];
     }
     pub(crate) fn commit_boss(&mut self) {
         self.sequence.cursor = self.sequence.cursor.wrapping_add(1);
-        self.overhead = matches!(self.sequence.pattern, Pattern::Split | Pattern::Finish);
+        self.overhead = matches!(
+            self.sequence.pattern,
+            Pattern::Split | Pattern::Finish | Pattern::Ray | Pattern::Seal
+        );
     }
     pub fn safe_core(&self) -> Option<f32> {
         match self.attack().area {
@@ -134,6 +155,70 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn gates_follow_the_committed_warning_through_phase_changes() {
+        use Pattern::*;
+        for (life, pattern, evade) in [
+            (3600, Gate, Vec2::NEG_X),
+            (2100, Wave, Vec2::X),
+            (1000, Ratchet, Vec2::NEG_X),
+        ] {
+            for dodge in [false, true] {
+                let (mut b, mut c) = duel(100);
+                b.kind = Kind::SunLord;
+                b.level = 100;
+                b.hp = life;
+                let before = c.life;
+                frame(&mut b, &mut c, Vec2::X * 2.52);
+                assert_eq!(b.sequence.pattern, pattern);
+                assert_eq!(b.windup, pattern.attack().charge);
+                let face = b.face;
+                b.hp = 620;
+                for _ in 0..b.charge() {
+                    frame(&mut b, &mut c, if dodge { evade } else { Vec2::X * 2.52 });
+                    assert_eq!(b.sequence.pattern, pattern);
+                    assert_eq!(b.face, face);
+                }
+                assert_eq!(before == c.life, dodge, "{pattern:?}");
+                assert_eq!(b.rest, pattern.attack().recovery);
+            }
+        }
+    }
+
+    #[test]
+    fn gate_sequences_alternate_reachable_attacks_and_reward_side_steps() {
+        use Pattern::*;
+        for (life, plan) in [
+            (3600, &[Gate, Ray][..]),
+            (2100, &[Wave, Ray, Gate][..]),
+            (1000, &[Ratchet, Seal, Wave, Gate][..]),
+        ] {
+            let (mut b, mut c) = duel(100);
+            b.kind = Kind::SunLord;
+            b.level = 100;
+            b.hp = life;
+            let before = c.life;
+            for &pattern in plan.iter().chain(&plan[..1]) {
+                for _ in 0..=b.rest {
+                    frame(&mut b, &mut c, Vec2::X * 2.52);
+                }
+                assert_eq!(b.sequence.pattern, pattern);
+                let safe = match pattern.attack().area {
+                    Area::Sector(_) => Vec2::NEG_X,
+                    Area::Ring(_) => Vec2::X,
+                    Area::Lane(_) => Vec2::Y * 1.75,
+                };
+                for _ in 0..b.charge() {
+                    frame(&mut b, &mut c, safe);
+                }
+                assert_eq!(c.life, before);
+                if pattern == Seal {
+                    assert!(b.rest >= 100);
+                }
+            }
+        }
+    }
+
     #[test]
     fn combo_locks_its_second_warning_and_then_exposes_the_boss() {
         let (mut b, mut c) = duel(50);

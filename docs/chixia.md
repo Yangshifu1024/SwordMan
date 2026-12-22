@@ -16,6 +16,19 @@ Lv.50 起去青墨镇砚心坪找书吏许知白，选乘驿车，确认后免�
 
 ## M14.3 流沙古道
 
-Lv.70～85 的商路经过双绿洲，沙羚近身、吹管手远射，双月将守住北段。[绿洲实战](world/screens/dunes-oasis.png)展示水岸、通道与攻击预警。赤霞药铺独售玉露丸，暂定 250 金，买药、快捷栏和批量补给共用同一目录。
+Lv.65～85 的商路经过双绿洲，沙羚近身、吹管手远射，双月将守住北段。[绿洲实战](world/screens/dunes-oasis.png)展示水岸、通道与攻击预警。赤霞药铺独售玉露丸，暂定 250 金，买药、快捷栏和批量补给共用同一目录。
 
 239 项常规测试、三项长测通过。运行 `--dunes-preview --offscreen` 查看八个机位，图鉴含高低画质共 36 张。
+
+## M14.4 日轮遗址与断水案
+
+Lv.80～100 日轮遗址有铜枢卫、镜轮、镇闸力士和[日轮闸主](world/screens/chixia-sun-lord-90-high-warning.png)。从驿丞的信追到闸门，按 T 在本章的六项委托间切换。先击败闸主也会记得这次战果。最后一单交付后，回到驼铃桥可见[干渠](world/screens/chixia-dry.png)变成[流水](world/screens/chixia-wet.png)。两城独立记住追踪与隐藏状态。
+
+使用 `cargo test --release --locked --offline -- --ignored tests::sun_campaign:: --nocapture` 从 Lv.50 跑两条路线。固定 60 Hz，城内办理服务和转场用测试定位，野外实战。两条路线各击败一次章末首领，均无死亡。测试装备和加点见 [sun_campaign.rs](../src/tests/sun_campaign.rs)，不是新手平均时长。
+
+| 路线 | 到达 Lv.100 并返回 | 击杀 | 战斗经验 | 委托经验 | 结余金 | 结余砂 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 混合 | 5,444,542 步，25:12:22 | 59,885 | 745,218 | 128,000 | 141,299 | 516 |
+| 纯刷 | 6,325,654 步，29:17:08 | 68,920 | 853,752 | 0 | 155,400 | 592 |
+
+251 项常规、三项既有路线及以上两项长测通过。实机检查 `--sun-preview`、`--king-preview`、`--bestiary-preview`、`--city-preview`、`--city-preview --city-restored` 与服务界面，均可附加 `--offscreen`。

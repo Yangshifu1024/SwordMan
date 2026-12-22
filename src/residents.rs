@@ -241,7 +241,9 @@ fn animate(
                 });
         }
         let ready = match visit.scene {
-            Scene::Town => quests.ready(resident.npc).is_some(),
+            Scene::Town | Scene::Chixia => {
+                quests.ready_at(visit.scene.home(), resident.npc).is_some()
+            }
             Scene::Field(Region::Chama) => resident.npc == Npc::Driver && quests.can_rescue(),
             _ => false,
         };

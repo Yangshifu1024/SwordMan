@@ -1,5 +1,6 @@
 //! Chixia, a caravan city built around an old watercourse. Geometry and
 //! colliders use the same east/south local metres as the other city.
+mod aqueduct;
 mod architecture;
 mod ground;
 mod market;
@@ -10,6 +11,8 @@ use super::{
 };
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+pub(crate) use aqueduct::install;
 
 pub(crate) const STATION: Vec2 = vec2(-7.3, -5.4);
 pub(crate) const ARRIVAL: Vec2 = vec2(-5.8, -4.2);
@@ -139,7 +142,8 @@ const NIGHT: u32 = 0x182c48;
 const INDIGO: u32 = 0x1d4978;
 const BLUE: u32 = 0x2c6590;
 const BRASS: u32 = 0xe9ae49;
-const WATER: u32 = 0x438b95;
+const WATER: u32 = 0x287b80;
+const WELL: Vec2 = vec2(-47., 41.);
 
 pub(crate) fn water(local: Vec2) -> bool {
     (local.x - 28.).abs() < 6.

@@ -70,6 +70,7 @@ fn theme(scene: Scene, boss: bool) -> Music {
         Scene::Field(Region::Pine) => Music::Pine,
         Scene::Field(Region::Reed) => Music::Reed,
         Scene::Field(Region::Gorge) => Music::Gorge,
+        Scene::Field(Region::Sun) => Music::Gorge,
         Scene::Field(Region::Dunes) => Music::Dunes,
         Scene::Field(Region::Canyon) => Music::Dunes,
     }
@@ -136,7 +137,7 @@ fn play(
         if m.pos.distance_squared(h.feet(1.)) > 144. {
             continue;
         }
-        boss |= m.kind == crate::wild::Kind::Boss && m.hp > 0;
+        boss |= m.kind.is_boss() && m.hp > 0;
         now.hit |= m.flash > 0;
         now.enemy |= m.slash > 0;
     }

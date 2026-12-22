@@ -37,6 +37,14 @@ pub(super) fn cliff(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32, region: 
             [0xf3ad63, 0xd98644, 0xe9a358],
             [0xc87848, 0xe39658, 0xd8894b],
         ],
+        Region::Sun => [
+            [0x644538, 0x674d3f, 0x634436],
+            [0x659e86, 0x628376, 0x467568],
+            [0x846a57, 0x816353, 0x886957],
+            [0x9d8165, 0x997c62, 0xa48567],
+            [0xb9a581, 0xc3a47e, 0xb8a37d],
+            [0xb0916c, 0xb79975, 0xb58b64],
+        ],
         Region::Gorge => [
             [0x23213b, 0x302c49, 0x292940],
             [0x44898e, 0x406383, 0x376676],

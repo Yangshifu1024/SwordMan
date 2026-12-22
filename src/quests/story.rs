@@ -26,6 +26,9 @@ impl Quests {
 
     pub(crate) fn briefing(&self, quest: Quest, level: u16) -> String {
         use Quest::*;
+        if quest.city() == super::City::Chixia {
+            return self.chixia_briefing(quest, level);
+        }
         match (self.stage(quest, level), quest) {
             (Stage::Active(_), Wolves) => "出南门，沿断辕坡的车辙寻找狼群。",
             (Stage::Active(_), Cargo) => "追踪茶田里的赤尾狐，拾取遗落的货签。",
@@ -59,11 +62,28 @@ impl Quests {
             Quest::Pine => "铃上有三道绳印。东边的船工或许认得这种绳结。",
             Quest::Reed => "红绳里夹着一撮松烟。拿给岑墨生看看。",
             Quest::Gorge => "你听，晨钟响了。归帆埠的商船终于能起锚了！",
+            Quest::Letter => "青墨的船复航了，往赤霞送水的货车却翻在峡道里。快去覆车坡！",
+            Quest::Cart => "货车夹板里藏着半卷水图。另一半，崖哨的掷矛手拿去裹矛了。",
+            Quest::WaterMap => "两张纸正好合上。这两处绿洲都有白痕，去查查是什么盐。",
+            Quest::Oasis => "果然是北渠里的盐！到日轮关去，闸机少了十二枚铜钉。",
+            Quest::Sluice => "十二枚钉子都归了位。听，铜枢门后是谁在挥铲？",
+            Quest::Sun => "抬闸！你看，第一股水已经过了量水台，往胡杨里去了。",
         }
     }
 
     pub(crate) fn town_note(&self, site: &str, default: &'static str) -> &'static str {
         match site {
+            "赤霞驿" if self.water_restored() => "驿簿   ·   去往青墨镇的车上，添了两坛新井水。",
+            "胡杨里" if self.water_restored() => {
+                "井栏   ·   绞绳短了三尺。新洗的红枣晾满了墙头。"
+            }
+            "日轮关" if self.water_restored() => {
+                "旧碑   ·   铜轮再转，活水入城。碑下的水槽已满。"
+            }
+            "量水台" if self.water_restored() => {
+                "水尺   ·   今日的水线，恰好盖过最高的那道旧痕。"
+            }
+            "行商栈" if self.water_restored() => "货单   ·   删去十二只水囊，添上两匹新绸。",
             "听雨客栈" if self.caravan_open() => {
                 "客簿   ·   头一行添了赤霞城商队，行李里塞满了黄沙。"
             }
@@ -119,7 +139,7 @@ impl Quests {
                 "旧印可唤妖王再战。站在阵心四至八米外，方能重启。"
             }
             (Region::Gorge, "封印台") => "决战之地无法施展归燕诀。留意地面预警，侧移避开直劈。",
-            _ => return None,
+            _ => super::chixia::scene_note(self, region, name)?,
         };
         let deck = crate::terrain::height(region, place);
         let visible = if deck > 0. {

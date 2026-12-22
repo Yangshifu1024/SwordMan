@@ -38,6 +38,10 @@ pub enum Kind {
     SandRam,
     Blowgun,
     DuneChief,
+    BronzeGuard,
+    SunMirror,
+    SealKeeper,
+    SunLord,
 }
 pub(crate) mod species;
 use Kind::*;
@@ -91,13 +95,13 @@ impl Home {
         if self.region == Region::Reed {
             return crate::terrain::on_reed_bank(self.pos, local);
         }
-        if self.region == Region::Gorge {
+        if let Some(center) = self.region.boss_home() {
             // A pack pursuing a player down the pass must break off at
             // the threshold. The boss has its own leash inside the arena.
-            return if self.pos == BOSS_HOME {
-                local.distance_squared(BOSS_HOME) <= 14. * 14.
+            return if self.pos == center {
+                local.distance_squared(center) <= 14. * 14.
             } else {
-                local.y < BOSS_HOME.y - 26.
+                local.y < center.y - 26.
             };
         }
         if self.region != Region::Chama {
@@ -127,6 +131,9 @@ impl Home {
             m.previous = m.pos;
         }
         m.kind = kind;
+        if kind.is_boss() {
+            m.plan_boss();
+        }
         m.level = level;
         m.armor = i32::from(level)
             + if matches!(kind, Armored | Stele) {
@@ -257,6 +264,17 @@ impl Arena {
 }
 
 pub const BOSS_HOME: Vec2 = Vec2::new(6., 222.);
+pub const SUN_HOME: Vec2 = Vec2::new(0., 222.);
+
+impl Region {
+    pub(crate) const fn boss_home(self) -> Option<Vec2> {
+        match self {
+            Self::Gorge => Some(BOSS_HOME),
+            Self::Sun => Some(SUN_HOME),
+            _ => None,
+        }
+    }
+}
 
 impl Arena {
     pub fn reset_boss(&mut self) -> bool {
@@ -319,7 +337,7 @@ impl Population {
             }
             let radius = match m.kind {
                 Archer | InkSpirit | Blowgun => 8.,
-                ReedBow | CliffDart => 9.,
+                ReedBow | CliffDart | SunMirror => 9.,
                 _ => 5.8,
             };
             self.alerts[home.pack] |= targets.iter().any(|a| {
@@ -456,6 +474,7 @@ mod tests {
             (Region::Pine, 12, 30),
             (Region::Reed, 15, 35),
             (Region::Gorge, 30, 50),
+            (Region::Sun, 80, 100),
             (Region::Dunes, 65, 85),
             (Region::Canyon, 51, 70),
         ] {

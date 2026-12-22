@@ -157,17 +157,15 @@ fn update(
     refresh.next = now + 1. / 20.;
     let arena = arenas.get(scene);
     let focus = hero.feet(1.).xz() - origin(scene);
-    let destination = quests
-        .destination()
-        .filter(|_| scene.home() == crate::scene::City::Qingmo);
+    let destination = quests.destination_at(visit.home());
     let (quest, goal) = quests
-        .tracker(progress.level)
+        .tracker_at(visit.home(), progress.level)
         .unwrap_or(("任务列表", String::new()));
     let quest_color = if destination.is_some() { GREEN } else { GOLD };
     let map = match scene {
         Scene::Town | Scene::Chixia => scene.home().name(),
         Scene::Field(r) => r.name(),
-        Scene::Court(_) => "青岚庭",
+        Scene::Court(_) => crate::quests::Npc::Coach.at(visit.home()).1,
     };
 
     for (role, mut text, mut color) in &mut labels {

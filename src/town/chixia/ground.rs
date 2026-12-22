@@ -5,12 +5,12 @@ pub(super) fn draw(t: &mut Town) {
     let s = &mut t.ground;
     slab(s, at(4., 3.) - y(0.73), 310., 240., OCHRE);
     for (x, w) in [(-27., 98.), (59., 50.)] {
-        slab(s, at(x, 3.) - y(0.085), w, 118., 0xdba465);
+        slab(s, at(x, 3.) - y(0.085), w, 118., 0xc6915a);
         for i in 0..(w * 9.) as usize {
             let p = at(x + (s.random() - 0.5) * (w - 3.), -54. + 114. * s.random()) - y(0.077);
             let d = polar(s.random() * TAU) * (0.31 + s.random());
             let n = at(-d.z, d.x) * 0.42;
-            s.up([p - d, p + d, p + n], [0xd4995e, 0xe0ab69, 0xc78c57][i % 3]);
+            s.up([p - d, p + d, p + n], [0xaf744a, 0xd9a264, 0xb98251][i % 3]);
         }
     }
     for (x, z, length, width) in [
@@ -60,6 +60,30 @@ pub(super) fn draw(t: &mut Town) {
         s.ring(p + y(0.011), r, w, 64, c);
     }
 
+    // Rings and inlaid diamonds, flush with the stone. The border follows
+    // the eight compass points around the plaza and breaks at the road.
+    for i in 0..32 {
+        let a = polar((i as f32 + 0.5) * TAU / 32.);
+        let b = at(a.z, -a.x);
+        let q = p + a * 6.3 + y(0.013);
+        s.quad(
+            [q - a * 0.13, q + b * 0.17, q + a * 0.13, q - b * 0.17],
+            -1.,
+            if i % 4 == 0 { BRASS } else { 0x52928b },
+        );
+    }
+    for (x, z, w, d, c) in [
+        (-10., -5.77, 6.4, 2.9, 0x864530),
+        (-10.9, 46.72, 7.2, 2.34, 0xae4b32),
+        (45., -4.32, 4.9, 2.75, 0x32665c),
+        (51., -4.56, 4.82, 2.35, 0x8c483a),
+        (48., 37.17, 6., 2.62, 0x934131),
+        (-45., -30., 6.4, 2.4, 0x913c2b),
+        (-45., -6., 4.5, 2.38, 0x8a412e),
+        (46., -34., 5.77, 2.57, 0x376868),
+    ] {
+        rug(s, at(x, z) - y(0.012), w, d, c);
+    }
     canal(t);
     let s = &mut t.ground;
     // The skyline continues outside the walls; keep the roads visible
@@ -102,7 +126,7 @@ fn road(s: &mut Stonework, p: Vec3, length: f32, width: f32, axis: Vec3) {
             let colors = if j == 0 || j + 1 == width as i32 {
                 [0xb56f42, 0xa75f3b, 0xba704c]
             } else {
-                [0xd2a374, 0xd9ac75, 0xdfb67e]
+                [0xc99c69, 0xcea26f, 0xd0a972]
             };
             let color = colors[(s.random() * 3.) as usize];
             slab(s, row + axis * (u + d * 0.5), dims.x, dims.z, color);
@@ -118,6 +142,35 @@ fn road(s: &mut Stonework, p: Vec3, length: f32, width: f32, axis: Vec3) {
             dims.z,
             LIME,
         );
+    }
+}
+
+fn rug(s: &mut Stonework, p: Vec3, w: f32, d: f32, c: u32) {
+    for (i, color) in [NIGHT, BRASS, c, LIME, c].into_iter().enumerate() {
+        let border = i as f32 * 0.143;
+        slab(s, p + y(i as f32 * 0.002), w - border, d - border, color);
+    }
+    for i in -2..=2 {
+        let q = p + at(i as f32 * w * 0.154, 0.) + y(0.011);
+        let a = at(w * 0.069, 0.);
+        let b = at(0., d * 0.283);
+        s.quad(
+            [q - a, q + b, q + a, q - b],
+            1.,
+            if i % 2 == 0 { INDIGO } else { BRASS },
+        );
+        let r = q + y(0.003);
+        s.quad(
+            [r - a * 0.5, r + b * 0.5, r + a * 0.5, r - b * 0.5],
+            1.,
+            LIME,
+        );
+    }
+    for side in [-1., 1.] {
+        for i in 0..12 {
+            let a = p + at(side * (w * 0.5 + 0.081), d * ((i as f32 + 0.5) / 12. - 0.5));
+            slab(s, a, 0.165, 0.047, SAND);
+        }
     }
 }
 
@@ -137,38 +190,65 @@ fn canal(t: &mut Town) {
                 s.block(
                     q,
                     vec3(0.984, 0.266, 0.985),
-                    [0xd5ab76, 0xeacc94, 0xe9bc7a][(i + j) as usize % 3],
+                    [0xc59b67, 0xd6ab74, 0xcda16f][(i + j) as usize % 3],
                 );
             }
         }
         for sign in [-1., 1.] {
             let a = at(28., z + width * sign * 0.5);
+            for (e, w, c) in [(0.44, 0.26, INDIGO), (0.63, 0.075, BRASS)] {
+                slab(s, a + at(0., -sign * e) - y(0.002), 12., w, c);
+            }
+            for i in -5..=5 {
+                let p = a + at(i as f32, -sign * 0.44);
+                let (u, v) = (at(0.17, 0.), at(0., 0.11));
+                s.quad(
+                    [p - u, p + v, p + u, p - v],
+                    1.,
+                    if i % 2 == 0 { SAND } else { 0x46a299 },
+                );
+            }
             s.block(a - y(0.27), vec3(12.2, 0.54, 0.42), RUST);
             s.block(a + y(0.52), vec3(12.2, 0.16, 0.16), INDIGO);
             s.block(a + y(0.71), vec3(12.2, 0.13, 0.24), BRASS);
-            for i in -4..=4 {
+            for i in -4_i32..=4 {
                 let base = a + at(i as f32 * 1.47, 0.);
                 s.block(base + y(0.4), vec3(0.33, 0.9, 0.33), OCHRE);
+                if i.abs() == 4 {
+                    s.taper(base + y(0.92), base + y(1.62), 0.09, 0.078, 6, TIMBER);
+                    s.block(base + y(1.56), vec3(0.58, 0.084, 0.1), BRASS);
+                    for k in [-1., 1.] {
+                        let q = base + at(k * 0.21, 0.);
+                        s.taper(q + y(1.12), q + y(1.38), 0.11, 0.06, 6, BRASS);
+                        s.taper(q + y(1.38), q + y(1.55), 0.023, 0.023, 5, TIMBER);
+                        s.taper(q + y(1.06), q + y(1.12), 0.038, 0.05, 5, RUST);
+                    }
+                }
                 s.taper(base + y(0.84), base + y(1.05), 0.32, 0.09, 4, LIME);
             }
         }
     }
     let s = &mut t.ground;
-    let mut stream = Stonework::default();
-    slab(s, at(28., 2.) - y(0.52), 12.3, 168., WATER);
+    aqueduct::riverbed(s);
     for i in 0..59 {
         let z = -55. + i as f32 * 2.;
         for x in [22., 34.] {
             s.block(vec3(x, -0.46, z), vec3(0.76, 0.8, 1.98), 0x916147);
             s.block(vec3(x, -0.126, z), vec3(0.91, 0.224, 1.98), SAND);
-        }
-        for j in 0..7 {
-            let p = vec3(22.5 + 11. * s.random(), -0.50, z + s.random() * 2.);
-            stream.up(
-                [p, p + at(0.12, 0.21), p + at(0.06, 1.16)],
-                if j % 3 == 0 { 0x7ec3ba } else { 0x5ba8a7 },
-            );
+            if water(vec2(28., z)) {
+                let inward = (28. - x).signum();
+                s.block(
+                    vec3(x + inward * 0.38, -0.36, z),
+                    vec3(0.08, 0.16, 1.98),
+                    0x5c664e,
+                );
+                if i % 3 == 0 {
+                    let post = at(x, z);
+                    s.taper(post - y(0.08), post + y(0.44), 0.22, 0.18, 8, RUST);
+                    s.taper(post + y(0.42), post + y(0.56), 0.235, 0.225, 8, BRASS);
+                    s.taper(post + y(0.56), post + y(0.69), 0.16, 0.056, 5, INDIGO);
+                }
+            }
         }
     }
-    t.moving(stream, Vec3::ZERO, Motion::Stream);
 }

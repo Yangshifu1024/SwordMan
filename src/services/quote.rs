@@ -184,6 +184,7 @@ impl Dialogue {
                     Region::Pine => "西门",
                     Region::Reed => "东门",
                     Region::Gorge => "北闸",
+                    Region::Sun => "北门",
                     Region::Dunes => "东门",
                     Region::Canyon => "西门",
                 };

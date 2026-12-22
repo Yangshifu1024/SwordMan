@@ -491,11 +491,14 @@ pub(super) fn draw(s: &mut Stonework, lot: Lot, region: Region) {
         Region::Gorge => 0x663451,
         Region::Canyon => 0x214f86,
         Region::Dunes => 0x457c79,
+        Region::Sun => 0x9e3824,
     };
     match lot.kind {
         Water if region == Region::Dunes => dunes::pool(s, p, w, d),
         Water => river(s, p, w, d),
         Palm => dunes::palm(s, p, h),
+        Sluice => sun::sluice(s, p, w, d, h),
+        SunColumn => sun::column(s, p, w, h),
         WaterJar => canyon::vessel(s, p, h),
         Pine | Gold => tree(s, p, h, lot.kind == Gold),
         Rock | Crystal | Stone => outcrop(s, p, w, h, gorge, lot.kind == Crystal),

@@ -6,7 +6,7 @@ pub(super) fn furnish(t: &mut Town) {
     cart(t, at(-12.1, -3.1));
     cart(t, at(53., 38.4));
     forge(t);
-    well(t, at(-47., 41.));
+    well(t, at(WELL.x, WELL.y));
     gauge(t);
     for (i, (x, z)) in [
         (44., -7.1),
@@ -137,6 +137,25 @@ fn market(t: &mut Town, p: Vec3, i: usize) {
         }
     }
     canopy(&mut s, y(3.02), 5.21, 3.14);
+    // Glazed spice jars and a fan of leaves sit just outside the awning.
+    let front = if p.z < 0. { 1. } else { -1. };
+    for side in [-1., 1.] {
+        let base = at(side * 2.18, front * 1.28);
+        jar(&mut s, base, 0.92, if side < 0. { 0x438578 } else { RUST });
+        for j in 0..8 {
+            let blade = polar(j as f32 * 2.4 + p.z);
+            let q = base + y(0.91);
+            let tip = q + blade * (0.34 + 0.19 * (j % 2) as f32) + y(0.65 - 0.047 * j as f32);
+            let w = at(-blade.z, blade.x) * 0.12;
+            let knee = q.lerp(tip, 0.52) + y(0.12);
+            s.up([q, knee - w, knee + w], 0x337042);
+            s.up(
+                [tip, knee - w, knee + w],
+                if j % 2 == 0 { 0x7ea144 } else { 0x569446 },
+            );
+        }
+        buildings::lamp(&mut s, vec3(side * 1.81, 2.32, front * 1.27), 0.69);
+    }
     // Medicine bowls in the west bays, rugs and water jars at the rear.
     for j in 0..5 {
         let q = vec3((j as f32 - 2.) * 0.76, 1.08, 0.48);

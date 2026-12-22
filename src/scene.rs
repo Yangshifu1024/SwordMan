@@ -31,6 +31,7 @@ pub enum Region {
     Pine,
     Reed,
     Gorge,
+    Sun,
     Dunes,
     Canyon,
 }
@@ -108,13 +109,14 @@ impl Region {
             _ => Scene::Chixia,
         }
     }
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Chama,
         Self::Pine,
         Self::Reed,
         Self::Gorge,
         Self::Canyon,
         Self::Dunes,
+        Self::Sun,
     ];
     pub fn origin(self) -> Vec3 {
         match self {
@@ -122,6 +124,7 @@ impl Region {
             Self::Pine => vec3(-256., 0., -118.),
             Self::Reed => vec3(256., 0., 110.),
             Self::Gorge => vec3(0., 0., -350.),
+            Self::Sun => vec3(768., 0., -350.),
             Self::Dunes => vec3(1024., 0., -135.),
             Self::Canyon => vec3(512., 0., -135.),
         }
@@ -135,6 +138,7 @@ impl Region {
             Self::Pine => "松烟岭",
             Self::Reed => "白芦渡",
             Self::Gorge => "沉砚峡",
+            Self::Sun => "日轮遗址",
             Self::Dunes => "流沙古道",
             Self::Canyon => "赤岩峡道",
         }
@@ -145,6 +149,7 @@ impl Region {
             Self::Pine => (12, 30),
             Self::Reed => (15, 35),
             Self::Gorge => (30, 50),
+            Self::Sun => (80, 100),
             Self::Dunes => (65, 85),
             Self::Canyon => (51, 70),
         }
@@ -155,6 +160,7 @@ impl Region {
             Self::Pine => vec2(-69., 0.),
             Self::Reed => vec2(77., 0.),
             Self::Gorge => vec2(0., -46.),
+            Self::Sun => vec2(0., -46.),
             Self::Dunes => vec2(77., 0.),
             Self::Canyon => vec2(-69., 0.),
         }

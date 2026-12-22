@@ -21,6 +21,7 @@ const GROUPS: &[(&str, [Kind; 3], u16)] = &[
     ("reed", [Hook, ReedBow, Claw], 35),
     ("warden", [Stele, Warden, InkHound], 40),
     ("gorge", [InkHound, Stele, InkSpirit], 50),
+    ("sun", [BronzeGuard, SunMirror, SealKeeper], 100),
     ("dunes", [SandRam, Blowgun, DuneChief], 85),
     ("canyon", [CliffBlade, CliffDart, CliffChief], 70),
 ];

@@ -35,6 +35,7 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
         Region::Reed => ([0xa7b290, 0xb4ba9c, 0xb8b899], 0x869e78, 0x7f906b),
         Region::Canyon => ([0xd78651, 0xe2975e, 0xdd8e5a], 0xb85f38, 0xad5833),
         Region::Dunes => ([0xe8bf77, 0xe6bc75, 0xeac17c], 0xc89452, 0xc89351),
+        Region::Sun => ([0xbeab84, 0xc0ae8b, 0xb09f7c], 0x98734d, 0x906f53),
         Region::Gorge => ([0x637489, 0x607486, 0x637088], 0x43546c, 0x374858),
     };
     let rim = width / 2.;
@@ -93,6 +94,7 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
                             match region {
                                 Region::Gorge => [0x4c91a1, 0x70bcb1],
                                 Region::Canyon | Region::Dunes => [0xb28a42, 0xe9bf68],
+                                Region::Sun => [0x6c7550, 0x998e55],
                                 _ => [0x8d9e3c, 0xb9c353],
                             },
                         );
@@ -168,6 +170,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         Region::Reed => ([0x789978, 0x80a181, 0x8baf87], [0x8ab766, 0xc1cb80]),
         Region::Canyon => ([0xae5233, 0xb85c3b, 0xb45439], [0xac8434, 0xdb9f4c]),
         Region::Dunes => ([0xe6b766, 0xe5b369, 0xe3b366], [0xbe963d, 0xedce83]),
+        Region::Sun => ([0x947352, 0x94774f, 0x9e7956], [0x667853, 0xbbae5e]),
         Region::Gorge => ([0x394361, 0x34415d, 0x3c4f6b], [0x485778, 0x536c9e]),
     };
     for i in -20..20 {
@@ -181,7 +184,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
             }
         }
     }
-    let arid = matches!(region, Region::Canyon | Region::Dunes);
+    let arid = matches!(region, Region::Canyon | Region::Dunes | Region::Sun);
     for _ in 0..if arid { 1300 } else { 4200 } {
         let p = vec2(s.random() * 210. - 105., s.random() * 240.);
         if region
@@ -263,6 +266,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         Region::Gorge => gorge::pavement(s),
         Region::Canyon => canyon::ground(s),
         Region::Dunes => dunes::ground(s),
+        Region::Sun => sun::ground(s),
         Region::Reed => {
             reed::shore(s);
             for (bank, z, planks, width) in QUAYS {
