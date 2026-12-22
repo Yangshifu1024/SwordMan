@@ -151,7 +151,7 @@ impl Dialogue {
             }),
         }
         options.extend(
-            transaction::stock(self.npc)
+            transaction::stock(self.npc, p.city.scene())
                 .iter()
                 .copied()
                 .filter(|product| *product != Product::PineSeal || p.quests.pine_unlocked())

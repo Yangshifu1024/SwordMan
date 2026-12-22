@@ -47,15 +47,18 @@ impl Attack {
 impl Kind {
     // The render cache follows the enum's order. All non-court entries need
     // five rigid meshes, including those first encountered after travelling.
-    pub const FIELD: [Kind; 25] = [
+    pub const FIELD: [Kind; 28] = [
         Wolf, Fox, Bandit, Archer, Raider, Armored, WolfKing, Chief, Iron, Beast, Wraith, Boss,
         Tusk, Charcoal, AxeChief, Hook, ReedBow, Claw, InkHound, Stele, InkSpirit, Warden,
-        CliffBlade, CliffDart, CliffChief,
+        CliffBlade, CliffDart, CliffChief, SandRam, Blowgun, DuneChief,
     ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Guard => "演武守卫",
+            SandRam => "盘角沙羚",
+            Blowgun => "绿洲吹箭客",
+            DuneChief => "逐沙双月将",
             CliffBlade => "赤岩双刃客",
             CliffDart => "崖哨掷矛手",
             CliffChief => "断辕寨主",
@@ -90,8 +93,10 @@ impl Kind {
 
     pub const fn rank(self) -> EnemyRank {
         match self {
-            Armored | Beast | Tusk | Stele => EnemyRank::Enhanced,
-            WolfKing | Chief | Iron | AxeChief | Claw | Warden | CliffChief => EnemyRank::Elite,
+            Armored | Beast | Tusk | Stele | SandRam => EnemyRank::Enhanced,
+            WolfKing | Chief | Iron | AxeChief | Claw | Warden | CliffChief | DuneChief => {
+                EnemyRank::Elite
+            }
             Boss => EnemyRank::Boss,
             _ => EnemyRank::Normal,
         }
@@ -112,6 +117,9 @@ impl Demon {
             CliffBlade => 1.94,
             CliffDart => 2.12,
             CliffChief => 2.41,
+            SandRam => 1.59,
+            Blowgun => 1.91,
+            DuneChief => 2.13,
             _ => 1.86,
         };
         h * self.scale()
@@ -132,6 +140,19 @@ impl Demon {
                 3.23,
                 43,
                 54,
+            )
+            .braced(),
+            SandRam => Attack::new(Lane(0.64), 3.54, 31, 49),
+            Blowgun => Attack::new(Lane(0.28), 7.77, 32, 45).projectile(),
+            DuneChief => Attack::new(
+                if self.overhead {
+                    Sector(108.)
+                } else {
+                    Sector(202.)
+                },
+                3.12,
+                35,
+                47,
             )
             .braced(),
             Wolf | WolfKing => Attack::new(Lane(0.54 * scale), 2.4 * scale, 22, 46),
@@ -234,7 +255,7 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
             assert!(spec.reach > 0. && spec.charge > 0 && spec.recovery > 0);
             assert_eq!(
                 spec.projectile,
-                matches!(k, Archer | ReedBow | InkSpirit | CliffDart)
+                matches!(k, Archer | ReedBow | InkSpirit | CliffDart | Blowgun)
             );
             match spec.area {
                 Area::Ring(inner) => assert!(inner > 0. && inner < spec.reach),
@@ -253,6 +274,7 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
         (Region::Pine, [Tusk, Charcoal, AxeChief]),
         (Region::Reed, [Hook, ReedBow, Claw]),
         (Region::Gorge, [InkHound, Stele, InkSpirit]),
+        (Region::Dunes, [SandRam, Blowgun, DuneChief]),
         (Region::Canyon, [CliffBlade, CliffDart, CliffChief]),
     ] {
         let a = Arena::wild(r);

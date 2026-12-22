@@ -35,6 +35,9 @@ pub enum Kind {
     CliffBlade,
     CliffDart,
     CliffChief,
+    SandRam,
+    Blowgun,
+    DuneChief,
 }
 pub(crate) mod species;
 use Kind::*;
@@ -315,7 +318,7 @@ impl Population {
                 continue;
             }
             let radius = match m.kind {
-                Archer | InkSpirit => 8.,
+                Archer | InkSpirit | Blowgun => 8.,
                 ReedBow | CliffDart => 9.,
                 _ => 5.8,
             };
@@ -453,6 +456,7 @@ mod tests {
             (Region::Pine, 12, 30),
             (Region::Reed, 15, 35),
             (Region::Gorge, 30, 50),
+            (Region::Dunes, 65, 85),
             (Region::Canyon, 51, 70),
         ] {
             let arena = Arena::wild(region);

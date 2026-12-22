@@ -110,7 +110,7 @@ fn decorations_skip_inventory_and_cannot_be_purchased_twice() {
     assert_eq!(bag.gold, 1_100);
     assert_eq!(
         Product::ALL.map(Product::price),
-        [4, 8, 28, 96, 80, 220, 300, 150, 450]
+        [4, 8, 28, 96, 250, 80, 220, 300, 150, 450]
     );
 }
 

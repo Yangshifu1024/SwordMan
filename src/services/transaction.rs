@@ -49,12 +49,13 @@ pub(crate) fn snapshot(
 }
 
 /// The menu and the transaction validator consult the same merchant catalogue.
-pub(super) fn stock(npc: Npc) -> &'static [Product] {
+pub(super) fn stock(npc: Npc, scene: Scene) -> &'static [Product] {
     use Product::*;
     match npc {
         Npc::Inn => &[Cake],
         Npc::Smith => &[Tassel],
         Npc::Ink => &[FishSeal, PineSeal],
+        Npc::Herbalist if scene == Scene::Chixia => &[Jinchuang, SmallPill, LargePill, JadePill],
         Npc::Herbalist => &[Jinchuang, SmallPill, LargePill],
         Npc::Trader => &[TravelPack, JourneyPack],
         _ => &[],
@@ -85,7 +86,7 @@ impl Order {
             return npc == Npc::Boatman && *self == Self::Ferry;
         }
         match *self {
-            Self::Buy(product, _) | Self::Quick(product) => stock(npc).contains(&product),
+            Self::Buy(product, _) | Self::Quick(product) => stock(npc, scene).contains(&product),
             Self::Sell(_) => npc == Npc::Trader,
             Self::Claim(q) => scene == Scene::Town && npc == q.details().npc,
             Self::Bind | Self::Rest => npc == Npc::Inn,
@@ -233,7 +234,7 @@ impl Customer<'_> {
         expect(dead_code, reason = "Used by the upcoming automated resupply route")
     )]
     pub fn restock(&self, session: &Session, medicine: Item, cap: u32) -> Result<Ticket, String> {
-        let product = stock(Npc::Herbalist)
+        let product = stock(Npc::Herbalist, self.visit.scene)
             .iter()
             .copied()
             .find(|product| product.contents() == [(medicine, 1)])

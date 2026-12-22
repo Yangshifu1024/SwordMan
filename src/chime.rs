@@ -70,6 +70,7 @@ fn theme(scene: Scene, boss: bool) -> Music {
         Scene::Field(Region::Pine) => Music::Pine,
         Scene::Field(Region::Reed) => Music::Reed,
         Scene::Field(Region::Gorge) => Music::Gorge,
+        Scene::Field(Region::Dunes) => Music::Dunes,
         Scene::Field(Region::Canyon) => Music::Dunes,
     }
 }

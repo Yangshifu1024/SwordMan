@@ -1,4 +1,4 @@
-//! Qingmo prices and bundles. The interaction system checks the merchant,
+//! Merchant products and bundles. The interaction system checks the merchant,
 //! distance and active quote before applying one of these inventory changes.
 use super::{Bag, CAPACITY, Item, Stack};
 use serde::{Deserialize, Serialize};
@@ -14,15 +14,17 @@ pub enum Product {
     Tassel,
     FishSeal,
     PineSeal,
+    JadePill,
 }
 
 impl Product {
     #[cfg(test)]
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Cake,
         Self::Jinchuang,
         Self::SmallPill,
         Self::LargePill,
+        Self::JadePill,
         Self::TravelPack,
         Self::JourneyPack,
         Self::Tassel,
@@ -36,6 +38,7 @@ impl Product {
             Self::Jinchuang => Item::Jinchuang.name(),
             Self::SmallPill => Item::SmallPill.name(),
             Self::LargePill => Item::LargePill.name(),
+            Self::JadePill => Item::JadePill.name(),
             Self::TravelPack => "行脚药包",
             Self::JourneyPack => "远行药包",
             Self::Tassel => "靛青兵穗",
@@ -50,6 +53,7 @@ impl Product {
             Self::Jinchuang => &[(Item::Jinchuang, 1)],
             Self::SmallPill => &[(Item::SmallPill, 1)],
             Self::LargePill => &[(Item::LargePill, 1)],
+            Self::JadePill => &[(Item::JadePill, 1)],
             Self::TravelPack => &[(Item::Jinchuang, 10)],
             Self::JourneyPack => &[(Item::Jinchuang, 10), (Item::SmallPill, 5)],
             Self::Tassel | Self::FishSeal | Self::PineSeal => &[],

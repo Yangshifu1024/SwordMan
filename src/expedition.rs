@@ -39,6 +39,7 @@ const FIELD: Tour = Tour {
         (180, Chama, 22., 89., 10),
         (192, Chama, 22., 95., 10),
         (212, Canyon, -6., 38., 51),
+        (230, Dunes, 22., 90., 70),
     ],
     buttons: &[
         (7, 20, KeyCode::KeyJ),
@@ -61,6 +62,7 @@ const FIELD: Tour = Tour {
         (187, "field-187"),
         (199, "field-199"),
         (220, "field-canyon"),
+        (238, "field-dunes"),
     ],
 };
 
@@ -167,6 +169,35 @@ const RED_CANYON: Tour = Tour {
     ],
 };
 
+const DUNE_ROAD: Tour = Tour {
+    cuts: &[
+        (1, Dunes, 0., 5., 65),
+        (36, Dunes, -9., 37., 65),
+        (55, Dunes, -68., 64., 69),
+        (73, Dunes, 22., 90., 70),
+        (95, Dunes, -37., 108., 74),
+        (115, Dunes, -7., 137., 76),
+        (148, Dunes, 6., 218., 85),
+    ],
+    buttons: &[
+        (12, 12, KeyCode::KeyM),
+        (24, 24, KeyCode::KeyM),
+        (77, 86, KeyCode::KeyD),
+        (119, 142, KeyCode::KeyS),
+        (119, 142, KeyCode::KeyD),
+    ],
+    shots: &[
+        (8, "dunes-entry"),
+        (18, "dunes-map"),
+        (43, "dunes-post"),
+        (64, "dunes-ridge"),
+        (87, "dunes-oasis"),
+        (104, "dunes-market"),
+        (140, "dunes-bypass"),
+        (160, "dunes-chief"),
+    ],
+};
+
 fn route(flag: &str) -> Option<Tour> {
     match flag {
         "--field-preview" => Some(FIELD),
@@ -174,6 +205,7 @@ fn route(flag: &str) -> Option<Tour> {
         "--reed-preview" => Some(MARSH),
         "--gorge-preview" => Some(INK_GORGE),
         "--canyon-preview" => Some(RED_CANYON),
+        "--dunes-preview" => Some(DUNE_ROAD),
         _ => None,
     }
 }
@@ -305,7 +337,7 @@ fn advance(
 
 #[test]
 fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
-    for tour in [RIDGE, MARSH, INK_GORGE, RED_CANYON] {
+    for tour in [RIDGE, MARSH, INK_GORGE, RED_CANYON, DUNE_ROAD] {
         assert_eq!(tour.cuts.first().unwrap().0, 1);
         for &(_, r, x, z, level) in tour.cuts {
             // A zero-height footbridge is walkable, but deliberately not

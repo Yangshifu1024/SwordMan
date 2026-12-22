@@ -300,6 +300,7 @@ pub(super) fn landscape(
                     Region::Pine => "◆ 松烟岭",
                     Region::Reed => "◆ 白芦渡",
                     Region::Gorge => "◆ 沉砚峡",
+                    Region::Dunes => "◆ 流沙古道",
                     Region::Canyon => "◆ 赤岩峡道",
                 }
             } else {

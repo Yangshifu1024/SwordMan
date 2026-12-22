@@ -1,6 +1,7 @@
 //! Field regions. Coordinates are local metres east and south of each trailhead.
 //! The collision plan is shared by Avian, spawn validation and ranged sight lines.
 mod canyon;
+mod dunes;
 mod gorge;
 mod ground;
 mod pine;
@@ -122,6 +123,7 @@ fn plan(region: Region) -> Option<&'static Plan> {
         Region::Reed => Some(&reed::PLAN),
         Region::Gorge => Some(&gorge::PLAN),
         Region::Canyon => Some(&canyon::PLAN),
+        Region::Dunes => Some(&dunes::PLAN),
         Region::Chama => None,
     }
 }
@@ -194,6 +196,7 @@ enum Kind {
     Deck,
     RampDown,
     Railing,
+    Palm,
     WaterJar,
 }
 use Kind::*;
@@ -376,6 +379,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
         Region::Reed => reed::landmarks(&mut add),
         Region::Gorge => gorge::landmarks(&mut add),
         Region::Canyon => canyon::landmarks(&mut add),
+        Region::Dunes => dunes::landmarks(&mut add),
     }
     // A reproducible field layout shared by graphics and headless worlds.
     // Keep adjoining clearings and the forks themselves open for combat.
@@ -406,6 +410,9 @@ fn landmarks(region: Region) -> Vec<Lot> {
                 Region::Gorge if r < 0.64 => (Rock, 3.4, 4. + rand() * 4.),
                 Region::Canyon if r < 0.79 => (Cliff, 3.1, 2.3 + rand() * 4.8),
                 Region::Canyon => (Gold, 0.59, 3.9 + rand()),
+                Region::Dunes if r < 0.18 => (Cliff, 4.8, 1.3 + rand() * 1.6),
+                Region::Dunes if r < 0.41 => (Cliff, 2.9, 0.82 + rand() * 0.54),
+                Region::Dunes => continue,
                 _ if r < 0.4 => (Rock, 2.8, 1.1 + rand() * 2.),
                 _ if r > 0.88 => (Gold, 0.52, 4.2 + rand()),
                 _ => (Pine, 0.62, 3.8 + rand() * 2.3),
@@ -606,7 +613,7 @@ mod tests {
 
     #[test]
     fn western_roads_connect_every_camp_and_have_accessible_landmarks() {
-        for r in [Region::Canyon] {
+        for r in [Region::Canyon, Region::Dunes] {
             let plan = plan(r).unwrap();
             let main = plan.roads[0].0;
             for &(branch, _) in &plan.roads[1..] {

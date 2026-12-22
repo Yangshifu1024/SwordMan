@@ -8,6 +8,7 @@ use crate::enemy::Demon;
 use std::f32::consts::TAU;
 
 mod canyon;
+mod dunes;
 
 const INDIGO: u32 = 0x1e2d49;
 const PORCELAIN: u32 = 0x4ed6cf;
@@ -24,6 +25,7 @@ const BOTH: [f32; 2] = [-1., 1.];
 pub(super) fn draw(s: &mut Stonework, k: Kind, part: Part) -> bool {
     match k {
         CliffBlade | CliffDart | CliffChief => canyon::draw(s, k, part),
+        SandRam | Blowgun | DuneChief => dunes::draw(s, k, part),
         _ => return false,
     }
     true
@@ -58,6 +60,7 @@ pub(in crate::demon) fn pose(
     };
     match m.kind {
         CliffBlade | CliffDart | CliffChief => canyon::pose(m, part, motion),
+        SandRam | Blowgun | DuneChief => dunes::pose(m, part, motion),
         _ => None,
     }
 }

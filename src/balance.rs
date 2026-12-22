@@ -78,6 +78,7 @@ impl Product {
             Self::Jinchuang => 8,
             Self::SmallPill => 28,
             Self::LargePill => 96,
+            Self::JadePill => 250,
             Self::TravelPack => 80,
             Self::JourneyPack => 220,
             Self::Tassel => 300,

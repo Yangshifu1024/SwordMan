@@ -227,3 +227,66 @@ fn lv50_rides_without_quest_clues_keep_the_inn_and_save_only_after_commit() {
         assert!(c.visit.position(c.hero).distance(crate::town::SPAWN) < 0.001);
     });
 }
+
+#[test]
+fn jade_pills_are_exclusive_to_chixia_and_share_quick_use_and_resupply() {
+    use crate::services::{Action, Dialogue};
+    use bevy::prelude::{ButtonInput, KeyCode};
+
+    scenario("jade", |c, s, arenas, folder| {
+        let product = Product::JadePill;
+        let price = product.price();
+        let mut dialogue = Dialogue::new(Npc::Herbalist);
+        c.progress.level = 80;
+        c.bag.gold = 7 * price;
+        assert!(
+            !dialogue
+                .menu(&c.snapshot(Some(s)))
+                .contains(&Action::Buy(product))
+        );
+        let before = s.revision();
+        for order in [Order::Buy(product, 1), Order::Quick(product)] {
+            let ticket = c.prepare(Some(s), order);
+            assert!(c.execute(Some(s), arenas, &ticket).is_err());
+        }
+        assert_eq!(s.revision(), before);
+
+        c.visit.scene = Scene::Chixia;
+        c.hero
+            .reset_to(Hero::in_city(Scene::Chixia, Npc::Herbalist.position()));
+        let menu = dialogue.menu(&c.snapshot(Some(s)));
+        dialogue.select(
+            menu.iter()
+                .position(|v| *v == Action::Buy(product))
+                .unwrap(),
+        );
+        for key in [KeyCode::Enter, KeyCode::KeyQ, KeyCode::Enter] {
+            let mut keys = ButtonInput::default();
+            keys.press(key);
+            dialogue
+                .dispatch(&keys, &c.snapshot(Some(s)), |order| {
+                    let ticket = c.prepare(Some(s), order);
+                    c.execute(Some(s), arenas, &ticket)
+                })
+                .unwrap();
+        }
+        assert_eq!(c.bag.quick, Item::JadePill);
+        assert_eq!((c.bag.gold, c.bag.count(c.bag.quick)), (6 * price, 1));
+
+        for count in [5, 1] {
+            let ticket = c.restock(s, c.bag.quick, 5).unwrap();
+            assert_eq!(ticket.order, Order::Buy(product, count));
+            c.execute(Some(s), arenas, &ticket).unwrap();
+            assert!(c.execute(Some(s), arenas, &ticket).is_err());
+        }
+        assert_eq!((c.bag.gold, c.bag.count(c.bag.quick)), (0, 7));
+        assert_eq!(c.restock(s, c.bag.quick, 5).unwrap_err(), "金币不足");
+        assert_eq!(Session::open(folder.into()).snapshot().bag, *c.bag);
+
+        c.bag.auto = 40;
+        let mut life = 100;
+        assert_eq!(c.bag.tick_medicine(false, &mut life, 3000, 1.), 2500);
+        assert_eq!(c.bag.tick_medicine(true, &mut life, 3000, 1.), 0);
+        assert_eq!((life, c.bag.count(c.bag.quick)), (2600, 6));
+    });
+}
