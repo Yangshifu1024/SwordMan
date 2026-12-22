@@ -35,6 +35,7 @@ pub enum Action {
 
 #[derive(Resource)]
 pub(super) struct Library {
+    pub(super) model: Handle<Image>,
     portraits: BTreeMap<Npc, Handle<Image>>,
     glyphs: [Handle<Image>; 16],
     pub(super) seals: BTreeMap<Product, Handle<Image>>,
@@ -42,6 +43,7 @@ pub(super) struct Library {
 
 pub(super) fn load(mut cmd: Commands, mut images: ResMut<Assets<Image>>) {
     cmd.insert_resource(Library {
+        model: images.add(super::model::target()),
         portraits: Npc::ALL
             .into_iter()
             .chain([Npc::Driver])
@@ -215,6 +217,13 @@ impl Canvas<'_, '_> {
             ImageNode::new(handle).with_mode(NodeImageMode::Stretch),
             FocusPolicy::Pass,
             Pickable::IGNORE,
+        ));
+    }
+    pub fn model(&mut self, x: f32, y: f32, size: f32) {
+        self.children.spawn((
+            self.at(x, y, size, size),
+            ImageNode::new(self.art.model.clone()).with_mode(NodeImageMode::Stretch),
+            super::spin::SpinArea,
         ));
     }
     pub fn item(&mut self, x: f32, y: f32, size: f32, item: Item) {

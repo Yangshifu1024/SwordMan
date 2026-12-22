@@ -11,6 +11,7 @@ use crate::{
     scene::Arenas,
     settings::Menu,
     town::{Townsperson, Visit},
+    view::WorldCamera,
     wild::Kind,
 };
 use bevy::{
@@ -232,7 +233,7 @@ struct WorldActors<'w, 's> {
 
 fn project(
     player: Single<(&Hero, &Visit, &Journal), With<LocalPlayer>>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     actors: WorldActors,
     mut layout: Local<Layout>,
     mut plates: Query<(&mut Plate, &mut Node, &Children), Without<Stem>>,

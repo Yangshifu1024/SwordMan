@@ -17,7 +17,14 @@ use bevy::{
 };
 use std::{f32::consts::FRAC_PI_2, path::Path};
 
-const MODEL: &str = "embedded://swordman/kestrel.glb";
+pub(crate) const MODEL: &str = "embedded://swordman/kestrel.glb";
+
+/// Gameplay and startup systems must ignore offscreen views and their lights.
+#[derive(Component)]
+pub(crate) struct WorldCamera;
+
+#[derive(Component)]
+pub(crate) struct WorldSun;
 
 /// The orthographic frame determines apparent distance. Only the practice
 /// court uses a close-up, including when entered directly from the command line.
@@ -108,6 +115,7 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     cmd.spawn((
+        WorldCamera,
         Camera3d::default(),
         if cfg!(target_os = "macos") {
             bevy::light::cluster::ClusterConfig::Single
@@ -127,6 +135,7 @@ fn setup(
         Transform::from_rotation(Quat::from_rotation_x(-CameraMode::Court.pitch())),
     ));
     cmd.spawn((
+        WorldSun,
         DirectionalLight {
             illuminance: 5300.,
             shadow_maps_enabled: true,
@@ -334,7 +343,7 @@ pub(crate) fn follow(
     player: Single<(&Hero, &Visit), With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
-    mut camera: Single<&mut Transform, With<Camera3d>>,
+    mut camera: Single<&mut Transform, With<WorldCamera>>,
     mut placement: Local<Option<u64>>,
 ) {
     let (hero, visit) = player.into_inner();

@@ -9,6 +9,7 @@ use crate::{
     scene::Arenas,
     settings::Settings,
     town::{self, Visit},
+    view::WorldCamera,
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -491,7 +492,7 @@ fn update(
 fn numbers(
     visit: Single<&Visit, With<LocalPlayer>>,
     arenas: Res<Arenas>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     mut values: Query<(&Damage, &mut Text, &mut TextColor, &mut Node)>,
 ) {
     let arena = arenas.get(visit.scene);

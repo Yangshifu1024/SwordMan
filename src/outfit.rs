@@ -6,7 +6,7 @@ use crate::{
     inventory::{Bag, Product},
     progression::Progress,
 };
-use bevy::{light::NotShadowCaster, prelude::*};
+use bevy::{camera::visibility::RenderLayers, light::NotShadowCaster, prelude::*};
 use std::f32::consts::TAU;
 
 const GUARD: f32 = 0.316;
@@ -44,6 +44,14 @@ enum Slot {
 }
 
 pub fn bind(cmd: &mut Commands, entity: Entity, name: &str) {
+    bind_slot(cmd, entity, name, None);
+}
+
+pub(crate) fn bind_preview(cmd: &mut Commands, entity: Entity, name: &str, layer: &RenderLayers) {
+    bind_slot(cmd, entity, name, Some(layer));
+}
+
+fn bind_slot(cmd: &mut Commands, entity: Entity, name: &str, layer: Option<&RenderLayers>) {
     use Slot::*;
     let slot = match name {
         "Hat" => Hat,
@@ -55,23 +63,24 @@ pub fn bind(cmd: &mut Commands, entity: Entity, name: &str) {
         "Coat" => Coat,
         "ShinL" | "ShinR" => Shin,
         "Sword" => {
-            let blade = cmd
-                .spawn((
-                    Blade,
-                    Name::new("Blade"),
-                    ChildOf(entity),
-                    Transform::default(),
-                    Visibility::Inherited,
-                ))
-                .id();
-            for layer in [Ornament, Aura] {
-                cmd.spawn((
-                    layer,
-                    ChildOf(blade),
+            // RenderLayers do not propagate through ChildOf. Preserve the
+            // model's layer on each socket for future equipment changes.
+            let mut attach = |parent, slot: Slot| {
+                let mut child = cmd.spawn((
+                    slot,
+                    ChildOf(parent),
                     Transform::default(),
                     Visibility::Inherited,
                 ));
-            }
+                if let Some(layer) = layer {
+                    child.insert(layer.clone());
+                }
+                child.id()
+            };
+            let blade = attach(entity, Blade);
+            attach(blade, Ornament);
+            attach(blade, Aura);
+            cmd.entity(blade).insert(Name::new("Blade"));
             Sword
         }
         _ => return,
@@ -113,6 +122,7 @@ fn equip(
         &mut Transform,
         Option<&ChildOf>,
         Option<&Worn>,
+        Option<&RenderLayers>,
     )>,
     children: Query<&Children>,
     names: Query<&Name>,
@@ -121,7 +131,7 @@ fn equip(
     mut enamel: Local<Option<Handle<StandardMaterial>>>,
 ) {
     let (progress, bag) = player.into_inner();
-    for (id, &slot, mut transform, parent, old) in &mut slots {
+    for (id, &slot, mut transform, parent, old, layer) in &mut slots {
         let step = if slot == Slot::Aura {
             u16::from(progress.glow())
         } else {
@@ -193,6 +203,11 @@ fn equip(
                     entity.insert(Drift(0));
                 }
                 extras.push(entity.id());
+            }
+        }
+        if let Some(layer) = layer {
+            for &child in &extras {
+                cmd.entity(child).insert(layer.clone());
             }
         }
         cmd.entity(id).insert(Worn {
@@ -573,6 +588,98 @@ fn drift(time: Res<Time>, mut lights: Query<(&Drift, &mut Transform)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_matches_live_gear_but_keeps_its_own_render_layer() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Update, equip);
+        let player = app
+            .world_mut()
+            .spawn((LocalPlayer, Progress::default(), Bag::default()))
+            .id();
+        let layer = RenderLayers::layer(3);
+        let models = [false, true].map(|preview| {
+            let mut cmd = app.world_mut().commands();
+            ["Chest", "Sword"].map(|name| {
+                let id = cmd.spawn(Transform::default()).id();
+                if preview {
+                    cmd.entity(id).insert(layer.clone());
+                    bind_preview(&mut cmd, id, name, &layer);
+                } else {
+                    bind(&mut cmd, id, name);
+                }
+                id
+            })
+        });
+        app.world_mut().flush();
+        for (level, enhancement, tassel, expected) in [
+            (1, 0, false, 0),
+            (1, 15, true, 3),
+            (200, 100, true, 6),
+            (200, 0, false, 4),
+            (1, 0, false, 0),
+        ] {
+            let world = app.world_mut();
+            *world.get_mut::<Progress>(player).unwrap() = Progress {
+                level,
+                enhancement,
+                ..default()
+            };
+            world.get_mut::<Bag>(player).unwrap().unlocked =
+                tassel.then_some(Product::Tassel).into_iter().collect();
+            app.update();
+
+            let w = app.world();
+            let child = |parent, slot| {
+                w.get::<Children>(parent)
+                    .unwrap()
+                    .iter()
+                    .find(|&id| w.get::<Slot>(id) == Some(&slot))
+                    .unwrap()
+            };
+            let [live, preview] = models.map(|[chest, sword]| {
+                let blade = child(sword, Slot::Blade);
+                [
+                    chest,
+                    sword,
+                    blade,
+                    child(blade, Slot::Ornament),
+                    child(blade, Slot::Aura),
+                ]
+            });
+            let meshes = w.resource::<Assets<Mesh>>();
+            let materials = w.resource::<Assets<StandardMaterial>>();
+            let mut count = 0;
+            for (a, b) in live.into_iter().zip(preview) {
+                assert_eq!(w.get::<RenderLayers>(a), None);
+                assert_eq!(w.get::<RenderLayers>(b), Some(&layer));
+                assert_eq!(w.get::<Transform>(a), w.get::<Transform>(b));
+                let [left, right] = [a, b].map(|id| &w.get::<Worn>(id).unwrap().extras);
+                assert_eq!(left.len(), right.len());
+                count += left.len();
+                for (&x, &y) in left.iter().zip(right) {
+                    assert_eq!(w.get::<RenderLayers>(x), None);
+                    assert_eq!(w.get::<RenderLayers>(y), Some(&layer));
+                    let mesh = |id| meshes.get(&w.get::<Mesh3d>(id).unwrap().0).unwrap();
+                    let material = |id| {
+                        materials
+                            .get(&w.get::<MeshMaterial3d<StandardMaterial>>(id).unwrap().0)
+                            .unwrap()
+                    };
+                    assert_eq!(mesh(x), mesh(y));
+                    assert_eq!(material(x).base_color, material(y).base_color);
+                    assert_eq!(material(x).alpha_mode, material(y).alpha_mode);
+                    assert_eq!(
+                        w.get::<Drift>(x).map(|d| d.0),
+                        w.get::<Drift>(y).map(|d| d.0)
+                    );
+                }
+            }
+            assert_eq!(count, expected);
+        }
+    }
 
     #[test]
     fn every_blade_grows_only_beyond_the_guard() {

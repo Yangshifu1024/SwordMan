@@ -7,6 +7,7 @@ use crate::{
     movement::Hero,
     scene::Arenas,
     town::{SPAWN, Visit},
+    view::WorldCamera,
 };
 use bevy::{
     app::RunFixedMainLoopSystems,
@@ -233,7 +234,7 @@ fn drive(
 fn sample(
     mut run: ResMut<Run>,
     render: Res<RenderTime>,
-    visible: Single<&VisibleEntities, With<Camera3d>>,
+    visible: Single<&VisibleEntities, With<WorldCamera>>,
     handles: Query<&Mesh3d>,
     meshes: Res<Assets<Mesh>>,
     window: Single<&Window>,

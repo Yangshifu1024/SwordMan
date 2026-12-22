@@ -20,44 +20,49 @@ const TRIM: [Color; 4] = [
 pub fn character(ui: &mut Canvas, p: &Profile) {
     let progress = &p.progress;
     let s = progress.stats();
-    ui.title("侠 客 录", "人物属性");
+    ui.title("侠 客 录", "");
+    ui.text(219., 25., 22., PAPER, &p.name);
+    ui.text(
+        420.,
+        32.,
+        15.,
+        JADE,
+        format!("Lv.{}   ·   巅峰  {}", progress.level, progress.prestige),
+    );
     ui.right(
-        500.,
+        604.,
         22.,
-        330.,
+        226.,
         36.,
         16.,
         GOLD,
         format!("随身银钱     {}  金", p.bag.gold),
     );
-    ui.scene(28., 86., 250., 335., Rect::new(976., 100., 1598., 934.));
-    ui.gradient(28., 200., 250., 221., Color::NONE, DARK, true);
-    ui.frame(28., 86., 250., 335., LINE);
-    ui.rect(42., 102., 32., 59., Color::srgb_u8(152, 54, 36));
-    ui.frame(45., 105., 26., 53., Color::srgb_u8(239, 156, 113));
-    ui.center(43., 104., 30., 54., 18., PAPER, "剑\n客");
-    ui.text(46., 331., 27., PAPER, &p.name);
-    ui.text(
-        47.,
-        376.,
-        17.,
-        GOLD,
-        format!(
-            "Lv.{}     ·     巅峰  {}",
-            progress.level, progress.prestige
-        ),
+    ui.model(28., 86., 314.);
+    ui.rect(28., 400., 314., 22., DARK);
+    ui.center(
+        28.,
+        400.,
+        314.,
+        22.,
+        13.,
+        MUTED,
+        "←     按住左键拖动旋转     →",
     );
+    ui.frame(28., 86., 314., 336., LINE);
+    ui.rect(41., 86., 28., 58., Color::srgb_u8(152, 54, 36));
+    ui.frame(44., 89., 22., 52., Color::srgb_u8(239, 156, 113));
+    ui.center(41., 88., 28., 54., 17., PAPER, "剑\n客");
     for (n, product) in SEALS
         .into_iter()
         .filter(|k| p.bag.unlocked.contains(k))
         .enumerate()
     {
-        let y = 101. + n as f32 * 68.;
-        ui.rect(183., y - 3., 86., 64., Color::srgba_u8(8, 30, 36, 210));
-        ui.image(205., y, 42., 42., ui.seal(product));
-        ui.center(183., y + 41., 86., 18., 12., PAPER, product.name());
+        let x = 275. + n as f32 * 160.;
+        ui.image(x, 448., 39., 39., ui.seal(product));
+        ui.text(x + 48., 458., 15., PAPER, product.name());
     }
-    let x = 306.;
+    let x = 366.;
     for (j, (title, now, max, color)) in [
         ("气血", p.life as u64, s.max_life as u64, JADE),
         (
@@ -77,7 +82,7 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         let y = 86. + j as f32 * 46.;
         ui.text(x, y, 16., PAPER, title);
         ui.right(567., y, 267., 20., 16., color, format!("{now}   /   {max}"));
-        ui.bar(x, y + 26., 528., 6., now as f32 / max as f32, color);
+        ui.bar(x, y + 26., 468., 6., now as f32 / max as f32, color);
     }
     for (i, (id, name, value)) in [
         (0, "攻击", s.attack.to_string()),
@@ -90,14 +95,14 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
     .into_iter()
     .enumerate()
     {
-        let x = x + (i % 3) as f32 * 180.;
+        let x = x + (i % 3) as f32 * 159.;
         let y = 181. + (i / 3) as f32 * 46.;
         ui.image(x, y + 6., 30., 30., ui.glyph(id));
         ui.text(x + 36., y + 12., 14., MUTED, name);
-        ui.right(x + 91., y, 72., 42., 17., PAPER, value);
-        ui.rect(x, y + 42., 164., 1., LINE);
+        ui.right(x + 81., y, 66., 42., 16., PAPER, value);
+        ui.rect(x, y + 42., 147., 1., LINE);
     }
-    ui.gradient(x, 292., 530., 72., PANEL, INK, false);
+    ui.gradient(x, 292., 470., 72., PANEL, INK, false);
     ui.image(
         x + 10.,
         298.,
@@ -113,9 +118,9 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         format!("破晓   +{}", progress.enhancement),
     );
     ui.text(x + 79., 335., 14., MUTED, "双手重剑");
-    ui.rect(560., 306., 1., 44., LINE);
+    ui.rect(580., 306., 1., 44., LINE);
     ui.text(
-        583.,
+        598.,
         317.,
         16.,
         PAPER,

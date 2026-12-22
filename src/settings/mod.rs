@@ -2,7 +2,13 @@
 mod menu;
 #[derive(SystemSet, Hash, Debug, Clone, Eq, PartialEq)]
 pub(crate) struct MenuInput;
-use crate::{character::LocalPlayer, movement::Hero, scene::Arenas, town::Visit};
+use crate::{
+    character::LocalPlayer,
+    movement::Hero,
+    scene::Arenas,
+    town::Visit,
+    view::{WorldCamera, WorldSun},
+};
 use bevy::{
     anti_alias::fxaa::Fxaa,
     light::{DirectionalLightShadowMap, ShadowFilteringMethod},
@@ -263,8 +269,8 @@ pub fn install(app: &mut App, scripted: bool) {
 fn apply_graphics(
     settings: Res<Settings>,
     mut window: Single<&mut Window>,
-    mut camera: Single<(&mut Msaa, &mut Fxaa, &mut ShadowFilteringMethod), With<Camera3d>>,
-    mut sun: Single<&mut DirectionalLight>,
+    mut camera: Single<(&mut Msaa, &mut Fxaa, &mut ShadowFilteringMethod), With<WorldCamera>>,
+    mut sun: Single<&mut DirectionalLight, With<WorldSun>>,
     mut map: ResMut<DirectionalLightShadowMap>,
 ) {
     let present = if settings.vsync {

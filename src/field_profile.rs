@@ -10,6 +10,7 @@ use crate::{
     scene::{Arenas, Region::Chama, Scene},
     settings::Settings,
     town::Visit,
+    view::WorldCamera,
 };
 use bevy::{app::RunFixedMainLoopSystems, camera::visibility::VisibleEntities, prelude::*};
 use std::{any::TypeId, fmt::Write, time::Instant};
@@ -151,7 +152,7 @@ fn sample(
     render: Res<RenderTime>,
     window: Single<&Window>,
     settings: Res<Settings>,
-    view: Single<(&Camera, &GlobalTransform, &VisibleEntities), With<Camera3d>>,
+    view: Single<(&Camera, &GlobalTransform, &VisibleEntities), With<WorldCamera>>,
     handles: Query<&Mesh3d>,
     meshes: Res<Assets<Mesh>>,
     arenas: Res<Arenas>,

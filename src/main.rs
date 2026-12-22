@@ -114,8 +114,10 @@ fn main() {
     let residents = std::env::args().any(|a| a == "--residents-preview");
     let service = std::env::args().any(|a| a == "--service-preview");
     let wardrobe = std::env::args().any(|a| a == "--wardrobe-preview");
+    let character = std::env::args().any(|a| a == "--character-preview");
     let benchmark = std::env::args().any(|a| a == "--field-profile");
-    let warm = service || field || residents || journey || profile || benchmark || wardrobe;
+    let warm =
+        service || field || residents || journey || profile || benchmark || wardrobe || character;
     let scripted = warm
         || demo
         || battle_demo
@@ -146,6 +148,8 @@ fn main() {
     chime::install(&mut app);
     if benchmark {
         field_profile::install(&mut app);
+    } else if character {
+        panels::model_preview::install(&mut app);
     } else if wardrobe {
         wardrobe_preview::install(&mut app);
     } else if service {

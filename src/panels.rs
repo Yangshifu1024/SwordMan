@@ -1,5 +1,9 @@
 //! Local overlays consume their own keys before the fixed simulation samples input.
 mod dialogue;
+mod model;
+pub(crate) mod model_preview;
+mod spin;
+pub(crate) use model::PreviewPart;
 mod paper;
 mod runes;
 mod sheets;
@@ -67,10 +71,14 @@ pub fn closed(panels: Option<Res<Panels>>) -> bool {
 }
 
 pub fn install(app: &mut App) {
+    if app.is_plugin_added::<bevy::render::RenderPlugin>() {
+        model::install(app);
+    }
     app.init_resource::<Panels>()
+        .init_resource::<spin::Spin>()
         .add_systems(
             PreUpdate,
-            (pointer, input)
+            (pointer, input, spin::drag)
                 .chain()
                 .after(bevy::ui::UiSystems::Focus)
                 .after(bevy::input::InputSystems)

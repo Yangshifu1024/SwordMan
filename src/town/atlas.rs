@@ -1,12 +1,16 @@
 //! The map uses the same camera, meshes and landmarks as the walkable town.
 use super::*;
-use crate::{character::LocalPlayer, hud::PlayerName};
+use crate::{
+    character::LocalPlayer,
+    hud::PlayerName,
+    view::{WorldCamera, WorldSun},
+};
 use bevy::light::CascadeShadowConfig;
 
 pub(super) fn lens(
     visit: Single<&Visit, With<LocalPlayer>>,
-    mut camera: Single<&mut Projection, With<Camera3d>>,
-    mut shadows: Single<&mut CascadeShadowConfig>,
+    mut camera: Single<&mut Projection, With<WorldCamera>>,
+    mut shadows: Single<&mut CascadeShadowConfig, With<WorldSun>>,
     mut prior: Local<Option<crate::view::CameraMode>>,
 ) {
     let mode = visit.camera_mode();
@@ -98,7 +102,7 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
 }
 pub(super) fn labels(
     player: Single<(&Hero, &Visit), With<LocalPlayer>>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     mut query: Query<(&Key, &mut Node)>,
 ) {
     let (hero, visit) = player.into_inner();
@@ -180,7 +184,7 @@ fn stop(r: Region, i: usize) -> Option<(&'static str, Vec2)> {
 }
 pub(super) fn landscape(
     player: Single<&Visit, With<LocalPlayer>>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     panels: Res<crate::panels::Panels>,
     mut labels: Query<(&Stop, &mut Text, &mut Node)>,
     mut sides: Query<(&Border, &mut Node), Without<Stop>>,
@@ -242,6 +246,55 @@ pub(super) fn landscape(
 }
 
 #[test]
+fn map_camera_and_sun_ignore_the_character_preview() {
+    use bevy::camera::ScalingMode;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_systems(Update, (crate::view::follow, lens));
+    let world = app.world_mut();
+    world.spawn((
+        LocalPlayer,
+        Visit {
+            map: true,
+            ..Visit::start()
+        },
+        Hero::in_town(SPAWN),
+    ));
+    let ortho = || Projection::Orthographic(OrthographicProjection::default_3d());
+    let studio = Transform::from_xyz(3., 1., 4.);
+    let preview = world.spawn((Camera3d::default(), ortho(), studio)).id();
+    let light = world.spawn(DirectionalLight::default()).id();
+    let camera = world
+        .spawn((WorldCamera, Camera3d::default(), ortho()))
+        .id();
+    let sun = world.spawn((WorldSun, DirectionalLight::default())).id();
+
+    app.update();
+    let world = app.world();
+    assert_eq!(*world.get::<Transform>(preview).unwrap(), studio);
+    assert_ne!(
+        world.get::<Transform>(camera).unwrap().translation,
+        Vec3::ZERO
+    );
+    let map_view = |entity| {
+        let Projection::Orthographic(p) = world.get::<Projection>(entity).unwrap() else {
+            panic!("orthographic camera required")
+        };
+        matches!(p.scaling_mode, ScalingMode::AutoMin { .. })
+    };
+    assert!(map_view(camera));
+    assert!(!map_view(preview));
+    let near = |entity| {
+        world
+            .get::<CascadeShadowConfig>(entity)
+            .unwrap()
+            .minimum_distance
+    };
+    assert_eq!(near(sun), 80.);
+    assert_eq!(near(light), CascadeShadowConfig::default().minimum_distance);
+}
+
+#[test]
 fn fields_keep_town_framing_across_travel_and_map_toggles() {
     use crate::view::follow;
     use bevy::{camera::ScalingMode, light::CascadeShadowConfigBuilder};
@@ -254,11 +307,12 @@ fn fields_keep_town_framing_across_travel_and_map_toggles() {
         .id();
     let camera = world
         .spawn((
+            WorldCamera,
             Camera3d::default(),
             Projection::Orthographic(OrthographicProjection::default_3d()),
         ))
         .id();
-    world.spawn(CascadeShadowConfigBuilder::default().build());
+    world.spawn((WorldSun, CascadeShadowConfigBuilder::default().build()));
 
     // Exercise the actual follow and cached lens systems in the same frame.
     let mut check = |scene: Scene, map: bool, size: (f32, f32), degrees: f32| {

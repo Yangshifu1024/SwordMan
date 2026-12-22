@@ -1,6 +1,7 @@
 //! Start with a cheap 2D camera, then actually draw the starting view under
 //! the chapter illustration. Virtual time stays paused during both phases.
 mod landscape;
+use crate::view::WorldCamera;
 use bevy::{
     prelude::*,
     render::{
@@ -52,7 +53,7 @@ pub fn install(app: &mut App, launch: Instant) {
 fn begin(
     mut cmd: Commands,
     mut clock: ResMut<Time<Virtual>>,
-    mut world: Single<&mut Camera, With<Camera3d>>,
+    mut world: Single<&mut Camera, With<WorldCamera>>,
 ) {
     clock.pause();
     world.is_active = false;
@@ -91,7 +92,7 @@ fn advance(
     meshes: Query<&Mesh3d>,
     grip: Query<(), With<crate::feedback::Grip>>,
     camera: Query<Entity, With<Camera2d>>,
-    mut world: Single<(&mut Camera, &bevy::camera::visibility::VisibleEntities), With<Camera3d>>,
+    mut world: Single<(&mut Camera, &bevy::camera::visibility::VisibleEntities), With<WorldCamera>>,
     mut clock: ResMut<Time<Virtual>>,
     cover: Single<Entity, With<Cover>>,
     mut bar: Single<&mut Node, With<Fill>>,

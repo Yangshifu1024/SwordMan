@@ -35,7 +35,7 @@ fn game(in_town: bool) -> App {
         .init_resource::<ButtonInput<KeyCode>>()
         .add_systems(Update, view::follow);
     app.world_mut()
-        .spawn((Camera3d::default(), Transform::default()));
+        .spawn((view::WorldCamera, Camera3d::default(), Transform::default()));
     if in_town {
         app.add_systems(Startup, (town::test_colliders, crate::terrain::colliders));
         crate::input::start_in_town(&mut app);
@@ -104,7 +104,7 @@ fn feet(app: &App) -> Vec3 {
 fn camera(app: &mut App) -> Vec3 {
     let world = app.world_mut();
     world
-        .query_filtered::<&Transform, With<Camera3d>>()
+        .query_filtered::<&Transform, With<view::WorldCamera>>()
         .single(world)
         .unwrap()
         .translation

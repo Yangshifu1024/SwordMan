@@ -87,7 +87,7 @@ cargo run --release --locked
 | L | 朝当前方向突进下劈，冷却 0.5 秒。可在其他招式伤害窗口结束后接入 |
 | B | 行囊。方向键选格、Tab 切换过滤、Z 整理。物品详情可设快捷药及自动服药阈值 |
 | Q | 使用当前快捷药，与自动服药共享 3 秒冷却 |
-| C | 角色面板。回车查看武功详情，再按返回属性 |
+| C | 打开角色面板。在模型上按住鼠标左键左右拖动，查看当前装备、武器和强化剑光。回车切换武功与属性 |
 | Esc | 收起地图、打开设置或返回游戏 |
 
 J、K、L 各自冷却 30 个逻辑帧，J 连段只在起手时计冷却。三招在普通等级 30、60、90、120、150、180 时一同进阶。下表为初阶。运行 `--journey-preview` 可复测行囊、服药、查看武功及归燕诀。
@@ -141,6 +141,8 @@ cargo run --release --locked -- --battle-demo
 ```
 
 用 `--loading-preview` 截取启动插画和进入场景后的画面，分别写入 `target/loading.png` 和 `target/after-loading.png`。用 `--settings-preview --battle` 验证战斗暂停、改键和各档画质，截图和独立配置放在 `target/settings-preview/`。两种模式均自动退出。
+
+运行 `--character-preview` 可复测角色面板内的模型旋转，四组装备的八向截图写入 `target/character/`。
 
 单张预览写入 `target/preview.png`。城镇巡览 `--town-preview` 自动截取九处地标、桥梁、遮挡和演武往返，写入 `target/qingmo/`。移动演示写入 `target/demo/`，共 270 帧。战斗演示写入 `target/battle-demo/`，共 210 帧。各采集模式完成后自动退出，日常游玩不生成截图。
 

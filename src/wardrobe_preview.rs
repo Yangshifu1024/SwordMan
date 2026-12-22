@@ -127,7 +127,7 @@ fn inspect(
     mut cmd: Commands,
     player: Single<(&Hero, &Progress), With<LocalPlayer>>,
     grip: Single<&GlobalTransform, With<Grip>>,
-    nodes: Query<(&Name, &GlobalTransform)>,
+    nodes: Query<(&Name, &GlobalTransform), Without<crate::panels::PreviewPart>>,
 ) {
     let Some(frame) = sequence.frame.checked_sub(1) else {
         return;
