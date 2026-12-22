@@ -437,8 +437,8 @@ impl Quests {
             })
     }
 
-    pub fn list(&self, level: u16) -> String {
-        let mut text = "江 湖 委 托      ·      第一章    青墨镇\n".to_owned();
+    pub fn list(&self, level: u16, name: &str) -> String {
+        let mut text = format!("江 湖 委 托    ·    第一章    青墨镇      {name}\n");
         for q in Quest::ALL {
             let mark = if Some(q) == self.current() {
                 "◆"
@@ -609,8 +609,142 @@ mod tests {
         assert_eq!(q.destination(), None);
         q.cycle();
         assert_eq!(q.destination(), Some(Npc::Inn));
-        assert!((8..=12).contains(&q.list(1).lines().count()));
+        let list = q.list(1, "听澜");
+        assert!(list.lines().next().unwrap().contains("听澜"));
+        assert!((8..=12).contains(&list.lines().count()));
         q.claimed.insert(Quest::Wolves);
         assert!(q.validate().is_err());
+    }
+
+    #[test]
+    fn full_chapter_survives_disk_reloads_in_either_clue_order() {
+        use crate::{
+            save::Profile,
+            storage::{FileStore, Store},
+        };
+        use std::fs;
+
+        fn turn_in(p: &mut Profile, q: Quest, npc: Npc) {
+            assert_eq!(p.quests.ready(npc), Some(q));
+            p.quests
+                .deliver(q, npc, &mut p.progress, &mut p.bag)
+                .unwrap();
+            assert!(p.quests.claimed.contains(&q));
+        }
+
+        for west_first in [true, false] {
+            let folder = std::env::temp_dir().join(format!(
+                "swordman-chapter-{}-{west_first}",
+                std::process::id()
+            ));
+            fs::create_dir(&folder).unwrap();
+            let mut revision = 0;
+            let mut reload = |p: &mut Profile| {
+                revision = FileStore::new(folder.clone())
+                    .commit(p.id, revision, p)
+                    .unwrap();
+                let record = FileStore::new(folder.clone()).load(p.id).unwrap().unwrap();
+                assert_eq!(record.revision, revision);
+                assert_eq!(record.data, *p);
+                *p = record.data;
+                p.quests.validate().unwrap();
+                p.progress.validate().unwrap();
+                p.bag.validate().unwrap();
+            };
+
+            let mut p = Profile {
+                name: "沈听澜".into(),
+                ..Profile::default()
+            };
+            assert_eq!(p.quests.refresh(p.progress.level), Some(Quest::Wolves));
+            for _ in 0..10 {
+                p.quests.kill(Region::Chama, Kind::Wolf);
+            }
+            // Batch the intervening hunting XP. The reward itself crosses Lv.5.
+            p.progress.gain(1_200);
+            assert_eq!(p.quests.refresh(p.progress.level), None);
+            turn_in(&mut p, Quest::Wolves, Npc::Inn);
+            assert_eq!((p.progress.level, p.progress.xp), (5, 50));
+            assert!(p.quests.needs_cargo());
+            p.quests.kill(Region::Chama, Kind::Iron);
+            p.progress.gain(95);
+            p.quests.rescue().unwrap();
+            turn_in(&mut p, Quest::Caravan, Npc::Inn);
+            for _ in 0..3 {
+                p.quests.kill(Region::Chama, Kind::Fox);
+                p.progress.gain(10);
+                let mut sign = Stack::new(Item::Quest, 1);
+                p.quests
+                    .collect(Item::Quest, p.bag.pickup(&mut sign, false));
+            }
+            reload(&mut p);
+            assert_eq!(p.bag.count(Item::Quest), 3);
+            turn_in(&mut p, Quest::Cargo, Npc::Boatman);
+            assert_eq!(p.bag.count(Item::Quest), 0);
+            assert_eq!((p.progress.level, p.progress.xp), (6, 175));
+
+            p.progress.gain(13_000);
+            assert_eq!((p.progress.level, p.progress.xp), (15, 125));
+            assert_eq!(p.quests.refresh(p.progress.level), Some(Quest::Pine));
+            let mut clues = [
+                (Quest::Pine, Region::Pine, Kind::Beast, 18, Npc::Ink),
+                (Quest::Reed, Region::Reed, Kind::Raider, 10, Npc::Boatman),
+            ];
+            if !west_first {
+                clues.reverse();
+            }
+            for (i, (q, region, kind, xp, npc)) in clues.into_iter().enumerate() {
+                for _ in 0..8 {
+                    p.quests.kill(region, kind);
+                    p.progress.gain(xp);
+                }
+                assert!(!p.quests.north_open());
+                turn_in(&mut p, q, npc);
+                reload(&mut p);
+                assert_eq!(p.quests.pine_unlocked(), west_first || i == 1);
+                assert_eq!(p.quests.ferry_open(), !west_first || i == 1);
+                assert_eq!(p.quests.north_open(), i == 1);
+            }
+            assert_eq!((p.progress.level, p.progress.xp), (16, 849));
+            assert!(!p.quests.active.contains_key(&Quest::Gorge));
+            // The gate is already open, but the commission unlocks only at
+            // Lv.30 (74,300 cumulative XP on the calibrated curve).
+            p.progress.gain(56_200);
+            assert_eq!(p.progress.level, 29);
+            assert_eq!(p.quests.refresh(29), None);
+            p.progress.gain(1);
+            assert_eq!(p.progress.level, 30);
+            assert_eq!(p.quests.refresh(p.progress.level), Some(Quest::Gorge));
+            p.progress.gain(1_799);
+            p.quests.kill(Region::Gorge, Kind::Boss);
+            p.progress.gain(450);
+            turn_in(&mut p, Quest::Gorge, Npc::Keeper);
+            reload(&mut p);
+            assert_eq!((p.progress.level, p.progress.xp), (31, 299));
+            assert_eq!(p.bag.gold, 1_720);
+            let items = [
+                Item::Quest,
+                Item::Jinchuang,
+                Item::SmallPill,
+                Item::LargePill,
+            ];
+            assert_eq!(items.map(|item| p.bag.count(item)), [0, 18, 10, 5]);
+            assert!(p.quests.north_open() && p.quests.active.is_empty());
+            assert_eq!(p.quests.claimed, BTreeSet::from(Quest::ALL));
+            let completed = p.clone();
+            assert_eq!(p.quests.refresh(p.progress.level), None);
+            p.quests.kill(Region::Gorge, Kind::Boss);
+            for q in Quest::ALL {
+                let npc = q.details().npc;
+                assert_eq!(p.quests.ready(npc), None);
+                assert!(
+                    p.quests
+                        .deliver(q, npc, &mut p.progress, &mut p.bag)
+                        .is_err()
+                );
+            }
+            assert_eq!(p, completed);
+            fs::remove_dir_all(folder).unwrap();
+        }
     }
 }

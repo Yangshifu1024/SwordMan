@@ -59,6 +59,33 @@ impl Character {
         }
     }
 
+    /// Kills in one simulation tick and rewards from a single hand-in each
+    /// produce one notice, even if several level thresholds are crossed.
+    pub fn level_notice(
+        &self,
+        before: &crate::progression::Progress,
+        after: &crate::progression::Progress,
+    ) -> Option<String> {
+        if before.level == after.level {
+            return (after.prestige > before.prestige)
+                .then(|| format!("巅峰   第 {} 阶", after.prestige));
+        }
+        let from = before.stats();
+        let to = after.stats();
+        let mut message = format!(
+            "升至 Lv.{}    气血上限 +{}    攻击 +{}    气功 +{}",
+            after.level,
+            to.max_life - from.max_life,
+            to.attack - from.attack,
+            after.points() - before.points(),
+        );
+        if before.tier() != after.tier() {
+            message.push('\n');
+            message.push_str(&self.slots().map(|s| s.skill(after).name).join("   ·   "));
+        }
+        Some(message)
+    }
+
     // The input layer knows only the three slots. Combo branches are chosen
     // by combat at execution time, after jumping and checking action windows.
     pub fn slots(&self) -> [Strike; 3] {
@@ -67,5 +94,22 @@ impl Character {
                 [Strike::Light, Strike::Heavy, Strike::Dash]
             }
         }
+    }
+}
+
+#[test]
+fn milestone_notice_lists_all_three_evolved_skills_and_the_awarded_points() {
+    use crate::progression::Progress;
+    let actor = Character::swordsman(CharacterId(1), "听澜", WeaponId(1));
+    let old = Progress {
+        level: 29,
+        ..default()
+    };
+    let mut current = old.clone();
+    assert!(actor.level_notice(&old, &current).is_none());
+    current.gain(old.needed());
+    let notice = actor.level_notice(&old, &current).unwrap();
+    for part in ["气功 +3", "拂柳三叠", "裂石斩", "追风步"] {
+        assert!(notice.contains(part));
     }
 }

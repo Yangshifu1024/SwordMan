@@ -6,10 +6,12 @@ pub const MAX_LEVEL: u16 = 200;
 pub const MAX_RANK: u8 = 20;
 pub const MAX_ENHANCEMENT: u8 = 100;
 
-// First-pass balance. With 10 XP per ordinary kill and 20 kills/minute,
-// 10 initial kills + 15 extra per level gives ~248 hours of pure hunting.
+// Keep the measured Chama route intact. Beyond it the cost increases
+// by 250 XP per level. See docs/field-balance.md for the two rate scenarios.
 const INITIAL_XP: u64 = 100;
 const XP_STEP: u64 = 150;
+const CHAMA_LEVEL: u16 = 15;
+const LATE_XP_STEP: u64 = 100;
 const PRESTIGE_XP: u64 = 30_000;
 const SAND_PER_STEP: [u32; 10] = [1, 2, 3, 5, 8, 12, 16, 22, 30, 40];
 
@@ -122,7 +124,9 @@ impl Progress {
         if self.level == MAX_LEVEL {
             PRESTIGE_XP
         } else {
-            INITIAL_XP + XP_STEP * u64::from(self.level - 1)
+            INITIAL_XP
+                + XP_STEP * u64::from(self.level - 1)
+                + LATE_XP_STEP * u64::from(self.level.saturating_sub(CHAMA_LEVEL))
         }
     }
 
@@ -302,8 +306,55 @@ mod tests {
                     && s.defense > before.defense
             );
         }
-        let hours = xp_to(MAX_LEVEL) as f64 / (10. * 20. * 60.);
-        assert!((200.0..=300.0).contains(&hours));
+    }
+
+    #[test]
+    fn curve_preserves_the_first_route_and_reaches_the_design_time_at_reference_rates() {
+        for (level, total) in [
+            (15, 15_050),
+            (16, 17_250),
+            (50, 240_800),
+            (100, 1_094_550),
+            (150, 2_573_300),
+            (200, 4_677_050),
+        ] {
+            assert_eq!(xp_to(level), total);
+            let mut p = Progress::default();
+            p.gain(total - 1);
+            assert_eq!(p.level, level - 1);
+            assert_eq!(p.gain(1), 1);
+            assert_eq!((p.level, p.current_xp()), (level, 0));
+        }
+        // Pure hunt and mixed patrol, measured up to 15, plus the design's
+        // mixed scenario where ordinary kills contribute 70% of total XP.
+        let patrol = |ticks: f64| 15_055. * 3600. * 60. / ticks;
+        let ordinary = 10. * 20. * 60.;
+        for rate in [patrol(147_184.), patrol(146_129.), ordinary / 0.70] {
+            let hours = xp_to(MAX_LEVEL) as f64 / rate;
+            assert!((200.0..=300.0).contains(&hours));
+        }
+        // Slow route without quests or elites is a known outlier.
+        assert!(xp_to(MAX_LEVEL) as f64 / ordinary > 300.);
+    }
+
+    #[test]
+    fn changing_future_thresholds_keeps_old_levels_awarded_points_and_xp() {
+        for level in 1..MAX_LEVEL {
+            let old_cost = 100 + 150 * u64::from(level - 1);
+            let mut old = at(level);
+            old.xp = old_cost - 1;
+            if old.points() > 0 {
+                old.train(0).unwrap();
+            }
+            let mut p: Progress =
+                serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+            p.validate().unwrap();
+            assert_eq!(p.gain(0), 0);
+            assert_eq!(p, old);
+            assert_eq!(p.needed() == old_cost, level <= 15);
+            assert_eq!(p.gain(p.needed() - p.xp), 1);
+            assert_eq!(p.points() + p.spent(), at(level + 1).points());
+        }
     }
 
     #[test]

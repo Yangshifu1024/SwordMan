@@ -269,15 +269,16 @@ pub fn input(
         panels.status = err;
         return;
     }
-    let advanced = staged.progress.level > p.level;
+    let advanced = c.level_notice(&p, &staged.progress);
     c.inn = staged.inn;
     h.combat.life = staged.life;
     *b = staged.bag;
     *p = staged.progress;
     *q = staged.quests;
     panels.status = reply;
-    if advanced {
-        panels.status += &format!("   升至 Lv.{}", p.level);
+    if let Some(message) = advanced {
+        panels.status.push('\n');
+        panels.status.push_str(&message);
     }
     if let Some((scene, spawn)) = destination {
         arenas.get_mut(scene);
@@ -340,11 +341,15 @@ fn notices(
     if let Some(text) = h.recall.notice.take() {
         panels.notify(text.into());
     }
-    if let Some(s) = journal.milestone.take() {
-        panels.notify(s);
-    }
+    let mut message = journal.milestone.take().unwrap_or_default();
     if let Some(rare) = journal.rare.take() {
-        panels.notify(format!("拾获珍品   ·   {}", rare.name()));
+        if !message.is_empty() {
+            message.push('\n');
+        }
+        message += &format!("拾获珍品   ·   {}", rare.name());
+    }
+    if !message.is_empty() {
+        panels.notify(message);
     }
 }
 
@@ -536,7 +541,9 @@ fn draw(
             Surface::Sheet if panels.page == Some(Page::Training) => {
                 format!("{}\n{}", training(local.1, panels.selected), panels.status)
             }
-            Surface::Sheet if panels.page == Some(Page::Tasks) => local.4.list(local.1.level),
+            Surface::Sheet if panels.page == Some(Page::Tasks) => {
+                local.4.list(local.1.level, &local.0.name)
+            }
             Surface::Sheet if panels.page == Some(Page::Talk) => {
                 let (c, p, h, b, q, v) = *local;
                 let profile = snapshot(c, h, v, p, b, q, None);

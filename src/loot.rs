@@ -104,6 +104,7 @@ pub fn settle(
         q.refresh(p.level);
         if let Scene::Field(region) = v.scene {
             let arena = arenas.get(v.scene);
+            let before = (!h.combat.kills.is_empty()).then(|| p.clone());
             for id in h.combat.kills.drain(..) {
                 let Some(m) = arena.mobs.iter().find(|m| m.id() == id && m.hp == 0) else {
                     continue;
@@ -127,27 +128,16 @@ pub fn settle(
                 }
                 log.scatter(v.scene, m.pos, stacks);
                 log.note(format!("{}  经验 +{xp}", m.kind.name()));
-                let before = p.clone();
-                let leveled = p.gain(xp);
-                if leveled > 0 {
-                    let extra = p.stats().max_life - before.stats().max_life;
-                    let skills = if before.tier() != p.tier() {
-                        c.slots().map(|s| s.skill(&p).name).join("   ·   ")
-                    } else {
-                        String::new()
-                    };
-                    log.milestone = Some(format!(
-                        "升至 Lv.{}    气血上限 +{}    攻击 +{}    气功 +{}   {}",
-                        p.level,
-                        extra,
-                        p.stats().attack - before.stats().attack,
-                        p.points() - before.points(),
-                        skills
-                    ));
-                    if let Some(new) = q.refresh(p.level) {
-                        log.note(format!("新任务   {}", new.name()));
-                    }
+                if p.gain(xp) > 0
+                    && let Some(new) = q.refresh(p.level)
+                {
+                    log.note(format!("新任务   {}", new.name()));
                 }
+            }
+            if let Some(before) = before
+                && let Some(message) = c.level_notice(&before, &p)
+            {
+                log.milestone = Some(message);
             }
         }
         crate::recall::finish(&mut h, &mut v, c.inn);
