@@ -196,7 +196,7 @@ fn paint(item: Option<Item>) -> Image {
 }
 
 /// Reuse inventory facets for the six action slots. J and K have airborne variants.
-pub(crate) fn emblem(index: usize) -> Image {
+pub(crate) fn emblem(index: usize, tier: usize) -> Image {
     let mut c = Canvas(vec![0; SIDE * SIDE * 4]);
     let ice = 0xc5ffff;
     let teal = 0x34899b;
@@ -237,6 +237,13 @@ pub(crate) fn emblem(index: usize) -> Image {
             c.facet(JADE, &[(25, 20), (31, 45), (21, 26)]);
             c.diamond(LIGHT, 25, 17, 5);
         }
+    }
+    // The three attacks gain one gold notch per breakthrough. Leave the
+    // airborne silhouette and the key label untouched.
+    for n in 0..tier as i32 {
+        let x = 24 + 7 * n - ((tier as i32 - 1) * 7) / 2;
+        c.diamond(INK, x, 44, 4);
+        c.diamond(LIGHT, x, 44, 3);
     }
     Image::new(
         Extent3d {

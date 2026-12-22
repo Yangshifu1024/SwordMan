@@ -93,19 +93,19 @@ pub enum Quest {
     Gorge,
 }
 
-struct Details {
-    name: &'static str,
-    level: u16,
-    task: &'static str,
-    target: u16,
-    npc: Npc,
-    xp: u64,
-    gold: u64,
-    goods: Stack,
+pub(crate) struct Details {
+    pub name: &'static str,
+    pub level: u16,
+    pub task: &'static str,
+    pub target: u16,
+    pub npc: Npc,
+    pub xp: u64,
+    pub gold: u64,
+    pub goods: Stack,
 }
 
 impl Quest {
-    const ALL: [Self; 6] = [
+    pub const ALL: [Self; 6] = [
         Self::Wolves,
         Self::Caravan,
         Self::Cargo,
@@ -113,7 +113,7 @@ impl Quest {
         Self::Reed,
         Self::Gorge,
     ];
-    fn details(self) -> Details {
+    pub fn details(self) -> Details {
         let (name, level, task, target, npc, xp, gold, item, count) = match self {
             Self::Wolves => (
                 "古道狼患",
@@ -219,6 +219,14 @@ pub struct Quests {
     rescued: bool,
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Stage {
+    Locked,
+    Training,
+    Active(u16),
+    Deliver,
+    Done,
+}
 impl Quests {
     pub fn validate(&self) -> Result<(), String> {
         if self.rescued && !self.iron_down
@@ -369,7 +377,7 @@ impl Quests {
             .filter(|&q| self.available(q) && !self.claimed.contains(&q))
     }
 
-    fn current(&self) -> Option<Quest> {
+    pub fn current(&self) -> Option<Quest> {
         if self.muted {
             return None;
         }
@@ -395,7 +403,7 @@ impl Quests {
             .map(|q| q.details().npc)
     }
 
-    fn status(&self, q: Quest, level: u16) -> String {
+    pub fn status(&self, q: Quest, level: u16) -> String {
         let d = q.details();
         if self.claimed.contains(&q) {
             return "已完成".into();
@@ -455,18 +463,25 @@ impl Quests {
             })
     }
 
-    pub fn list(&self, level: u16, name: &str) -> String {
-        let mut text = format!("江 湖 委 托    ·    第一章    青墨镇      {name}\n");
-        for q in Quest::ALL {
-            let mark = if Some(q) == self.current() {
-                "◆"
-            } else {
-                "  "
-            };
-            text += &format!("\n{mark}  {}    {}", q.name(), self.status(q, level));
+    pub fn stage(&self, q: Quest, level: u16) -> Stage {
+        if self.claimed.contains(&q) {
+            Stage::Done
+        } else if !self.available(q) {
+            Stage::Locked
+        } else if level < q.details().level {
+            Stage::Training
+        } else if self.complete(q) {
+            Stage::Deliver
+        } else {
+            Stage::Active(self.active.get(&q).copied().unwrap_or_default())
         }
-        text += "\n\nEnter   切换追踪或关闭追踪        Esc   返回";
-        text
+    }
+
+    pub fn follow(&mut self, q: Quest) {
+        if self.pending().any(|p| p == q) {
+            self.muted = self.current() == Some(q);
+            self.tracked = (!self.muted).then_some(q);
+        }
     }
 }
 
@@ -627,9 +642,8 @@ mod tests {
         assert_eq!(q.destination(), None);
         q.cycle();
         assert_eq!(q.destination(), Some(Npc::Inn));
-        let list = q.list(1, "听澜");
-        assert!(list.lines().next().unwrap().contains("听澜"));
-        assert!((8..=12).contains(&list.lines().count()));
+        assert_eq!(q.current(), Some(Quest::Wolves));
+        assert_eq!(q.stage(Quest::Wolves, 1), Stage::Deliver);
         q.claimed.insert(Quest::Wolves);
         assert!(q.validate().is_err());
     }
@@ -765,4 +779,26 @@ mod tests {
             fs::remove_dir_all(folder).unwrap();
         }
     }
+}
+
+#[test]
+fn inspecting_a_locked_quest_does_not_replace_the_tracked_goal() {
+    let mut q = Quests::default();
+    q.refresh(1);
+    assert_eq!(q.current(), Some(Quest::Wolves));
+    assert_eq!(q.stage(Quest::Wolves, 1), Stage::Active(0));
+    assert_eq!(q.stage(Quest::Caravan, 1), Stage::Training);
+    assert_eq!(q.stage(Quest::Pine, 1), Stage::Locked);
+    q.follow(Quest::Pine);
+    assert_eq!(q.current(), Some(Quest::Wolves));
+    q.follow(Quest::Caravan);
+    assert_eq!(q.current(), Some(Quest::Caravan));
+    q.follow(Quest::Caravan);
+    assert_eq!(q.current(), None);
+    for _ in 0..10 {
+        q.kill(Region::Chama, Kind::Wolf);
+    }
+    assert_eq!(q.stage(Quest::Wolves, 1), Stage::Deliver);
+    q.cycle();
+    assert_eq!(q.current(), Some(Quest::Wolves));
 }

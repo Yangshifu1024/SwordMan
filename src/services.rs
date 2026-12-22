@@ -11,6 +11,10 @@ use crate::{
 };
 use bevy::prelude::{ButtonInput, KeyCode};
 
+mod quote;
+use quote::Quote;
+pub(crate) use quote::{Controls, Icon, Line, Offer, Screen, Tone};
+
 const FARE: u64 = 12;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -42,6 +46,7 @@ enum Action {
     Talk,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct Dialogue {
     pub npc: Npc,
     returning: bool,
@@ -53,7 +58,7 @@ pub struct Dialogue {
     medicine: KeyCode,
     medicine_label: String,
     // Freeze the displayed terms until confirmed, including a "max" order.
-    quote: String,
+    quote: Quote,
 }
 
 impl Dialogue {
@@ -68,7 +73,7 @@ impl Dialogue {
             selling: Vec::new(),
             medicine: KeyCode::KeyQ,
             medicine_label: "Q".into(),
-            quote: String::new(),
+            quote: Quote::default(),
         }
     }
 
@@ -140,70 +145,17 @@ impl Dialogue {
         options
     }
 
-    fn label(&self, action: Action, p: &Profile) -> String {
-        use Action::*;
-        match action {
-            Claim(q) => format!("交付委托    {}", q.name()),
-            Bind => "设为回城点    听雨客栈".into(),
-            Rest => "歇脚    免费回满气血".into(),
-            Skills => "请教连招与武功进阶    免费".into(),
-            Respec => format!(
-                "重修气功    返还 {} 点    {} 金",
-                p.progress.spent(),
-                p.progress.respec_cost()
-            ),
-            Enhance => format!("强化武器    破晓  +{}", p.progress.enhancement),
-            Preview => "预览下一档剑光与用料    免费".into(),
-            Buy(product) if p.bag.unlocked.contains(&product) => {
-                format!("{}    已拥有", product.name())
+    // Pointer selection shares the same key-driven validation as the keyboard.
+    // Quantities use the preceding index so the forwarded right arrow selects
+    // the clicked value and refreshes the frozen quote exactly once.
+    pub fn select(&mut self, index: usize) {
+        match self.detail {
+            None => self.selected = index,
+            Some(Action::Buy(product)) if !product.cosmetic() => {
+                self.quantity = (index % 3 + 2) % 3
             }
-            Buy(product) => format!("{}    {} 金", product.name(), product.price()),
-            Sell => "出售普通杂物".into(),
-            Mark(r) => {
-                let gate = match r {
-                    Region::Chama => "南门",
-                    Region::Pine => "西门",
-                    Region::Reed => "东门",
-                    Region::Gorge => "北闸",
-                };
-                let (low, high) = r.levels();
-                let mut line = format!("标记    {gate}  →  {}    Lv.{low}～{high}", r.name());
-                if p.progress.level < low {
-                    line += &format!("   差 {} 级", low - p.progress.level);
-                } else if r == Region::Gorge && !p.quests.north_open() {
-                    line += "   闸未开";
-                }
-                line
-            }
-            Ferry => {
-                let to = if self.returning {
-                    "归帆埠"
-                } else {
-                    "白芦渡"
-                };
-                let open = if p.quests.ferry_open() {
-                    ""
-                } else {
-                    "    尚未复航"
-                };
-                format!("乘船前往{to}    {FARE} 金{open}")
-            }
-            Rescue => "救出马夫".into(),
-            SouthGate => "随马夫回青墨镇南门    免费".into(),
-            Talk => match self.npc {
-                Npc::Inn => "打听南路商队与晨钟",
-                Npc::Clerk => "问问砚池铜鱼",
-                Npc::Keeper => "核对钟槌与北闸线索",
-                Npc::Coach => "询问演武规矩",
-                Npc::Smith => "辨认钟槌上的錾纹",
-                Npc::Granny => "打听船家、井水与上屋顶的近路",
-                Npc::Ink => "核对商队货箱封印",
-                Npc::Herbalist => "请教用药",
-                Npc::Trader => "打听白芦渡的消息",
-                Npc::Boatman => "调查空船与红绳",
-                Npc::Driver => "询问商队的下落",
-            }
-            .into(),
+            Some(Action::Sell) => self.row = index % Item::JUNK.len(),
+            _ => {}
         }
     }
 
@@ -247,167 +199,6 @@ impl Dialogue {
             1 => 10,
             _ => p.bag.max_buy(product, p.quests.pine_unlocked()),
         }
-    }
-
-    fn purchase(&self, p: &Profile, product: Product) -> String {
-        let bag = &p.bag;
-        let qty = self.order_size(p, product);
-        let price = product.price() * u64::from(qty);
-        let balance = bag
-            .gold
-            .checked_sub(price)
-            .map_or_else(|| "不足".to_owned(), |gold| gold.to_string());
-        let mut s = String::new();
-        if product.cosmetic() {
-            s += "永久装饰    不占行囊    不影响属性\n";
-        } else {
-            for &(item, units) in product.contents() {
-                s += &format!(
-                    "{}    已有 {}    入包 {}\n",
-                    item.name(),
-                    bag.count(item),
-                    units * qty
-                );
-            }
-            if let &[(item, 1)] = product.contents() {
-                let stats = p.progress.stats();
-                let full = item.recovery(stats.max_life, stats.healing);
-                let actual = full.min((stats.max_life - p.life).max(0));
-                s += &format!(
-                    "每份恢复 {full}    现可回 {actual}    溢出 {}\n",
-                    full - actual
-                );
-            }
-        }
-        let mode = if self.quantity == 2 { "最大" } else { "" };
-        s += &format!(
-            "单价 {}    数量 {mode} {qty}    总额 {price} 金\n预计余额 {balance}    需空格 {} / 剩余 {}",
-            product.price(),
-            bag.needed_slots(product, qty),
-            CAPACITY - bag.slots.len()
-        );
-        s
-    }
-
-    fn sale(&self, p: &Profile) -> String {
-        let mut s = String::new();
-        for (i, item) in Item::JUNK.into_iter().enumerate() {
-            let mark = if self.row == i { "◆" } else { "  " };
-            let state = if p.bag.locked.contains(&item) {
-                "已锁"
-            } else if self.selling.contains(&item) {
-                "出售"
-            } else {
-                "保留"
-            };
-            s += &format!(
-                "{mark}   {state}    {} × {}    每件 {} 金\n",
-                item.name(),
-                p.bag.count(item),
-                item.sell_price().unwrap()
-            );
-        }
-        let value = p.bag.junk_value(&self.selling);
-        s += &format!(
-            "共得 {value} 金    预计余额 {}",
-            p.bag.gold.saturating_add(value)
-        );
-        s
-    }
-
-    fn terms(&self, action: Action, p: &Profile) -> String {
-        use Action::*;
-        let stats = p.progress.stats();
-        match action {
-            Claim(q) => {
-                let cost = if q == Quest::Cargo {
-                    "交出 3 枚商队货签\n"
-                } else {
-                    ""
-                };
-                format!("{cost}领取酬谢\n{}", q.reward())
-            }
-            Bind => {
-                let current = p.inn.destination().map_or("未登记", |d| d.0);
-                format!(
-                    "当前    {current}        目标    听雨客栈\n登记后，归燕诀会送你回到客栈灯下。"
-                )
-            }
-            Rest => format!(
-                "气血    {} → {}\n歇脚一会，药品与招式仍需调息。",
-                p.life, stats.max_life
-            ),
-            Respec => format!(
-                "返还全部 {} 点    花费 {} 金\n气血上限降低时，当前气血也会相应截断。",
-                p.progress.spent(),
-                p.progress.respec_cost()
-            ),
-            Enhance | Preview => forge(p, action == Preview),
-            Buy(product) => self.purchase(p, product),
-            Sell => self.sale(p),
-            Ferry if !p.quests.ferry_open() => {
-                "水路未通，请先查明空船红绳的来历。\n东门陆路照常通行。".into()
-            }
-            Ferry => format!(
-                "每程 {FARE} 金    不改客栈登记\n预计余额 {}",
-                p.bag
-                    .gold
-                    .checked_sub(FARE)
-                    .map_or_else(|| "不足".to_owned(), |g| g.to_string())
-            ),
-            Rescue => "先击败铁辕，才能解救藏在草垛后的马夫。".into(),
-            SouthGate => "驿道已经安全，这就回青墨镇南门？\n想留在这里也成，随时来找我。".into(),
-            Talk => self.talk(p),
-            Mark(_) | Skills => unreachable!("map and skill actions open their own panels"),
-        }
-    }
-
-    pub fn body(&self, p: &Profile) -> String {
-        let site = if self.returning {
-            "白芦渡"
-        } else {
-            self.npc.site()
-        };
-        let mut s = format!(
-            "{}   ·   {}    {}        {} 金\n\n",
-            site,
-            self.npc.role(),
-            self.npc.name(),
-            p.bag.gold
-        );
-        if let Some(action) = self.detail {
-            s += &format!("{}\n\n{}\n\n", self.label(action, p), self.quote);
-            let controls = match action {
-                Action::Talk | Action::Preview => "Enter 或 Esc    返回",
-                Action::Buy(product) if !product.cosmetic() => {
-                    if let &[(_, 1)] = product.contents() {
-                        s += &format!(
-                            "← →  1 / 10 / 最大     {}  设为快捷药\n",
-                            self.medicine_label
-                        );
-                        "Enter  确认购买        Esc  返回"
-                    } else {
-                        "← →  1 / 10 / 最大     Enter  购买     Esc  返回"
-                    }
-                }
-                Action::Sell => "↑ ↓  选行    ← →  取舍    Enter  出售    Esc  返回",
-                _ => "Enter  确认        Esc  返回",
-            };
-            s += controls;
-        } else {
-            s += &format!("{}少侠    Lv.{}\n\n", p.name, p.progress.level);
-            let options = self.menu(p);
-            for (i, &action) in options.iter().enumerate() {
-                let mark = if self.selected % options.len() == i {
-                    "◆"
-                } else {
-                    "  "
-                };
-                s += &format!("{mark}   {}\n", self.label(action, p));
-            }
-            s += "\n↑ ↓  选择        Enter  查看        Esc  告辞";
-        }
-        s
     }
 
     pub fn input(
@@ -578,69 +369,12 @@ fn wrap(value: usize, delta: isize, count: usize) -> usize {
     (value as isize + delta).rem_euclid(count as isize) as usize
 }
 
-fn forge(p: &Profile, preview: bool) -> String {
-    const GLOW: [&str; 20] = [
-        "微弱白色刃光",
-        "银白剑锋",
-        "淡蓝流光",
-        "冰蓝剑芒",
-        "青色流纹",
-        "青玉剑气",
-        "蓝白粒子",
-        "雷光剑纹",
-        "紫色剑芒",
-        "紫电缠绕",
-        "紫焰剑身",
-        "赤红流光",
-        "炽焰剑气",
-        "金红烈焰",
-        "金色剑芒",
-        "金色符文环绕",
-        "幽蓝星辉",
-        "星辰剑域",
-        "金白神焰",
-        "太玄神光",
-    ];
-    let mut next = p.progress.clone();
-    let Some((fee, sand)) = next.enhance_cost() else {
-        return "破晓已达 +100    太玄神光".into();
-    };
-    if preview {
-        let tier = usize::from(next.glow());
-        let goal = (next.glow() + 1) * 5;
-        let mut total = (0, 0);
-        while next.enhancement < goal {
-            let (coins, grains) = next.enhance_cost().unwrap();
-            total.0 += coins;
-            total.1 += grains;
-            next.enhancement += 1;
-        }
-        format!(
-            "+{} → +{goal}    {}\n累计需 {} 金    淬锋砂 {} 份\n当前持有淬锋砂 {} 份",
-            p.progress.enhancement,
-            GLOW[tier],
-            total.0,
-            total.1,
-            p.bag.count(Item::Sand)
-        )
-    } else {
-        next.enhancement += 1;
-        format!(
-            "+{} → +{}    攻击 {} → {}\n需 {fee} 金    淬锋砂 {sand} 份    持有 {} 份\n逐级强化，必定成功。",
-            p.progress.enhancement,
-            next.enhancement,
-            p.progress.stats().attack,
-            next.stats().attack,
-            p.bag.count(Item::Sand)
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{inventory::Stack, wild::Kind};
     use KeyCode::*;
+    use quote::forge;
 
     fn press(d: &mut Dialogue, p: &mut Profile, key: KeyCode) -> Result<Effect, String> {
         let mut keys = ButtonInput::default();
@@ -773,6 +507,42 @@ mod tests {
     }
 
     #[test]
+    fn pointer_orders_use_the_selected_quote_and_still_require_confirmation() {
+        let mut p = Profile::default();
+        p.bag.gold = 308;
+        let mut d = Dialogue::new(Npc::Herbalist);
+        d.select(1);
+        key(&mut d, &mut p, Enter);
+        for (index, quantity) in [(2, 11), (1, 10), (0, 1), (1, 10)] {
+            d.select(index);
+            key(&mut d, &mut p, ArrowRight);
+            assert_eq!(d.quote.quantity, quantity);
+            assert_eq!(p.bag.gold, 308);
+        }
+        save(&mut d, &mut p);
+        assert_eq!((p.bag.gold, p.bag.count(Item::SmallPill)), (28, 10));
+    }
+
+    #[test]
+    fn pointer_sales_only_toggle_the_clicked_unlocked_row() {
+        let mut p = Profile::default();
+        p.bag
+            .grant(0, &Item::JUNK.map(|i| Stack::new(i, 1)))
+            .unwrap();
+        p.bag.locked.insert(Item::Buckle);
+        let mut d = Dialogue::new(Npc::Trader);
+        d.select(0);
+        key(&mut d, &mut p, Enter);
+        for index in [1, 2] {
+            d.select(index);
+            key(&mut d, &mut p, ArrowRight);
+            assert_eq!(p.bag.gold, 0);
+        }
+        save(&mut d, &mut p);
+        assert_eq!(Item::JUNK.map(|i| p.bag.count(i)), [0, 1, 1]);
+    }
+
+    #[test]
     fn rebinding_medicine_keeps_both_purchase_and_selection_available() {
         let mut p = Profile::default();
         p.bag.gold = 28;
@@ -856,9 +626,14 @@ mod tests {
         assert_eq!((p.bag.gold, p.progress.enhancement), (0, 1));
         assert_eq!(p.bag.count(Item::Sand), 0);
         p.progress.enhancement = 99;
-        assert!(forge(&p, true).contains("太玄神光"));
+        assert!(
+            forge(&p, true)
+                .rows
+                .iter()
+                .any(|r| r.value.contains("太玄神光"))
+        );
         p.progress.enhancement = 100;
-        assert!(forge(&p, true).contains("已达 +100"));
+        assert!(forge(&p, true).note.contains("已达 +100"));
     }
 
     #[test]

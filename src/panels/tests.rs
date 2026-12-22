@@ -1,0 +1,274 @@
+//! Run the real panel schedules without a renderer or a save directory.
+//! Only window focus hit testing is simulated, on the controls created by draw.
+use super::*;
+use crate::{
+    character::{CharacterId, WeaponId},
+    hud::{Emblems, Ink},
+    inventory::Item,
+    quests::Quest,
+    satchel::icons::Icons,
+    settings::Settings,
+};
+use KeyCode::*;
+use bevy::ui::RelativeCursorPosition;
+use paper::Action;
+
+struct Ui {
+    app: App,
+    actor: Entity,
+}
+
+impl Ui {
+    fn new() -> Self {
+        let mut app = App::new();
+        let items = Item::MEDICINES.into_iter().chain([Item::Gold, Item::Quest]);
+        app.init_resource::<Menu>()
+            .init_resource::<Settings>()
+            .init_resource::<crate::scene::Arenas>()
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(Ink {
+                body: default(),
+                serif: default(),
+                dawn: default(),
+                size: vec2(1600., 960.),
+            })
+            .insert_resource(Emblems(default()))
+            .insert_resource(Icons(items.map(|i| (Some(i), default())).collect()))
+            .add_systems(Startup, |mut cmd: Commands| setup(&mut cmd, default()));
+        install(&mut app);
+        app.world_mut().spawn(Window::default());
+        let actor = app
+            .world_mut()
+            .spawn((
+                LocalPlayer,
+                Character::swordsman(CharacterId(1), "听澜", WeaponId(1)),
+                Visit::start(),
+                Hero::in_town(Npc::Herbalist.position() + Vec2::Y * 1.3),
+            ))
+            .id();
+        Self { app, actor }
+    }
+
+    fn panels(&self) -> &Panels {
+        self.app.world().resource()
+    }
+
+    fn get<T: Component>(&self) -> &T {
+        self.app.world().get(self.actor).unwrap()
+    }
+
+    fn bag(&mut self) -> Mut<'_, Bag> {
+        self.app.world_mut().get_mut(self.actor).unwrap()
+    }
+
+    fn frame(&mut self) {
+        self.app.update();
+        let w = self.app.world_mut();
+        if w.resource::<ButtonInput<MouseButton>>()
+            .just_pressed(MouseButton::Left)
+        {
+            assert!(
+                w.resource::<ButtonInput<KeyCode>>()
+                    .get_pressed()
+                    .next()
+                    .is_none()
+            );
+        }
+        w.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        w.resource_mut::<ButtonInput<MouseButton>>().reset_all();
+    }
+
+    fn key(&mut self, key: KeyCode) {
+        self.app
+            .world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        self.frame();
+    }
+
+    fn hover(&mut self, target: Action) -> Option<Entity> {
+        let w = self.app.world_mut();
+        let mut hit = None;
+        for (id, &action, mut pos) in w
+            .query::<(Entity, &Action, &mut RelativeCursorPosition)>()
+            .iter_mut(w)
+        {
+            pos.cursor_over = action == target;
+            if pos.cursor_over {
+                assert!(hit.replace(id).is_none(), "duplicate {target:?} control");
+            }
+        }
+        hit
+    }
+
+    fn click(&mut self, target: Action) {
+        assert!(self.hover(target).is_some(), "missing {target:?} control");
+        self.app
+            .world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        self.frame();
+    }
+
+    fn check_seals(&mut self, expected: &[Product]) {
+        let w = self.app.world_mut();
+        for seal in SEALS {
+            let handle = w.resource::<paper::Library>().seals[&seal].clone();
+            let images = w
+                .query::<&ImageNode>()
+                .iter(w)
+                .filter(|n| n.image == handle)
+                .count();
+            let captions = w
+                .query::<&Text>()
+                .iter(w)
+                .filter(|t| t.0 == seal.name())
+                .count();
+            let count = usize::from(expected.contains(&seal));
+            assert_eq!((images, captions), (count, count), "{seal:?}");
+        }
+    }
+}
+
+#[test]
+fn character_imprints_follow_local_unlocks_and_hide_on_other_pages() {
+    use Product::{FishSeal, PineSeal, Tassel};
+    let mut ui = Ui::new();
+    for [first, second] in [[FishSeal, PineSeal], [PineSeal, FishSeal]] {
+        *ui.bag() = Bag {
+            gold: 900,
+            ..default()
+        };
+        ui.bag().buy(Tassel, 1, false).unwrap();
+        ui.key(KeyC);
+        assert!(ui.panels().page == Some(Page::Character));
+        ui.check_seals(&[]);
+        ui.bag().buy(first, 1, true).unwrap();
+        ui.frame();
+        ui.check_seals(&[first]);
+        ui.bag().buy(second, 1, true).unwrap();
+        ui.frame();
+        assert_eq!(ui.bag().gold, 0);
+        ui.check_seals(&SEALS);
+
+        ui.click(Action::Key(Enter));
+        assert!(ui.panels().page == Some(Page::Skills));
+        ui.check_seals(&[]);
+        ui.key(Enter);
+        ui.check_seals(&SEALS);
+        ui.click(Action::Key(Escape));
+        assert!(ui.panels().page.is_none() && ui.panels().blocks());
+        ui.frame();
+        assert!(!ui.panels().blocks());
+        ui.key(KeyT);
+        assert!(ui.panels().page == Some(Page::Tasks));
+        ui.check_seals(&[]);
+        ui.key(KeyT);
+    }
+}
+
+#[test]
+fn selecting_a_technique_only_spends_a_point_on_confirmation() {
+    let mut ui = Ui::new();
+    ui.app
+        .world_mut()
+        .get_mut::<Progress>(ui.actor)
+        .unwrap()
+        .level = 3;
+    ui.key(KeyG);
+    let button = ui.hover(Action::Train(6)).unwrap();
+    ui.frame();
+    assert_eq!(
+        ui.app.world().get::<BorderColor>(button).unwrap(),
+        &BorderColor::all(paper::GOLD)
+    );
+    assert_eq!(ui.panels().selected, 0);
+    ui.click(Action::Train(6));
+    assert_eq!(ui.panels().selected, 6);
+    assert_eq!(ui.get::<Progress>().points(), 2);
+    ui.click(Action::Key(Enter));
+    ui.frame();
+    let p = ui.get::<Progress>();
+    assert_eq!((p.qigong[6], p.points()), (1, 1));
+    ui.key(ArrowDown);
+    ui.key(ArrowLeft);
+    assert_eq!(ui.panels().selected, 9);
+    assert_eq!(ui.get::<Progress>().points(), 1);
+    ui.key(Enter);
+    let p = ui.get::<Progress>();
+    assert_eq!((p.qigong[6], p.qigong[9], p.points()), (1, 1, 0));
+    assert!(ui.hover(Action::Key(Enter)).is_none());
+    ui.key(Enter);
+    assert!(ui.panels().failed);
+    assert_eq!(ui.get::<Progress>().spent(), 2);
+}
+
+#[test]
+fn quest_inspection_and_tracking_are_distinct_and_close_resets_inspection() {
+    let mut ui = Ui::new();
+    ui.key(KeyT);
+    ui.click(Action::Inspect(2));
+    assert_eq!(ui.get::<Quests>().current(), Some(Quest::Wolves));
+    ui.click(Action::Key(Enter));
+    assert_eq!(ui.get::<Quests>().current(), Some(Quest::Cargo));
+    ui.key(Enter);
+    assert_eq!(ui.get::<Quests>().current(), None);
+    ui.key(ArrowUp);
+    assert_eq!(ui.get::<Quests>().current(), None);
+    ui.key(Enter);
+    assert_eq!(ui.get::<Quests>().current(), Some(Quest::Caravan));
+    ui.click(Action::Inspect(3)); // Pine is locked before the rescue.
+    assert!(ui.hover(Action::Key(Enter)).is_none());
+    ui.key(Enter);
+    assert_eq!(ui.get::<Quests>().current(), Some(Quest::Caravan));
+    ui.key(Escape);
+    ui.key(KeyT);
+    assert_eq!(ui.panels().inspect, None);
+    ui.key(Enter);
+    assert_eq!(ui.get::<Quests>().current(), Some(Quest::Cargo));
+}
+
+#[test]
+fn trade_failure_survives_idle_frames_until_the_player_revises_the_order() {
+    let mut ui = Ui::new();
+    let price = Product::SmallPill.price();
+    ui.bag().gold = 10 * price;
+    ui.app.world_mut().resource_mut::<Settings>().extra[0] = Enter;
+    ui.key(KeyE);
+    ui.click(Action::Option(1));
+    ui.click(Action::Quick);
+    assert_eq!(ui.bag().quick, Item::SmallPill);
+    ui.click(Action::Adjust(1));
+    assert_eq!(ui.bag().gold, 10 * price);
+    // The balance changed since the ten-dose quote was drawn. The stale
+    // quote warning must remain visible separately from the new subtotal.
+    ui.bag().gold = price;
+    let before = ui.get::<Bag>().clone();
+    ui.click(Action::Key(Enter));
+    for _ in 0..3 {
+        ui.frame();
+        assert!(ui.panels().failed);
+        assert!(ui.panels().status.contains("报价"));
+        assert_eq!(ui.get::<Bag>(), &before);
+        let w = ui.app.world_mut();
+        assert!(
+            w.query::<(&Text, &TextColor)>()
+                .iter(w)
+                .any(|(t, color)| t.0.contains("报价") && color.0 == paper::RED)
+        );
+    }
+    ui.key(Enter);
+    ui.frame();
+    assert!(ui.panels().failed);
+    assert_eq!(ui.panels().status, "金币不足");
+    assert_eq!(ui.get::<Bag>(), &before);
+    ui.click(Action::Adjust(0));
+    assert!(!ui.panels().failed && ui.panels().status.is_empty());
+    ui.key(Enter);
+    let bag = ui.get::<Bag>();
+    assert_eq!((bag.gold, bag.count(Item::SmallPill)), (0, 1));
+    assert!(!ui.panels().failed);
+}

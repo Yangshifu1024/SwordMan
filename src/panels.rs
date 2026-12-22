@@ -1,4 +1,11 @@
 //! Local overlays consume their own keys before the fixed simulation samples input.
+mod dialogue;
+mod paper;
+mod runes;
+mod sheets;
+#[cfg(test)]
+mod tests;
+
 use crate::{
     character::{Character, LocalPlayer},
     inventory::{Bag, Product},
@@ -29,6 +36,9 @@ pub struct Panels {
     page: Option<Page>,
     closing: bool,
     selected: usize,
+    inspect: Option<usize>,
+    clicked: Option<paper::Action>,
+    failed: bool,
     status: String,
     dialogue: Option<Dialogue>,
     message: String,
@@ -39,6 +49,7 @@ impl Panels {
         self.page = None;
         self.closing = true;
         self.dialogue = None;
+        self.inspect = None;
     }
     pub fn bag_open(&self) -> bool {
         self.page == Some(Page::Bag)
@@ -59,15 +70,39 @@ pub fn install(app: &mut App) {
     app.init_resource::<Panels>()
         .add_systems(
             PreUpdate,
-            input
+            (pointer, input)
+                .chain()
+                .after(bevy::ui::UiSystems::Focus)
                 .after(bevy::input::InputSystems)
                 .after(crate::settings::MenuInput)
                 .run_if(not(resource_exists::<crate::loading::Loading>))
                 .run_if(not(resource_exists::<crate::login::Login>)),
         )
-        .add_systems(PostStartup, load_impressions)
-        .add_systems(Update, (notices, draw, show_impressions).chain());
+        .add_systems(Startup, paper::load)
+        .add_systems(Update, (notices, toast, draw).chain());
 }
+fn pointer(
+    mut panels: ResMut<Panels>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut regions: Query<(
+        &paper::Action,
+        &bevy::ui::RelativeCursorPosition,
+        &mut BorderColor,
+    )>,
+) {
+    panels.clicked = None;
+    for (&action, position, mut edge) in &mut regions {
+        edge.set_if_neq(BorderColor::all(if position.cursor_over {
+            paper::GOLD
+        } else {
+            Color::NONE
+        }));
+        if position.cursor_over && mouse.just_pressed(MouseButton::Left) {
+            panels.clicked = Some(action);
+        }
+    }
+}
+
 fn snapshot(
     c: &Character,
     h: &Hero,
@@ -119,9 +154,43 @@ pub fn input(
     if menu.blocks_game() || v.map {
         return;
     }
-    let pressed = |idx: usize| keys.just_pressed(settings.extra[idx]);
     let active = panels.page;
     use KeyCode::*;
+    use paper::Action;
+    // Local synthetic edges never enter the gameplay or menu key stream.
+    let mut pointer_keys = ButtonInput::default();
+    let keys = if let Some(action) = panels.clicked.take() {
+        match action {
+            Action::Key(k) => pointer_keys.press(k),
+            Action::Train(i) => {
+                panels.selected = i;
+                panels.status.clear();
+                return;
+            }
+            Action::Inspect(i) => {
+                panels.inspect = Some(i);
+                return;
+            }
+            Action::Quick => {
+                pointer_keys.press(ShiftLeft);
+                pointer_keys.press(settings.extra[0]);
+            }
+            Action::Option(i) | Action::Adjust(i) => {
+                if let Some(dialogue) = &mut panels.dialogue {
+                    dialogue.select(i);
+                }
+                pointer_keys.press(if matches!(action, Action::Adjust(_)) {
+                    ArrowRight
+                } else {
+                    Enter
+                });
+            }
+        }
+        &pointer_keys
+    } else {
+        &*keys
+    };
+    let pressed = |idx: usize| keys.just_pressed(settings.extra[idx]);
     if active.is_none() {
         if pressed(6) {
             panels.page = Some(Page::Character)
@@ -146,6 +215,7 @@ pub fn input(
         }
         if panels.page.is_some() {
             panels.status.clear();
+            panels.failed = false;
             v.reading = false;
         }
         return;
@@ -170,8 +240,24 @@ pub fn input(
         return;
     }
     if active == Some(Page::Tasks) {
-        if enter {
-            q.cycle();
+        let all = crate::quests::Quest::ALL;
+        if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
+            let focus = panels
+                .inspect
+                .or_else(|| all.iter().position(|&t| Some(t) == q.current()))
+                .unwrap_or(0);
+            let step = if keys.just_pressed(ArrowDown) {
+                1
+            } else {
+                all.len() - 1
+            };
+            panels.inspect = Some((focus + step) % all.len());
+        } else if enter {
+            if let Some(i) = panels.inspect {
+                q.follow(all[i]);
+            } else {
+                q.cycle();
+            }
         }
         return;
     }
@@ -198,13 +284,8 @@ pub fn input(
             return;
         }
     }
-    let mut staged = snapshot(&c, &h, &v, &p, &b, &q, session.as_deref());
-    let result = if active == Some(Page::Training) {
-        staged
-            .progress
-            .train(panels.selected)
-            .map(|_| Effect::Save(format!("{}   修炼成功", QIGONG[panels.selected])))
-    } else if let Some(d) = &mut panels.dialogue {
+    if active == Some(Page::Talk) {
+        let Some(d) = &panels.dialogue else { return };
         if Some(d.npc) != crate::residents::nearby(&h, &v) {
             panels.close();
             return;
@@ -213,13 +294,23 @@ pub fn input(
             return;
         }
         panels.status.clear();
-        panels.dialogue.as_mut().unwrap().input(&keys, &mut staged)
+    }
+    let mut staged = snapshot(&c, &h, &v, &p, &b, &q, session.as_deref());
+    let result = if active == Some(Page::Training) {
+        staged
+            .progress
+            .train(panels.selected)
+            .map(|_| Effect::Save(format!("{}   修炼成功", QIGONG[panels.selected])))
+    } else if let Some(d) = &mut panels.dialogue {
+        d.input(keys, &mut staged)
     } else {
         return;
     };
+    panels.failed = false;
     let mut destination = None;
     let reply = match result {
         Err(e) => {
+            panels.failed = true;
             panels.status = e;
             return;
         }
@@ -243,6 +334,7 @@ pub fn input(
             if effect == Effect::Ferry && v.in_town() {
                 let pos = vec2(5., 12.7);
                 if !Region::Reed.walkable(pos) {
+                    panels.failed = true;
                     panels.status = "码头暂不可用".into();
                     return;
                 }
@@ -266,6 +358,7 @@ pub fn input(
     if let Some(s) = session.as_deref_mut()
         && let Err(err) = s.write(staged.clone())
     {
+        panels.failed = true;
         panels.status = err;
         return;
     }
@@ -289,50 +382,6 @@ pub fn input(
         panels.notify(msg);
     }
 }
-fn training(p: &Progress, i: usize) -> String {
-    let effects = [
-        "攻击 +2",
-        "忽视护体 +2%",
-        "会心 +1%",
-        "暴击伤害 +5%",
-        "气血上限 +2%",
-        "护体 +2",
-        "击杀后恢复气血，随等级提高",
-        "药效 +2%",
-        "移速 +0.8%",
-        "闪避 +1%",
-        "二段跳和空中移动 +0.5%",
-        "突进距离及伤害 +1%",
-        "剑招范围 +1%",
-        "连斩攻速 +1%",
-        "震地半径及伤害 +1%",
-        "连击每层增伤 +0.1%，最多十层",
-    ];
-    let mut s = format!(
-        "太玄剑经    ·    可用 {} 点        已修 {} 点\n\n",
-        p.points(),
-        p.spent()
-    );
-    for (n, name) in QIGONG.iter().enumerate() {
-        if n % 4 == 0 {
-            s += ["攻  ", "守  ", "身  ", "剑  "][n / 4];
-        }
-        s += &format!(
-            " {} {} {:02}  ",
-            if n == i { "◆" } else { "  " },
-            name,
-            p.qigong[n]
-        );
-        if n % 4 == 3 {
-            s += "\n\n";
-        }
-    }
-    s += &format!(
-        "{}   {} / 20      每级{}\n\n方向键  选门      Enter  修炼一点      Esc  返回",
-        QIGONG[i], p.qigong[i], effects[i]
-    );
-    s
-}
 fn notices(
     mut panels: ResMut<Panels>,
     local: Single<(&mut Hero, &mut crate::loot::Journal), With<LocalPlayer>>,
@@ -353,296 +402,166 @@ fn notices(
     }
 }
 
-fn skills(c: &Character, p: &Progress, settings: &crate::settings::Settings) -> String {
-    let mut s = format!("{}    ·    重剑武诀   第 {} 阶\n", c.name, p.tier() + 1);
-    let previous = Progress {
-        level: (p.tier() as u16 * 30).saturating_sub(1).max(1),
-        ..p.clone()
-    };
-    for (i, kind) in c.slots().into_iter().enumerate() {
-        let (skill, old) = (kind.skill(p), kind.skill(&previous));
-        s += &format!(
-            "\n{}    {}   →   {}      {:.2} → {:.2} m    {:.0}° → {:.0}°\n",
-            settings.key_label(i + 5),
-            old.name,
-            skill.name,
-            old.reach,
-            skill.reach,
-            old.degrees,
-            skill.degrees
-        );
-        s += &format!("       {}    →   {}\n", old.effect, skill.effect);
-    }
-    s += &format!(
-        "\n震地半径 {:.1} m      突进位移 {:.1} m\n",
-        crate::combat::Strike::Plunge.skill(p).reach,
-        crate::combat::Strike::Dash.skill(p).distance
-    );
-    if p.tier() == 6 {
-        s += "已达当前最高阶"
-    } else {
-        s += &format!("下一阶    Lv.{}", (p.tier() + 1) * 30);
-    }
-    s += "       Enter  查看属性";
-    s
-}
-
-#[derive(Component)]
-enum Surface {
-    Notice,
-    Sheet,
-}
-
 const SEALS: [Product; 2] = [Product::FishSeal, Product::PineSeal];
 
 #[derive(Component)]
-struct SealArt(Product);
-
+struct Notice;
 #[derive(Component)]
-enum Imprint {
-    Strip,
-    Stamp(Product),
-}
-
-fn impressions(ui: &mut ChildSpawnerCommands, font: &Handle<Font>) {
-    ui.spawn((
-        Imprint::Strip,
-        Node {
-            display: Display::None,
-            width: px(112),
-            flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            row_gap: px(22),
-            border: UiRect::left(px(1)),
-            ..default()
-        },
-        BorderColor::all(Color::srgb_u8(134, 116, 78)),
-        BackgroundColor(Color::srgba_u8(16, 48, 54, 247)),
-    ))
-    .with_children(|strip| {
-        for product in SEALS {
-            strip
-                .spawn((
-                    Imprint::Stamp(product),
-                    Node {
-                        display: Display::None,
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: px(5),
-                        ..default()
-                    },
-                ))
-                .with_children(|stamp| {
-                    stamp.spawn((
-                        SealArt(product),
-                        ImageNode::default().with_mode(NodeImageMode::Stretch),
-                        Node {
-                            width: px(64),
-                            height: px(64),
-                            ..default()
-                        },
-                    ));
-                    stamp.spawn((
-                        Text::new(product.name()),
-                        TextFont::from_font_size(14.).with_font(font.clone()),
-                        TextColor(Color::srgb_u8(248, 213, 155)),
-                        TextLayout::no_wrap(),
-                    ));
-                });
-        }
-    });
-}
-
-fn load_impressions(mut art: Query<(&SealArt, &mut ImageNode)>, mut images: ResMut<Assets<Image>>) {
-    for (seal, mut node) in &mut art {
-        node.image = images.add(crate::satchel::icons::seal(seal.0));
-    }
-}
-
-fn show_impressions(
-    panels: Res<Panels>,
-    bag: Single<&Bag, With<LocalPlayer>>,
-    mut marks: Query<(&Imprint, &mut Node)>,
-) {
-    for (mark, mut node) in &mut marks {
-        let visible = panels.page == Some(Page::Character)
-            && match mark {
-                Imprint::Strip => SEALS.iter().any(|p| bag.unlocked.contains(p)),
-                Imprint::Stamp(product) => bag.unlocked.contains(product),
-            };
-        let display = if visible {
-            Display::Flex
-        } else {
-            Display::None
-        };
-        if node.display != display {
-            node.display = display;
-        }
-    }
-}
+struct Overlay;
 
 pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
-    for (role, y, sz) in [(Surface::Notice, 14., 17.), (Surface::Sheet, 14., 16.)] {
-        let sheet = matches!(role, Surface::Sheet);
-        cmd.spawn((
-            GlobalZIndex(if sheet { 31 } else { 29 }),
-            Node {
-                display: Display::None,
-                position_type: PositionType::Absolute,
-                top: percent(y),
-                width: percent(100),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            role,
-        ))
-        .with_children(|ui| {
-            ui.spawn((
-                Node {
-                    padding: UiRect::axes(
-                        px(if sheet { 34. } else { 19. }),
-                        px(if sheet { 24. } else { 9. }),
-                    ),
-                    border: UiRect::left(px(3)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba_u8(9, 32, 43, 244)),
-                BorderColor::all(Color::srgb_u8(212, 171, 99)),
-                Text::default(),
-                TextFont::from_font_size(sz).with_font(font.clone()),
-                TextColor(Color::srgb_u8(248, 229, 187)),
-                TextLayout::no_wrap(),
-            ));
-            if sheet {
-                impressions(ui, &font);
-            }
-        });
-    }
+    cmd.spawn((
+        Overlay,
+        GlobalZIndex(31),
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba_u8(1, 13, 22, 168)),
+    ));
+    cmd.spawn((
+        Notice,
+        GlobalZIndex(29),
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            top: percent(14),
+            width: percent(100),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+    ))
+    .with_child((
+        Node {
+            padding: UiRect::axes(px(23), px(11)),
+            border: UiRect::horizontal(px(2.)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba_u8(8, 34, 41, 240)),
+        BorderColor::all(paper::GOLD),
+        Text::default(),
+        TextFont::from_font_size(16.).with_font(font),
+        TextColor(paper::PAPER),
+        TextLayout::no_wrap().with_justify(Justify::Center),
+    ));
 }
 
-fn draw(
+fn toast(
     mut panels: ResMut<Panels>,
     time: Res<Time>,
-    settings: Res<crate::settings::Settings>,
-    local: Single<(&Character, &Progress, &Hero, &Bag, &Quests, &Visit), With<LocalPlayer>>,
-    mut nodes: Query<(&Surface, &mut Node, &Children)>,
+    notice: Single<(&mut Node, &Children), With<Notice>>,
     mut texts: Query<&mut Text>,
 ) {
+    let (mut node, children) = notice.into_inner();
     panels.remaining = (panels.remaining - time.delta_secs()).max(0.);
-    for (surface, mut node, children) in &mut nodes {
-        let content = match surface {
-            Surface::Notice if panels.remaining > 0. && panels.page.is_none() => {
-                panels.message.clone()
-            }
-            Surface::Sheet if panels.page == Some(Page::Skills) => {
-                skills(local.0, local.1, &settings)
-            }
-            Surface::Sheet if panels.page == Some(Page::Training) => {
-                format!("{}\n{}", training(local.1, panels.selected), panels.status)
-            }
-            Surface::Sheet if panels.page == Some(Page::Tasks) => {
-                local.4.list(local.1.level, &local.0.name)
-            }
-            Surface::Sheet if panels.page == Some(Page::Talk) => {
-                let (c, p, h, b, q, v) = *local;
-                let profile = snapshot(c, h, v, p, b, q, None);
-                format!(
-                    "{}\n{}",
-                    panels.dialogue.as_ref().unwrap().body(&profile),
-                    panels.status
-                )
-            }
-            Surface::Sheet if panels.page == Some(Page::Character) => {
-                let (c, p, h, ..) = *local;
-                let s = p.stats();
-                format!(
-                    "剑  客    ·    {}              Lv.{}    巅峰 {}\n\n气血     {} / {}          经验     {} / {}\n\n攻击     {}      护体     {}      闪避     {:.1}%\n暴击     {:.1}%     暴伤     {:.0}%     移速     {:.2}\n\n破晓     +{}        太玄剑经     {} 点可用\n\n武功     第 {} 阶      造型     {}      剑光     {}\n\nEnter    查看武功                          Esc    返回",
-                    c.name,
-                    p.level,
-                    p.prestige,
-                    h.combat.life,
-                    s.max_life,
-                    p.current_xp(),
-                    p.needed(),
-                    s.attack,
-                    s.defense,
-                    s.dodge * 100.,
-                    s.crit * 100.,
-                    s.crit_damage * 100.,
-                    s.speed,
-                    p.enhancement,
-                    p.points(),
-                    p.tier() + 1,
-                    p.look(),
-                    p.glow()
-                )
-            }
-            _ => {
-                if node.display != Display::None {
-                    node.display = Display::None;
-                }
-                continue;
-            }
-        };
-        node.display = Display::Flex;
-        if let Ok(mut txt) = texts.get_mut(children[0])
-            && txt.0 != content
-        {
-            txt.0 = content;
-        }
+    let show = panels.remaining > 0. && panels.page.is_none();
+    let display = if show { Display::Flex } else { Display::None };
+    if node.display != display {
+        node.display = display;
+    }
+    if show
+        && let Ok(mut text) = texts.get_mut(children[0])
+        && text.0 != panels.message
+    {
+        text.0.clone_from(&panels.message);
     }
 }
 
-#[test]
-fn character_imprints_follow_local_unlocks_and_hide_on_other_pages() {
-    for (first, expected) in [
-        (Product::FishSeal, [true, true, false]),
-        (Product::PineSeal, [true, false, true]),
-    ] {
-        let mut app = App::new();
-        app.init_resource::<Panels>()
-            .add_systems(Update, show_impressions);
-        app.world_mut().resource_mut::<Panels>().page = Some(Page::Character);
-        let parts = [
-            Imprint::Strip,
-            Imprint::Stamp(Product::FishSeal),
-            Imprint::Stamp(Product::PineSeal),
-        ]
-        .map(|tag| app.world_mut().spawn((tag, Node::default())).id());
-        let visible = |app: &App| {
-            parts.map(|id| app.world().get::<Node>(id).unwrap().display == Display::Flex)
-        };
-        let mut bag = Bag {
-            gold: 900,
-            ..default()
-        };
-        bag.buy(Product::Tassel, 1, false).unwrap();
-        let actor = app.world_mut().spawn((LocalPlayer, bag)).id();
-        app.update();
-        assert_eq!(visible(&app), [false; 3]);
-        app.world_mut()
-            .get_mut::<Bag>(actor)
-            .unwrap()
-            .buy(first, 1, true)
-            .unwrap();
-        app.update();
-        assert_eq!(visible(&app), expected);
-        let second = if first == Product::FishSeal {
-            Product::PineSeal
-        } else {
-            Product::FishSeal
-        };
-        app.world_mut()
-            .get_mut::<Bag>(actor)
-            .unwrap()
-            .buy(second, 1, true)
-            .unwrap();
-        app.update();
-        assert_eq!(visible(&app), [true; 3]);
-        assert_eq!(app.world().get::<Bag>(actor).unwrap().gold, 0);
-        app.world_mut().resource_mut::<Panels>().page = Some(Page::Tasks);
-        app.update();
-        assert_eq!(visible(&app), [false; 3]);
+// UI trees are only rebuilt on actual page changes. Keeping the tree intact
+// between interactions also keeps pointer hit-testing stable.
+#[derive(PartialEq)]
+struct Sheet {
+    page: Page,
+    profile: Profile,
+    scale: f32,
+    dialogue: Option<Dialogue>,
+    selected: usize,
+    inspect: Option<usize>,
+    status: String,
+    failed: bool,
+    settings: crate::settings::Settings,
+}
+fn draw(
+    mut cmd: Commands,
+    panels: Res<Panels>,
+    window: Single<&Window>,
+    root: Single<(Entity, &mut Node), With<Overlay>>,
+    local: Single<(&Character, &Progress, &Hero, &Bag, &Quests, &Visit), With<LocalPlayer>>,
+    settings: Res<crate::settings::Settings>,
+    ink: Res<crate::hud::Ink>,
+    art: Res<paper::Library>,
+    icons: Res<crate::satchel::icons::Icons>,
+    skills: Res<crate::hud::Emblems>,
+    mut last: Local<Option<Sheet>>,
+) {
+    let (entity, mut node) = root.into_inner();
+    let Some(page) = panels.page.filter(|&p| p != Page::Bag) else {
+        if last.take().is_some() {
+            node.display = Display::None;
+            cmd.entity(entity).despawn_children();
+        }
+        return;
+    };
+    let (c, p, h, b, q, v) = *local;
+    let size = window.resolution.size();
+    let scale = (size.x / 900.).min(size.y / 545.).min(1.5);
+    if scale <= 0. {
+        return;
     }
+    let mut profile = snapshot(c, h, v, p, b, q, None);
+    // Saving a defeated character requires a respawn. Show their actual HP here.
+    profile.life = h.combat.life;
+    let sheet = Sheet {
+        profile,
+        scale,
+        page,
+        dialogue: panels.dialogue.clone(),
+        selected: panels.selected,
+        inspect: panels.inspect,
+        status: panels.status.clone(),
+        failed: panels.failed,
+        settings: *settings,
+    };
+    if last.as_ref() == Some(&sheet) {
+        return;
+    }
+    node.display = Display::Flex;
+    cmd.entity(entity).despawn_children().with_children(|root| {
+        root.spawn(Node {
+            width: px(864. * scale),
+            height: px(500. * scale),
+            ..default()
+        })
+        .with_children(|children| {
+            let mut ui = paper::Canvas {
+                children,
+                scale,
+                ink: &ink,
+                art: &art,
+                icons: &icons,
+                skills: &skills,
+            };
+            ui.base();
+            match page {
+                Page::Character => sheets::character(&mut ui, &sheet.profile),
+                Page::Training => {
+                    sheets::training(&mut ui, p, sheet.selected, &sheet.status, sheet.failed)
+                }
+                Page::Skills => sheets::skills(&mut ui, c, p, &settings),
+                Page::Tasks => sheets::tasks(&mut ui, &sheet.profile, sheet.inspect),
+                Page::Talk => {
+                    if let Some(d) = &sheet.dialogue {
+                        dialogue::render(&mut ui, d, &sheet.profile, &sheet.status, sheet.failed);
+                    }
+                }
+                Page::Bag => unreachable!(),
+            }
+        });
+    });
+    *last = Some(sheet);
 }

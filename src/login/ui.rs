@@ -2,7 +2,6 @@
 use super::*;
 use bevy::{
     asset::RenderAssetUsages,
-    image::{CompressedImageFormats, ImageFormat, ImageSampler, ImageType},
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     text::TextCursorStyle,
     ui::FocusPolicy,
@@ -179,17 +178,13 @@ pub(super) fn spawn(
     mut cmd: Commands,
     mut fonts: ResMut<Assets<Font>>,
     mut images: ResMut<Assets<Image>>,
-    hud: Query<&TextFont, With<crate::hud::PlayerName>>,
+    ink: Res<crate::hud::Ink>,
     mut login: ResMut<Login>,
     session: Res<Session>,
     mut focus: ResMut<InputFocus>,
 ) {
     login.sync(&session);
-    let body = hud
-        .iter()
-        .next()
-        .map(|f| f.font.clone())
-        .unwrap_or_default();
+    let body = FontSource::Handle(ink.body.clone());
     let mut load = |paths: &[&str]| {
         paths
             .iter()
@@ -197,24 +192,11 @@ pub(super) fn spawn(
             .map(|data| FontSource::Handle(fonts.add(Font::from_bytes(data))))
             .unwrap_or_else(|| body.clone())
     };
-    let serif = load(&[
-        "/System/Library/Fonts/Supplemental/Songti.ttc",
-        "C:/Windows/Fonts/simsun.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
-    ]);
+    let serif = FontSource::Handle(ink.serif.clone());
     let brand = load(&[
         "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
         "C:/Windows/Fonts/georgiab.ttf",
     ]);
-    let dawn = Image::from_buffer(
-        include_bytes!("../../docs/ui/qingmo-dawn.png"),
-        ImageType::Format(ImageFormat::Png),
-        CompressedImageFormats::NONE,
-        true,
-        ImageSampler::linear(),
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .expect("embedded Qingmo dawn PNG");
     let full = || Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -224,9 +206,9 @@ pub(super) fn spawn(
     // Leave UiTargetCamera unset so this node follows the chapter camera
     // switch. The loading illustration underneath has GlobalZIndex(500).
     cmd.spawn((
-        Screen(dawn.size().as_vec2()),
+        Screen(ink.size),
         GlobalZIndex(600),
-        ImageNode::new(images.add(dawn)).with_mode(NodeImageMode::Stretch),
+        ImageNode::new(ink.dawn.clone()).with_mode(NodeImageMode::Stretch),
         BackgroundColor(Color::srgb_u8(7, 27, 41)),
         FocusPolicy::Block,
         Node {

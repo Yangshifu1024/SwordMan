@@ -1,3 +1,4 @@
+mod bar;
 use crate::{
     character::{Character, LocalPlayer},
     inventory::Bag,
@@ -10,6 +11,8 @@ use crate::{
     town::{self, Visit},
 };
 use bevy::{
+    asset::RenderAssetUsages,
+    image::{CompressedImageFormats, ImageFormat, ImageSampler, ImageType},
     prelude::*,
     ui::{AngularColorStop, ConicGradient},
 };
@@ -27,6 +30,7 @@ impl Plugin for Hud {
             Update,
             (
                 update,
+                bar::fit,
                 sync_player_name,
                 numbers,
                 frame_rate
@@ -37,7 +41,7 @@ impl Plugin for Hud {
         );
     }
 }
-const INK: Color = Color::srgba_u8(15, 28, 46, 232);
+const INK: Color = Color::srgba_u8(6, 29, 37, 237);
 const GOLD: Color = Color::srgb_u8(255, 212, 132);
 const JADE: Color = Color::srgb_u8(100, 237, 213);
 const PAPER: Color = Color::srgb_u8(255, 247, 230);
@@ -47,6 +51,9 @@ const RED: Color = Color::srgb_u8(255, 97, 85);
 #[derive(Component)]
 enum Field {
     Guide,
+    Name,
+    Level,
+    Key(usize),
     Life,
     Action,
     Result,
@@ -60,7 +67,14 @@ struct Slot(usize);
 #[derive(Component)]
 struct Symbol(usize);
 #[derive(Resource)]
-struct Emblems([Handle<Image>; 8]);
+pub(crate) struct Emblems(pub [[Handle<Image>; 8]; 7]);
+#[derive(Resource)]
+pub(crate) struct Ink {
+    pub body: Handle<Font>,
+    pub serif: Handle<Font>,
+    pub dawn: Handle<Image>,
+    pub size: Vec2,
+}
 #[derive(Component)]
 enum Meter {
     Life,
@@ -158,35 +172,38 @@ fn setup(
     .find_map(|p| std::fs::read(p).ok())
     .map(|b| fonts.add(Font::from_bytes(b)));
     cmd.insert_resource(Language(font.is_some()));
-    let label = |zh: &str, en: &str, size: f32, color: Color| {
-        (
-            Text::new(if font.is_some() { zh } else { en }),
-            TextFont::from_font_size(size).with_font(font.clone().unwrap_or_default()),
-            TextColor(color),
-            TextLayout::no_wrap(),
-        )
+    let serif = [
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+    ]
+    .into_iter()
+    .find_map(|p| std::fs::read(p).ok())
+    .map(|b| fonts.add(Font::from_bytes(b)))
+    .unwrap_or_else(|| font.clone().unwrap_or_default());
+    let dawn = Image::from_buffer(
+        include_bytes!("../docs/ui/qingmo-dawn.png"),
+        ImageType::Format(ImageFormat::Png),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::linear(),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .expect("embedded Qingmo dawn PNG");
+    let ink = Ink {
+        body: font.clone().unwrap_or_default(),
+        serif,
+        size: dawn.size().as_vec2(),
+        dawn: images.add(dawn),
     };
     if boot.is_some() {
         crate::loading::spawn(&mut cmd, &mut images, font.clone(), visit.in_town());
     }
     crate::nameplates::setup(&mut cmd, font.clone().unwrap_or_default());
-    crate::compass::setup(&mut cmd, font.clone().unwrap_or_default());
     crate::satchel::setup(&mut cmd, font.clone().unwrap_or_default());
     crate::panels::setup(&mut cmd, font.clone().unwrap_or_default());
     town::atlas::setup(&mut cmd, font.clone());
     crate::settings::spawn(&mut cmd, font.clone());
-    cmd.spawn((
-        Fps,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(14),
-            top: px(73),
-            padding: UiRect::axes(px(10), px(5)),
-            ..default()
-        },
-        BackgroundColor(INK),
-        label("-- FPS", "-- FPS", 14., JADE),
-    ));
     for i in 0..93 {
         cmd.spawn((
             Damage(i),
@@ -195,183 +212,30 @@ fn setup(
                 display: Display::None,
                 ..default()
             },
-            label("", "", 17., PAPER),
+            Text::default(),
+            TextFont::from_font_size(17.).with_font(ink.body.clone()),
+            TextColor(PAPER),
+            TextLayout::no_wrap(),
             TextShadow {
                 offset: Vec2::splat(1.5),
                 color: INK,
             },
         ));
     }
-    let absolute = || Node {
-        position_type: PositionType::Absolute,
-        ..default()
-    };
-    let band = |bottom: f32| Node {
-        bottom: px(bottom),
-        width: percent(100),
-        justify_content: JustifyContent::Center,
-        align_items: AlignItems::Center,
-        column_gap: px(4),
-        ..absolute()
-    };
-    let card = || Node {
-        padding: UiRect::axes(px(11), px(5)),
-        ..default()
-    };
-    let meter = |ui: &mut ChildSpawnerCommands, role: Meter, height: f32, color: Color| {
-        ui.spawn((
-            Node {
-                width: percent(100),
-                height: px(height),
-                ..default()
-            },
-            BackgroundColor(EMPTY),
-        ))
-        .with_children(|ui| {
-            ui.spawn((
-                role,
-                Node {
-                    width: percent(0),
-                    height: percent(100),
-                    ..default()
-                },
-                BackgroundColor(color),
-            ));
-        });
-    };
-    cmd.spawn((
-        Node {
-            left: px(14),
-            top: px(12),
-            flex_direction: FlexDirection::Column,
-            border: UiRect::left(px(3)),
-            row_gap: px(6),
-            padding: card().padding,
-            ..absolute()
-        },
-        BorderColor::all(GOLD),
-        BackgroundColor(INK),
-    ))
-    .with_children(|ui| {
-        ui.spawn((Field::Life, label("", "", 16., PAPER)));
-        meter(ui, Meter::Life, 6., JADE);
-    });
-    cmd.spawn(Node {
-        top: px(12),
-        bottom: Val::Auto,
-        ..band(0.)
-    })
-    .with_children(|ui| {
-        ui.spawn((
-            Field::Action,
-            card(),
-            BackgroundColor(INK),
-            label("", "", 16., GOLD),
-        ));
-    });
-    cmd.spawn(Node {
-        top: percent(23),
-        bottom: Val::Auto,
-        ..band(0.)
-    })
-    .with_children(|ui| {
-        ui.spawn((
-            Field::Result,
-            card(),
-            BackgroundColor(INK),
-            label("", "", 19., GOLD),
-        ));
-    });
-    cmd.spawn((
-        Field::History,
-        Node {
-            left: px(14),
-            bottom: px(100),
-            padding: card().padding,
-            ..absolute()
-        },
-        BackgroundColor(INK),
-        label("", "", 13., JADE),
-    ));
-    cmd.spawn(band(70.)).with_children(|ui| {
-        ui.spawn((
-            Field::Guide,
-            card(),
-            BackgroundColor(INK),
-            label("", "", 14., GOLD),
-        ));
-    });
-    cmd.spawn(band(103.)).with_children(|ui| {
-        ui.spawn((Node {
-            width: px(270),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            ..default()
-        },))
-            .with_children(|ui| {
-                ui.spawn((
-                    Field::Recall,
-                    card(),
-                    BackgroundColor(INK),
-                    label("", "", 16., JADE),
-                ));
-                ui.spawn((
-                    Meter::Recall,
-                    Node {
-                        height: px(4),
-                        ..default()
-                    },
-                    BackgroundColor(GOLD),
-                ));
-            });
-    });
-    let icons = std::array::from_fn(|i| images.add(crate::satchel::icons::emblem(i)));
-    cmd.spawn(band(13.)).with_children(|ui| {
-        for (i, icon) in icons.iter().take(6).enumerate() {
-            ui.spawn((
-                Slot(i),
-                Node {
-                    width: px(102),
-                    column_gap: px(4),
-                    height: px(52),
-                    border: UiRect::all(px(1)),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                BorderColor::all(EMPTY),
-                BackgroundColor(INK),
-                mask(0.),
-            ))
-            .with_children(|ui| {
-                ui.spawn((
-                    Symbol(i),
-                    ImageNode::new(icon.clone()),
-                    Node {
-                        width: px(24),
-                        height: px(24),
-                        ..default()
-                    },
-                ));
-                ui.spawn((Field::Skill(i), label("", "", 13., JADE)))
-                    .insert(TextLayout::no_wrap().with_justify(Justify::Center));
-            });
-        }
-    });
-    cmd.spawn((
-        Field::Xp,
-        Node {
-            right: px(12),
-            bottom: px(13),
-            padding: card().padding,
-            ..absolute()
-        },
-        BackgroundColor(INK),
-        label("", "", 13., GOLD),
-    ));
-    cmd.insert_resource(Emblems(icons));
-    cmd.spawn(band(0.))
-        .with_children(|ui| meter(ui, Meter::Xp, 5., GOLD));
+    // The jump, medicine placeholder and recall artwork are shared across tiers.
+    let base: [_; 8] = std::array::from_fn(|i| images.add(crate::satchel::icons::emblem(i, 0)));
+    let icons = Emblems(std::array::from_fn(|tier| {
+        std::array::from_fn(|i| {
+            if tier == 0 || (3..=5).contains(&i) {
+                base[i].clone()
+            } else {
+                images.add(crate::satchel::icons::emblem(i, tier))
+            }
+        })
+    }));
+    bar::spawn(&mut cmd, &ink, &icons);
+    cmd.insert_resource(ink);
+    cmd.insert_resource(icons);
 }
 
 fn mask(fraction: f32) -> BackgroundGradient {
@@ -448,7 +312,7 @@ fn update(
         let handle = if *i == 4 {
             &medicines.0[&Some(bag.quick)]
         } else {
-            &icons.0[if *i < 2 && air { 6 + *i } else { *i }]
+            &icons.0[p.tier()][if *i < 2 && air { 6 + *i } else { *i }]
         };
         if &img.image != handle {
             img.image = handle.clone();
@@ -474,36 +338,23 @@ fn update(
         } else if disabled(*i) {
             EMPTY
         } else {
-            JADE
+            Color::srgb_u8(58, 106, 104)
         }));
         shade.set_if_neq(mask(f));
     }
     for (field, mut text, mut node, mut tint) in &mut fields {
         let value = match *field {
-            Field::Life => format!(
-                "{}   Lv.{}   巅峰 {}      {} / {}",
-                actor.name, p.level, p.prestige, c.life, max
-            ),
+            Field::Name => actor.name.clone(),
+            Field::Level => format!("Lv.{}   巅峰 {}", p.level, p.prestige),
+            Field::Life => format!("{} / {}", c.life, max),
             Field::Xp => format!(
                 "{}  {:.2}%",
                 if p.level == 200 { "巅峰" } else { "经验" },
                 xp * 100.
             ),
-            Field::Action if region.is_some() => {
-                let r = region.unwrap();
-                let nearest = arena
-                    .mobs
-                    .iter()
-                    .filter(|m| m.hp > 0 && m.pos.distance_squared(h.feet(1.)) < 100.)
-                    .min_by_key(|m| (m.pos.distance_squared(h.feet(1.)) * 100.) as u32);
-                if let Some(m) = nearest {
-                    format!(
-                        "{}    ·    {}  Lv.{}     {} 连击",
-                        r.name(),
-                        m.kind.name(),
-                        m.level,
-                        c.chain
-                    )
+            Field::Action if let Some(r) = region => {
+                if c.chain > 0 {
+                    format!("{}    ·    {} 连击", r.name(), c.chain)
                 } else {
                     r.name().into()
                 }
@@ -588,30 +439,30 @@ fn update(
                 5. * (1. - cast)
             ),
             Field::Skill(i) => {
-                let cd = cooldown(i);
                 let color = if i == 0 && chain {
                     GOLD
                 } else if disabled(i) {
                     Color::srgb_u8(157, 174, 179)
-                } else if cd > 0 {
-                    PAPER
                 } else {
-                    JADE
+                    PAPER
                 };
                 if tint.0 != color {
                     tint.0 = color;
                 }
-                let title = match i {
-                    0 if air && c.air_count > 0 => format!("空斩  {} / 3", c.air_count),
+                match i {
+                    0 if air && c.air_count > 0 => format!("空斩 {}/3", c.air_count),
                     0..=2 => {
                         let skill = actor.slots()[i].skill(p);
                         skill.name.to_owned()
                     }
-                    3 => format!("跳跃  {} / 2", h.jumps()),
+                    3 => format!("跳跃 {}/2", h.jumps()),
                     4 if bag.count(bag.quick) == 0 => "缺药".into(),
                     4 => format!("{} ×{}", bag.quick.name(), bag.count(bag.quick)),
                     _ => "归燕诀".into(),
-                };
+                }
+            }
+            Field::Key(i) => {
+                let cd = cooldown(i);
                 let label = key([5, 6, 7, 4, 8, 9][i]);
                 let extra = if i == 0 && chain {
                     "  续".into()
@@ -620,7 +471,7 @@ fn update(
                 } else {
                     String::new()
                 };
-                format!("{label}{extra}\n{title}")
+                format!("{label}{extra}")
             }
             _ => String::new(),
         };

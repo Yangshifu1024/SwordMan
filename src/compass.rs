@@ -47,26 +47,21 @@ pub fn install(app: &mut App) {
     );
 }
 
-fn u(v: f32) -> Val {
-    vmin(v / 6.48)
-}
-
-pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
+pub fn setup(cmd: &mut ChildSpawnerCommands, font: Handle<Font>) {
     cmd.spawn((
         Compass,
         Node {
             position_type: PositionType::Absolute,
-            right: u(14.),
-            top: u(12.),
-            width: u(WIDTH as f32 + 2.),
+            right: px(14.),
+            top: px(12.),
+            width: px(WIDTH as f32 + 2.),
             flex_direction: FlexDirection::Column,
-            border: UiRect::all(u(1.)),
-            padding: UiRect::axes(Val::ZERO, u(4.)),
+            border: UiRect::all(px(1.)),
+            padding: UiRect::axes(Val::ZERO, px(4.)),
             ..default()
         },
         Visibility::Hidden,
-        GlobalZIndex(8),
-        BackgroundColor(Color::srgba_u8(9, 34, 42, 228)),
+        BackgroundColor(Color::srgba_u8(6, 29, 37, 237)),
         BorderColor::all(Color::srgba_u8(224, 186, 110, 201)),
         Pickable::IGNORE,
         FocusPolicy::Pass,
@@ -79,17 +74,30 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
             (Line::Goal, 13.),
         ] {
             let header = matches!(role, Line::Region);
+            if matches!(role, Line::Task) {
+                ui.spawn((
+                    Node {
+                        height: px(1.),
+                        margin: UiRect::axes(px(8.), px(3.)),
+                        ..default()
+                    },
+                    BackgroundGradient(vec![Gradient::Linear(LinearGradient::to_right(vec![
+                        GOLD.into(),
+                        Color::srgba_u8(204, 185, 123, 58).into(),
+                    ]))]),
+                ));
+            }
             ui.spawn((
                 role,
                 Text::default(),
                 TextFont {
                     font: FontSource::Handle(font.clone()),
-                    font_size: FontSize::VMin(size / 6.48),
+                    font_size: FontSize::Px(size),
                     ..default()
                 },
                 TextColor(PAPER),
                 Node {
-                    margin: UiRect::axes(u(8.), u(2.)),
+                    margin: UiRect::axes(px(8.), px(2.)),
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -100,8 +108,8 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
                     Chart,
                     ImageNode::default().with_mode(NodeImageMode::Stretch),
                     Node {
-                        width: u(WIDTH as f32),
-                        height: u(HEIGHT as f32),
+                        width: px(WIDTH as f32),
+                        height: px(HEIGHT as f32),
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -174,7 +182,7 @@ fn update(
                 JADE,
             ),
             Line::Task => (
-                format!("[ {} ]   {quest}", settings.key_label(16)),
+                format!("◆  {quest}    [ {} ]", settings.key_label(16)),
                 quest_color,
             ),
             Line::Goal => (
