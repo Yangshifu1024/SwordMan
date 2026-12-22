@@ -17,26 +17,6 @@ pub(super) fn art(npc: Npc) -> Image {
     portrait::draw(npc)
 }
 
-fn greeting(npc: Npc, p: &Profile) -> &'static str {
-    use Npc::*;
-    match npc {
-        Inn => "炉上的茶还热着，少侠先歇歇脚？",
-        Clerk => "旧道岔口多，容我替你在图上画一笔。",
-        Keeper if p.quests.north_open() => "两桩事都查清了，过了北闸可要当心。",
-        Keeper => "且慢！今早水尺又涨了三寸。",
-        Coach => "手上要稳，脚下要活。来，咱们过两招。",
-        Smith => "火候正好，且把你的剑拿来瞧瞧。",
-        Granny => "又来瞧井水？来，先尝块新蒸的糕。",
-        Ink => "一钱松烟，半盏清水。少侠可要留个印？",
-        Herbalist => "药篓里还有几味新采的草药，少侠看看？",
-        Trader => "药包、杂货都在这儿，买卖随你挑。",
-        Boatman if p.quests.ferry_open() => "顺着水势走，这一程快得很。",
-        Boatman => "河上雾重，昨夜竟漂来一条空船。",
-        Driver if p.quests.rescued() => "多谢少侠相救！马还认得回城的路。",
-        Driver => "轻声些，劫车的贼人还在近处。",
-    }
-}
-
 pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, failed: bool) {
     let place = match d.npc {
         Npc::Driver => "茶马古道",
@@ -103,8 +83,12 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
 
     let caption = match d.screen(p) {
         Screen::Options { rows, selected } => {
-            ui.text(LEFT + 2., 86., 19., PAPER, greeting(npc, p));
-            let step = if rows.len() == 5 { 49. } else { 59. };
+            ui.text(LEFT + 2., 86., 19., PAPER, d.greeting(p));
+            let step = match rows.len() {
+                0..=4 => 59.,
+                5 => 49.,
+                _ => 41.,
+            };
             for (i, line) in rows.iter().enumerate() {
                 let y = 130. + step * i as f32;
                 let h = step - 7.;

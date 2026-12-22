@@ -1,5 +1,6 @@
 //! First-chapter quest state. Kill credit, collected quantities, permanent
 //! story flags and one-time reward claims have separate lifetimes.
+mod story;
 use crate::{
     inventory::{Bag, Item, Stack},
     progression::Progress,
@@ -338,10 +339,14 @@ impl Quests {
         self.active.get(&q) == Some(&q.details().target)
     }
 
-    pub fn ready(&self, npc: Npc) -> Option<Quest> {
+    pub(crate) fn deliveries(&self, npc: Npc) -> impl Iterator<Item = Quest> + '_ {
         Quest::ALL
             .into_iter()
-            .find(|&q| self.complete(q) && q.details().npc == npc)
+            .filter(move |&q| self.complete(q) && q.details().npc == npc)
+    }
+
+    pub fn ready(&self, npc: Npc) -> Option<Quest> {
+        self.deliveries(npc).next()
     }
 
     pub fn deliver(
@@ -424,7 +429,9 @@ impl Quests {
                 0..=4 => "茶马古道 · 云脚茶田",
                 5..=11 => "茶马古道 · 响石桥",
                 12..=14 => "茶马古道 · 落铃驿",
-                _ => "松烟岭或白芦渡",
+                15..=19 => "松烟窑场或白芦荡",
+                20..=24 => "云松栈道或听潮桥",
+                _ => "山寨或水寨",
             };
             return format!(
                 "Lv.{level} / {}   还差 {} 级   {area}",
@@ -437,6 +444,9 @@ impl Quests {
         }
         if q == Quest::Caravan && !self.iron_down {
             return "落铃驿 · 击败铁辕后救出马夫".into();
+        }
+        if q == Quest::Gorge {
+            return self.gorge_route(level).into();
         }
         format!(
             "{}   {} / {}",

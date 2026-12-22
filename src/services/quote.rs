@@ -202,25 +202,10 @@ impl Dialogue {
                 };
                 Line::new(format!("乘船前往{to}"), format!("{service}{FARE} 金"), Gold)
             }
-            Rescue => Line::new("救出马夫", "商队的下落", Jade),
+            Rescue if p.quests.can_rescue() => Line::new("救出马夫", "铁辕已败", Jade),
+            Rescue => Line::new("救出马夫", "先击败铁辕", Muted),
             SouthGate => Line::new("随马夫回青墨镇南门", "免费", Jade),
-            Talk => Line::new(
-                match self.npc {
-                    Npc::Inn => "打听南路商队与晨钟",
-                    Npc::Clerk => "问问砚池铜鱼",
-                    Npc::Keeper => "核对钟槌与北闸线索",
-                    Npc::Coach => "询问演武规矩",
-                    Npc::Smith => "辨认钟槌上的錾纹",
-                    Npc::Granny => "打听船家、井水与上屋顶的近路",
-                    Npc::Ink => "核对商队货箱封印",
-                    Npc::Herbalist => "请教用药",
-                    Npc::Trader => "打听白芦渡的消息",
-                    Npc::Boatman => "调查空船与红绳",
-                    Npc::Driver => "询问商队的下落",
-                },
-                "闲谈",
-                Paper,
-            ),
+            Talk => Line::new(self.subject(p), "闲谈", Paper),
         }
     }
 
@@ -312,7 +297,7 @@ impl Dialogue {
                     rows.push(Line::new("交付物品", "商队货签 × 3", Gold).item(Item::Quest));
                 }
                 rows.push(Line::new("酬谢", q.reward(), Jade));
-                Quote::new(rows, "确认后领取委托奖励。")
+                Quote::new(rows, p.quests.reply(q))
             }
             Bind => Quote::new(
                 vec![
@@ -349,7 +334,7 @@ impl Dialogue {
                 ],
                 "乘船往返不会更改客栈登记。",
             ),
-            Rescue => Quote::note("先击败铁辕，才能解救藏在草垛后的马夫。"),
+            Rescue => Quote::note("击败铁辕后，替马夫松绑，问问商队的下落。"),
             SouthGate => {
                 Quote::note("驿道已经安全，这就回青墨镇南门？\n想留在这里也成，随时来找我。")
             }

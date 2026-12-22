@@ -24,8 +24,8 @@ fn advance(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut cmd: Commands,
     player: Single<(&mut Hero, &mut Visit), With<LocalPlayer>>,
-    mut actors: Query<(&Resident, &Children, &mut Transform)>,
-    mut markers: Query<&mut Visibility, With<Marker>>,
+    mut actors: Query<(&Resident, &mut Transform)>,
+    mut parts: Query<(&mut Transform, &mut Visibility), Without<Resident>>,
     pending: Query<(), With<Screenshot>>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -34,7 +34,7 @@ fn advance(
     let at = *frame % 12;
     *frame += 1;
     keys.reset_all();
-    if shot >= 20 {
+    if shot >= 24 {
         if pending.is_empty() {
             exit.write(AppExit::Success);
         }
@@ -63,7 +63,7 @@ fn advance(
             _ => {
                 visit.scene = Scene::default();
                 hero.reset_to(Hero::default());
-                for (resident, children, mut tr) in &mut actors {
+                for (resident, mut tr) in &mut actors {
                     let index = match resident.scene {
                         Scene::Town => Npc::ALL.iter().position(|n| *n == resident.npc).unwrap(),
                         Scene::Field(Region::Chama) => 10,
@@ -74,8 +74,35 @@ fn advance(
                         0.,
                         if index < 6 { -1.2 } else { 2.89 },
                     );
-                    tr.rotation = Quat::from_rotation_y((shot - 12) as f32 * TAU / 8.);
-                    *markers.get_mut(children[0]).unwrap() = Visibility::Hidden;
+                    let angle = if shot < 20 {
+                        (shot - 12) as f32 * TAU / 8.
+                    } else {
+                        0.
+                    };
+                    tr.rotation = Quat::from_rotation_y(angle);
+                    *parts.get_mut(resident.marker).unwrap().1 = Visibility::Hidden;
+                    // Finish with the four work poses and cargo attachments
+                    // without changing a single quest flag in the live profile.
+                    let phase = if shot < 20 {
+                        0.
+                    } else {
+                        [0., 0.9, 2.1, 3.][shot - 20]
+                    };
+                    let (mut hand, _) = parts.get_mut(resident.working).unwrap();
+                    let rotation = if shot < 20 {
+                        Quat::IDENTITY
+                    } else {
+                        resident.npc.motion(phase, false)
+                    };
+                    hand.rotation = rotation;
+                    hand.translation = resident.pivot - rotation * resident.pivot;
+                    if let Some(extra) = resident.freight {
+                        *parts.get_mut(extra).unwrap().1 = if shot >= 20 {
+                            Visibility::Inherited
+                        } else {
+                            Visibility::Hidden
+                        };
+                    }
                 }
             }
         }

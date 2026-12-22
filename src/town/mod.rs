@@ -73,6 +73,11 @@ impl Visit {
                     && (4.0..=8.).contains(&local.distance(crate::wild::BOSS_HOME))
                 {
                     arenas.get_mut(self.scene).reset_boss();
+                } else if hero.grounded
+                    && let Some((_, note)) = q.discovery(r, local)
+                {
+                    // A field observation never pauses pursuit or commits a reward.
+                    hero.recall.notice = Some(note);
                 }
             }
             return;

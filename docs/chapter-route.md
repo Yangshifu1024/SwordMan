@@ -80,3 +80,9 @@ cargo test --release --locked -- --ignored tests::journey tests::campaign tests:
 
 - 207 项常规测试和三项路线长测通过。自动遍历 41 × 21 组外观，检查资源复用、实体隔离及剑柄长度。握点工具通过 776 个采样。
 - `--character-preview --offscreen` 四组各八向共 32 张。`--wardrobe-preview --wardrobe-boundaries --offscreen` 共 104 张，涵盖场内动作、每次主题切换前后抽样、低画质两端八向和归燕诀。四组震地接触时，剑尖均在脚底以上 4 毫米。
+
+## M9 · 马铃与红绳
+
+保留六项委托与纯刷路线。九处野外见闻由实际地标触发，战斗继续进行。马铃、红绳、晨钟分别改变居民答复、地标提示和下一站指引。货船复航与渡口通客分开记录，先到墨坊或先去渡口都能走通。交付前背包满可重试。居民手臂、职业工具和动作见[职业动作合照](world/screens/caravan.png)。
+
+211 项常规测试与三项长测通过。复测中发现铁辕倒下时马夫的说明变化会让已打开的确认失效，改为在对话标题更新救援状态。核过 `--residents-preview` 24 张、`--service-preview` 16 张与 `--journey-preview` 7 张出图，包含日常场景与隔离动作展示。

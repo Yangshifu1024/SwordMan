@@ -1,10 +1,11 @@
 //! Service providers use the same local coordinates for art, targeting and wayfinding.
+mod gesture;
 pub mod preview;
 use crate::{
     character::LocalPlayer,
     court::geometry::{Stonework, polar},
     movement::Hero,
-    quests::Npc,
+    quests::{Npc, Quests},
     scene::{Region, Scene},
     town::{self, Visit},
 };
@@ -70,6 +71,10 @@ pub(crate) struct Resident {
     pub scene: Scene,
     pub npc: Npc,
     rest: f32,
+    marker: Entity,
+    working: Entity,
+    pivot: Vec3,
+    freight: Option<Entity>,
 }
 #[derive(Component)]
 struct Marker;
@@ -107,6 +112,16 @@ fn spawn(
         );
     }
     let token = meshes.add(token.finish());
+    let completed = mats.add(StandardMaterial {
+        base_color: Color::srgb(0.24, 1., 0.42),
+        emissive: LinearRgba::rgb(0.06, 0.7, 0.19),
+        unlit: true,
+        ..default()
+    });
+    commands.insert_resource(Markers {
+        idle: enamel.clone(),
+        completed,
+    });
     let town = Npc::ALL
         .into_iter()
         .map(|npc| (Scene::Town, npc, npc.position()));
@@ -126,33 +141,72 @@ fn spawn(
             Npc::Boatman | Npc::Driver => -0.89,
         };
         let position = origin + vec3(at.x, 0., at.y);
-        commands
+        let rig = model(npc);
+        let marker = commands
             .spawn((
-                Resident { scene, npc, rest },
-                Name::new(npc.name()),
-                Mesh3d(meshes.add(model(npc).finish())),
-                MeshMaterial3d(cloth.clone()),
-                Transform::from_translation(position).with_rotation(Quat::from_rotation_y(rest)),
-            ))
-            .with_child((
                 Marker,
                 Mesh3d(token.clone()),
                 MeshMaterial3d(enamel.clone()),
                 Transform::from_translation(y(2.64)),
                 bevy::light::NotShadowCaster,
-            ));
+            ))
+            .id();
+        let working = commands
+            .spawn((
+                Mesh3d(meshes.add(rig.working.finish())),
+                MeshMaterial3d(cloth.clone()),
+                Transform::default(),
+            ))
+            .id();
+        let freight = rig.freight.map(|freight| {
+            commands
+                .spawn((
+                    Mesh3d(meshes.add(freight.finish())),
+                    MeshMaterial3d(cloth.clone()),
+                    Transform::default(),
+                    Visibility::Hidden,
+                    ChildOf(working),
+                ))
+                .id()
+        });
+        commands
+            .spawn((
+                Resident {
+                    scene,
+                    npc,
+                    rest,
+                    marker,
+                    working,
+                    pivot: rig.pivot,
+                    freight,
+                },
+                Name::new(npc.name()),
+                Mesh3d(meshes.add(rig.body.finish())),
+                MeshMaterial3d(cloth.clone()),
+                Transform::from_translation(position).with_rotation(Quat::from_rotation_y(rest)),
+            ))
+            .add_children(&[marker, working]);
     }
 }
 
+#[derive(Resource)]
+struct Markers {
+    idle: Handle<StandardMaterial>,
+    completed: Handle<StandardMaterial>,
+}
+
 fn animate(
-    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    player: Single<(&Hero, &Visit, &Quests), With<LocalPlayer>>,
     time: Res<Time>,
-    mut people: Query<(&Resident, &Children, &mut Transform), Without<Marker>>,
-    mut markers: Query<&mut Transform, With<Marker>>,
+    colors: Res<Markers>,
+    mut people: Query<(&Resident, &mut Transform)>,
+    mut parts: Query<&mut Transform, Without<Resident>>,
+    mut markers: Query<&mut MeshMaterial3d<StandardMaterial>, With<Marker>>,
+    mut freight: Query<&mut Visibility>,
 ) {
-    let (hero, visit) = player.into_inner();
+    let (hero, visit, quests) = player.into_inner();
     let selected = nearby(hero, visit);
-    for (resident, children, mut tr) in &mut people {
+    for (resident, mut tr) in &mut people {
         if visit.scene != resident.scene {
             continue;
         }
@@ -167,11 +221,48 @@ fn animate(
         tr.rotation = tr
             .rotation
             .slerp(Quat::from_rotation_y(yaw), (8. * time.delta_secs()).min(1.));
-        let mut marker = markers.get_mut(children[0]).unwrap();
+        let mut working = parts.get_mut(resident.working).unwrap();
+        gesture::swing(
+            &mut working,
+            resident.pivot,
+            resident.npc.motion(phase, active),
+            time.delta_secs(),
+        );
+        if let Some(entity) = resident.freight {
+            freight
+                .get_mut(entity)
+                .unwrap()
+                .set_if_neq(if quests.caravan_open() {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
+        }
+        let ready = match visit.scene {
+            Scene::Town => quests.ready(resident.npc).is_some(),
+            Scene::Field(Region::Chama) => resident.npc == Npc::Driver && quests.can_rescue(),
+            _ => false,
+        };
+        let mut mat = markers.get_mut(resident.marker).unwrap();
+        let tint = if ready {
+            &colors.completed
+        } else {
+            &colors.idle
+        };
+        if mat.0 != *tint {
+            mat.0 = tint.clone();
+        }
+        let mut marker = parts.get_mut(resident.marker).unwrap();
         marker.rotation =
             tr.rotation.inverse() * Quat::from_rotation_x(-visit.camera_mode().pitch());
         marker.translation.y = 2.69 + phase.sin() * 0.072;
-        marker.scale = Vec3::splat(if active { 1.4 } else { 1. });
+        marker.scale = Vec3::splat(if active {
+            1.4
+        } else if ready {
+            1.22
+        } else {
+            1.
+        });
     }
 }
 
@@ -186,9 +277,10 @@ fn y(h: f32) -> Vec3 {
 }
 
 // All figures face local +Z. Their hand positions are the anchors for tools.
-fn model(npc: Npc) -> Stonework {
+fn model(npc: Npc) -> gesture::Rig {
     use Npc::*;
     let mut s = Stonework::default();
+    let mut working = Stonework::default();
     let (cloth, trim, hair, bulk) = match npc {
         Inn => (0xab5574, 0xfcbd89, 0x352337, 1.),
         Clerk => (0x3b6796, 0xbce1dd, INK, 0.96),
@@ -239,6 +331,11 @@ fn model(npc: Npc) -> Stonework {
             if npc == Boatman { SKIN } else { 0x393446 },
         );
         s.taper(ankle + y(0.22), ankle + y(0.29), 0.111, 0.13, 7, trim);
+        let s = if npc.moves_arm(sign) {
+            &mut working
+        } else {
+            &mut s
+        };
         let wrist = if sign < 0. { left } else { right };
         let elbow = vec3(sign * 0.431 * bulk, 0.94, 0.025);
         let shoulder = vec3(sign * 0.26 * bulk, 1.205, 0.);
@@ -310,8 +407,13 @@ fn model(npc: Npc) -> Stonework {
         s.block(bun, vec3(0.4, 0.044, 0.137), trim);
         s.crown(bun + Vec3::X * 0.216, 0.079, [GOLD, trim, PAPER]);
     }
-    accessories(&mut s, npc, left, right, trim);
-    s
+    accessories(&mut s, &mut working, npc, left, right, trim);
+    gesture::Rig {
+        body: s,
+        working,
+        pivot: npc.pivot(bulk),
+        freight: gesture::freight(npc, left, right),
+    }
 }
 
 fn basket(s: &mut Stonework, p: Vec3, r: f32, height: f32) {
@@ -337,7 +439,7 @@ fn basket(s: &mut Stonework, p: Vec3, r: f32, height: f32) {
     );
 }
 
-fn accessories(s: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
+fn accessories(s: &mut Stonework, working: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
     use Npc::*;
     match npc {
         Inn => {
@@ -353,9 +455,9 @@ fn accessories(s: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
             );
             for i in -1..=1 {
                 let q = r + vec3(i as f32 * 0.094, -0.09, 0.06);
-                s.taper(q - y(0.21), q, 0.022, 0.026, 6, GOLD);
-                s.block(q - y(0.21), vec3(0.079, 0.065, 0.033), GOLD);
-                s.taper(q, q + y(0.078), 0.062, 0.063, 7, GOLD);
+                working.taper(q - y(0.21), q, 0.022, 0.026, 6, GOLD);
+                working.block(q - y(0.21), vec3(0.079, 0.065, 0.033), GOLD);
+                working.taper(q, q + y(0.078), 0.062, 0.063, 7, GOLD);
             }
         }
         Clerk => {
@@ -365,18 +467,18 @@ fn accessories(s: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
             for i in 0..3 {
                 let a = l + vec3(i as f32 * 0.088, -0.28, 0.);
                 let b = a + vec3(-0.22, 0.82 + 0.118 * i as f32, 0.);
-                s.taper(a, b, 0.079, 0.083, 7, PAPER);
-                s.taper(b, b + y(0.048), 0.062, 0.041, 7, WOOD);
-                s.taper(a.lerp(b, 0.44), a.lerp(b, 0.53), 0.088, 0.091, 7, 0x964b32);
+                working.taper(a, b, 0.079, 0.083, 7, PAPER);
+                working.taper(b, b + y(0.048), 0.062, 0.041, 7, WOOD);
+                working.taper(a.lerp(b, 0.44), a.lerp(b, 0.53), 0.088, 0.091, 7, 0x964b32);
             }
         }
         Keeper | Boatman => {
             let wood = if npc == Keeper { 0x855032 } else { 0xa3904c };
             let base = r - vec3(0.11, 1., 0.);
             let tip = r + vec3(0.296, 1.18, -0.12);
-            s.taper(base, tip, 0.047, 0.041, 7, wood);
+            working.taper(base, tip, 0.047, 0.041, 7, wood);
             for t in [0.16, 0.31, 0.69, 0.84, 0.96] {
-                s.taper(
+                working.taper(
                     base.lerp(tip, t),
                     base.lerp(tip, t + 0.019),
                     0.059,
@@ -398,8 +500,8 @@ fn accessories(s: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
                         0xddac5c,
                     );
                 }
-                s.block(tip, vec3(0.33, 0.074, 0.075), GOLD);
-                s.taper(
+                working.block(tip, vec3(0.33, 0.074, 0.075), GOLD);
+                working.taper(
                     tip + vec3(0.115, -0.16, 0.),
                     tip + Vec3::X * 0.132,
                     0.018,
@@ -423,10 +525,10 @@ fn accessories(s: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
         }
         Coach => {
             let tip = r + vec3(0.47, 1.074, -0.17);
-            s.taper(r - y(0.33), r + y(0.14), 0.043, 0.05, 7, WOOD);
-            s.block(r + y(0.14), vec3(0.31, 0.079, 0.108), 0x4e3930);
-            s.taper(r + y(0.168), tip, 0.084, 0.048, 5, 0xd5934e);
-            s.taper(tip, tip + vec3(0.049, 0.112, 0.), 0.049, 0.006, 5, 0xdbb57b);
+            working.taper(r - y(0.33), r + y(0.14), 0.043, 0.05, 7, WOOD);
+            working.block(r + y(0.14), vec3(0.31, 0.079, 0.108), 0x4e3930);
+            working.taper(r + y(0.168), tip, 0.084, 0.048, 5, 0xd5934e);
+            working.taper(tip, tip + vec3(0.049, 0.112, 0.), 0.049, 0.006, 5, 0xdbb57b);
             s.taper(y(1.663), y(1.737), 0.281, 0.268, 9, PAPER);
         }
         Smith | Ink => {
@@ -451,28 +553,28 @@ fn accessories(s: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
             }
             if npc == Smith {
                 s.taper(y(1.67), y(1.756), 0.27, 0.256, 9, 0x963c27);
-                s.taper(r - y(0.43), r + y(0.46), 0.058, 0.062, 7, WOOD);
-                s.block(r + y(0.409), vec3(0.535, 0.246, 0.223), 0x35404e);
-                s.block(
+                working.taper(r - y(0.43), r + y(0.46), 0.058, 0.062, 7, WOOD);
+                working.block(r + y(0.409), vec3(0.535, 0.246, 0.223), 0x35404e);
+                working.block(
                     r + vec3(0.24, 0.409, 0.),
                     vec3(0.12, 0.262, 0.242),
                     0x93a9ac,
                 );
             } else {
                 let q = l + vec3(0.045, 0.083, 0.169);
-                s.block(q, vec3(0.428, 0.088, 0.618), WOOD);
+                working.block(q, vec3(0.428, 0.088, 0.618), WOOD);
                 for i in [-1., 0., 1.] {
                     let bar = q + vec3(0.12 * i, 0.083, 0.);
-                    s.block(bar, vec3(0.098, 0.085, 0.431), INK);
-                    s.block(bar + y(0.044), vec3(0.053, 0.013, 0.088), GOLD);
+                    working.block(bar, vec3(0.098, 0.085, 0.431), INK);
+                    working.block(bar + y(0.044), vec3(0.053, 0.013, 0.088), GOLD);
                 }
             }
         }
         Granny => {
-            basket(s, vec3(0., 0.819, 0.424), 0.413, 0.129);
+            basket(working, vec3(0., 0.819, 0.424), 0.413, 0.129);
             for i in 0..9 {
                 let b = vec3(0., 0.995, 0.423) + polar(i as f32 * 2.4) * 0.234;
-                s.crown(b, 0.095, [WOOD, GOLD, 0xffdb62]);
+                working.crown(b, 0.095, [WOOD, GOLD, 0xffdb62]);
             }
         }
         Herbalist => {
@@ -487,31 +589,31 @@ fn accessories(s: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
                     s.crown(top, 0.087, [trim, PAPER, 0xfffaf0]);
                 }
             }
-            s.block(r + y(0.087), vec3(0.633, 0.043, 0.062), GOLD);
+            working.block(r + y(0.087), vec3(0.633, 0.043, 0.062), GOLD);
             for side in [-1., 1.] {
                 let q = r + vec3(side * 0.267, -0.107, 0.);
-                s.taper(q, q + y(0.19), 0.012, 0.012, 4, GOLD);
-                s.taper(q - y(0.048), q, 0.056, 0.118, 7, GOLD);
+                working.taper(q, q + y(0.19), 0.012, 0.012, 4, GOLD);
+                working.taper(q - y(0.048), q, 0.056, 0.118, 7, GOLD);
             }
         }
         Trader => {
             s.taper(y(1.72), y(1.933), 0.298, 0.178, 9, 0x81452c);
             s.taper(y(1.716), y(1.763), 0.326, 0.336, 9, GOLD);
-            s.block(vec3(0., 1.316, -0.136), vec3(1.987, 0.093, 0.092), WOOD);
+            working.block(vec3(0., 1.316, -0.136), vec3(1.987, 0.093, 0.092), WOOD);
             for side in [-1., 1.] {
                 let q = vec3(side * 0.826, 0.707, -0.136);
-                s.taper(q, q + y(0.623), 0.018, 0.021, 4, 0xcda86d);
-                s.block(q - y(0.175), vec3(0.495, 0.455, 0.56), 0x824722);
+                working.taper(q, q + y(0.623), 0.018, 0.021, 4, 0xcda86d);
+                working.block(q - y(0.175), vec3(0.495, 0.455, 0.56), 0x824722);
                 for offset in [-0.137, 0.137] {
-                    s.block(q + vec3(offset, -0.175, 0.), vec3(0.045, 0.46, 0.573), GOLD);
+                    working.block(q + vec3(offset, -0.175, 0.), vec3(0.045, 0.46, 0.573), GOLD);
                 }
             }
         }
         Driver => {
             s.taper(y(1.66), y(1.724), 0.278, 0.274, 9, 0xba7342);
             s.block(vec3(0., 1.263, -0.211), vec3(0.685, 0.363, 0.346), 0x90472e);
-            s.taper(l - y(0.28), l + y(0.114), 0.045, 0.038, 7, WOOD);
-            s.taper(l - y(0.389), l - y(0.264), 0.138, 0.082, 8, GOLD);
+            working.taper(l - y(0.28), l + y(0.114), 0.045, 0.038, 7, WOOD);
+            working.taper(l - y(0.389), l - y(0.264), 0.138, 0.082, 8, GOLD);
             s.taper(r - y(0.134), r + y(0.167), 0.095, 0.115, 7, 0x94582e);
             for i in 0..4 {
                 s.ring(

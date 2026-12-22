@@ -432,14 +432,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         format!("{}  /  {}", count, d.target),
     );
     ui.bar(369., 256., 444., 5., count as f32 / d.target as f32, JADE);
-    let detail = match (stage, selected) {
-        (Stage::Active(_), Quest::Wolves) => "出南门，沿断辕坡的车辙寻找狼群。".into(),
-        (Stage::Active(_), Quest::Cargo) => "追踪茶田里的赤尾狐，拾取遗落的货签。".into(),
-        (Stage::Active(_), Quest::Pine) => "从西门前往松烟岭，查清马铃的来历。".into(),
-        (Stage::Active(_), Quest::Reed) => "出东门到白芦渡，查访空船上的红绳。".into(),
-        (Stage::Active(_), Quest::Gorge) => "穿过北闸，迎战沉砚妖王。".into(),
-        _ => q.status(selected, level),
-    };
+    let detail = q.briefing(selected, level);
     ui.text(
         369.,
         278.,

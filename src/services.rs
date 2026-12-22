@@ -10,6 +10,7 @@ use crate::{
 use bevy::prelude::{ButtonInput, KeyCode};
 
 mod quote;
+mod story;
 mod transaction;
 use quote::Quote;
 pub(crate) use quote::{Controls, Icon, Line, Offer, Screen, Tone};
@@ -106,10 +107,8 @@ impl Dialogue {
         if self.returning {
             return vec![Ferry];
         }
-        let mut options = Vec::with_capacity(5);
-        if let Some(q) = p.quests.ready(self.npc) {
-            options.push(Claim(q));
-        }
+        let mut options = Vec::with_capacity(6);
+        options.extend(p.quests.deliveries(self.npc).map(Claim));
         match self.npc {
             Npc::Inn => options.extend([Bind, Rest]),
             Npc::Clerk => {
@@ -157,40 +156,6 @@ impl Dialogue {
             }
             Some(Action::Sell) => self.row = index % Item::JUNK.len(),
             _ => {}
-        }
-    }
-
-    fn talk(&self, p: &Profile) -> String {
-        match self.npc {
-            Npc::Inn => "没听见钟，我还当是天亮早了。\n昨儿南路来的车队没进城，车辙还在南门外。\n若在落铃驿见着马夫，替我捎个平安信。".into(),
-            Npc::Clerk => "昨日鱼头朝南，今早却指着北闸。\n从这儿过双鱼桥，顺着河岸往南走，\n归帆埠还有条逆水而来的空船。".into(),
-            Npc::Keeper => {
-                let mut lines = "空船上那根钟槌，正是望水楼丢的。\n".to_owned();
-                if p.quests.north_open() {
-                    lines += "马铃与红绳都已核清，北闸已开。\n沿上游进沉砚峡，提防沉砚妖王。";
-                } else {
-                    lines += "水势反常，眼下不能放人过闸。\n";
-                    if !p.quests.rescued() {
-                        lines += "去南路落铃驿找马夫，他见过劫车的人。\n";
-                    }
-                    if !p.quests.pine_unlocked() {
-                        lines += "缺松烟马铃的来历，去墨坊找岑墨生。\n";
-                    }
-                    if !p.quests.ferry_open() {
-                        lines += "缺空船红绳的来历，去归帆埠找伍长篙。";
-                    }
-                }
-                lines
-            }
-            Npc::Coach => "庭门在旁边，可独自练招，也可挑战守卫。\n重剑虽沉，挑起对手后仍能跃起追斩。".into(),
-            Npc::Smith => "铜箍上两尾鱼，尾鳍还刻着细浪。\n这是我给望水楼打的，去找石伯核对吧。".into(),
-            Npc::Granny => "井水一夜漫过了旧水印，怪得很。\n井西头挂渔网那户，正是失踪船家的住处。\n沿小巷踩上矮墙，再借一步就能上屋顶。".into(),
-            Npc::Ink => "这枚墨印是南路商队的，货箱沾了松烟。\n出西门，沿炭窑和栈道进松烟岭。\n等供料恢复，我就能刻松烟山水印了。".into(),
-            Npc::Herbalist => format!("药力过盛，溢出的气血留不住。\n米糕、金疮药和还丹共用三息间隔。\n挑好药后按 {}，就能设作随身常用。", self.medicine_label),
-            Npc::Trader => "去白芦渡走东门最稳妥。\n等水路通了，归帆埠有船往返。".into(),
-            Npc::Boatman => "这条船昨夜给南路商队运过货。\n船舱里只剩一根湿透的钟槌，缠着三道红绳。\n那种红绳，只有白芦渡人用。".into(),
-            Npc::Driver if !p.quests.rescued() => "铁辕堵着路，先制服他，咱们再说。".into(),
-            Npc::Driver => "他们把红绳往钟槌上缠了三道，说要送去白芦渡。\n你瞧，马铃上还沾了西岭的松烟。\n东渡、西岭，两条路你先走哪边都成。".into(),
         }
     }
 

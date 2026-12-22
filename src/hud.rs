@@ -296,7 +296,18 @@ fn update(
     icons: Res<Emblems>,
     medicines: Res<MedicineIcons>,
     mut symbols: Query<(&Symbol, &mut ImageNode)>,
-    player: Single<(&Character, &Hero, &Visit, &Progress, &Bag, &Journal), With<LocalPlayer>>,
+    player: Single<
+        (
+            &Character,
+            &Hero,
+            &Visit,
+            &Progress,
+            &Bag,
+            &Journal,
+            &crate::quests::Quests,
+        ),
+        With<LocalPlayer>,
+    >,
     arenas: Res<Arenas>,
     settings: Res<Settings>,
     mut slots: Query<(&Slot, &mut BorderColor)>,
@@ -304,7 +315,7 @@ fn update(
     mut meters: Query<(&Meter, &mut Node), Without<Field>>,
     mut fields: Query<(&Field, &mut Text, &mut Node, &mut TextColor, &mut TextFont)>,
 ) {
-    let (actor, h, v, p, bag, log) = player.into_inner();
+    let (actor, h, v, p, bag, log, quests) = player.into_inner();
     let c = &h.combat;
     let max = actor.school.stats(p).max_life;
     let techniques = actor.slots();
@@ -453,6 +464,11 @@ fn update(
                         .any(|m| m.kind == crate::wild::Kind::Boss && m.hp == 0)
                 {
                     format!("退至四米外    {}    再战沉砚妖王", key(10))
+                } else if c.life > 0
+                    && h.grounded
+                    && let Some((name, _)) = quests.discovery(r, pos)
+                {
+                    format!("{}    察看{}      {}    拾取", key(10), name, key(11))
                 } else {
                     format!(
                         "{}  拾取     {}  行囊    {}  区域地图    {}  归燕诀",
@@ -476,7 +492,7 @@ fn update(
                     }
                 )
             }
-            Field::Guide if v.reading => site.note.into(),
+            Field::Guide if v.reading => quests.town_note(site.name, site.note).into(),
             Field::Guide if v.in_town() => format!(
                 "{}  移动    {}  见闻    {}  角色    {}  武功    {}  行囊    {}  地图    {}  气功    {}  任务    Esc  设置",
                 settings.move_label(),
