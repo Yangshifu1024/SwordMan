@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn lamp(s: &mut Stonework, p: Vec3, b: f32) {
+pub(crate) fn lamp(s: &mut Stonework, p: Vec3, b: f32) {
     for (h, d, r, k, c) in [
         (-0.77, 0.34, 0.042, 0.056, RED),
         (-0.44, 0.12, 0.136, 0.12, GOLD),
@@ -25,7 +25,7 @@ fn post(s: &mut Stonework, p: Vec3, h: f32, thick: f32) {
     }
 }
 // Each course flares outwards and curls up at the four corners.
-pub(super) fn roof(s: &mut Stonework, o: Vec3, w: f32, d: f32, rise: f32, col: u32) {
+pub(crate) fn roof(s: &mut Stonework, o: Vec3, w: f32, d: f32, rise: f32, col: u32) {
     let tiles = match col {
         RED => [0x893a2c, 0x9d422c, 0xaf4f30, 0x923728],
         GREEN => [0x195555, 0x1b6264, 0x287373, 0x205b5a],

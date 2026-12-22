@@ -168,7 +168,7 @@ pub fn read_keys(
         || client.recording.is_none() && client.windows.iter().any(|w| !w.focused);
     // Map and menu are local UI. They must respond even on a frame with no tick.
     if !blocked
-        && visit.in_town()
+        && !matches!(visit.scene, crate::scene::Scene::Court(_))
         && (keys.just_pressed(settings.extra[9]) || visit.map && keys.just_pressed(KeyCode::Escape))
     {
         visit.map = !visit.map;
@@ -197,7 +197,14 @@ pub fn read_keys(
 
 pub fn consume(
     mut queue: ResMut<InputQueue>,
-    mut actors: Query<(&Character, &mut InputCursor, &mut Visit, &mut Hero)>,
+    mut actors: Query<(
+        &Character,
+        &mut InputCursor,
+        &mut Visit,
+        &mut Hero,
+        &crate::quests::Quests,
+        &crate::progression::Progress,
+    )>,
     mut arenas: ResMut<Arenas>,
 ) {
     if queue.paused {
@@ -207,7 +214,7 @@ pub fn consume(
     // A 120 Hz tap and its release can both precede one simulation tick.
     // A 30 Hz render frame can run two ticks, with no new edges on the second.
     for cmd in queue.pending.drain(..) {
-        let Some((character, mut cursor, mut visit, mut hero)) =
+        let Some((character, mut cursor, mut visit, mut hero, q, p)) =
             actors.iter_mut().find(|(c, ..)| c.id == cmd.actor)
         else {
             continue;
@@ -219,7 +226,7 @@ pub fn consume(
         crate::recall::command(&mut hero, &visit, character.inn, &cmd.actions);
         hero.medicine |= cmd.actions.medicine;
         hero.pickup |= cmd.actions.travel == Some(Travel::Practice) && !visit.in_town();
-        visit.travel(&cmd.actions, character, &mut hero, &mut arenas);
+        visit.travel(&cmd.actions, q, p, &mut hero, &mut arenas);
         if hero.combat.life > 0 {
             hero.apply_input(&cmd.actions, character.slots());
         }

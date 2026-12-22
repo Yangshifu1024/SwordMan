@@ -57,7 +57,7 @@ pub(super) fn fish(s: &mut Stonework, o: Vec3, k: f32) {
     }
 }
 
-pub(super) fn crate_box(s: &mut Stonework, p: Vec3, a: f32) {
+pub(crate) fn crate_box(s: &mut Stonework, p: Vec3, a: f32) {
     s.block(p + y(a * 0.5), Vec3::splat(a), OAK);
     for i in [-0.31, 0.31] {
         s.block(

@@ -1,19 +1,19 @@
 //! Qingmo uses local metres east (+X) and south (+Z). Keeping the two play
 //! spaces apart lets Avian keep both sets of static colliders across visits.
 pub(crate) mod atlas;
-mod buildings;
+pub(crate) mod buildings;
 mod landscape;
 mod models;
 use models::Model;
-mod props;
+pub(crate) mod props;
 mod streets;
 
 use crate::{
-    character::{Character, LocalPlayer},
+    character::LocalPlayer,
     court::geometry::{Stonework, polar},
     input::{Actions, Travel},
     movement::Hero,
-    scene::{Arenas, Scene},
+    scene::{Arenas, Region, Scene},
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -51,11 +51,45 @@ impl Visit {
     pub fn travel(
         &mut self,
         input: &Actions,
-        _character: &Character,
+        q: &crate::quests::Quests,
+        p: &crate::progression::Progress,
         hero: &mut Hero,
         arenas: &mut Arenas,
     ) {
         use Travel::*;
+        if let Scene::Field(r) = self.scene {
+            let local = (hero.feet(1.) - r.origin()).xz();
+            if input.travel == Some(Interact) {
+                if hero.combat.life <= 0 {
+                    *self = Self::start();
+                    hero.reset_to(Hero::in_town(SPAWN));
+                    hero.combat.life = p.stats().max_life;
+                } else if local.y < 8. && local.x.abs() < 6. {
+                    *self = Self::start();
+                    hero.relocate(Hero::in_town(r.gate()));
+                } else if r == Region::Gorge
+                    && (4.0..=8.).contains(&local.distance(crate::wild::BOSS_HOME))
+                {
+                    arenas.get_mut(self.scene).reset_boss();
+                }
+            }
+            return;
+        }
+        if self.in_town()
+            && input.travel == Some(Interact)
+            && let Some(r) = Region::near_gate(Self::local(hero))
+        {
+            if r == Region::Gorge && !q.north_open() {
+                hero.recall.notice = Some("北闸封闭，请查明松烟与红绳两条线索");
+                return;
+            }
+            self.scene = Scene::Field(r);
+            self.reading = false;
+            arenas.get_mut(self.scene);
+            hero.relocate(Hero::field(r, r.entry()));
+            hero.recall.notice = Some(r.name());
+            return;
+        }
         match (self.in_town(), input.travel) {
             (true, Some(Interact | Practice)) if Self::entrance(Self::local(hero)) => {
                 self.scene = arenas.enter(input.travel == Some(Interact));
@@ -75,12 +109,14 @@ impl Visit {
                 // Leaving after defeat must still allow movement in the town.
                 if hero.combat.life == 0 {
                     hero.reset_to(Hero::in_town(COURT));
+                    hero.combat.life = p.stats().max_life;
                 } else {
                     hero.relocate(Hero::in_town(COURT));
                 }
             }
             (false, Some(Restart)) => {
                 hero.reset_to(Hero::default());
+                hero.combat.life = p.stats().max_life;
                 self.scene = arenas.restart(self.scene);
             }
             _ => {}
@@ -192,21 +228,21 @@ pub const SITES: [Site; 16] = [
         0.,
         "西门",
         "West Gate",
-        "西去松烟岭   ·   山路暂未开放。",
+        "西去松烟岭   ·   建议 Lv.12～30。",
     ),
     site(
         82.,
         0.,
         "东门",
         "East Gate",
-        "东去白芦渡   ·   渡口暂未开放。",
+        "东去白芦渡   ·   建议 Lv.15～35。",
     ),
     site(
         0.,
         61.,
         "南门",
         "South Gate",
-        "南去茶马古道   ·   镇外道路暂未开放。",
+        "南去茶马古道   ·   建议 Lv.1～15。",
     ),
     site(
         -22.,
@@ -445,7 +481,8 @@ impl Plugin for Qingmo {
             .add_systems(Update, (reveal, animate, atlas::lens))
             .add_systems(
                 PostUpdate,
-                atlas::labels.after(bevy::transform::TransformSystems::Propagate),
+                (atlas::labels, atlas::landscape)
+                    .after(bevy::transform::TransformSystems::Propagate),
             );
     }
 }

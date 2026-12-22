@@ -21,6 +21,8 @@ pub struct Journal {
     pub drops: Vec<Drop>,
     pub lines: VecDeque<String>,
     pub rare: Option<Item>,
+    pub milestone: Option<String>,
+    cargo: u32,
 }
 impl Journal {
     pub fn note(&mut self, line: String) {
@@ -59,6 +61,9 @@ impl Journal {
             }
             let count = bag.pickup(&mut d.stack, manual);
             if count > 0 {
+                if d.stack.item == Item::Quest {
+                    self.cargo += count;
+                }
                 received.push(format!("{}  +{}", d.stack.item.name(), count));
                 if d.stack.item.quality() == crate::inventory::Quality::Rare
                     || d.stack.item == Item::Sand
@@ -79,11 +84,13 @@ impl Journal {
 }
 pub fn settle(
     input: Res<InputQueue>,
+    arenas: Res<crate::scene::Arenas>,
     mut actors: Query<(
         &Character,
         &mut Visit,
         &mut Hero,
-        &Progress,
+        &mut Progress,
+        &mut crate::quests::Quests,
         &mut Bag,
         &mut Journal,
     )>,
@@ -91,7 +98,56 @@ pub fn settle(
     if input.paused {
         return;
     }
-    for (c, mut v, mut h, p, mut bag, mut log) in &mut actors {
+    for (c, mut v, mut h, mut p, mut q, mut bag, mut log) in &mut actors {
+        q.refresh(p.level);
+        if let Scene::Field(region) = v.scene {
+            let arena = arenas.get(v.scene);
+            for id in h.combat.kills.drain(..) {
+                let Some(m) = arena.mobs.iter().find(|m| m.id() == id && m.hp == 0) else {
+                    continue;
+                };
+                use crate::inventory::EnemyRank::*;
+                let rank = m.kind.rank();
+                let xp = match rank {
+                    Normal => 10,
+                    Enhanced => 18,
+                    Elite => 95,
+                    Leader => 180,
+                    Boss => 450,
+                };
+                q.kill(region, m.kind);
+                let mut stacks = bag.loot(rank, true);
+                if region == crate::scene::Region::Chama
+                    && m.kind == crate::wild::Kind::Fox
+                    && q.needs_cargo()
+                {
+                    stacks.push(Stack::new(Item::Quest, 1));
+                }
+                log.scatter(v.scene, m.pos, stacks);
+                log.note(format!("{}  经验 +{xp}", m.kind.name()));
+                let before = p.clone();
+                let leveled = p.gain(xp);
+                if leveled > 0 {
+                    let extra = p.stats().max_life - before.stats().max_life;
+                    let skills = if before.tier() != p.tier() {
+                        c.slots().map(|s| s.skill(&p).name).join("   ·   ")
+                    } else {
+                        String::new()
+                    };
+                    log.milestone = Some(format!(
+                        "升至 Lv.{}    气血上限 +{}    攻击 +{}    气功 +{}   {}",
+                        p.level,
+                        extra,
+                        p.stats().attack - before.stats().attack,
+                        p.points() - before.points(),
+                        skills
+                    ));
+                    if let Some(new) = q.refresh(p.level) {
+                        log.note(format!("新任务   {}", new.name()));
+                    }
+                }
+            }
+        }
         crate::recall::finish(&mut h, &mut v, c.inn);
         let stats = p.stats();
         let manual = std::mem::take(&mut h.medicine);
@@ -102,6 +158,9 @@ pub fn settle(
         let manual = std::mem::take(&mut h.pickup);
         if h.combat.life > 0 && !log.drops.is_empty() {
             log.pickup(&mut bag, v.scene, h.feet(1.), manual);
+            if log.cargo > 0 {
+                q.collect(Item::Quest, std::mem::take(&mut log.cargo));
+            }
         }
     }
 }

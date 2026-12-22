@@ -37,7 +37,8 @@ pub enum Weapon {
     InputCursor,
     crate::progression::Progress,
     crate::inventory::Bag,
-    crate::loot::Journal
+    crate::loot::Journal,
+    crate::quests::Quests
 )]
 pub struct Character {
     pub id: CharacterId,

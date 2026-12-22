@@ -37,7 +37,7 @@ fn game(in_town: bool) -> App {
     app.world_mut()
         .spawn((Camera3d::default(), Transform::default()));
     if in_town {
-        app.add_systems(Startup, town::test_colliders);
+        app.add_systems(Startup, (town::test_colliders, crate::terrain::colliders));
         crate::input::start_in_town(&mut app);
     }
     app.finish();
@@ -810,3 +810,77 @@ fn custom_keys_drive_movement_jump_and_all_three_attacks() {
     advance(&mut app, 3, &[KeyW]);
     assert!(!hero(&app).grounded);
 }
+
+#[test]
+fn town_gates_enter_real_fields_collect_and_recall_without_resetting_spawns() {
+    use crate::{
+        inventory::Bag,
+        progression::Progress,
+        scene::{Region, Scene},
+    };
+    let mut app = game(true);
+    let actor = local_entity(&app);
+    for r in [Region::Pine, Region::Reed, Region::Chama] {
+        stand(&mut app, r.gate());
+        advance(&mut app, 1, &[KeyE]);
+        assert_eq!(visit(&app).scene, Scene::Field(r));
+        assert!((feet(&app) - r.origin()).xz().distance(r.entry()) < 0.1);
+        advance(&mut app, 1, &[]);
+        advance(&mut app, 1, &[KeyE]);
+        assert!(visit(&app).in_town());
+        assert!(town_pos(&app).distance(r.gate()) < 0.15);
+        advance(&mut app, 1, &[]);
+    }
+    stand(&mut app, Region::Chama.gate());
+    advance(&mut app, 1, &[KeyE]);
+    assert_eq!(mobs(&app).len(), 93);
+    let target = mobs(&app)[0].pos;
+    let id = mobs(&app)[0].id();
+    // Position at the first cart. Run the actual 60 Hz controller against Avian's floor.
+    app.world_mut()
+        .get_mut::<Hero>(actor)
+        .unwrap()
+        .reset_to(Hero::field(
+            Region::Chama,
+            (target - Region::Chama.origin()).xz() - Vec2::Y * 1.,
+        ));
+    advance(&mut app, 66, &[KeyJ]);
+    assert!(app.world().get::<Progress>(actor).unwrap().xp >= 10);
+    assert!(app.world().get::<Bag>(actor).unwrap().gold >= 2);
+    app.world_mut()
+        .get_mut::<Hero>(actor)
+        .unwrap()
+        .reset_to(Hero::field(Region::Chama, Region::Chama.entry()));
+    advance(&mut app, 1, &[KeyR]);
+    advance(&mut app, 298, &[]);
+    assert_eq!(visit(&app).scene, Scene::Field(Region::Chama));
+    advance(&mut app, 1, &[]);
+    assert!(town_pos(&app).distance(town::SPAWN) < 0.05);
+    let arena = app
+        .world()
+        .resource::<crate::scene::Arenas>()
+        .get(Scene::Field(Region::Chama));
+    assert_eq!((arena.mobs[0].id(), arena.mobs[0].hp), (id, 0));
+    advance(&mut app, 930, &[]);
+    let arena = app
+        .world()
+        .resource::<crate::scene::Arenas>()
+        .get(Scene::Field(Region::Chama));
+    assert_ne!(arena.mobs[0].id(), id);
+}
+
+#[test]
+fn active_cast_freezes_in_map_and_an_attack_cancels_and_executes() {
+    let mut app = game(true);
+    stand(&mut app, town::COURT);
+    advance(&mut app, 1, &[KeyR]);
+    advance(&mut app, 1, &[KeyM]);
+    advance(&mut app, 30, &[]);
+    assert_eq!(hero(&app).recall.ticks, 2);
+    advance(&mut app, 1, &[Escape]);
+    advance(&mut app, 1, &[KeyJ]);
+    assert_eq!(hero(&app).recall.ticks, 0);
+    assert!(hero(&app).combat.swing.is_some());
+}
+
+mod endurance;

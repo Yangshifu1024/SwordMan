@@ -4,7 +4,8 @@ use crate::{
     combat::{Combat, HANG, Strike, in_sector},
     court,
     movement::JUMP_SPEED,
-    skills::Control,
+    skills::{Control, in_line},
+    wild::{Home, Kind, Population},
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -75,6 +76,7 @@ pub struct Target<'a> {
 
 pub struct Arena {
     pub mobs: Vec<Demon>,
+    pub wild: Option<Population>,
     body: Collider,
 }
 
@@ -82,6 +84,7 @@ impl Default for Arena {
     fn default() -> Self {
         Self {
             mobs: vec![],
+            wild: None,
             body: Collider::capsule(0.32, 2. * (HALF - 0.32)),
         }
     }
@@ -106,7 +109,14 @@ impl Arena {
     }
 
     pub fn advance(&mut self, targets: &mut [Target<'_>], slide: &MoveAndSlide, dt: Duration) {
+        if let Some(pop) = &mut self.wild {
+            pop.prepare(&mut self.mobs, targets);
+        }
         for i in 0..self.mobs.len() {
+            if self.mobs[i].home.is_some_and(|h| !h.active) {
+                self.mobs[i].previous = self.mobs[i].pos;
+                continue;
+            }
             let mut separation = Vec2::ZERO;
             let m = &self.mobs[i];
             for other in &self.mobs {
@@ -156,6 +166,10 @@ impl Arena {
 
 pub struct Demon {
     id: MobId,
+    pub kind: Kind,
+    pub level: u16,
+    pub(crate) home: Option<Home>,
+    pub(crate) overhead: bool,
     pub pos: Vec3,
     pub previous: Vec3,
     pub face: Vec2,
@@ -189,6 +203,10 @@ impl Demon {
         let pos = vec3(x, 0.003, z);
         Self {
             id: MobId::fresh(),
+            kind: Kind::Guard,
+            level: 1,
+            home: None,
+            overhead: false,
             pos,
             previous: pos,
             face: (-pos.xz()).normalize_or(Vec2::NEG_X),
@@ -222,6 +240,10 @@ impl Demon {
     }
     pub fn elite(&self) -> bool {
         self.elite
+            || matches!(
+                self.kind,
+                Kind::WolfKing | Kind::Chief | Kind::Iron | Kind::Boss
+            )
     }
     pub fn scale(&self) -> f32 {
         if self.elite() { 1.18 } else { 1. }
@@ -234,10 +256,22 @@ impl Demon {
         }
     }
     pub fn reach(&self) -> f32 {
-        1.62 * self.scale()
+        match self.kind {
+            Kind::Wolf | Kind::WolfKing => 2.4 * self.scale(),
+            Kind::Archer => 7.6,
+            Kind::Iron | Kind::Boss => 2.8,
+            _ => 1.62 * self.scale(),
+        }
     }
     pub fn charge(&self) -> u8 {
-        if self.elite() { 29 } else { 34 }
+        match self.kind {
+            Kind::Wolf | Kind::WolfKing => 22,
+            Kind::Fox => 18,
+            Kind::Archer => 44,
+            Kind::Iron | Kind::Boss => 42,
+            _ if self.elite() => 29,
+            _ => 34,
+        }
     }
 
     fn advance(&mut self, targets: &mut [Target<'_>], separation: Vec2) {
@@ -278,11 +312,18 @@ impl Demon {
 
     fn pursue(&mut self, targets: &[Target<'_>], separation: Vec2) {
         let distance_sq = |pos: Vec3| self.pos.xz().distance_squared(pos.xz());
-        let Some(target) = targets.iter().filter(|t| t.combat.life > 0).min_by(|a, b| {
-            distance_sq(a.pos)
-                .total_cmp(&distance_sq(b.pos))
-                .then(a.id.cmp(&b.id))
-        }) else {
+        let Some(target) = targets
+            .iter()
+            .filter(|t| t.combat.life > 0 && self.can_target(t.pos))
+            .min_by(|a, b| {
+                distance_sq(a.pos)
+                    .total_cmp(&distance_sq(b.pos))
+                    .then(a.id.cmp(&b.id))
+            })
+        else {
+            if self.grounded {
+                self.return_home();
+            }
             return;
         };
         let diff = target.pos - self.pos;
@@ -290,7 +331,9 @@ impl Demon {
         let distance = diff.xz().length();
         if self.grounded {
             self.face = to;
-            if distance < self.reach() - 0.23 && diff.y.abs() < 0.86 {
+            if distance < self.reach() - 0.23 && diff.y.abs() < 0.86 && self.clear_shot(target.pos)
+            {
+                self.overhead = !self.overhead;
                 self.windup = self.charge();
                 self.windup_target = Some(target.id);
                 return;
@@ -298,7 +341,7 @@ impl Demon {
             // Vault a raised slab in the chase path. A player's jump alone
             // never triggers this, only a change in the terrain does.
             let ahead = self.pos.xz() + to * distance.min(1.05);
-            if court::height(ahead) > self.pos.y + 0.3 {
+            if self.home.is_none() && court::height(ahead) > self.pos.y + 0.3 {
                 self.traversing = true;
                 self.vel.y = 12.6;
             }
@@ -318,9 +361,9 @@ impl Demon {
     fn advance_windup(&mut self, targets: &mut [Target<'_>]) {
         // A telegraphed swing keeps its facing and victim, even if a closer
         // character arrives. Losing that victim makes this swing miss.
-        let target = targets
-            .iter_mut()
-            .find(|t| Some(t.id) == self.windup_target && t.combat.life > 0);
+        let target = targets.iter_mut().find(|t| {
+            Some(t.id) == self.windup_target && t.combat.life > 0 && self.can_target(t.pos)
+        });
         if target.is_none() {
             self.windup_target = None;
         }
@@ -333,12 +376,18 @@ impl Demon {
         self.rest = 46;
         if let Some(t) = target {
             let diff = t.pos - self.pos;
-            if diff.y > -1.1
-                && diff.y < 0.90 * self.scale()
-                && in_sector(diff.xz(), self.face, self.reach(), THREAT)
-            {
-                t.combat.hurt(if self.elite() { 15 } else { 10 });
+            let inside = if let Some(width) = self.line_width() {
+                in_line(diff.xz(), self.face * self.reach(), width)
+            } else {
+                in_sector(diff.xz(), self.face, self.reach(), self.threat())
+            };
+            if diff.y > -1.1 && diff.y < 0.90 * self.scale() && inside && self.clear_shot(t.pos) {
+                t.combat.hurt(self.strike_damage());
+                return;
             }
+        }
+        if self.overhead && matches!(self.kind, Kind::Iron | Kind::Boss) {
+            self.rest = 90;
         }
     }
 
@@ -376,7 +425,12 @@ impl Demon {
             self.fallen = 20;
             return;
         }
-        if path || self.elite() && matches!(kind, Strike::Light | Strike::Return | Strike::Dash) {
+        let armored =
+            matches!(self.kind, Kind::Iron | Kind::Boss) && (1..=14).contains(&self.windup);
+        if path
+            || armored
+            || self.elite() && matches!(kind, Strike::Light | Strike::Return | Strike::Dash)
+        {
             return;
         }
         self.windup = 0;

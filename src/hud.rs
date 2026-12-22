@@ -383,6 +383,12 @@ fn update(
     let air = !h.grounded;
     let chain = c.can_chain(air);
     let site = town::nearest(Visit::local(h));
+    let gate = crate::scene::Region::near_gate(Visit::local(h));
+    let region = if let crate::scene::Scene::Field(r) = v.scene {
+        Some(r)
+    } else {
+        None
+    };
     let key = |i: usize| settings.key_label(i);
     let cooldown = |i: usize| match i {
         0..=2 => u16::from(c.cooldown[i]),
@@ -435,6 +441,25 @@ fn update(
                 if p.level == 200 { "巅峰" } else { "经验" },
                 xp * 100.
             ),
+            Field::Action if region.is_some() => {
+                let r = region.unwrap();
+                let nearest = arena
+                    .mobs
+                    .iter()
+                    .filter(|m| m.hp > 0 && m.pos.distance_squared(h.feet(1.)) < 100.)
+                    .min_by_key(|m| (m.pos.distance_squared(h.feet(1.)) * 100.) as u32);
+                if let Some(m) = nearest {
+                    format!(
+                        "{}    ·    {}  Lv.{}     {} 连击",
+                        r.name(),
+                        m.kind.name(),
+                        m.level,
+                        c.chain
+                    )
+                } else {
+                    r.name().into()
+                }
+            }
             Field::Action if v.in_town() => format!("青墨镇   ·   {}", site.name),
             Field::Action => format!(
                 "青岚庭   ·   {}     {} 连击",
@@ -452,6 +477,41 @@ fn update(
                 key(11),
                 key(12)
             ),
+            Field::Guide if let Some(r) = region => {
+                let pos = (h.feet(1.) - r.origin()).xz();
+                if pos.y < 8. && pos.x.abs() < 6. {
+                    format!("{}   原路返回青墨镇", key(10))
+                } else if r == crate::scene::Region::Gorge
+                    && pos.distance(crate::wild::BOSS_HOME) < 8.
+                    && arena
+                        .mobs
+                        .iter()
+                        .any(|m| m.kind == crate::wild::Kind::Boss && m.hp == 0)
+                {
+                    format!("退至四米外    {}    再战沉砚妖王", key(10))
+                } else {
+                    format!(
+                        "{}  拾取     {}  行囊    {}  区域地图    {}  归燕诀",
+                        key(11),
+                        key(13),
+                        key(17),
+                        key(9)
+                    )
+                }
+            }
+            Field::Guide if let Some(r) = gate => {
+                let (min, max) = r.levels();
+                format!(
+                    "{}   前往{}     Lv.{min}～{max}    {}",
+                    key(10),
+                    r.name(),
+                    if min > p.level {
+                        "前方凶险"
+                    } else {
+                        "野外遇敌"
+                    }
+                )
+            }
             Field::Guide if v.reading => site.note.into(),
             Field::Guide if v.in_town() => format!(
                 "{}  见闻    {}  角色    {}  行囊    {}  地图    Esc  设置",
@@ -461,6 +521,10 @@ fn update(
                 key(17)
             ),
             Field::Guide => format!("{}  回镇       Esc  重新演武与设置", key(12)),
+            Field::Result if region.is_some() && c.life == 0 => {
+                format!("败北    {}    回客栈休整", key(10))
+            }
+            Field::Result if region.is_some() => String::new(),
             Field::Result if c.life == 0 => "败北    Esc  重新演武".into(),
             Field::Result if !arena.mobs.is_empty() && count == 0 => "清场    Esc  重新演武".into(),
             Field::History => log.lines.iter().cloned().collect::<Vec<_>>().join("\n"),
@@ -545,11 +609,21 @@ fn numbers(
             node.display = Display::Flex;
             node.left = px(p.x + if m.face.x > 0. { -53. } else { 31. });
             node.top = px(p.y - 20. - phase * 20.);
-            let value = m.damage.to_string();
+            let value = if m.critical {
+                format!("会心 {}", m.damage)
+            } else {
+                m.damage.to_string()
+            };
             if text.0 != value {
                 text.0 = value;
             }
-            color.0 = if m.damage >= 16 { GOLD } else { PAPER };
+            color.0 = if m.critical {
+                RED
+            } else if m.damage >= 16 {
+                GOLD
+            } else {
+                PAPER
+            };
             color.0.set_alpha(((1. - phase) * 3.).min(1.));
         } else {
             node.display = Display::None;

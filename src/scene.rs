@@ -7,9 +7,71 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scene {
     Town,
+    Field(Region),
     Court(u64),
 }
 
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+pub enum Region {
+    #[default]
+    Chama,
+    Pine,
+    Reed,
+    Gorge,
+}
+impl Region {
+    pub const ALL: [Self; 4] = [Self::Chama, Self::Pine, Self::Reed, Self::Gorge];
+    pub fn origin(self) -> Vec3 {
+        match self {
+            Self::Chama => vec3(0., 0., 96.),
+            Self::Pine => vec3(-256., 0., -118.),
+            Self::Reed => vec3(256., 0., 110.),
+            Self::Gorge => vec3(0., 0., -350.),
+        }
+    }
+    pub fn entry(self) -> Vec2 {
+        vec2(0., 5.)
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Chama => "茶马古道",
+            Self::Pine => "松烟岭",
+            Self::Reed => "白芦渡",
+            Self::Gorge => "沉砚峡",
+        }
+    }
+    pub fn levels(self) -> (u16, u16) {
+        match self {
+            Self::Chama => (1, 15),
+            Self::Pine => (12, 30),
+            Self::Reed => (15, 35),
+            Self::Gorge => (30, 50),
+        }
+    }
+    pub fn gate(self) -> Vec2 {
+        match self {
+            Self::Chama => vec2(0., 57.),
+            Self::Pine => vec2(-69., 0.),
+            Self::Reed => vec2(77., 0.),
+            Self::Gorge => vec2(0., -46.),
+        }
+    }
+    pub fn near_gate(pos: Vec2) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| pos.distance(r.gate()) < 4.5)
+    }
+}
 impl Default for Scene {
     fn default() -> Self {
         Self::Court(0)
@@ -40,9 +102,19 @@ impl Arenas {
     }
 
     pub fn get_mut(&mut self, scene: Scene) -> &mut Arena {
-        self.rooms.entry(scene).or_default()
+        self.rooms.entry(scene).or_insert_with(|| match scene {
+            Scene::Field(r) => Arena::wild(r),
+            _ => default(),
+        })
     }
 
+    pub fn vacant(&mut self, occupied: impl Fn(Scene) -> bool) {
+        for (&scene, arena) in &mut self.rooms {
+            if matches!(scene, Scene::Field(_)) && !occupied(scene) {
+                arena.vacant_tick();
+            }
+        }
+    }
     pub fn enter(&mut self, challenge: bool) -> Scene {
         let scene = Scene::Court(self.next);
         self.next += 1;
@@ -69,6 +141,6 @@ impl Arenas {
 
     pub fn retain_occupied(&mut self, occupied: impl Fn(Scene) -> bool) {
         self.rooms
-            .retain(|&scene, _| scene == Scene::Town || occupied(scene));
+            .retain(|&scene, _| !matches!(scene, Scene::Court(_)) || occupied(scene));
     }
 }

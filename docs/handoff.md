@@ -6,6 +6,8 @@
 
 **里程碑 B**　[归燕诀](../src/recall.rs)按 60 Hz 在伤害之后计时。角色绑定的客栈与存档坐标分开；E 可在出生点确认登记，Esc 取消。配置兼容原八键。战斗按[技能表](../src/skills.rs)冻结起手时属性，行动条、剑光和判定共用范围。行囊、自动用药、筛选、掉落与保底见 [inventory](../src/inventory.rs)。未拾取物品留在原场景 120 秒，退出后清除。
 
+**里程碑 C**　[四张野外地图](../src/terrain.rs)和[活动区与重生](../src/wild.rs)使用地图局部坐标。茶马古道 93 个点，危险区域可合拉，角色离场保留重生倒计时。城门切图在 [Visit](../src/town/mod.rs)，独立视图按地标、路线、显隐与插值复测。新模型由 [Stonework](../src/court/geometry.rs) 分件构建。[实机断辕坡](world/screens/wolves.png) 与 [响石桥北岸](world/screens/archer.png) 展示一级灰脊狼和九级弓手的直线预警。地图脚本为 `--field-preview`。普通怪暂时不按等级差扣减，所有普通击杀均计保底。野外读档使用城内安全点，离线刷新不延续。
+
 ## 1. 启动和复现
 
 工程使用 Rust 2024、Bevy 0.20.1、Avian3D 0.8。入口为 [src/main.rs](../src/main.rs)。当前只有 2.5D 俯视角版本，XZ 是地面，Y 是高度。启动游戏使用仓库内的 GLB，编辑模型时才需要 Sculta。

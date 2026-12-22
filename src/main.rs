@@ -4,6 +4,7 @@ mod court;
 mod demo;
 mod demon;
 mod enemy;
+mod expedition;
 mod feedback;
 mod hud;
 mod input;
@@ -16,15 +17,19 @@ mod pacing;
 mod panels;
 mod profile;
 mod progression;
+mod quests;
 mod recall;
+mod residents;
 mod satchel;
 mod save;
 mod scene;
 mod settings;
 mod skills;
 mod storage;
+mod terrain;
 mod town;
 mod view;
+mod wild;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -98,13 +103,15 @@ fn main() {
     }
     let profile = std::env::args().any(|a| a == "--profile");
     let journey = std::env::args().any(|a| a == "--journey-preview");
-    let scripted = journey
+    let field = std::env::args().any(|a| a == "--field-preview");
+    let scripted = field
+        || journey
         || demo
         || battle_demo
         || profile
         || std::env::args().any(|a| matches!(a.as_str(), "--town-preview" | "--preview"));
     settings::install(&mut app, scripted);
-    if !scripted || profile || journey {
+    if !scripted || profile || journey || field {
         loading::install(&mut app, launched);
     }
     if !demo && !battle_demo && !std::env::args().any(|a| a == "--continuous") {
@@ -119,9 +126,13 @@ fn main() {
         save::install(&mut app);
         login::install(&mut app);
     }
+    terrain::install(&mut app);
+    residents::install(&mut app);
     satchel::install(&mut app);
     panels::install(&mut app);
-    if journey {
+    if field {
+        expedition::install(&mut app);
+    } else if journey {
         demo::journey(&mut app);
     } else if profile {
         profile::install(&mut app, launched);

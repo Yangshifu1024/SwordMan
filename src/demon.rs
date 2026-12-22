@@ -1,7 +1,8 @@
 //! Faceted lacquered armour, horned helmets and articulated cleavers.
+mod field;
+use crate::wild::Kind::{self, *};
 use crate::{
-    character::LocalPlayer, court::geometry::Stonework, enemy::GUARDS, movement::Hero,
-    scene::Arenas, town::Visit,
+    character::LocalPlayer, court::geometry::Stonework, movement::Hero, scene::Arenas, town::Visit,
 };
 use bevy::prelude::*;
 
@@ -24,9 +25,9 @@ enum Part {
     Boot(f32),
 }
 #[derive(Component)]
-struct Guard {
-    elite: bool,
-}
+struct Guard(usize);
+#[derive(Resource)]
+struct ModelsByKind(Vec<[Handle<Mesh>; 5]>);
 #[derive(Component)]
 struct Armour(Handle<StandardMaterial>);
 
@@ -146,19 +147,26 @@ fn spawn(
         Part::Boot(-1.),
     ];
     let models = [false, true].map(|elite| pieces.map(|part| meshes.add(mesh(part, elite))));
-    for guard in &GUARDS {
+    let mut models = models.to_vec();
+    for k in [
+        Wolf, Fox, Bandit, Archer, Raider, Armored, WolfKing, Chief, Iron, Beast, Wraith, Boss,
+    ] {
+        debug_assert_eq!(models.len(), k as usize + 1);
+        models.push(pieces.map(|part| meshes.add(field::make(k, part))));
+    }
+    for index in 0..93 {
         let mat = mats.add(StandardMaterial {
             perceptual_roughness: 0.8,
             ..default()
         });
         cmd.spawn((
-            Guard { elite: guard.elite },
+            Guard(index),
             Armour(mat.clone()),
             Transform::default(),
             Visibility::default(),
         ))
         .with_children(|root| {
-            for (part, mesh) in pieces.into_iter().zip(&models[guard.elite as usize]) {
+            for (part, mesh) in pieces.into_iter().zip(&models[0]) {
                 root.spawn((
                     part,
                     Mesh3d(mesh.clone()),
@@ -168,27 +176,25 @@ fn spawn(
             }
         });
     }
+    cmd.insert_resource(ModelsByKind(models));
 }
 
 fn animate(
+    models: Res<ModelsByKind>,
     arenas: Res<Arenas>,
     player: Single<(&Hero, &Visit), With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut roots: Query<(&Guard, &Armour, &Children, &mut Transform, &mut Visibility), Without<Part>>,
-    mut parts: Query<(&Part, &mut Transform)>,
+    mut parts: Query<(&Part, &mut Transform, &mut Mesh3d)>,
 ) {
     let (hero, visit) = player.into_inner();
     let arena = arenas.get(visit.scene);
-    // The simulation can reorder guards without changing their armour.
-    let mut regulars = arena.mobs.iter().filter(|m| !m.elite());
-    let mut elites = arena.mobs.iter().filter(|m| m.elite());
     for (guard, mat, children, mut root, mut vis) in &mut roots {
-        let mob = if guard.elite {
-            elites.next()
-        } else {
-            regulars.next()
-        };
+        let mob = arena
+            .mobs
+            .get(guard.0)
+            .filter(|m| visit.map || m.pos.distance_squared(hero.feet(1.)) < 19. * 19.);
         let Some(m) = mob else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
@@ -231,10 +237,35 @@ fn animate(
         } else {
             0.
         };
-        for &child in children {
-            let Ok((part, mut t)) = parts.get_mut(child) else {
+        let kind = if m.kind == Kind::Guard {
+            usize::from(m.elite())
+        } else {
+            1 + m.kind as usize
+        };
+        for (i, child) in children.iter().enumerate() {
+            let Ok((part, mut t, mut model)) = parts.get_mut(child) else {
                 continue;
             };
+            let handle = &models.0[kind][i];
+            if model.0 != *handle {
+                model.0 = handle.clone();
+            }
+            if field::beast(m.kind) {
+                let (p, a) = match *part {
+                    Part::Body => (
+                        vec3(0., 0.57 + bob, 0.),
+                        0.18 * flash + 0.19 * lift - 0.22 * strike,
+                    ),
+                    Part::Arm(side) => (
+                        vec3(0.33, 0.56 + bob, side * 0.16),
+                        0.55 * side * walk + 0.3 * lift,
+                    ),
+                    Part::Boot(side) => (vec3(-0.37, 0.56 + bob, side * 0.16), -0.55 * side * walk),
+                };
+                t.translation = p;
+                t.rotation = Quat::from_rotation_z(a);
+                continue;
+            }
             let (p, angle) = match *part {
                 Part::Body => (
                     vec3(0., 0.465 + bob, 0.),

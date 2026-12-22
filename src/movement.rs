@@ -81,6 +81,14 @@ impl Default for Hero {
 }
 
 impl Hero {
+    pub fn field(region: crate::scene::Region, local: Vec2) -> Self {
+        let mut h = Hero::default();
+        h.center += region.origin() + vec3(local.x, 0., local.y);
+        h.previous = h.center;
+        h.yaw = -std::f32::consts::FRAC_PI_2;
+        h.combat.face = Vec2::Y;
+        h
+    }
     pub fn in_town(p: Vec2) -> Self {
         let mut h = Self::default();
         h.center += crate::town::ORIGIN + vec3(p.x, 0., p.y);
@@ -252,7 +260,11 @@ fn step(
             if !h.combat.diving() {
                 h.jump();
             }
-            h.combat.begin(!h.grounded, progress, false);
+            h.combat.begin(
+                !h.grounded,
+                progress,
+                matches!(visit.scene, Scene::Field(_)),
+            );
         } else if alive {
             h.combat.stop -= 1;
         }
@@ -268,6 +280,9 @@ fn step(
     // stable character order, independent of the ECS storage layout.
     players.sort_unstable_by_key(|p| (p.scene, p.id));
     arenas.retain_occupied(|scene| players.binary_search_by_key(&scene, |p| p.scene).is_ok());
+    if !input.paused {
+        arenas.vacant(|s| players.binary_search_by_key(&s, |p| p.scene).is_ok());
+    }
     for group in players.chunk_by_mut(|a, b| a.scene == b.scene) {
         let scene = group[0].scene;
         let arena = arenas.get_mut(scene);
@@ -296,7 +311,9 @@ fn step(
             }
             integrate(h, &mut arena.mobs, &slide, &time);
             if h.center.y < -5. {
-                h.relocate(if scene == Scene::Town {
+                h.relocate(if let Scene::Field(r) = scene {
+                    Hero::field(r, r.entry())
+                } else if scene == Scene::Town {
                     Hero::in_town(crate::town::SPAWN)
                 } else {
                     Hero::default()

@@ -4,7 +4,6 @@ use crate::{
     character::LocalPlayer,
     combat::Strike,
     court,
-    enemy::THREAT,
     movement::Hero,
     scene::{Arenas, Scene},
     town::Visit,
@@ -304,7 +303,11 @@ fn draw(
     };
     let feet = hero.feet(alpha);
     let mut brush = Paint::default();
-    for m in &arena.mobs {
+    for m in arena
+        .mobs
+        .iter()
+        .filter(|m| m.pos.distance_squared(feet) < 19. * 19.)
+    {
         let p = m.previous.lerp(m.pos, alpha);
         if m.hp > 0 {
             let center = p.with_y(court::height(p.xz()) + 0.04);
@@ -320,18 +323,50 @@ fn draw(
                 let t = 1. - m.windup as f32 / m.charge() as f32;
                 let r = m.reach();
                 let col = if m.slash > 0 { ORANGE } else { RED };
-                brush.arc(center, m.face, THREAT, r, 0., fade(col, 0.2));
-                brush.arc(center, m.face, THREAT, r * t, 0., fade(col, 0.36));
-                brush.arc(center, m.face, THREAT, r, r - 0.055, ORANGE);
-                if m.slash > 0 {
-                    brush.arc(
-                        p + Vec3::Y * 0.67,
-                        m.face,
-                        THREAT,
-                        r,
-                        r - 0.18,
-                        fade(ORANGE, m.slash as f32 / 10.),
-                    );
+                if let Some(width) = m.line_width() {
+                    let tangent = flat(m.face.perp()) * width;
+                    let line = flat(m.face) * r;
+                    let a = center - tangent;
+                    let b = center + tangent;
+                    brush.quad([a, b, b + line, a + line], fade(col, 0.22));
+                    brush.quad([a, b, b + line * t, a + line * t], fade(col, 0.56));
+                    for side in [-1., 1.] {
+                        let c = center + tangent * side;
+                        brush.quad(
+                            [
+                                c,
+                                c + line,
+                                c + line - tangent * (0.09 * side),
+                                c - tangent * (0.09 * side),
+                            ],
+                            ORANGE,
+                        );
+                    }
+                    if m.slash > 0 {
+                        let bolt = center + line * (1. - m.slash as f32 / 10.) + Vec3::Y * 0.9;
+                        brush.tri(
+                            [
+                                bolt,
+                                bolt - flat(m.face) * 0.62 - tangent * 0.16,
+                                bolt - flat(m.face) * 0.62 + tangent * 0.16,
+                            ],
+                            GOLD,
+                        );
+                    }
+                } else {
+                    brush.arc(center, m.face, m.threat(), r, 0., fade(col, 0.2));
+                    brush.arc(center, m.face, m.threat(), r * t, 0., fade(col, 0.36));
+                    brush.arc(center, m.face, m.threat(), r, r - 0.055, ORANGE);
+                    if m.slash > 0 {
+                        brush.arc(
+                            p + Vec3::Y * 0.67,
+                            m.face,
+                            m.threat(),
+                            r,
+                            r - 0.18,
+                            fade(ORANGE, m.slash as f32 / 10.),
+                        );
+                    }
                 }
             }
         }
@@ -446,7 +481,11 @@ fn draw(
             fade(RED, c.invulnerable as f32 / 48.),
         );
     }
-    for m in arena.mobs.iter().filter(|m| m.hp > 0) {
+    for m in arena
+        .mobs
+        .iter()
+        .filter(|m| m.hp > 0 && m.pos.distance_squared(feet) < 19. * 19.)
+    {
         let p = m.previous.lerp(m.pos, alpha) + Vec3::Y * 1.86 * m.scale() + up() * 0.14;
         let width = 1.03 * m.scale();
         let fill = m.hp as f32 / m.max as f32;

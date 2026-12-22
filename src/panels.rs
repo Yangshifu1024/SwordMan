@@ -18,6 +18,7 @@ enum Page {
 
 #[derive(Resource, Default)]
 pub struct Panels {
+    pub mark: Option<crate::scene::Region>,
     page: Option<Page>,
     closing: bool,
     message: String,
@@ -106,6 +107,9 @@ fn notices(
     let (mut h, mut journal) = local.into_inner();
     if let Some(text) = h.recall.notice.take() {
         panels.notify(text.into());
+    }
+    if let Some(s) = journal.milestone.take() {
+        panels.notify(s);
     }
     if let Some(rare) = journal.rare.take() {
         panels.notify(format!("拾获珍品   ·   {}", rare.name()));

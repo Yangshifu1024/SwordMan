@@ -45,6 +45,14 @@ pub fn unavailable(h: &Hero, v: &Visit, inn: InnId) -> Option<&'static str> {
     if matches!(v.scene, Scene::Court(_)) {
         return Some("演武中无法施展");
     }
+    if let Scene::Field(crate::scene::Region::Gorge) = v.scene
+        && (h.feet(1.) - crate::scene::Region::Gorge.origin())
+            .xz()
+            .distance(crate::wild::BOSS_HOME)
+            < 14.
+    {
+        return Some("决战中无法施展");
+    }
     if v.reading || v.map {
         return Some("交互中无法施展");
     }

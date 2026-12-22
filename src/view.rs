@@ -292,8 +292,11 @@ pub(crate) fn follow(
     if visit.map {
         let angle = crate::town::OVERHEAD;
         camera.rotation = Quat::from_rotation_x(-angle);
-        camera.translation =
-            crate::town::ORIGIN + vec3(4., 0., 3.) + vec3(0., angle.sin(), angle.cos()) * 180.;
+        camera.translation = (if let crate::scene::Scene::Field(r) = visit.scene {
+            r.origin() + vec3(0., 0., 120.)
+        } else {
+            crate::town::ORIGIN + vec3(4., 0., 3.)
+        }) + vec3(0., angle.sin(), angle.cos()) * 180.;
         *placement = None;
         return;
     }

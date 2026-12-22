@@ -1,0 +1,243 @@
+use super::*;
+
+fn patch(s: &mut Stonework, [a, b, c, d]: [Vec3; 4], color: u32) {
+    s.up([a, b, c], color);
+    s.up([a, c, d], color);
+}
+
+fn grass(s: &mut Stonework, p: Vec3, colors: [u32; 2]) {
+    for i in 0..5 {
+        let d = polar(i as f32 * 2.4);
+        let w = vec3(-d.z, 0., d.x) * 0.052;
+        let top = p + d * (0.12 + s.random() * 0.18) + y(0.19 + s.random() * 0.23);
+        s.up([p - w, p + w, top], colors[i % 2]);
+    }
+}
+
+fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32) {
+    let (dirt, curb, rut) = match region {
+        Region::Chama => ([0xd6ad73, 0xe1b97f, 0xdab37a], 0xb9a264, 0xb68854),
+        Region::Pine => ([0x948458, 0xa08e65, 0xa4916c], 0x7e8652, 0x736142),
+        Region::Reed => ([0xa7b290, 0xb4ba9c, 0xb8b899], 0x869e78, 0x7f906b),
+        Region::Gorge => ([0x637489, 0x607486, 0x637088], 0x43546c, 0x374858),
+    };
+    let rim = width / 2.;
+    let normal = |i: usize| {
+        let prev = path[i] - path[i.saturating_sub(1)];
+        let next = path[(i + 1).min(path.len() - 1)] - path[i];
+        (prev.normalize_or_zero() + next.normalize_or_zero())
+            .normalize()
+            .perp()
+    };
+    for (i, pair) in path.windows(2).enumerate() {
+        let steps = (pair[0].distance(pair[1]) / 1.85).ceil() as usize;
+        let mut last = [Vec3::ZERO; 8];
+        for j in 0..=steps {
+            let t = j as f32 / steps as f32;
+            let center = pair[0].lerp(pair[1], t);
+            let n = normal(i).lerp(normal(i + 1), t).normalize();
+            let point = |d| at(center.x + n.x * d, center.y + n.y * d) + y(height);
+            let rough = if j == 0 || j == steps {
+                0.
+            } else {
+                s.random() - 0.5
+            };
+            let section = [
+                -rim - 0.52 + rough,
+                -rim + 0.5 * rough,
+                -1.08,
+                -0.94,
+                0.94,
+                1.08,
+                rim + rough * 0.5,
+                rim + 0.52 + rough,
+            ]
+            .map(point);
+            if j > 0 {
+                for k in 0..7 {
+                    let color = match k {
+                        0 | 6 => curb,
+                        2 | 4 if s.random() > 0.1 => rut,
+                        _ => dirt[(3. * s.random()) as usize],
+                    };
+                    patch(s, [last[k], last[k + 1], section[k + 1], section[k]], color);
+                }
+                for side in [-1., 1.] {
+                    let p = point(side * (rim + 0.5 + s.random()));
+                    if j % 2 == 0 {
+                        let r = s.random() * 0.32 + 0.15;
+                        s.crown(p, r, [0x5d6258, 0x838877, 0xaab09c]);
+                    } else {
+                        grass(
+                            s,
+                            p,
+                            if region == Region::Gorge {
+                                [0x4c91a1, 0x70bcb1]
+                            } else {
+                                [0x8d9e3c, 0xb9c353]
+                            },
+                        );
+                    }
+                }
+                for _ in 0..4 {
+                    let p = point((s.random() - 0.5) * width) + y(0.003);
+                    let v = polar(s.random() * TAU) * (0.06 + s.random() * 0.16);
+                    s.up([p - v, p + v, p + at(-v.z, v.x) * 0.54], curb);
+                }
+            }
+            last = section;
+        }
+    }
+}
+
+fn crossings(s: &mut Stonework) {
+    // Flagstones are flush with the collision plane, including the ford.
+    for i in 0..12 {
+        for j in -2..=2 {
+            let p = at(-25. + j as f32 * 1.8, 144.5 + i as f32);
+            s.block(
+                p - y(0.26),
+                vec3(1.776, 0.512, 0.98),
+                [0xa0a69d, 0xb1baba, 0xbfbca5][(i + j + 3) as usize % 3],
+            );
+        }
+    }
+    for side in [-1., 1.] {
+        let p = at(-25. + 4.5 * side, 150.);
+        for h in [0.28, 0.75] {
+            s.block(p + y(h), vec3(0.17, 0.15, 10.4), 0x687b7f);
+        }
+        for i in -3..=3 {
+            let q = p + at(0., i as f32 * 1.73);
+            s.block(q + y(0.3), vec3(0.29, 1.33, 0.29), 0x829797);
+            s.block(q + y(1.), vec3(0.39, 0.12, 0.39), 0xd7c99d);
+            s.taper(q + y(1.06), q + y(1.35), 0.24, 0.09, 4, 0x375569);
+        }
+    }
+    for i in 0..11 {
+        for j in -1..=1 {
+            let q = at(65. + j as f32 * 2., 145. + i as f32);
+            let r = s.random() * 0.14 + 0.82;
+            s.taper(
+                q - y(0.36),
+                q - y(0.015),
+                r + 0.1,
+                r,
+                7,
+                [0x919d9a, 0xa7b69c, 0xa29c82][i % 3],
+            );
+        }
+    }
+    for i in 0..195 {
+        let x = s.random() * 208. - 104.;
+        if (x + 25.).abs() < 5. || (x - 65.).abs() < 3.9 {
+            continue;
+        }
+        let p = at(x, if i % 2 == 0 { 145.08 } else { 154.92 });
+        let r = s.random() * 0.5 + 0.3;
+        s.crown(p - y(0.17), r, [0x364f59, 0x53717b, 0x84948e]);
+        if x > 35. && i % 3 == 0 {
+            scenery::reeds(s, p);
+        }
+    }
+}
+
+pub(super) fn draw(s: &mut Stonework, region: Region) {
+    let (earth, leaf) = match region {
+        Region::Chama => ([0x8da459, 0x99ae61, 0x8ca05e], [0x83a046, 0xc6cb5c]),
+        Region::Pine => ([0x496d4e, 0x527954, 0x547250], [0x609146, 0x93ac48]),
+        Region::Reed => ([0x789978, 0x80a181, 0x8baf87], [0x8ab766, 0xc1cb80]),
+        Region::Gorge => ([0x394361, 0x34415d, 0x3c4f6b], [0x485778, 0x536c9e]),
+    };
+    for i in -20..20 {
+        for j in -2..42 {
+            let p = at(i as f32 * 6., j as f32 * 6.) - y(0.083);
+            let point = p + at(1. + s.random() * 4., 1. + s.random() * 4.);
+            let corners = [p, p + at(6., 0.), p + at(6., 6.), p + at(0., 6.)];
+            for k in 0..4 {
+                let shade = earth[(3. * s.random()) as usize];
+                s.up([point, corners[k], corners[(k + 1) % 4]], shade);
+            }
+        }
+    }
+    for _ in 0..4200 {
+        let p = vec2(s.random() * 210. - 105., s.random() * 240.);
+        if region
+            .lots()
+            .iter()
+            .any(|l| l.kind == Water && l.contains(p, 0.35))
+        {
+            continue;
+        }
+        if road_distance(region, p) < 0.3 {
+            continue;
+        }
+        let q = at(p.x, p.y) - y(0.071);
+        grass(s, q, leaf);
+        if s.random() < 0.17 {
+            let r = s.random() * 0.6 + 0.16;
+            s.crown(q, r, [0x366447, 0x528049, leaf[0]]);
+        }
+    }
+    for (i, &route) in routes(region).iter().enumerate() {
+        roadway(s, region, route, -0.049 + i as f32 * 0.005);
+    }
+    // The paved threshold visually connects to the town. Beyond the ridge the
+    // gateway and horizon continue outside the traversable rectangle.
+    for z in 0..6 {
+        for x in -2..=2 {
+            s.block(
+                at(x as f32 * 1.88, z as f32 + 0.5) - y(0.092),
+                vec3(1.86, 0.16, 0.98),
+                [0x8d9c96, 0xb9b7a7, 0xa5b6a5][(z + x + 3) as usize % 3],
+            );
+        }
+    }
+    s.ring(at(0., 4.5) - y(0.004), 1.85, 0.09, 24, 0xf4ce78);
+    s.ring(at(0., 4.5) - y(0.004), 1.69, 0.035, 24, 0xc39e60);
+    for side in [-1., 1.] {
+        for i in 0..50 {
+            let z = i as f32 * 5. - 3.;
+            for p in [at(108. * side, z), at(z - 120., 120. + 123. * side)] {
+                if p.x.abs() < 6. && p.z < 0. {
+                    continue;
+                }
+                let h = if region == Region::Gorge { 10. } else { 5. };
+                let top = p + y(h * (0.5 + s.random() * 0.75));
+                s.taper(p - y(0.5), top, 5., 2.3, 6, 0x53616b);
+                s.crown(top, 2.7, [0x3d5e58, 0x537858, 0x71916a]);
+            }
+        }
+    }
+    match region {
+        Region::Chama => crossings(s),
+        Region::Pine => {
+            for i in 0..28 {
+                s.block(
+                    at(-0.1 * i as f32, 15. + i as f32 * 0.49) - y(0.089),
+                    vec3(5., 0.16, 0.47),
+                    [0x84502b, 0x99623a, 0xa8683a][i % 3],
+                );
+            }
+        }
+        Region::Gorge => {
+            for (r, c) in [
+                (9., 0x98a0a5),
+                (8.8, 0x4ab8bd),
+                (6., 0x43425f),
+                (5.8, 0x5398ad),
+            ] {
+                s.ring(at(6., 221.) - y(0.005), r, 0.1, 48, c);
+            }
+        }
+        Region::Reed => {
+            for i in 0..35 {
+                s.block(
+                    at(7.3, 7. + i as f32 * 0.53) - y(0.1),
+                    vec3(3.9, 0.18, 0.506),
+                    [0xc0824c, 0xa4683a, 0xab7541][i % 3],
+                );
+            }
+        }
+    }
+}

@@ -27,6 +27,8 @@ pub struct Profile {
     pub progress: Progress,
     pub life: i32,
     pub bag: crate::inventory::Bag,
+    pub quests: crate::quests::Quests,
+    pub region: Option<crate::scene::Region>,
     /// Last safe, grounded town coordinates, independent of the bound inn.
     pub safe: [f32; 2],
 }
@@ -40,6 +42,8 @@ impl Default for Profile {
             inn: InnId::RAIN,
             progress: default(),
             bag: default(),
+            quests: default(),
+            region: None,
             life: crate::combat::LIFE,
             safe: SPAWN.to_array(),
         }
@@ -49,6 +53,7 @@ impl Profile {
     fn validate(&self) -> Result<(), String> {
         self.progress.validate()?;
         self.bag.validate()?;
+        self.quests.validate()?;
         if !self.name.is_empty() && validate_name(&self.name)? != self.name {
             return Err("名号含多余空格".into());
         }
@@ -56,7 +61,7 @@ impl Profile {
             || self.inn.destination().is_none()
             || self.weapon == Weapon::Daybreak(WeaponId(0))
             || !(1..=self.progress.stats().max_life).contains(&self.life)
-            || !self.safe.iter().all(|v| v.abs() <= 80.)
+            || !self.safe.iter().all(|v| v.abs() <= 86.)
         {
             return Err("角色位置、装备或气血无效".into());
         }
@@ -168,6 +173,7 @@ fn restore(
             &mut Visit,
             &mut Progress,
             &mut crate::inventory::Bag,
+            &mut crate::quests::Quests,
         ),
         With<LocalPlayer>,
     >,
@@ -175,7 +181,7 @@ fn restore(
     if session.active || session.name.is_none() {
         return;
     }
-    let (mut c, mut h, mut v, mut p, mut bag) = actor.into_inner();
+    let (mut c, mut h, mut v, mut p, mut bag, mut q) = actor.into_inner();
     let data = &session.data;
     *c = Character {
         id: data.id,
@@ -186,6 +192,7 @@ fn restore(
     };
     *p = data.progress.clone();
     *bag = data.bag.clone();
+    *q = data.quests.clone();
     *v = Visit::start();
     h.reset_to(Hero::in_town(data.safe.into()));
     h.combat.life = data.life;
@@ -202,7 +209,14 @@ fn checkpoint(
     mut session: ResMut<Session>,
     mut panels: ResMut<Panels>,
     actor: Single<
-        (&Character, &Hero, &Visit, &Progress, &crate::inventory::Bag),
+        (
+            &Character,
+            &Hero,
+            &Visit,
+            &Progress,
+            &crate::inventory::Bag,
+            &crate::quests::Quests,
+        ),
         With<LocalPlayer>,
     >,
     time: Res<Time<Real>>,
@@ -212,13 +226,14 @@ fn checkpoint(
     if !session.active {
         return;
     }
-    let (c, h, v, p, bag) = actor.into_inner();
+    let (c, h, v, p, bag, q) = actor.into_inner();
     let now = time.elapsed_secs_f64();
     let due = now - *last >= 3. || !exit.is_empty();
     if !due
         && (session.error.is_some()
             || (c.inn == session.data.inn
                 && p == &session.data.progress
+                && q == &session.data.quests
                 && bag.gold == session.data.bag.gold
                 && bag.slots == session.data.bag.slots))
     {
@@ -229,10 +244,16 @@ fn checkpoint(
     next.inn = c.inn;
     next.progress = p.clone();
     next.bag = bag.clone();
+    next.quests = q.clone();
+    next.region = if let crate::scene::Scene::Field(r) = v.scene {
+        Some(r)
+    } else {
+        None
+    };
     if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
         next.safe = Visit::local(h).to_array();
     }
-    if v.in_town() && h.combat.life > 0 {
+    if !matches!(v.scene, crate::scene::Scene::Court(_)) && h.combat.life > 0 {
         next.life = h.combat.life
     }
     next.life = next.life.min(p.stats().max_life);
