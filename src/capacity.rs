@@ -68,6 +68,23 @@ pub(crate) fn install(app: &mut App, count: usize) {
         // colour attachment for a separate GPU diagnostic, never presentation.
         crate::capture::install(app);
     }
+    if std::env::args().any(|a| a == "--capacity-sync") {
+        use bevy::render::{
+            Render, RenderApp, RenderSystems, render_resource::PollType, renderer::RenderDevice,
+        };
+        assert!(std::env::args().any(|a| a == "--capacity-texture"));
+        // An offscreen attachment lacks the swapchain's normal backpressure.
+        // Isolate queue buildup by completing each submission before the next.
+        app.sub_app_mut(RenderApp).add_systems(
+            Render,
+            (|device: Res<RenderDevice>| {
+                device
+                    .poll(PollType::wait_indefinitely())
+                    .expect("GPU completion");
+            })
+            .in_set(RenderSystems::Cleanup),
+        );
+    }
     if proof {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_secs_f64(1. / 60.),
@@ -221,6 +238,14 @@ fn audit(mut r: ResMut<Trial>, arenas: Res<Arenas>, hero: Single<&Hero, With<Loc
     };
     r.sample.sim_us += before.elapsed().as_micros();
     r.tick += 1;
+    if r.tick > WARM {
+        assert!(hero.combat.life > 0);
+        assert_eq!(
+            arenas.get(FIELD).wild.as_ref().unwrap().full_ai,
+            r.count,
+            "inactive monsters during the measured encounter"
+        );
+    }
     let Trial {
         hp, life, sample, ..
     } = &mut *r;

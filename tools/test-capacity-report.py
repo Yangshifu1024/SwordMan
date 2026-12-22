@@ -12,7 +12,7 @@ REPORT = Path(__file__).with_name('capacity-report.py')
 COLUMNS = ('frame,warm,focused,width,height,fps,vsync,aa,shadows,requested,alive,'
            'engaged,visible,attacking,hero_hits,enemy_hits,out_damage,in_damage,'
            'deaths,steps,meshes,triangles,main_us,render_seq,render_us,pipeline_us,'
-           'surface_us,graph_us,present_us,interval_us').split(',')
+           'surface_us,graph_us,present_us,full_ai,hit_stop,sim_us,tick,life,interval_us').split(',')
 
 
 class TestCapacity(unittest.TestCase):
@@ -32,15 +32,20 @@ class TestCapacity(unittest.TestCase):
         with (directory / 'frames.csv').open('w', newline='') as f:
             writer = csv.DictWriter(f, COLUMNS)
             writer.writeheader()
+            tick = 0
             for i in range(101):
                 row = dict.fromkeys(COLUMNS, 0)
                 row.update(frame=i, warm=int(i == 0), focused=1, width=960, height=540,
                            fps=90, vsync='Fifo', aa='Msaa4', shadows='High', requested=n,
-                           alive=n, engaged=n, visible=n, steps=1, render_seq=1+i//2,
+                           alive=n, engaged=n, visible=n, full_ai=n, life=100, steps=1,
+                           render_seq=1+i//2,
                            render_us=1200, present_us=900, interval_us=16667)
                 if n and i == 10:
                     row.update(hero_hits=1, enemy_hits=1, in_damage=1, out_damage=1)
-                row.update((changes or {}).get(i, {}))
+                edits = (changes or {}).get(i, {})
+                row.update(edits)
+                tick += row['steps']
+                row['tick'] = edits.get('tick', tick)
                 writer.writerow(row)
 
     def report(self, code=0):
@@ -90,6 +95,71 @@ class TestCapacity(unittest.TestCase):
         out = self.report()
         self.assertIn('离屏诊断=9', out)
         self.assertNotIn('前台应用容量=', out)
+
+    def test_scripted_replay_default_and_special_window_modes(self):
+        # --continuous is part of the ordinary harness, including old metadata.
+        self.fixture(1, flags=['--continuous', '--mute-output', '--capacity=1'])
+        for flag in ('--capacity-unpaced', '--capacity-no-vsync'):
+            self.fixture(1, flags=['--continuous', flag])
+        self.fixture(1, flags=['--capacity-texture'])
+        self.fixture(1, flags=['--capacity-texture', '--capacity-sync'],
+                     surface='texture', pace='gpu-sync')
+        out = self.report()
+        self.assertIn('mode=scripted-replay', out)
+        self.assertIn('pace=gpu-sync', out)
+        self.assertEqual(out.count('[通过]'), 1)
+        self.assertEqual(out.count('[诊断]'), 4)
+        self.assertEqual(out.count('专项窗口诊断=1'), 2)
+        self.assertEqual(out.count('离屏诊断=1'), 2)
+
+    def test_special_flags_cannot_supply_a_foreground_boundary(self):
+        for _ in range(3):
+            for n in (0, 1, 2):
+                self.fixture(n, {1: dict(engaged=1)} if n == 2 else None,
+                             flags=['--capacity-no-vsync'])
+        out = self.report()
+        self.assertIn('专项窗口诊断=9', out)
+        self.assertNotIn('前台应用容量=', out)
+
+    def test_straddling_warmup_keeps_all_ticks_without_requiring_identical_hit_counts(self):
+        self.fixture(1, {0: dict(steps=2), 7: dict(hero_hits=1, out_damage=2)},
+                     warm_ticks=1, sample_ticks=101)
+        self.fixture(1, {1: dict(steps=2)}, warm_ticks=1, sample_ticks=101)
+        out = self.report()
+        self.assertEqual(out.count('[通过]'), 2)
+        self.assertIn('N=1 通过=2/2', out)
+        self.fixture(1, warm_ticks=1, sample_ticks=101)
+        self.assertIn('fixed-step window differs', self.report(code=2))
+
+    def test_reject_inconsistent_counters_and_wrong_trace(self):
+        self.fixture(1, {4: dict(tick=3)})
+        self.fixture(1, {4: dict(hit_stop=2)})
+        self.fixture(1, {4: dict(full_ai=2)})
+        self.fixture(1, {4: dict(render_seq=1)})
+        self.fixture(1, flags=['--capacity=2'])
+        self.fixture(1, warm_ticks=2, sample_ticks=99)
+        self.fixture(1, flags=['--capacity-sync'])
+        out = self.report(code=2)
+        for error in ('tick does not match steps', 'hit_stop exceeds steps',
+                      'full_ai exceeds requested', 'render_seq went backwards',
+                      'requested count differs', 'warmup marker differs',
+                      'gpu-sync requires a texture'):
+            self.assertIn(error, out)
+
+    def test_combat_and_render_progress_gate(self):
+        self.fixture(2, {1: dict(hit_stop=1, full_ai=0), 2: dict(steps=0, full_ai=0)})
+        self.fixture(2, {3: dict(steps=2, hit_stop=1, full_ai=1)})
+        self.fixture(2, {4: dict(life=0)})
+        self.fixture(2, {i: dict(hit_stop=1) for i in range(1, 101)})
+        self.fixture(2, {i: dict(render_seq=1) for i in range(1, 101)})
+        self.fixture(2, {i: dict(render_us=0) for i in range(1, 101)})
+        out = self.report()
+        self.assertEqual(out.count('[通过]'), 1)
+        self.assertIn('停顿步=1 推进帧最少full_ai=2', out)
+        self.assertIn('full_ai≠2', out)
+        self.assertIn('角色气血归零', out)
+        self.assertIn('没有推进战斗的固定步', out)
+        self.assertEqual(out.count('未观察到有效渲染进度'), 2)
 
     def test_reject_partial_export(self):
         self.fixture(1, sample_frames=120)

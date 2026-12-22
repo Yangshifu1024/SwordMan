@@ -3,6 +3,7 @@
 must have been built from the indicated revision. Does not change settings."""
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -28,7 +29,15 @@ def main():
     p.add_argument('--no-vsync', action='store_true')
     p.add_argument('--unpaced', action='store_true')
     p.add_argument('--texture', action='store_true')
+    p.add_argument('--sync', action='store_true', help='Drain the GPU queue every frame (texture only)')
     args = p.parse_args()
+    if args.sync and not args.texture:
+        p.error('--sync requires --texture')
+    with args.bin.open('rb') as binary:
+        digest = hashlib.sha256()
+        for block in iter(lambda: binary.read(1024 * 1024), b''):
+            digest.update(block)
+    pace = 'gpu-sync' if args.sync else ('continuous' if args.unpaced or args.texture else 'window')
     device = read('sysctl', '-n', 'machdep.cpu.brand_string')
     version = read('sw_vers', '-productVersion')
     for _ in range(args.repeat):
@@ -41,6 +50,8 @@ def main():
             flags = ['--continuous', '--mute-output', f'--capacity={count}']
             if args.texture:
                 flags.append('--capacity-texture')
+            if args.sync:
+                flags.append('--capacity-sync')
             if args.unpaced:
                 flags.append('--capacity-unpaced')
             if args.no_vsync:
@@ -56,13 +67,16 @@ def main():
             with trace.open() as f:
                 rows = list(csv.DictReader(f))
             sample = [row for row in rows if row['warm'] == '0']
+            if not rows or any(int(row['requested']) != count for row in rows):
+                raise SystemExit('Encounter does not match requested count')
             if int(rows[-1]['tick']) < 480 or not sample:
                 raise SystemExit('Replay incomplete')
             meta = dict(device=device, os='macOS ' + version, power=power, quality='default',
                         camera='47deg', map='Chama station', enemy='Bandit Lv13 HP1000000',
                         density='hex 1.56m', seed=0x7942351d, replay='sword-100+50-v1',
                         surface='texture' if args.texture else 'window',
-                        pace='continuous' if args.unpaced or args.texture else 'window', warm_ticks=120, sample_ticks=360, role=args.role, revision=args.revision,
+                        mode='scripted-replay', pace=pace, binary_sha256=digest.hexdigest(),
+                        warm_ticks=120, sample_ticks=360, role=args.role, revision=args.revision,
                         rss_bytes=rss, flags=flags)
             (output / 'metadata.json').write_text(json.dumps(meta, indent=2)+'\n')
             print(output.name, 'frames', len(sample), 'focused', sum(int(r['focused']) for r in sample),

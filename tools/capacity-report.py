@@ -3,7 +3,7 @@
 
 Each folder contains frames.csv and metadata.json. Required JSON keys are
 revision, device, os, power, quality, camera, map, enemy, density, seed, replay
-and rss_bytes (peak game-process RSS). Optional keys: mode (default manual),
+and rss_bytes (peak game-process RSS). Optional keys: mode (default scripted-replay),
 display_hz, warm_frames, sample_frames, role (baseline/candidate for ratios),
 screen_us (actual displayed intervals in microseconds, filtered to the game
 and measurement window, never CPU present times or histogram estimates).
@@ -26,8 +26,9 @@ DRAWS = 'render_us pipeline_us surface_us graph_us present_us'.split()
 COUNTERS = 'hero_hits enemy_hits out_damage in_damage deaths'.split()
 REQUIRED = (WINDOW + DRAWS + COUNTERS +
             'frame warm focused requested alive engaged visible attacking steps '
-            'meshes triangles main_us render_seq interval_us'.split())
+            'meshes triangles main_us render_seq interval_us tick full_ai hit_stop life'.split())
 REPEATS = 3
+DIAGNOSTIC_FLAGS = ('--capacity-unpaced', '--capacity-no-vsync')
 
 
 @dataclass
@@ -36,7 +37,7 @@ class Run:
     revision: str
     role: str
     count: int
-    focused: bool
+    eligible: bool
     passed: bool
     p95: int
     main95: int
@@ -59,8 +60,17 @@ def read_frames(path):
                     r[key] = int(r[key])
                     if r[key] < 0 or (key in ('warm', 'focused') and r[key] > 1):
                         raise ValueError(f'line {reader.line_num}: invalid {key}')
-            if rows and r['frame'] != rows[-1]['frame'] + 1:
+            if r['frame'] != len(rows):
                 raise ValueError(f'line {reader.line_num}: frame gap')
+            previous = rows[-1]['tick'] if rows else 0
+            if r['tick'] != previous + r['steps']:
+                raise ValueError(f'line {reader.line_num}: tick does not match steps')
+            if r['hit_stop'] > r['steps']:
+                raise ValueError(f'line {reader.line_num}: hit_stop exceeds steps')
+            if r['full_ai'] > r['requested']:
+                raise ValueError(f'line {reader.line_num}: full_ai exceeds requested count')
+            if rows and r['render_seq'] < rows[-1]['render_seq']:
+                raise ValueError(f'line {reader.line_num}: render_seq went backwards')
             if rows and r['warm'] > rows[-1]['warm']:
                 raise ValueError('warmup repeated during measurement')
             rows.append(r)
@@ -90,6 +100,28 @@ def fixed_delta(rows, warm):
     return peak, diff
 
 
+def replay_window(rows, warm, meta):
+    if (warm != int(meta.get('warm_frames', warm)) or
+            len(rows) - warm != int(meta.get('sample_frames', len(rows) - warm))):
+        raise ValueError('incomplete warmup or measurement')
+    if 'sample_ticks' not in meta and 'warm_ticks' not in meta:
+        return ('frames', warm, len(rows) - warm)
+    start = int(meta.get('warm_ticks', -1))
+    size = int(meta.get('sample_ticks', -1))
+    if start < 0 or size <= 0:
+        raise ValueError('invalid warm_ticks or sample_ticks')
+    # capacity.rs assigns an entire application frame to the phase in which
+    # its first tick began. A 121 + 359 split of a 120 + 360 replay is valid.
+    if any(r['warm'] != (r['tick'] - r['steps'] < start) for r in rows):
+        raise ValueError('warmup marker differs from fixed-step replay')
+    boundary = rows[warm-1]['tick'] if warm else 0
+    end = rows[-1]['tick']
+    if (not end - rows[-1]['steps'] < start + size <= end or
+            abs(boundary - start) > 2 or abs(end - boundary - size) > 2):
+        raise ValueError('fixed-step window differs from replay')
+    return ('ticks', start, size)
+
+
 def inspect(folder):
     meta = json.loads((folder / 'metadata.json').read_text())
     if not isinstance(meta, dict):
@@ -110,9 +142,19 @@ def inspect(folder):
     window = tuple(sample[0][k] for k in WINDOW)
     if any(tuple(r[k] for k in WINDOW) != window or r['requested'] != count for r in rows):
         raise ValueError('window settings or requested count changed')
-    if (warm != int(meta.get('warm_frames', warm)) or
-            len(sample) != int(meta.get('sample_frames', len(sample)))):
-        raise ValueError('incomplete warmup or measurement')
+    duration = replay_window(rows, warm, meta)
+    flags = meta.get('flags', [])
+    if not isinstance(flags, list) or any(not isinstance(f, str) for f in flags):
+        raise ValueError('invalid launch flags')
+    if any(int(f.split('=', 1)[1]) != count for f in flags if f.startswith('--capacity=')):
+        raise ValueError('requested count differs from launch flags')
+    surface = 'texture' if '--capacity-texture' in flags else meta.get('surface', 'window')
+    pace = meta.get('pace', 'window')
+    if '--capacity-sync' in flags:
+        pace = 'gpu-sync'
+    if pace == 'gpu-sync' and surface != 'texture':
+        raise ValueError('gpu-sync requires a texture target')
+    diagnostics = ' '.join(f for f in DIAGNOSTIC_FLAGS if f in flags)
     intervals = [r['interval_us'] for r in sample]
     if not min(intervals):
         raise ValueError('missing application interval')
@@ -130,14 +172,25 @@ def inspect(folder):
         bad = sum(r[key] != count for r in sample)
         if bad:
             reasons.append(f'{key}≠{count} 共{bad}帧')
+    # full_ai is the last population snapshot, not a per-step sum. A frame
+    # with no update or only hit-stop ticks has no new population sample.
+    advancing = [r for r in sample if r['steps'] > r['hit_stop']]
+    if not advancing:
+        reasons.append('采样期间没有推进战斗的固定步')
+    bad = sum(r['full_ai'] != count for r in advancing)
+    if bad:
+        reasons.append(f'full_ai≠{count} 共{bad}帧')
+    if any(r['life'] == 0 for r in rows):
+        reasons.append('角色气血归零')
     if count and any(sum(r[k] for r in sample) == 0 for k in COUNTERS[:-1]):
         reasons.append('未观测到双方有效命中与伤害')
     if any(r['deaths'] for r in sample):
         reasons.append('测量期间出现死亡')
-    surface = meta.get('surface','window')
     if surface != 'window':
         reasons.insert(0, '离屏渲染，排除')
-    diagnostic = bool(lost) or surface != 'window'
+    if diagnostics:
+        reasons.insert(0, f'专项参数 {diagnostics}，排除')
+    diagnostic = bool(lost or diagnostics or surface != 'window')
     if lost:
         reasons.insert(0, f'失焦{lost}帧含预热，排除')
     # Render timings are last-completed snapshots. Do not re-count stale
@@ -150,12 +203,14 @@ def inspect(folder):
             skipped += seq - last - 1 if last else 0
             draws.append(r)
             last = seq
+    if last <= sample[0]['render_seq'] or not any(r['render_us'] for r in draws):
+        reasons.append('采样段未观察到有效渲染进度')
     stages = {k: percentiles([r[k] for r in draws])[1] for k in DRAWS} if draws else {}
     stage = '/'.join(f'{v/1000:.3f}' for v in stages.values()) or '未采集'
     label = '诊断' if diagnostic else '失败' if reasons else '通过'
     revision = str(meta['revision'])
     role = meta.get('role', '')
-    mode = meta.get('mode', 'manual')
+    mode = meta.get('mode', 'scripted-replay')
     print(f'[{label}] {folder.name} {revision} {mode} N={count} 预热={warm} 采样={len(sample)} '
           f'应用={timings(intervals)}ms >33.33ms={sum(t > 33333 for t in intervals)} '
           f'步差峰/末={peak}/{end:+d} RSS={rss/2**20:.1f}MiB')
@@ -165,19 +220,16 @@ def inspect(folder):
           for k in ('alive', 'visible', 'engaged')) +
           f' 预警峰={max(r["attacking"] for r in sample)} ' +
           ' '.join(f'{k}={sum(r[k] for r in sample)}' for k in COUNTERS))
+    print(f'  采样固定步={sum(r["steps"] for r in sample)} 停顿步={sum(r["hit_stop"] for r in sample)} '
+          f'推进帧最少full_ai={min((r["full_ai"] for r in advancing), default=0)} '
+          f'最低气血={min(r["life"] for r in sample)}')
     main = percentiles([r['main_us'] for r in sample])[1]
     print(f'  主线程P95={main/1000:.3f}ms 渲染/管线/表面/图/提交P95(ms)={stage} '
           f'渲染样本={len(draws)} 重复或缺失={len(sample)-len(draws)} 跳号={skipped} '
           f'网格峰={max(r["meshes"] for r in sample)} 三角形峰={max(r["triangles"] for r in sample)} '
           f'实际呈现={timings(screen)+"ms" if screen else "未采集"}')
     config = tuple(json.dumps(meta[k], ensure_ascii=False, sort_keys=True) for k in FIXTURE)
-    duration = ('frames', warm, len(sample))
-    if 'sample_ticks' in meta:
-        counts = (sum(r['steps'] for r in rows[:warm]), sum(r['steps'] for r in sample))
-        duration = ('ticks', int(meta['warm_ticks']), int(meta['sample_ticks']))
-        if any(abs(a-b) > 2 for a,b in zip(counts, duration[1:])):
-            raise ValueError('fixed-step window differs from replay')
-    config += (mode, surface, meta.get('pace','window'), meta.get('display_hz'), *window, *duration)
+    config += (mode, surface, pace, diagnostics or 'none', meta.get('display_hz'), *window, *duration)
     return Run(config, revision, role, count, not diagnostic, not reasons, p95, main,
                stages.get('render_us'), stages.get('surface_us'))
 
@@ -190,7 +242,7 @@ def contrast(groups, label):
     for n, group in sorted(groups.items()):
         app = median(r.p95 for r in group)
         delta = f'{(app-base)/1000:+.3f}' if base is not None else '—'
-        verdict = f'通过={sum(r.passed for r in group)}/{len(group)}' if group[0].focused else '不计入'
+        verdict = f'通过={sum(r.passed for r in group)}/{len(group)}' if group[0].eligible else '不计入'
         line = f'  N={n} {verdict}'
         stages = []
         for key in ('main95', 'render95', 'surface95'):
@@ -202,7 +254,7 @@ def contrast(groups, label):
 def capacity(runs):
     groups, unfocused = defaultdict(list), defaultdict(list)
     for run in runs:
-        (groups if run.focused else unfocused)[run.count].append(run)
+        (groups if run.eligible else unfocused)[run.count].append(run)
     contrast(unfocused, '独立诊断')
     contrast(groups, '前台')
     if len(groups[0]) < REPEATS or not all(r.passed for r in groups[0]):
@@ -243,12 +295,18 @@ def main():
         print('数据缺失或损坏，无法汇总', file=sys.stderr)
         return 2
     for config, variants in groups.items():
-        keys = FIXTURE + ['mode', 'surface', 'pace', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
+        keys = FIXTURE + ['mode', 'surface', 'pace', 'diagnostic_flags', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
+        conditions = dict(zip(keys, config))
         print('\n同条件 ' + ' '.join(f'{k}={v}' for k, v in zip(keys, config)))
         values = defaultdict(list)
         for (revision, role), runs in variants.items():
-            label = '失焦诊断' if config[len(FIXTURE)+1] == 'window' else '离屏诊断'
-            print(f'{revision} {role} {label}={sum(not r.focused for r in runs)}')
+            if conditions['surface'] != 'window':
+                label = '离屏诊断'
+            elif conditions['diagnostic_flags'] != 'none':
+                label = '专项窗口诊断'
+            else:
+                label = '失焦诊断'
+            print(f'{revision} {role} {label}={sum(not r.eligible for r in runs)}')
             values[role].append(capacity(runs))
         if 'baseline' in values or 'candidate' in values:
             a, b = values['baseline'], values['candidate']
