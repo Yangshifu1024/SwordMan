@@ -8,7 +8,10 @@ use crate::{
     skills::{Control, DASH_END, DASH_START, PATH_HALF_WIDTH, Skill, in_line},
 };
 use bevy::prelude::*;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque, hash_map::Entry};
+
+#[cfg(test)]
+mod hit_cost;
 
 pub const COOLDOWN: u8 = 30;
 pub const PLUNGE_HIT: u8 = 14;
@@ -185,6 +188,19 @@ impl Swing {
             15..=17 => 14.,
             18..=20 => 14. + 20. * (f - 17) as f32 / 3.,
             _ => (f + 14) as f32,
+        }
+    }
+
+    // Only query life IDs inside the hit volume. Return the source of this
+    // life’s damage: an earlier path hit still permits endpoint control once.
+    fn strike(&mut self, m: &Demon, delta: Vec3, face: Vec2) -> Option<Contact> {
+        if m.hp == 0 || !self.connects(delta, face, m) {
+            return None;
+        }
+        match self.hits.insert(m.id(), Contact::Strike) {
+            Some(Contact::Strike) => None,
+            Some(Contact::Path) => Some(Contact::Path),
+            None => Some(Contact::Strike),
         }
     }
 
@@ -504,9 +520,9 @@ impl Hero {
         let d = a.kind.data();
         let face = self.combat.face;
         let active = a.active(a.t);
-        if active && a.skill.tier >= 6 && matches!(a.kind, Heavy | Plunge) {
+        if active && !a.center_bonus && a.skill.tier >= 6 && matches!(a.kind, Heavy | Plunge) {
             // Resolve the bonus before iterating so the first mob also benefits.
-            a.center_bonus |= mobs.iter().any(|m| {
+            a.center_bonus = mobs.iter().any(|m| {
                 let delta = m.pos - origin;
                 m.hp > 0 && a.connects(delta, face, m) && a.skill.center(a.kind, delta.xz(), face)
             });
@@ -528,12 +544,13 @@ impl Hero {
             let from = a.path[i].xz();
             for m in mobs.iter_mut().filter(|m| m.hp > 0 && !m.elite()) {
                 let dy = m.pos.y - origin.y;
-                if !a.hit(m.id())
-                    && dy + 1.75 > d.low
+                if dy + 1.75 > d.low
                     && dy + 0.05 < d.high
                     && in_line(m.pos.xz() - from, origin.xz() - from, PATH_HALF_WIDTH)
+                    && let Entry::Vacant(slot) = a.hits.entry(m.id())
                 {
-                    self.damage(&mut a, m, origin, Contact::Path);
+                    slot.insert(Contact::Path);
+                    self.damage(&a, m, origin, Contact::Path);
                     if a.skill.tier >= 2 {
                         m.control(Control {
                             stagger: 14,
@@ -549,16 +566,12 @@ impl Hero {
         if active {
             for m in mobs {
                 let delta = m.pos - origin;
-                let previous = a.hits.get(&m.id()).copied();
-                if m.hp == 0 || previous == Some(Contact::Strike) || !a.connects(delta, face, m) {
+                let Some(contact) = a.strike(m, delta, face) else {
                     continue;
-                }
+                };
                 let airborne = !m.grounded;
-                if previous == Some(Contact::Path) {
-                    // Endpoint control may still apply, damage was already dealt.
-                    a.hits.insert(m.id(), Contact::Strike);
-                } else {
-                    self.damage(&mut a, m, origin, Contact::Strike);
+                if contact == Contact::Strike {
+                    self.damage(&a, m, origin, contact);
                 }
                 if m.hp > 0 && !m.elite() {
                     if a.kind == Rising && a.skill.tier >= 3 {
@@ -573,8 +586,9 @@ impl Hero {
         self.combat.swing = (a.t < d.length).then_some(a);
     }
 
-    fn damage(&mut self, a: &mut Swing, m: &mut Demon, origin: Vec3, contact: Contact) {
-        if a.hits.is_empty() {
+    fn damage(&mut self, a: &Swing, m: &mut Demon, origin: Vec3, contact: Contact) {
+        // Both callers have just inserted a previously unrecorded life.
+        if a.hits.len() == 1 {
             if a.kind == Rising && self.grounded {
                 self.launch(JUMP_SPEED);
             } else if a.kind.aerial() {
@@ -593,7 +607,6 @@ impl Hero {
                 _ => 3,
             };
         }
-        a.hits.insert(m.id(), contact);
         let central = a.center_bonus
             || a.skill
                 .center(a.kind, (m.pos - origin).xz(), self.combat.face);

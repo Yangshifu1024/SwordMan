@@ -173,7 +173,7 @@ def inspect(folder):
         duration = ('ticks', int(meta['warm_ticks']), int(meta['sample_ticks']))
         if any(abs(a-b) > 2 for a,b in zip(counts, duration[1:])):
             raise ValueError('fixed-step window differs from replay')
-    config += (mode, meta.get('display_hz'), *window, *duration)
+    config += (mode, meta.get('pace','window'), meta.get('display_hz'), *window, *duration)
     return Run(config, revision, role, count, not lost, not reasons, p95, main,
                stages.get('render_us'), stages.get('surface_us'))
 

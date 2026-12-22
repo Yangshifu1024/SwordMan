@@ -1,5 +1,6 @@
 //! Independent foot positions for chasing, platform traversal and knock-up arcs.
 pub(crate) mod boss;
+mod separation;
 use crate::{
     character::CharacterId,
     combat::{Combat, HANG, Strike, in_sector},
@@ -79,6 +80,7 @@ pub struct Arena {
     pub mobs: Vec<Demon>,
     pub wild: Option<Population>,
     body: Collider,
+    neighbors: separation::Neighbors,
 }
 
 impl Default for Arena {
@@ -87,6 +89,7 @@ impl Default for Arena {
             mobs: vec![],
             wild: None,
             body: Collider::capsule(0.32, 2. * (HALF - 0.32)),
+            neighbors: default(),
         }
     }
 }
@@ -113,22 +116,15 @@ impl Arena {
         if let Some(pop) = &mut self.wild {
             pop.prepare(&mut self.mobs, targets);
         }
-        for i in 0..self.mobs.len() {
-            if self.mobs[i].home.is_some_and(|h| !h.active) {
-                self.mobs[i].previous = self.mobs[i].pos;
+        // prepare() may have replaced a life. Inactive living actors still
+        // repel their neighbours, even though their own update is skipped.
+        self.neighbors.rebuild(&self.mobs);
+        for (i, m) in self.mobs.iter_mut().enumerate() {
+            if m.home.is_some_and(|h| !h.active) {
+                m.previous = m.pos;
                 continue;
             }
-            let mut separation = Vec2::ZERO;
-            let m = &self.mobs[i];
-            for other in &self.mobs {
-                if other.hp == 0 || (other.pos.y - m.pos.y).abs() > 1. {
-                    continue;
-                }
-                let v = (m.pos - other.pos).xz();
-                separation += v.normalize_or_zero() * (1.56 - v.length()).max(0.) * 5.;
-            }
-            let m = &mut self.mobs[i];
-            m.advance(targets, separation);
+            m.advance_with(targets, || self.neighbors.force(i));
             if m.hp == 0 {
                 continue;
             }
@@ -155,6 +151,7 @@ impl Arena {
                 },
             );
             m.pos = result.position - Vec3::Y * HALF;
+            self.neighbors.moved(i, m.pos);
             m.grounded = landed;
             if landed {
                 m.vel.y = 0.;
@@ -261,7 +258,14 @@ impl Demon {
             self.armor
         }
     }
+    #[cfg(test)]
     fn advance(&mut self, targets: &mut [Target<'_>], separation: Vec2) {
+        self.advance_with(targets, || separation);
+    }
+
+    // Only a grounded pursuit consumes separation. Deferring it here keeps
+    // windups, hits, hangs and leashing on their original control paths.
+    fn advance_with(&mut self, targets: &mut [Target<'_>], separation: impl FnOnce() -> Vec2) {
         self.previous = self.pos;
         self.flash = self.flash.saturating_sub(1);
         self.weaken = self.weaken.saturating_sub(1);
@@ -297,7 +301,7 @@ impl Demon {
         self.vel.y = (self.vel.y - 0.5).max(-20.);
     }
 
-    fn pursue(&mut self, targets: &[Target<'_>], separation: Vec2) {
+    fn pursue(&mut self, targets: &[Target<'_>], separation: impl FnOnce() -> Vec2) {
         let distance_sq = |pos: Vec3| self.pos.xz().distance_squared(pos.xz());
         let Some(target) = targets
             .iter()
@@ -346,7 +350,7 @@ impl Demon {
             }
             let speed = if self.elite() { 2.08 } else { 2.38 };
             let speed = if self.slow > 0 { speed * 0.5 } else { speed };
-            let v = to * ((distance - 1.02) * 5.).clamp(-speed, speed) + separation;
+            let v = to * ((distance - 1.02) * 5.).clamp(-speed, speed) + separation();
             self.vel.x = v.x;
             self.vel.z = v.y;
         }

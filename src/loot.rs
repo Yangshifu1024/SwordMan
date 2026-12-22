@@ -2,6 +2,7 @@
 use crate::{
     auto::Pilot,
     character::Character,
+    enemy::{Demon, MobId},
     input::InputQueue,
     inventory::{Bag, Item, Stack},
     movement::Hero,
@@ -11,7 +12,13 @@ use crate::{
     town::Visit,
 };
 use bevy::prelude::*;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+
+#[cfg(test)]
+mod hit_cost;
+
+const LINE_COUNT: usize = 4;
+
 pub struct Drop {
     pub scene: Scene,
     pub position: Vec3,
@@ -38,7 +45,7 @@ pub struct Journal {
 }
 impl Journal {
     pub fn note(&mut self, line: String) {
-        if self.lines.len() == 4 {
+        if self.lines.len() == LINE_COUNT {
             self.lines.pop_front();
         }
         self.lines.push_back(line);
@@ -63,7 +70,10 @@ impl Journal {
         pos: Vec3,
         manual: bool,
     ) -> Pickup {
-        let mut received = Vec::new();
+        // Only the last four successful pickups survive in the journal.
+        // Preserve every inventory mutation in order, but defer formatting.
+        let mut received = [None; LINE_COUNT];
+        let mut next = 0;
         let mut pickup = Pickup::default();
         for d in &mut self.drops {
             d.ttl = d.ttl.saturating_sub(1);
@@ -94,7 +104,8 @@ impl Journal {
                 }
                 d.stack.count -= count;
                 quests.collect(d.stack.item, count);
-                received.push(format!("{}  +{}", d.stack.item.name(), count));
+                received[next] = Some(Stack::new(d.stack.item, count));
+                next = (next + 1) % LINE_COUNT;
                 if d.stack.item.quality() == crate::inventory::Quality::Rare
                     || d.stack.item == Item::Sand
                 {
@@ -107,8 +118,9 @@ impl Journal {
         self.drops.retain(|d| {
             d.stack.count > 0 && d.ttl > 0 && (d.stack.item != Item::Quest || needs_cargo)
         });
-        for line in received {
-            self.note(line);
+        received.rotate_left(next);
+        for stack in received.into_iter().flatten() {
+            self.note(format!("{}  +{}", stack.item.name(), stack.count));
         }
         if pickup.overflow && self.lines.back().is_none_or(|s| s != "行囊已满") {
             self.note("行囊已满".into());
@@ -116,6 +128,39 @@ impl Journal {
         pickup
     }
 }
+
+// A normal swing appends life IDs in mob traversal order. Scan that order
+// once without allocating. A dash can finish on earlier slots, and the arena
+// can reorder or respawn between systems. In that case index only outstanding
+// lives, then replay the original events so loot RNG and quest order never shift.
+fn fallen<'a>(mobs: &'a [Demon], kills: &[MobId]) -> impl Iterator<Item = &'a Demon> {
+    // A reversed arena is still ordered. Walk it backwards if its last
+    // slot is the first kill. Other permutations fall back to the index.
+    let backwards = kills.len() > 1 && mobs.last().is_some_and(|m| m.id() == kills[0]);
+    let mut rest = mobs.iter();
+    let mut index = None;
+    kills.iter().enumerate().filter_map(move |(i, id)| {
+        if index.is_none() {
+            let matches = |m: &&Demon| m.hp == 0 && m.id() == *id;
+            if let Some(m) = if backwards {
+                rest.rfind(matches)
+            } else {
+                rest.find(matches)
+            } {
+                return Some(m);
+            }
+            let mut pending: HashMap<_, _> = kills[i..].iter().map(|&id| (id, None)).collect();
+            for m in mobs.iter().filter(|m| m.hp == 0) {
+                if let Some(slot) = pending.get_mut(&m.id()) {
+                    *slot = Some(m);
+                }
+            }
+            index = Some(pending);
+        }
+        index.as_ref()?[id]
+    })
+}
+
 pub fn settle(
     input: Res<InputQueue>,
     arenas: Res<crate::scene::Arenas>,
@@ -142,10 +187,7 @@ pub fn settle(
         if let Scene::Field(region) = v.scene {
             let arena = arenas.get(v.scene);
             let before = (!h.combat.kills.is_empty()).then(|| p.clone());
-            for id in h.combat.kills.drain(..) {
-                let Some(m) = arena.mobs.iter().find(|m| m.id() == id && m.hp == 0) else {
-                    continue;
-                };
+            for m in fallen(&arena.mobs, &h.combat.kills) {
                 let rank = m.kind.rank();
                 let xp = rank.experience(m.level);
                 if let Some(pilot) = hunting.as_deref_mut() {
@@ -168,6 +210,7 @@ pub fn settle(
                     log.note(format!("新任务   {}", new.name()));
                 }
             }
+            h.combat.kills.clear();
             if let Some(before) = before
                 && let Some(message) = c.level_notice(&before, &p)
             {

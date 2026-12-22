@@ -26,6 +26,7 @@ def main():
     p.add_argument('--bin', type=Path, default=ROOT / 'target/release/swordman')
     p.add_argument('--output', type=Path, default=ROOT / 'target/capacity')
     p.add_argument('--no-vsync', action='store_true')
+    p.add_argument('--unpaced', action='store_true')
     args = p.parse_args()
     device = read('sysctl', '-n', 'machdep.cpu.brand_string')
     version = read('sw_vers', '-productVersion')
@@ -37,6 +38,8 @@ def main():
             trace = ROOT / 'target/perf/capacity.csv'
             log = output / 'game.log'
             flags = ['--continuous', '--mute-output', f'--capacity={count}']
+            if args.unpaced:
+                flags.append('--capacity-unpaced')
             if args.no_vsync:
                 flags.append('--capacity-no-vsync')
             start = time.time_ns()
@@ -55,7 +58,7 @@ def main():
             meta = dict(device=device, os='macOS ' + version, power=power, quality='default',
                         camera='47deg', map='Chama station', enemy='Bandit Lv13 HP1000000',
                         density='hex 1.56m', seed=0x7942351d, replay='sword-100+50-v1',
-                        warm_ticks=120, sample_ticks=360, role=args.role, revision=args.revision,
+                        pace='continuous' if args.unpaced else 'window', warm_ticks=120, sample_ticks=360, role=args.role, revision=args.revision,
                         rss_bytes=rss, flags=flags)
             (output / 'metadata.json').write_text(json.dumps(meta, indent=2)+'\n')
             print(output.name, 'frames', len(sample), 'focused', sum(int(r['focused']) for r in sample),

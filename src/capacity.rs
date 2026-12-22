@@ -53,6 +53,11 @@ struct Trial {
 
 pub(crate) fn install(app: &mut App, count: usize) {
     render_clock(app, Instant::now());
+    // An unfocused native window has an independent 60 Hz idle timer.
+    // An explicit diagnostic may bypass it without ever claiming focus.
+    if std::env::args().any(|a| a == "--capacity-unpaced") {
+        app.insert_resource(bevy::winit::WinitSettings::continuous());
+    }
     if std::env::args().any(|a| a == "--capacity-no-vsync") {
         app.world_mut().resource_mut::<Settings>().vsync = false;
     }
