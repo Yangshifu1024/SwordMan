@@ -160,7 +160,14 @@ pub fn install(app: &mut App) {
                 .after(bevy::input::InputSystems)
                 .before(crate::settings::MenuInput),
         );
-        PathBuf::from(format!("target/login-preview/{}", std::process::id()))
+        // The restart smoke test may reopen only its own numeric preview slot.
+        if let Some(id) =
+            std::env::args().find_map(|a| a.strip_prefix("--resume-test=")?.parse::<u32>().ok())
+        {
+            PathBuf::from(format!("target/services/{id}"))
+        } else {
+            PathBuf::from(format!("target/login-preview/{}", std::process::id()))
+        }
     } else {
         crate::settings::settings_path()
             .parent()
@@ -323,7 +330,12 @@ fn preview(
             *quitting = true;
         }
         11 => keys.press(Escape),
-        13 => keys.press(Tab),
+        13 if session.name.is_none() => keys.press(Tab),
+        16 if session.name.is_some() => {
+            assert_eq!(session.data.progress.enhancement, 15);
+            keys.press(Enter);
+        }
+        21 if session.active => {}
         16 | 21 | 63 => keys.press(Enter),
         42 => keys.press(KeyC),
         59 => keys.press(ArrowUp),
