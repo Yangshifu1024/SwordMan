@@ -18,6 +18,7 @@ impl Plugin for LocalControls {
         app.init_resource::<Settings>()
             .init_resource::<Menu>()
             .init_resource::<Controls>()
+            .init_resource::<crate::pacing::WakeGuard>()
             .add_systems(
                 First,
                 crate::pacing::skip_sleep.after(bevy::time::TimeSystems),
@@ -485,6 +486,32 @@ mod tests {
         queue.clear();
         queue.submit_auto(a, &cursor, jump);
         assert!(queue.automatic.is_empty());
+    }
+
+    #[test]
+    fn wake_up_stops_auto_even_when_the_monotonic_clock_excludes_sleep() {
+        let (mut app, actor, _) = client();
+        press(&mut app, Some(KeyCode::KeyH));
+        let tick = app.world().get::<Hero>(actor).unwrap().combat.tick;
+        let now = app.world().resource::<Time<Real>>().last_update().unwrap();
+        app.insert_resource(TimeUpdateStrategy::ManualInstant(
+            now + Duration::from_millis(17),
+        ));
+        app.insert_resource(crate::pacing::WakeGuard(Some(
+            std::time::SystemTime::now() - Duration::from_secs(600),
+        )));
+        press(&mut app, None);
+        assert_eq!(
+            app.world().resource::<Time<Real>>().delta(),
+            Duration::from_millis(17)
+        );
+        assert_eq!(
+            app.world().resource::<Time<Virtual>>().delta(),
+            Duration::ZERO
+        );
+        assert_eq!(app.world().get::<Hero>(actor).unwrap().combat.tick, tick);
+        assert!(app.world().resource::<Halt>().0);
+        assert!(!app.world().get::<Pilot>(actor).unwrap().enabled());
     }
 
     #[test]

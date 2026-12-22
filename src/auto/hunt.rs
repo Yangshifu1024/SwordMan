@@ -48,14 +48,17 @@ impl Pilot {
         let radius = f32::from(self.radius);
         let mut action = Actions::default();
         let now = self.stats.ticks;
+        let mut available = false;
         let eligible = |m: &&Demon| {
-            m.hp > 0
+            let ordinary = m.hp > 0
                 && !m.elite()
                 && !m.kind.is_boss()
                 && m.level.saturating_add(10) >= level
                 && (m.pos.xz() - origin).distance_squared(camp.pos) <= radius * radius
-                && !self.skip.is_some_and(|(id, end)| id == m.id() && now < end)
-                && !navigation::protected(scene, m.pos.xz() - origin, mobs)
+                && !navigation::protected(scene, m.pos.xz() - origin, mobs);
+            // A temporarily skipped, unreachable target is still in camp.
+            available |= ordinary;
+            ordinary && !self.skip.is_some_and(|(id, end)| id == m.id() && now < end)
         };
         let quarry = mobs.iter().filter(eligible).min_by(|a, b| {
             let score = |m: &Demon| {
@@ -64,6 +67,14 @@ impl Pilot {
             };
             score(a).total_cmp(&score(b))
         });
+        // The combo expires shortly after the last real hit. A cleared camp
+        // can wait indefinitely for respawns, even with no eligible levels.
+        if hero.combat.chain > 0 || (!available && pos.distance_squared(camp.pos) <= 1.) {
+            self.stage_start = now;
+        } else if now - self.stage_start > ROUTE_TIMEOUT {
+            self.leave(Some("道路受阻，已回城"));
+            return action;
+        }
         let id = quarry.map(Demon::id);
         if self.target != id {
             self.switch(Phase::Hunt);

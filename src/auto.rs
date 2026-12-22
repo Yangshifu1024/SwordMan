@@ -81,6 +81,12 @@ enum Phase {
     Gate,
     Return,
 }
+const ROUTE_TIMEOUT: u64 = 90 * 60;
+
+fn needs_restock(bag: &Bag) -> bool {
+    bag.auto > 0 && bag.count(bag.quick) == 0
+}
+
 #[derive(Clone, Copy)]
 struct Camp {
     region: Region,
@@ -181,7 +187,11 @@ impl Pilot {
         self.quarry = None;
     }
     fn switch(&mut self, phase: Phase) {
-        self.stage_start = self.stats.ticks;
+        // A new target can reset its local route, but it cannot extend a
+        // stalled hunt indefinitely by alternating between blocked targets.
+        if self.phase != phase {
+            self.stage_start = self.stats.ticks;
+        }
         self.phase = phase;
         self.route = None;
         self.blocked = 0;
@@ -310,7 +320,7 @@ fn control(
             return;
         }
         bot.leave(Some("行囊已满，已回城"));
-    } else if bot.phase == Phase::Hunt && bag.auto > 0 && bag.count(bag.quick) == 0 {
+    } else if bot.phase == Phase::Hunt && needs_restock(&bag) {
         bot.leave(None);
     }
     if bot.phase == Phase::Leave && scene.is_city() {
@@ -320,6 +330,11 @@ fn control(
             return;
         }
         bot.switch(Phase::Shop);
+    }
+    // Loot on the way out or a paused bag edit can remove the shortage.
+    // Check again even on the tick that would otherwise commit the purchase.
+    if bot.phase == Phase::Shop && !needs_restock(&bag) {
+        bot.switch(Phase::Gate);
     }
     if bot.phase == Phase::Gate && scene == field {
         bot.switch(Phase::Return);
@@ -339,7 +354,7 @@ fn control(
         bot.notice = notice;
         // A winding detour must not mask a loop forever, even if the actor
         // moves far enough each second to reset the local obstacle timer.
-        let step = if bot.stats.ticks - bot.stage_start > 90 * 60 {
+        let step = if bot.stats.ticks - bot.stage_start > ROUTE_TIMEOUT {
             bot.blocked = 180;
             None
         } else {

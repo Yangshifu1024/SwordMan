@@ -9,21 +9,40 @@ use bevy::{
     time::{TimeSystems, TimeUpdateStrategy},
     winit::{UpdateMode, WinitSettings},
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub fn install(app: &mut App) {
     app.add_systems(First, pace.before(TimeSystems));
 }
 
+// Instant can exclude machine sleep on macOS. This clock only vetoes
+// catch-up. Never use it to advance simulation, rewards or session time.
+#[derive(Resource, Default)]
+pub(crate) struct WakeGuard(pub Option<SystemTime>);
+
 /// Run after the wall clock update, before Bevy banks the virtual delta
 /// for FixedUpdate. Sleeping must not award even a clamped catch-up tick.
 pub(crate) fn skip_sleep(
     wall: Res<Time<Real>>,
+    strategy: Res<TimeUpdateStrategy>,
+    mut guard: ResMut<WakeGuard>,
     mut clock: ResMut<Time<Virtual>>,
     mut pilot: Query<&mut Pilot, With<LocalPlayer>>,
     halt: Option<ResMut<Halt>>,
 ) {
-    if wall.delta() <= Duration::from_secs(1) {
+    const LIMIT: Duration = Duration::from_secs(1);
+    let suspended = if matches!(*strategy, TimeUpdateStrategy::ManualDuration(_)) {
+        // Fixed-duration replays are independent of host time.
+        guard.0 = None;
+        false
+    } else {
+        let now = SystemTime::now();
+        guard
+            .0
+            .replace(now)
+            .is_some_and(|previous| now.duration_since(previous).is_ok_and(|d| d > LIMIT))
+    };
+    if !suspended && wall.delta() <= LIMIT {
         return;
     }
     if let Ok(mut pilot) = pilot.single_mut()

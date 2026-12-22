@@ -241,6 +241,45 @@ fn two_western_restock_trips_each_charge_once_and_keep_the_eastern_inn() {
 }
 
 #[test]
+fn pharmacy_rechecks_auto_and_current_quick_stock_before_charging() {
+    let wallet = 10 * Product::SmallPill.price();
+    for (label, auto, stock, bought) in [
+        ("disabled", 0, 0, 0),
+        ("stocked", 40, 2, 0),
+        ("still-empty", 40, 0, 5),
+    ] {
+        let mut bag = shortage(wallet);
+        if stock > 0 {
+            bag.grant(0, &[Stack::new(Item::SmallPill, stock)]).unwrap();
+        }
+        let mut run = Hunt::start(label, Region::Chama, ANCHOR, 5, bag);
+        run.until(MINUTE, |s| {
+            s.scene() == Scene::Town && s.pos().distance(Npc::Herbalist.position()) < 2.
+        });
+        assert_eq!(run.get::<Bag>().gold, wallet);
+        // Model changing the bag settings while the panel has paused play.
+        run.edit::<Bag>().auto = auto;
+        if auto > 0 {
+            run.edit::<Bag>().quick = Item::SmallPill;
+        }
+        run.until(MINUTE, |s| {
+            s.scene() == Scene::Field(Region::Chama) && s.pos().distance(ANCHOR) < 1.
+        });
+        run.advance(60);
+        let spent = u64::from(bought) * Product::SmallPill.price();
+        assert!(run.pilot().enabled() && !run.halted(), "{label}");
+        assert_eq!(run.pilot().stats.trips, u64::from(bought > 0));
+        assert_eq!(run.pilot().stats.spent, spent);
+        let disk = run.disk();
+        for bag in [run.get::<Bag>(), &disk.bag] {
+            assert_eq!(bag.gold, wallet - spent, "{label}");
+            assert_eq!(bag.count(Item::Jinchuang), 0);
+            assert_eq!(bag.count(Item::SmallPill), stock + bought);
+        }
+    }
+}
+
+#[test]
 fn exactly_one_dose_is_enough_but_one_coin_short_stops_in_town() {
     let price = Product::Jinchuang.price();
     let mut paid = Hunt::start("exact", Region::Chama, ANCHOR, 5, shortage(price));
@@ -318,7 +357,8 @@ fn proactive_targeting_accepts_ten_levels_below_but_not_eleven() {
             assert!(run.pilot().stats.xp > 0);
             assert_eq!(run.get::<Progress>().xp, run.pilot().stats.xp);
         } else {
-            run.advance(600);
+            // An empty patrol after filtering must outlast the route timeout.
+            run.advance(2 * MINUTE);
             assert!(run.pilot().enabled(), "{}", run.pilot().status());
             assert_eq!(run.pilot().stats.kills, 0);
             assert_eq!(run.get::<Progress>().xp, 0);
@@ -497,6 +537,34 @@ fn barricade(run: &mut Hunt) -> [Entity; 4] {
         "barricade displacement {moved}"
     );
     walls
+}
+
+#[test]
+fn blocked_hunt_cannot_keep_resetting_the_escape_timeout_by_switching_targets() {
+    // The first ordinary pack is in range across the level entrance. The
+    // leash prevents it from chasing us into the safe area at z < 18.
+    let mut run = Hunt::start("pursuit", Region::Pine, ANCHOR, 12, Bag::default());
+    run.edit::<Pilot>().radius = 32;
+    let _walls = barricade(&mut run);
+    run.until(2 * MINUTE, Hunt::halted);
+    assert!(!run.pilot().enabled());
+    assert_eq!(run.pilot().status(), "无法安全撤离，挂机暂停");
+    assert_eq!(run.scene(), Scene::Field(Region::Pine));
+    assert_eq!(run.pilot().stats.kills, 0);
+    assert_eq!(run.pilot().stats.spent, 0);
+}
+
+#[test]
+fn a_productive_hunt_keeps_running_beyond_the_route_timeout() {
+    let (profile, anchor, _) = super::auto_long::setup(Region::Pine, 10);
+    let mut run = Hunt::from_profile("productive", profile, anchor);
+    run.advance(MINUTE);
+    let first = run.pilot().stats.kills;
+    assert!(first > 0);
+    run.advance(MINUTE);
+    assert!(run.pilot().enabled() && !run.halted());
+    assert_eq!(run.scene(), Scene::Field(Region::Pine));
+    assert!(run.pilot().stats.kills > first);
 }
 
 #[test]
