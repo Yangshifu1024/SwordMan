@@ -7,7 +7,6 @@ use crate::{
     movement::Hero,
     scene::{Arenas, Scene},
     town::Visit,
-    view::PITCH,
 };
 use bevy::{
     camera::visibility::{NoFrustumCulling, VisibilitySystems},
@@ -78,12 +77,10 @@ fn fade(mut c: Tint, alpha: f32) -> Tint {
 fn flat(xz: Vec2) -> Vec3 {
     vec3(xz.x, 0., xz.y)
 }
-fn up() -> Vec3 {
-    vec3(0., PITCH.cos(), -PITCH.sin())
-}
 
 #[derive(Default)]
 struct Paint {
+    up: Vec3,
     positions: Vec<Vec3>,
     colors: Vec<Tint>,
 }
@@ -114,7 +111,7 @@ impl Paint {
                 0.13 - 0.52 * lift,
             );
         let size = size * (1. + 0.19 * lift);
-        let y = up() * size;
+        let y = self.up * size;
         let jade = [0.07, 0.88, 0.71, 0.97];
         for side in [-1., 1.] {
             let x = Vec3::X * side * size;
@@ -161,7 +158,7 @@ impl Paint {
     }
     fn bar(&mut self, mid: Vec3, width: f32, height: f32, tint: Tint) {
         let side = Vec3::X * width * 0.5;
-        let vertical = up() * height * 0.5;
+        let vertical = self.up * height * 0.5;
         self.quad(
             [
                 mid - side - vertical,
@@ -175,8 +172,8 @@ impl Paint {
     fn spark(&mut self, p: Vec3, t: f32, tint: Tint) {
         for i in 0..10 {
             let (sn, cs) = (i as f32 * 2.4).sin_cos();
-            let dir = Vec3::X * cs + up() * sn;
-            let tangent = (Vec3::X * sn - up() * cs) * 0.056 * (1. - t);
+            let dir = Vec3::X * cs + self.up * sn;
+            let tangent = (Vec3::X * sn - self.up * cs) * 0.056 * (1. - t);
             let scale = if i % 2 == 0 { 1. } else { 0.61 };
             let tip = p + dir * scale * (0.68 + 0.36 * t);
             let base = p + dir * scale * (0.14 + 0.88 * t);
@@ -331,7 +328,9 @@ fn draw(
         time.overstep_fraction()
     };
     let feet = hero.feet(alpha);
-    let mut brush = Paint::default();
+    let pitch = visit.camera_mode().pitch();
+    let up = vec3(0., pitch.cos(), -pitch.sin());
+    let mut brush = Paint { up, ..default() };
     for m in arena
         .mobs
         .iter()
@@ -434,7 +433,7 @@ fn draw(
             WHITE
         };
         let x = Vec3::X * 0.115;
-        let y = up() * 0.14;
+        let y = up * 0.14;
         brush.tri([p + y, p - x, p - y], color);
         brush.tri([p + y, p - y, p + x], fade(color, 0.62));
         if sand {
@@ -523,7 +522,7 @@ fn draw(
         .iter()
         .filter(|m| m.hp > 0 && m.pos.distance_squared(feet) < 19. * 19.)
     {
-        let p = m.previous.lerp(m.pos, alpha) + Vec3::Y * 1.86 * m.scale() + up() * 0.14;
+        let p = m.previous.lerp(m.pos, alpha) + Vec3::Y * 1.86 * m.scale() + up * 0.14;
         let width = 1.03 * m.scale();
         let fill = m.hp as f32 / m.max as f32;
         brush.bar(p, width + 0.056, 0.137, [0.015, 0.009, 0.027, 1.]);

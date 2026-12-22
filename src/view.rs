@@ -2,6 +2,7 @@ use crate::{
     character::LocalPlayer,
     combat::Strike,
     movement::{Hero, JUMP_SPEED},
+    scene::Scene,
     town::Visit,
 };
 use avian3d::prelude::SpatialQuery;
@@ -17,7 +18,50 @@ use bevy::{
 use std::{f32::consts::FRAC_PI_2, path::Path};
 
 const MODEL: &str = "embedded://swordman/kestrel.glb";
-pub(crate) const PITCH: f32 = 39_f32.to_radians();
+
+/// The orthographic frame determines apparent distance. Only the practice
+/// court uses a close-up, including when entered directly from the command line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CameraMode {
+    Explore,
+    Court,
+    TownMap,
+    FieldMap,
+}
+
+impl Visit {
+    pub(crate) fn camera_mode(&self) -> CameraMode {
+        match (self.scene, self.map) {
+            (Scene::Court(_), _) => CameraMode::Court,
+            (Scene::Town, true) => CameraMode::TownMap,
+            (Scene::Field(_), true) => CameraMode::FieldMap,
+            (_, false) => CameraMode::Explore,
+        }
+    }
+}
+
+impl CameraMode {
+    pub(crate) fn pitch(self) -> f32 {
+        match self {
+            Self::Court => 39_f32.to_radians(),
+            Self::Explore => crate::town::PITCH,
+            Self::TownMap | Self::FieldMap => crate::town::OVERHEAD,
+        }
+    }
+    pub(crate) fn scale(self) -> ScalingMode {
+        let (min_width, min_height) = match self {
+            Self::Court => (10., 10.3),
+            Self::Explore => (15., 16.2),
+            Self::TownMap => (188., 144.),
+            Self::FieldMap => (245., 254.),
+        };
+        ScalingMode::AutoMin {
+            min_width,
+            min_height,
+        }
+    }
+}
+
 pub struct Presentation;
 impl Plugin for Presentation {
     fn build(&self, app: &mut App) {
@@ -77,13 +121,10 @@ fn setup(
         bevy::light::ShadowFilteringMethod::default(),
         Tonemapping::Linear,
         Projection::from(OrthographicProjection {
-            scaling_mode: ScalingMode::AutoMin {
-                min_width: 10.,
-                min_height: 10.3,
-            },
+            scaling_mode: CameraMode::Court.scale(),
             ..OrthographicProjection::default_3d()
         }),
-        Transform::from_rotation(Quat::from_rotation_x(-PITCH)),
+        Transform::from_rotation(Quat::from_rotation_x(-CameraMode::Court.pitch())),
     ));
     cmd.spawn((
         DirectionalLight {
@@ -297,23 +338,18 @@ pub(crate) fn follow(
     mut placement: Local<Option<u64>>,
 ) {
     let (hero, visit) = player.into_inner();
+    let pitch = visit.camera_mode().pitch();
+    camera.rotation = Quat::from_rotation_x(-pitch);
+    let offset = vec3(0., pitch.sin(), pitch.cos());
     if visit.map {
-        let angle = crate::town::OVERHEAD;
-        camera.rotation = Quat::from_rotation_x(-angle);
-        camera.translation = (if let crate::scene::Scene::Field(r) = visit.scene {
+        camera.translation = (if let Scene::Field(r) = visit.scene {
             r.origin() + vec3(0., 0., 120.)
         } else {
             crate::town::ORIGIN + vec3(4., 0., 3.)
-        }) + vec3(0., angle.sin(), angle.cos()) * 180.;
+        }) + offset * 180.;
         *placement = None;
         return;
     }
-    let pitch = if visit.in_town() {
-        crate::town::PITCH
-    } else {
-        PITCH
-    };
-    camera.rotation = Quat::from_rotation_x(-pitch);
     let feet = hero.feet(fixed.overstep_fraction());
     let mut focus = feet;
     if visit.in_town() {
@@ -324,7 +360,7 @@ pub(crate) fn follow(
     }
     // Track terrain height, but only partly track the arc to keep the landing in view.
     focus.y = 1.34 + hero.support_y.lerp(feet.y, 0.2);
-    let target = focus + Vec3::new(0., pitch.sin(), pitch.cos()) * 25.;
+    let target = focus + offset * 25.;
     if *placement != Some(hero.placement) {
         camera.translation = target;
         *placement = Some(hero.placement);

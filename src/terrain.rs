@@ -507,6 +507,7 @@ fn reveal(
         return;
     };
     let p = hero.feet(1.) - region.origin();
+    let slope = visit.camera_mode().pitch().tan();
     for (entity, cover, mut mat) in &mut q {
         if cover.region != region {
             continue;
@@ -516,7 +517,7 @@ fn reveal(
         let fade = !visit.map
             && d.x.abs() < cover.half.x + 0.55
             && d.z + cover.half.z > 0.
-            && near * crate::view::PITCH.tan() < d.y + cover.half.y + 0.25;
+            && near * slope < d.y + cover.half.y + 0.25;
         let target = if fade { &paint.ghost } else { &paint.matte };
         if mat.0 != *target {
             mat.0 = target.clone();

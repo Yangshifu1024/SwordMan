@@ -168,12 +168,8 @@ fn animate(
             .rotation
             .slerp(Quat::from_rotation_y(yaw), (8. * time.delta_secs()).min(1.));
         let mut marker = markers.get_mut(children[0]).unwrap();
-        let pitch = if visit.in_town() {
-            town::PITCH
-        } else {
-            crate::view::PITCH
-        };
-        marker.rotation = tr.rotation.inverse() * Quat::from_rotation_x(-pitch);
+        marker.rotation =
+            tr.rotation.inverse() * Quat::from_rotation_x(-visit.camera_mode().pitch());
         marker.translation.y = 2.69 + phase.sin() * 0.072;
         marker.scale = Vec3::splat(if active { 1.4 } else { 1. });
     }

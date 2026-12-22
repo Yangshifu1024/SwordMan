@@ -1,35 +1,21 @@
 //! The map uses the same camera, meshes and landmarks as the walkable town.
 use super::*;
 use crate::{character::LocalPlayer, hud::PlayerName};
-use bevy::{camera::ScalingMode, light::CascadeShadowConfig};
+use bevy::light::CascadeShadowConfig;
 
 pub(super) fn lens(
     visit: Single<&Visit, With<LocalPlayer>>,
     mut camera: Single<&mut Projection, With<Camera3d>>,
     mut shadows: Single<&mut CascadeShadowConfig>,
-    mut prior: Local<Option<(bool, bool)>>,
+    mut prior: Local<Option<crate::view::CameraMode>>,
 ) {
-    let mode = (visit.in_town(), visit.map);
+    let mode = visit.camera_mode();
     if *prior == Some(mode) {
         return;
     }
     *prior = Some(mode);
-    let (min_width, min_height) = if visit.map {
-        if visit.in_town() {
-            (188., 144.)
-        } else {
-            (245., 254.)
-        }
-    } else if visit.in_town() {
-        (15., 16.2)
-    } else {
-        (10., 10.3)
-    };
     if let Projection::Orthographic(p) = &mut **camera {
-        p.scaling_mode = ScalingMode::AutoMin {
-            min_width,
-            min_height,
-        };
+        p.scaling_mode = mode.scale();
     }
     shadows.minimum_distance = if visit.map { 80. } else { 5. };
     shadows.bounds[0] = if visit.map { 280. } else { 43. };
@@ -253,4 +239,74 @@ pub(super) fn landscape(
             node.display = Display::None;
         }
     }
+}
+
+#[test]
+fn fields_keep_town_framing_across_travel_and_map_toggles() {
+    use crate::view::follow;
+    use bevy::{camera::ScalingMode, light::CascadeShadowConfigBuilder};
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_systems(Update, (follow, lens));
+    let world = app.world_mut();
+    let actor = world
+        .spawn((LocalPlayer, Visit::start(), Hero::in_town(SPAWN)))
+        .id();
+    let camera = world
+        .spawn((
+            Camera3d::default(),
+            Projection::Orthographic(OrthographicProjection::default_3d()),
+        ))
+        .id();
+    world.spawn(CascadeShadowConfigBuilder::default().build());
+
+    // Exercise the actual follow and cached lens systems in the same frame.
+    let mut check = |scene: Scene, map: bool, size: (f32, f32), degrees: f32| {
+        let mut player = app.world_mut().entity_mut(actor);
+        player.insert(Visit {
+            scene,
+            map,
+            ..default()
+        });
+        player.get_mut::<Hero>().unwrap().reset_to(match scene {
+            Scene::Town => Hero::in_town(SPAWN),
+            Scene::Field(r) => Hero::field(r, r.entry()),
+            Scene::Court(_) => Hero::default(),
+        });
+        app.update();
+        let world = app.world();
+        let projection = world.get::<Projection>(camera).unwrap();
+        let Projection::Orthographic(ortho) = projection else {
+            panic!("orthographic camera required")
+        };
+        let ScalingMode::AutoMin {
+            min_width,
+            min_height,
+        } = ortho.scaling_mode
+        else {
+            panic!("minimum viewport required")
+        };
+        assert_eq!((min_width, min_height), size);
+        let pose = world.get::<Transform>(camera).unwrap();
+        assert!(
+            pose.rotation
+                .abs_diff_eq(Quat::from_rotation_x(-degrees.to_radians()), 1e-5)
+        );
+        if !map {
+            let feet = world.get::<Hero>(actor).unwrap().feet(1.);
+            let focus = pose.translation + *pose.forward() * 25.;
+            assert!(focus.abs_diff_eq(feet.with_y(1.34 + feet.y * 0.2), 1e-4));
+        }
+    };
+    check(Scene::Town, false, (15., 16.2), 47.);
+    for r in Region::ALL {
+        check(Scene::Field(r), false, (15., 16.2), 47.);
+        check(Scene::Field(r), true, (245., 254.), 64.);
+        check(Scene::Field(r), false, (15., 16.2), 47.);
+        check(Scene::Town, false, (15., 16.2), 47.);
+    }
+    check(Scene::Town, true, (188., 144.), 64.);
+    check(Scene::Town, false, (15., 16.2), 47.);
+    check(Scene::Court(1), false, (10., 10.3), 39.);
+    check(Scene::Field(Region::Chama), false, (15., 16.2), 47.);
 }
