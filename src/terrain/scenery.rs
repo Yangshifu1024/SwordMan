@@ -494,6 +494,7 @@ pub(super) fn draw(s: &mut Stonework, lot: Lot, region: Region) {
         Water => river(s, p, w, d),
         Pine | Gold => tree(s, p, h, lot.kind == Gold),
         Rock | Crystal | Stone => outcrop(s, p, w, h, gorge, lot.kind == Crystal),
+        Tablet => super::gorge::tablet(s, p, w, d, h),
         Tea => {
             s.block(p + y(0.09), vec3(w, 0.34, d), 0x74745d);
             for i in 0..9 {
@@ -557,7 +558,7 @@ pub(super) fn draw(s: &mut Stonework, lot: Lot, region: Region) {
         Horse => horse(s, p),
         Pillar => pillar(s, p, w, h, gorge),
         Ferry => ferry(s, p),
-        Cliff => structures::cliff(s, p, w, d, h),
+        Cliff => structures::cliff(s, p, w, d, h, gorge),
         Timber => structures::timber(s, p, w, d, h),
         RampUp | RampDown | Deck => structures::walkway(s, p, lot),
         Railing => structures::rail(s, p, d, h),

@@ -1,5 +1,6 @@
 //! Chapter one. Coordinates are local metres east and south of each trailhead.
 //! The collision plan is shared by Avian, spawn validation and ranged sight lines.
+mod gorge;
 mod ground;
 mod pine;
 mod preparation;
@@ -81,21 +82,6 @@ const STATION: &[Vec2] = &[
     vec2(5., 220.),
     vec2(5., 240.),
 ];
-const PASS: &[Vec2] = &[
-    vec2(0., 0.),
-    vec2(0., 14.),
-    vec2(-6., 38.),
-    vec2(22., 62.),
-    vec2(-32., 84.),
-    vec2(13., 108.),
-    vec2(-21., 132.),
-    vec2(38., 163.),
-    vec2(-10., 187.),
-    vec2(4., 211.),
-    vec2(6., 222.),
-    vec2(6., 240.),
-];
-
 pub(crate) type Route = (&'static [Vec2], f32);
 
 // Road intersections, camp locations and map labels share local coordinates.
@@ -133,7 +119,8 @@ fn plan(region: Region) -> Option<&'static Plan> {
     match region {
         Region::Pine => Some(&pine::PLAN),
         Region::Reed => Some(&reed::PLAN),
-        _ => None,
+        Region::Gorge => Some(&gorge::PLAN),
+        Region::Chama => None,
     }
 }
 
@@ -152,7 +139,7 @@ pub(crate) fn raised_route(region: Region) -> Option<Route> {
 pub(crate) fn routes(region: Region) -> &'static [Route] {
     if let Some(p) = plan(region) {
         p.roads
-    } else if region == Region::Chama {
+    } else {
         &[
             (MAIN, 8.8),
             (TEA, 5.),
@@ -161,8 +148,6 @@ pub(crate) fn routes(region: Region) -> &'static [Route] {
             (FORD_EXIT, 5.),
             (STATION, 8.8),
         ]
-    } else {
-        &[(PASS, 8.8)]
     }
 }
 
@@ -193,6 +178,7 @@ enum Kind {
     Wall,
     Kiln,
     Crystal,
+    Tablet,
     Horse,
     Pillar,
     Ferry,
@@ -372,26 +358,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
         }
         Region::Pine => pine::landmarks(&mut add),
         Region::Reed => reed::landmarks(&mut add),
-        Region::Gorge => {
-            for (x, z) in [
-                (-7., 12.),
-                (9., 18.),
-                (-18., 35.),
-                (34., 58.),
-                (-44., 82.),
-                (24., 108.),
-                (-31., 134.),
-                (49., 163.),
-                (-22., 184.),
-            ] {
-                add(Crystal, x, z, 2.8, 2.8, 4.8);
-            }
-            for side in [-1., 1.] {
-                for i in 0..5 {
-                    add(Pillar, 6. + side * 11., 207. + i as f32 * 6., 1.2, 1.2, 5.);
-                }
-            }
-        }
+        Region::Gorge => gorge::landmarks(&mut add),
     }
     // A reproducible woodland layout shared by graphics and headless worlds.
     // Keep adjoining clearings and the forks themselves open for combat.
@@ -408,6 +375,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
             );
             if road_distance(region, center) < 3.6
                 || lots.iter().any(|p| p.contains(center, 3.5))
+                || region == Region::Gorge && gorge::clearing(center)
                 || region == Region::Chama
                     && ((center.y - 150.).abs() < 10.
                         || (center - vec2(5., 201.)).abs().cmplt(vec2(21., 26.)).all())

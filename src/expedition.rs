@@ -9,6 +9,7 @@ use crate::{
         Scene,
     },
     town::Visit,
+    wild::{BOSS_HOME, Kind},
 };
 use bevy::{
     prelude::*,
@@ -108,11 +109,37 @@ const MARSH: Tour = Tour {
     ],
 };
 
+const CANYON: Tour = Tour {
+    cuts: &[
+        (1, Gorge, -6., 38., 30),
+        (30, Gorge, -63., 63., 33),
+        (42, Gorge, -31., 91., 35),
+        (54, Gorge, 0., 122., 40),
+        (72, Gorge, 34., 151., 43),
+        (90, Gorge, 6., 179., 47),
+        (108, Gorge, 6., 196., 50),
+        (128, Gorge, BOSS_HOME.x - 2.1, BOSS_HOME.y - 1., 50),
+    ],
+    buttons: &[(17, 17, KeyCode::KeyM), (29, 29, KeyCode::KeyM)],
+    shots: &[
+        (9, "gorge-mouth"),
+        (23, "gorge-map"),
+        (36, "gorge-cliff"),
+        (49, "gorge-pass"),
+        (62, "gorge-stones"),
+        (80, "gorge-stele"),
+        (98, "gorge-guard"),
+        (117, "gorge-arena"),
+        (134, "gorge-boss"),
+    ],
+};
+
 fn route(flag: &str) -> Option<Tour> {
     match flag {
         "--field-preview" => Some(FIELD),
         "--pine-preview" => Some(RIDGE),
         "--reed-preview" => Some(MARSH),
+        "--gorge-preview" => Some(CANYON),
         _ => None,
     }
 }
@@ -139,6 +166,7 @@ pub fn install(app: &mut App) {
 fn advance(
     tour: Res<Tour>,
     mut frame: Local<u32>,
+    mut warning: Local<Option<u32>>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut cmd: Commands,
     mut arenas: ResMut<Arenas>,
@@ -165,6 +193,11 @@ fn advance(
             };
             h.reset_to(Hero::field(r, vec2(x, z)));
             h.combat.life = p.stats().max_life;
+            if r == Gorge && BOSS_HOME.distance(vec2(x, z)) < 5. {
+                let dir = (BOSS_HOME - vec2(x, z)).normalize_or(Vec2::Y);
+                h.combat.face = dir;
+                h.yaw = (-dir.y).atan2(dir.x);
+            }
         }
     }
     for &(start, end, key) in tour.buttons {
@@ -183,14 +216,38 @@ fn advance(
         cmd.spawn(Screenshot::primary_window())
             .observe(save_to_disk(format!("target/{name}.png")));
     }
-    if n >= tour.shots.last().unwrap().0 + 9 && pending.is_empty() {
+    let mut last = tour.shots.last().unwrap().0;
+    // When finishing at the boss, observe the live attack clock. Its first
+    // wind-up can start at different times as sight lines or pursuit evolve.
+    if let Some(&(arrival, Gorge, ..)) = tour.cuts.last()
+        && n >= arrival
+    {
+        if warning.is_none() {
+            let boss = arenas
+                .get(v.scene)
+                .mobs
+                .iter()
+                .find(|m| m.kind == Kind::Boss)
+                .unwrap();
+            if (5..=boss.charge() / 2).contains(&boss.windup) {
+                cmd.spawn(Screenshot::primary_window())
+                    .observe(save_to_disk("target/gorge-warning.png"));
+                *warning = Some(n);
+            } else {
+                assert!(n < arrival + 120, "no visible boss wind-up in four seconds");
+                return;
+            }
+        }
+        last = last.max(warning.unwrap());
+    }
+    if n >= last + 9 && pending.is_empty() {
         exit.write(AppExit::Success);
     }
 }
 
 #[test]
 fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
-    for tour in [RIDGE, MARSH] {
+    for tour in [RIDGE, MARSH, CANYON] {
         assert_eq!(tour.cuts.first().unwrap().0, 1);
         for &(_, r, x, z, level) in tour.cuts {
             // A zero-height footbridge is walkable, but deliberately not

@@ -78,7 +78,8 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
                 }
                 for side in [-1., 1.] {
                     let p = point(side * (rim + 0.5 + s.random()));
-                    if on_quay(region, p.xz()) {
+                    if on_quay(region, p.xz()) || region == Region::Gorge && gorge::clearing(p.xz())
+                    {
                         continue;
                     }
                     if j % 2 == 0 {
@@ -186,7 +187,10 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         {
             continue;
         }
-        if on_quay(region, p) || road_distance(region, p) < 0.3 {
+        if on_quay(region, p)
+            || region == Region::Gorge && gorge::clearing(p)
+            || road_distance(region, p) < 0.3
+        {
             continue;
         }
         let q = at(p.x, p.y) - y(0.071);
@@ -202,7 +206,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
     // The paved threshold visually connects to the town. Beyond the ridge the
     // gateway and horizon continue outside the traversable rectangle.
     for z in 0..6 {
-        for x in -2..=2 {
+        for x in -2_i32..=2 {
             s.block(
                 at(x as f32 * 1.88, z as f32 + 0.5) - y(0.092),
                 vec3(1.86, 0.16, 0.98),
@@ -237,16 +241,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
                 );
             }
         }
-        Region::Gorge => {
-            for (r, c) in [
-                (9., 0x98a0a5),
-                (8.8, 0x4ab8bd),
-                (6., 0x43425f),
-                (5.8, 0x5398ad),
-            ] {
-                s.ring(at(6., 221.) - y(0.005), r, 0.1, 48, c);
-            }
-        }
+        Region::Gorge => gorge::pavement(s),
         Region::Reed => {
             reed::shore(s);
             for (bank, z, planks, width) in QUAYS {

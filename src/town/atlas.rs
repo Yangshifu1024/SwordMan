@@ -43,8 +43,22 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
         ));
     }
     for i in 0..label_count() {
+        let stem = cmd
+            .spawn((
+                Stem,
+                GlobalZIndex(-10),
+                Node {
+                    position_type: PositionType::Absolute,
+                    display: Display::None,
+                    width: px(2.),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba_u8(255, 224, 146, 221)),
+                Pickable::IGNORE,
+            ))
+            .id();
         cmd.spawn((
-            Stop(i),
+            Stop(i, stem),
             Node {
                 position_type: PositionType::Absolute,
                 display: Display::None,
@@ -153,7 +167,9 @@ pub(super) fn labels(
 #[derive(Component)]
 pub(super) struct Border(bool);
 #[derive(Component)]
-pub(super) struct Stop(usize);
+pub(super) struct Stop(usize, Entity);
+#[derive(Component)]
+pub(super) struct Stem;
 const CHAMA: [(&str, Vec2); 10] = [
     ("青墨镇", vec2(0., 9.)),
     ("断辕坡", vec2(-19., 47.)),
@@ -177,15 +193,7 @@ fn label_count() -> usize {
 fn stop(r: Region, i: usize) -> Option<(&'static str, Vec2)> {
     match r {
         Region::Chama => CHAMA.get(i).copied(),
-        Region::Pine | Region::Reed => crate::terrain::stops(r).get(i).copied(),
-        Region::Gorge => match i {
-            0 => Some(CHAMA[0]),
-            1 => Some((r.name(), vec2(-6., 38.))),
-            3 => Some(("山道", vec2(-32., 84.))),
-            4 => Some(("营地", vec2(38., 163.))),
-            5 => Some((crate::wild::Kind::Boss.name(), crate::wild::BOSS_HOME)),
-            _ => None,
-        },
+        Region::Pine | Region::Reed | Region::Gorge => crate::terrain::stops(r).get(i).copied(),
     }
 }
 
@@ -243,6 +251,7 @@ pub(super) fn landscape(
     panels: Res<crate::panels::Panels>,
     mut labels: Query<(&Stop, &mut Text, &mut Node)>,
     mut sides: Query<(&Border, &mut Node), Without<Stop>>,
+    mut stems: Query<&mut Node, (With<Stem>, Without<Stop>, Without<Border>)>,
 ) {
     let (cam, tr) = *camera;
     let (hero, player, actor) = player.into_inner();
@@ -271,7 +280,11 @@ pub(super) fn landscape(
             node.display = Display::None;
         }
     }
-    for (Stop(i), mut label, mut node) in &mut labels {
+    for (Stop(i, stem), mut label, mut node) in &mut labels {
+        let mut stem = stems.get_mut(*stem).unwrap();
+        if stem.display != Display::None {
+            stem.display = Display::None;
+        }
         let dest = if let Some(r) = region {
             stop(r, *i).map(|(n, p)| (n, r.origin() + at(p.x, p.y)))
         } else if player.map && player.in_town() && *i < 4 {
@@ -303,6 +316,16 @@ pub(super) fn landscape(
             };
             node.left = px(pos.x);
             node.top = px(pos.y);
+            // A label displaced around another tag or the HUD still points
+            // to its true location. Keep these lines behind the HUD.
+            let edge = p.y.clamp(pos.y, pos.y + size.y);
+            let length = (p.y - edge).abs();
+            if length > 1. {
+                stem.display = Display::Flex;
+                stem.left = px(p.x.round() - 1.);
+                stem.top = px(p.y.min(edge));
+                stem.height = px(length);
+            }
             if label.0 != name {
                 label.0 = name.into();
             }
@@ -327,15 +350,23 @@ fn map_labels_follow_the_authored_stops_without_spilling_into_another_map() {
 }
 
 #[test]
-fn elite_marker_matches_the_actual_reed_encounter() {
-    let arena = crate::enemy::Arena::wild(Region::Reed);
-    let enemy = arena.mobs.iter().find(|m| m.elite()).unwrap();
-    let point = (enemy.pos - Region::Reed.origin()).xz();
-    assert!(
-        crate::terrain::stops(Region::Reed)
-            .iter()
-            .any(|&(name, p)| name == enemy.kind.name() && p.distance(point) < 0.1)
-    );
+fn elite_and_boss_markers_match_their_actual_encounters() {
+    for region in [Region::Pine, Region::Reed, Region::Gorge] {
+        let stops = crate::terrain::stops(region);
+        assert!(!stops.is_empty(), "no map labels for {region:?}");
+        let arena = crate::enemy::Arena::wild(region);
+        let enemy = arena.mobs.iter().find(|m| m.elite()).unwrap();
+        let point = (enemy.pos - region.origin()).xz();
+        assert!(
+            stops
+                .iter()
+                .any(|&(name, p)| name == enemy.kind.name() && p.distance(point) < 0.1)
+        );
+        if region == Region::Gorge {
+            assert_eq!(enemy.kind, crate::wild::Kind::Boss);
+            assert!(point.distance(crate::wild::BOSS_HOME) < 0.1);
+        }
+    }
 }
 
 #[test]

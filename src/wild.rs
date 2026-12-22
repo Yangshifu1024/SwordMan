@@ -98,6 +98,15 @@ impl Home {
         if self.region == Region::Reed {
             return crate::terrain::on_reed_bank(self.pos, local);
         }
+        if self.region == Region::Gorge {
+            // A pack pursuing a player down the pass must break off at
+            // the threshold. The boss has its own leash inside the arena.
+            return if self.pos == BOSS_HOME {
+                local.distance_squared(BOSS_HOME) <= 14. * 14.
+            } else {
+                local.y < BOSS_HOME.y - 26.
+            };
+        }
         if self.region != Region::Chama {
             return true;
         }
@@ -218,7 +227,8 @@ impl Arena {
             pack(1, -78., 61., 5, 1, &[WolfKing]);
             pack(3, 59., 89., 10, 1, &[Chief]);
             pack(7, 5., 208., 15, 1, &[Iron]);
-        } else if let Some(camps) = crate::terrain::camps(region) {
+        } else {
+            let camps = crate::terrain::camps(region).expect("missing field camps");
             for (zone, camp) in camps.iter().enumerate() {
                 pack(
                     zone as u8,
@@ -229,26 +239,6 @@ impl Arena {
                     camp.kinds,
                 );
             }
-        } else {
-            let (min, max, mix, final_kind): (u16, u16, &[Kind], Kind) = match region {
-                Region::Gorge => (30, 50, &[Wraith, Armored, Beast], Boss),
-                Region::Chama | Region::Pine | Region::Reed => unreachable!(),
-            };
-            let centers = [
-                (-6., 38.),
-                (22., 62.),
-                (-32., 84.),
-                (13., 108.),
-                (-21., 132.),
-                (38., 163.),
-                (-10., 187.),
-                (4., 211.),
-            ];
-            for (i, (x, z)) in centers.into_iter().enumerate() {
-                let level = min + (max - min) * i as u16 / 7;
-                pack(i as u8, x, z, level, 3 + i.min(5), mix);
-            }
-            pack(7, BOSS_HOME.x, BOSS_HOME.y, max, 1, &[final_kind]);
         }
         arena.wild = Some(Population {
             region,

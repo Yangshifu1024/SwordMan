@@ -5,7 +5,7 @@ use bevy::prelude::*;
 const BEAM: u32 = 0x593634;
 const BRASS: u32 = 0xd79f50;
 
-pub(super) fn cliff(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32) {
+pub(super) fn cliff(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32, gorge: bool) {
     // Keep the foot close to the rectangular collision footprint. Split the
     // upper ledges into offset facets with sunlit edges and tufts of lichen.
     let rim = [
@@ -28,14 +28,36 @@ pub(super) fn cliff(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32) {
             )
         })
     };
+    let palette = if gorge {
+        [
+            [0x23213b, 0x302c49, 0x292940],
+            [0x44898e, 0x406383, 0x376676],
+            [0x3e405c, 0x4a5169, 0x494560],
+            [0x5c6884, 0x68647d, 0x636986],
+            [0x788e9c, 0x8487a4, 0x7897ae],
+            [0x485768, 0x596f7b, 0x5b677e],
+        ]
+    } else {
+        [
+            [0x364446, 0x404e50, 0x455457],
+            [0x90a17c, 0x919579, 0x717e6a],
+            [0x516061, 0x596a6c, 0x4b575d],
+            [0x666b67, 0x586564, 0x636e69],
+            [0xa7a381, 0x8c9775, 0x73865a],
+            [0x718249, 0x576e45, 0x607857],
+        ]
+    };
     let mut last = section(-0.16, 1., 0.);
-    for (height, radius, offset, colors) in [
-        (0.34, 0.97, 0.10, [0x364446, 0x404e50, 0x455457]),
-        (0.39, 0.88, -0.13, [0x90a17c, 0x919579, 0x717e6a]),
-        (0.74, 0.91, -0.23, [0x516061, 0x596a6c, 0x4b575d]),
-        (0.96, 0.79, 0.06, [0x666b67, 0x586564, 0x636e69]),
-        (1., 0.70, 0.12, [0xa7a381, 0x8c9775, 0x73865a]),
-    ] {
+    for ((height, radius, offset), colors) in [
+        (0.34, 0.97, 0.10),
+        (0.39, 0.88, -0.13),
+        (0.74, 0.91, -0.23),
+        (0.96, 0.79, 0.06),
+        (1., 0.70, 0.12),
+    ]
+    .into_iter()
+    .zip(palette)
+    {
         let next = section(height * h, radius, offset);
         for i in 0..8 {
             let j = (i + 1) % 8;
@@ -49,11 +71,8 @@ pub(super) fn cliff(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32) {
     }
     for i in 0..8 {
         let a = last[i];
-        s.up(
-            [a, last[(i + 1) % 8], p + y(h)],
-            [0x718249, 0x576e45, 0x607857][i % 3],
-        );
-        if i % 3 == 0 {
+        s.up([a, last[(i + 1) % 8], p + y(h)], palette[5][i % 3]);
+        if !gorge && i % 3 == 0 {
             s.crown(a, 0.84, [0x334b44, 0x587052, 0x819151]);
         }
     }

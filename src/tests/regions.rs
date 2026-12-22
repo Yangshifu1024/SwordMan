@@ -20,14 +20,8 @@ const DOSES: u32 = 10;
 
 // Derive the turning points from the actual camps. Intermediate bends,
 // bridge approaches and other non-combat waypoints stay on the walked route.
-pub(super) fn camp_span(
-    region: Region,
-    levels: std::ops::RangeInclusive<u16>,
-    legacy: (usize, usize),
-) -> (usize, usize) {
-    let Some(camps) = crate::terrain::camps(region) else {
-        return legacy;
-    };
+pub(super) fn camp_span(region: Region, levels: std::ops::RangeInclusive<u16>) -> (usize, usize) {
+    let camps = crate::terrain::camps(region).expect("missing region plan");
     let road = crate::terrain::routes(region)[0].0;
     let mut stops = road.iter().enumerate().filter_map(|(i, point)| {
         camps
@@ -272,12 +266,10 @@ fn step(app: &mut App, actions: Actions, tick: u32) {
 #[test]
 fn town_gate_main_road_and_side_routes_are_walkable_in_both_directions() {
     for region in [Region::Pine, Region::Reed, Region::Gorge] {
-        let Some(camps) = crate::terrain::camps(region) else {
-            continue;
-        };
+        let camps = crate::terrain::camps(region).expect("missing region plan");
         let roads = crate::terrain::routes(region);
         let (low, high) = region.levels();
-        let (_, end) = camp_span(region, low..=high, (2, 10));
+        let (_, end) = camp_span(region, low..=high);
         let main = &roads[0].0[1..=end];
         let mut patrol = Patrol::new(region);
         let mut route = vec![region.entry()];
