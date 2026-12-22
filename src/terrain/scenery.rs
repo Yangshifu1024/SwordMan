@@ -72,7 +72,7 @@ fn tree(s: &mut Stonework, p: Vec3, h: f32, gold: bool) {
     s.taper(p - y(0.15), fork, 0.33, 0.19, 7, 0x543831);
     s.taper(fork, top, 0.2, 0.09, 6, 0x754837);
     for i in 0..4 {
-        let dir = polar(i as f32 * 1.57 + p.z);
+        let dir = polar(i as f32 * TAU * 0.25 + p.z);
         s.taper(
             p + dir * 0.57 - y(0.1),
             p + y(0.45),

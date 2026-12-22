@@ -52,6 +52,10 @@ enum Field {
 #[derive(Component)]
 struct Slot(usize);
 #[derive(Component)]
+struct Symbol(usize);
+#[derive(Resource)]
+struct Emblems([Handle<Image>; 8]);
+#[derive(Component)]
 enum Meter {
     Life,
     Xp,
@@ -159,6 +163,7 @@ fn setup(
     if boot.is_some() {
         crate::loading::spawn(&mut cmd, &mut images, font.clone(), visit.in_town());
     }
+    crate::compass::setup(&mut cmd, font.clone().unwrap_or_default());
     crate::satchel::setup(&mut cmd, font.clone().unwrap_or_default());
     crate::panels::setup(&mut cmd, font.clone().unwrap_or_default());
     town::atlas::setup(&mut cmd, font.clone());
@@ -313,12 +318,14 @@ fn setup(
                 ));
             });
     });
+    let icons = std::array::from_fn(|i| images.add(crate::satchel::icons::emblem(i)));
     cmd.spawn(band(13.)).with_children(|ui| {
-        for i in 0..6 {
+        for (i, icon) in icons.iter().take(6).enumerate() {
             ui.spawn((
                 Slot(i),
                 Node {
-                    width: px(94),
+                    width: px(102),
+                    column_gap: px(4),
                     height: px(52),
                     border: UiRect::all(px(1)),
                     align_items: AlignItems::Center,
@@ -330,7 +337,16 @@ fn setup(
                 mask(0.),
             ))
             .with_children(|ui| {
-                ui.spawn((Field::Skill(i), label("", "", 14., JADE)))
+                ui.spawn((
+                    Symbol(i),
+                    ImageNode::new(icon.clone()),
+                    Node {
+                        width: px(24),
+                        height: px(24),
+                        ..default()
+                    },
+                ));
+                ui.spawn((Field::Skill(i), label("", "", 13., JADE)))
                     .insert(TextLayout::no_wrap().with_justify(Justify::Center));
             });
         }
@@ -346,6 +362,7 @@ fn setup(
         BackgroundColor(INK),
         label("", "", 13., GOLD),
     ));
+    cmd.insert_resource(Emblems(icons));
     cmd.spawn(band(0.))
         .with_children(|ui| meter(ui, Meter::Xp, 5., GOLD));
 }
@@ -366,6 +383,9 @@ fn mask(fraction: f32) -> BackgroundGradient {
 }
 
 fn update(
+    icons: Res<Emblems>,
+    medicines: Res<crate::satchel::icons::Icons>,
+    mut symbols: Query<(&Symbol, &mut ImageNode)>,
     player: Single<(&Character, &Hero, &Visit, &Progress, &Bag, &Journal), With<LocalPlayer>>,
     arenas: Res<Arenas>,
     settings: Res<Settings>,
@@ -400,7 +420,10 @@ fn update(
             || match i {
                 3 => h.jumps() == 0,
                 4 => bag.count(bag.quick) == 0 || c.life >= max,
-                5 => h.recall.ticks == 0 && crate::recall::unavailable(h, v, actor.inn).is_some(),
+                5 => {
+                    h.recall.ticks == 0
+                        && crate::recall::unavailable(h, v, actor.inn, arena).is_some()
+                }
                 _ => false,
             }
     };
@@ -412,6 +435,24 @@ fn update(
         };
         if node.width != percent(100. * f) {
             node.width = percent(100. * f);
+        }
+    }
+    for (Symbol(i), mut img) in &mut symbols {
+        let handle = if *i == 4 {
+            &medicines.0[&Some(bag.quick)]
+        } else {
+            &icons.0[if *i < 2 && air { 6 + *i } else { *i }]
+        };
+        if &img.image != handle {
+            img.image = handle.clone();
+        }
+        let tint = if disabled(*i) {
+            Color::srgba(0.7, 0.7, 0.7, 0.6)
+        } else {
+            Color::WHITE
+        };
+        if img.color != tint {
+            img.color = tint;
         }
     }
     for (Slot(i), mut border, mut shade) in &mut slots {
@@ -477,6 +518,9 @@ fn update(
                 key(11),
                 key(12)
             ),
+            Field::Guide if let Some(npc) = crate::residents::nearby(h, v) => {
+                format!("{}   {}    ·    {}", key(10), npc.name(), npc.role())
+            }
             Field::Guide if let Some(r) = region => {
                 let pos = (h.feet(1.) - r.origin()).xz();
                 if pos.y < 8. && pos.x.abs() < 6. {
@@ -514,11 +558,14 @@ fn update(
             }
             Field::Guide if v.reading => site.note.into(),
             Field::Guide if v.in_town() => format!(
-                "{}  见闻    {}  角色    {}  行囊    {}  地图    Esc  设置",
+                "{}  移动    {}  见闻    {}  角色    {}  行囊    {}  地图    {}  气功    {}  任务    Esc  设置",
+                settings.move_label(),
                 key(10),
                 key(14),
                 key(13),
-                key(17)
+                key(17),
+                key(15),
+                key(16)
             ),
             Field::Guide => format!("{}  回镇       Esc  重新演武与设置", key(12)),
             Field::Result if region.is_some() && c.life == 0 => {
@@ -548,18 +595,13 @@ fn update(
                     tint.0 = color;
                 }
                 let title = match i {
+                    0 if air && c.air_count > 0 => format!("空斩  {} / 3", c.air_count),
                     0..=2 => {
                         let skill = actor.slots()[i].skill(p);
-                        let icon = match (i, air) {
-                            (0, false) => "刃",
-                            (0, true) => "飞",
-                            (1, false) => "劈",
-                            (1, true) => "震",
-                            _ => "疾",
-                        };
-                        format!("{icon} · {}", skill.name)
+                        skill.name.to_owned()
                     }
                     3 => format!("跳跃  {} / 2", h.jumps()),
+                    4 if bag.count(bag.quick) == 0 => "缺药".into(),
                     4 => format!("{} ×{}", bag.quick.name(), bag.count(bag.quick)),
                     _ => "归燕诀".into(),
                 };

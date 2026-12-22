@@ -359,6 +359,7 @@ fn description(item: Item, stats: &crate::progression::Stats) -> String {
 }
 
 fn draw(
+    settings: Res<crate::settings::Settings>,
     panels: Res<Panels>,
     state: Res<Selection>,
     local: Single<(&Bag, &Progress), With<LocalPlayer>>,
@@ -494,7 +495,8 @@ fn draw(
             }
             .to_owned(),
             Caption::Dose => format!(
-                "Q   切换        {}   ×  {}",
+                "{}   切换        {}   ×  {}",
+                settings.key_label(8),
                 bag.quick.name(),
                 bag.count(bag.quick)
             ),

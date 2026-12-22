@@ -1,5 +1,19 @@
 use super::*;
 
+const QUAYS: [(f32, f32, usize, f32); 3] = [
+    (9., 7., 35, 3.85),
+    (27., 56., 16, 1.96),
+    (65., 156., 16, 2.4),
+];
+
+fn on_quay(region: Region, p: Vec2) -> bool {
+    region == Region::Reed
+        && QUAYS.iter().any(|&(bank, z, n, width)| {
+            (bank - width - 0.52..=bank + 0.5).contains(&p.x)
+                && (z - 0.84..=z + n as f32 * 0.53 + 0.56).contains(&p.y)
+        })
+}
+
 fn patch(s: &mut Stonework, [a, b, c, d]: [Vec3; 4], color: u32) {
     s.up([a, b, c], color);
     s.up([a, c, d], color);
@@ -64,6 +78,9 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
                 }
                 for side in [-1., 1.] {
                     let p = point(side * (rim + 0.5 + s.random()));
+                    if on_quay(region, p.xz()) {
+                        continue;
+                    }
                     if j % 2 == 0 {
                         let r = s.random() * 0.32 + 0.15;
                         s.crown(p, r, [0x5d6258, 0x838877, 0xaab09c]);
@@ -169,7 +186,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         {
             continue;
         }
-        if road_distance(region, p) < 0.3 {
+        if on_quay(region, p) || road_distance(region, p) < 0.3 {
             continue;
         }
         let q = at(p.x, p.y) - y(0.071);
@@ -231,12 +248,20 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
             }
         }
         Region::Reed => {
-            for i in 0..35 {
-                s.block(
-                    at(7.3, 7. + i as f32 * 0.53) - y(0.1),
-                    vec3(3.9, 0.18, 0.506),
-                    [0xc0824c, 0xa4683a, 0xab7541][i % 3],
-                );
+            for (bank, z, planks, width) in QUAYS {
+                for i in 0..planks {
+                    let pos = at(bank - width * 0.5 + 0.12, z + i as f32 * 0.53);
+                    s.block(
+                        pos - y(0.1),
+                        vec3(width, 0.18, 0.506),
+                        [0xc0824c, 0xa4683a, 0xab7541][i % 3],
+                    );
+                    if i % 7 == 0 {
+                        let q = at(bank + 0.05, pos.z);
+                        s.taper(q - y(0.34), q + y(0.49), 0.132, 0.126, 7, 0x703930);
+                        s.taper(q + y(0.267), q + y(0.394), 0.141, 0.141, 7, 0xdfc182);
+                    }
+                }
             }
         }
     }

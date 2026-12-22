@@ -1,11 +1,14 @@
 mod character;
+mod chime;
 mod combat;
+mod compass;
 mod court;
 mod demo;
 mod demon;
 mod enemy;
 mod expedition;
 mod feedback;
+mod field_profile;
 mod hud;
 mod input;
 mod inventory;
@@ -13,6 +16,7 @@ mod loading;
 mod login;
 mod loot;
 mod movement;
+mod outfit;
 mod pacing;
 mod panels;
 mod profile;
@@ -23,12 +27,14 @@ mod residents;
 mod satchel;
 mod save;
 mod scene;
+mod services;
 mod settings;
 mod skills;
 mod storage;
 mod terrain;
 mod town;
 mod view;
+mod wardrobe_preview;
 mod wild;
 
 use avian3d::prelude::*;
@@ -104,14 +110,17 @@ fn main() {
     let profile = std::env::args().any(|a| a == "--profile");
     let journey = std::env::args().any(|a| a == "--journey-preview");
     let field = std::env::args().any(|a| a == "--field-preview");
-    let scripted = field
-        || journey
+    let residents = std::env::args().any(|a| a == "--residents-preview");
+    let service = std::env::args().any(|a| a == "--service-preview");
+    let wardrobe = std::env::args().any(|a| a == "--wardrobe-preview");
+    let benchmark = std::env::args().any(|a| a == "--field-profile");
+    let warm = service || field || residents || journey || profile || benchmark || wardrobe;
+    let scripted = warm
         || demo
         || battle_demo
-        || profile
         || std::env::args().any(|a| matches!(a.as_str(), "--town-preview" | "--preview"));
     settings::install(&mut app, scripted);
-    if !scripted || profile || journey || field {
+    if !scripted || warm {
         loading::install(&mut app, launched);
     }
     if !demo && !battle_demo && !std::env::args().any(|a| a == "--continuous") {
@@ -129,8 +138,19 @@ fn main() {
     terrain::install(&mut app);
     residents::install(&mut app);
     satchel::install(&mut app);
+    outfit::install(&mut app);
     panels::install(&mut app);
-    if field {
+    compass::install(&mut app);
+    chime::install(&mut app);
+    if benchmark {
+        field_profile::install(&mut app);
+    } else if wardrobe {
+        wardrobe_preview::install(&mut app);
+    } else if service {
+        save::service_preview(&mut app);
+    } else if residents {
+        residents::preview::install(&mut app);
+    } else if field {
         expedition::install(&mut app);
     } else if journey {
         demo::journey(&mut app);

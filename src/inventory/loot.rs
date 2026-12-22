@@ -6,6 +6,13 @@ pub enum EnemyRank {
     Normal,
     Enhanced,
     Elite,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Chapter one has three elites and no separate leader spawn"
+        )
+    )]
     Leader,
     Boss,
 }
@@ -38,6 +45,22 @@ impl Bag {
             Boss => 3 + self.roll(3),
             _ => 0,
         }
+    }
+
+    pub fn field_loot(&mut self, rank: EnemyRank, level: u16) -> Vec<Stack> {
+        let mut drops = self.loot(rank, true);
+        for drop in &mut drops {
+            if drop.item == Item::Jinchuang {
+                drop.item = match level {
+                    120.. => Item::RevivePill,
+                    80.. => Item::JadePill,
+                    40.. => Item::LargePill,
+                    15.. => Item::SmallPill,
+                    _ => Item::Jinchuang,
+                };
+            }
+        }
+        drops
     }
 
     /// Eligibility applies to the ordinary monster's sand roll and pity only.
@@ -74,6 +97,30 @@ impl Bag {
 #[cfg(test)]
 mod tests {
     use super::{Bag, EnemyRank::*};
+
+    #[test]
+    fn regional_medicine_follows_enemy_level_without_changing_drop_odds() {
+        use super::Item::*;
+        for (level, item) in [
+            (14, Jinchuang),
+            (15, SmallPill),
+            (39, SmallPill),
+            (40, LargePill),
+            (80, JadePill),
+            (120, RevivePill),
+        ] {
+            let mut field = Bag::default();
+            let mut original = field.clone();
+            let mut expected = original.loot(Boss, true);
+            expected
+                .iter_mut()
+                .find(|d| d.item == Jinchuang)
+                .unwrap()
+                .item = item;
+            assert_eq!(field.field_loot(Boss, level), expected);
+            assert_eq!(field, original);
+        }
+    }
 
     #[test]
     fn pity_advances_on_eligible_normal_misses_and_resets_on_generation() {

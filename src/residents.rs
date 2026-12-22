@@ -1,4 +1,5 @@
 //! Service providers use the same local coordinates for art, targeting and wayfinding.
+pub mod preview;
 use crate::{
     character::LocalPlayer,
     court::geometry::{Stonework, polar},
@@ -19,7 +20,7 @@ impl Npc {
         match self {
             Self::Inn => vec2(-10.2, 47.6),
             Self::Clerk => vec2(-7.3, -5.4),
-            Self::Keeper => vec2(3.3, -52.2),
+            Self::Keeper => vec2(2.3, -52.6),
             Self::Coach => vec2(-37.2, -26.),
             Self::Smith => vec2(-44.32, -4.63),
             Self::Granny => vec2(-42., 40.7),
@@ -93,9 +94,18 @@ fn spawn(
     });
     let mut token = Stonework::default();
     // A jade lozenge suspended from a narrow brass setting.
-    token.taper(y(-0.23), Vec3::ZERO, 0.01, 0.173, 4, GOLD);
-    token.taper(Vec3::ZERO, y(0.18), 0.173, 0.03, 4, 0xffeb9c);
-    token.taper(y(0.018), y(0.205), 0.143, 0.013, 4, 0x2cb3a0);
+    for (i, (r, color)) in [(0.181, 0x17464c), (0.15, 0xffd477), (0.108, 0x168a87)]
+        .into_iter()
+        .enumerate()
+    {
+        let tip = y(1.24 * r);
+        let edge = Vec3::X * r;
+        token.quad(
+            [-edge, -tip, edge, tip].map(|v| v + Vec3::Z * 0.004 * i as f32),
+            1.,
+            color,
+        );
+    }
     let token = meshes.add(token.finish());
     let town = Npc::ALL
         .into_iter()
@@ -158,6 +168,12 @@ fn animate(
             .rotation
             .slerp(Quat::from_rotation_y(yaw), (8. * time.delta_secs()).min(1.));
         let mut marker = markers.get_mut(children[0]).unwrap();
+        let pitch = if visit.in_town() {
+            town::PITCH
+        } else {
+            crate::view::PITCH
+        };
+        marker.rotation = tr.rotation.inverse() * Quat::from_rotation_x(-pitch);
         marker.translation.y = 2.69 + phase.sin() * 0.072;
         marker.scale = Vec3::splat(if active { 1.4 } else { 1. });
     }
@@ -177,7 +193,6 @@ fn y(h: f32) -> Vec3 {
 fn model(npc: Npc) -> Stonework {
     use Npc::*;
     let mut s = Stonework::default();
-    let s = &mut s;
     let (cloth, trim, hair, bulk) = match npc {
         Inn => (0xab5574, 0xfcbd89, 0x352337, 1.),
         Clerk => (0x3b6796, 0xbce1dd, INK, 0.96),
@@ -270,6 +285,14 @@ fn model(npc: Npc) -> Stonework {
     s.taper(y(1.34), y(1.53), 0.145, 0.248, 9, SKIN);
     s.taper(y(1.53), y(1.71), 0.248, 0.235, 9, SKIN);
     s.taper(y(1.676), y(1.81), 0.264, 0.181, 9, hair);
+    s.taper(
+        vec3(0., 1.398, -0.105),
+        vec3(0., 1.709, -0.075),
+        0.158,
+        0.224,
+        8,
+        hair,
+    );
     for sign in [-1., 1.] {
         s.block(
             vec3(sign * 0.103, 1.56, 0.214),
@@ -291,8 +314,8 @@ fn model(npc: Npc) -> Stonework {
         s.block(bun, vec3(0.4, 0.044, 0.137), trim);
         s.crown(bun + Vec3::X * 0.216, 0.079, [GOLD, trim, PAPER]);
     }
-    accessories(s, npc, left, right, trim);
-    std::mem::take(s)
+    accessories(&mut s, npc, left, right, trim);
+    s
 }
 
 fn basket(s: &mut Stonework, p: Vec3, r: f32, height: f32) {
@@ -323,8 +346,10 @@ fn accessories(s: &mut Stonework, npc: Npc, l: Vec3, r: Vec3, trim: u32) {
     match npc {
         Inn => {
             let book = l + vec3(0.107, 0.078, 0.12);
-            s.block(book, vec3(0.342, 0.483, 0.117), 0x27596c);
-            s.block(book + vec3(0., 0.025, 0.), vec3(0.318, 0.453, 0.085), PAPER);
+            let cover = vec3(0.342, 0.483, 0.117);
+            s.block(book, cover, 0x27596c);
+            let pages = cover - vec3(0.024, 0.030, 0.032);
+            s.block(book + vec3(0., 0.025, 0.), pages, PAPER);
             s.block(
                 book + vec3(-0.092, 0.07, 0.069),
                 vec3(0.079, 0.255, 0.026),

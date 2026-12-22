@@ -21,6 +21,7 @@ pub struct Journal {
     pub drops: Vec<Drop>,
     pub lines: VecDeque<String>,
     pub rare: Option<Item>,
+    pub sand_chime: bool,
     pub milestone: Option<String>,
     cargo: u32,
 }
@@ -33,6 +34,7 @@ impl Journal {
     }
     pub fn scatter(&mut self, scene: Scene, pos: Vec3, stacks: Vec<Stack>) {
         for (i, stack) in stacks.into_iter().enumerate() {
+            self.sand_chime |= stack.item == Item::Sand;
             let delta = Vec2::from_angle(i as f32 * 2.4) * 0.32;
             self.drops.push(Drop {
                 scene,
@@ -116,7 +118,7 @@ pub fn settle(
                     Boss => 450,
                 };
                 q.kill(region, m.kind);
-                let mut stacks = bag.loot(rank, true);
+                let mut stacks = bag.field_loot(rank, m.level);
                 if region == crate::scene::Region::Chama
                     && m.kind == crate::wild::Kind::Fox
                     && q.needs_cargo()
@@ -167,8 +169,10 @@ pub fn settle(
 #[test]
 fn partial_loot_stays_in_the_same_scene_and_f_bypasses_filter() {
     let mut log = Journal::default();
-    let mut bag = Bag::default();
-    bag.slots = vec![Stack::new(Item::RareGear, 1); 99];
+    let mut bag = Bag {
+        slots: vec![Stack::new(Item::RareGear, 1); 99],
+        ..Bag::default()
+    };
     bag.slots.push(Stack::new(Item::Sand, 998));
     bag.filter.blocked_items.insert(Item::RareGear);
     log.scatter(

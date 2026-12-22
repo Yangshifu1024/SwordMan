@@ -223,7 +223,13 @@ pub fn consume(
             continue;
         }
         cursor.0 = cmd.sequence;
-        crate::recall::command(&mut hero, &visit, character.inn, &cmd.actions);
+        crate::recall::command(
+            &mut hero,
+            &visit,
+            character.inn,
+            &cmd.actions,
+            arenas.get_mut(visit.scene),
+        );
         hero.medicine |= cmd.actions.medicine;
         hero.pickup |= cmd.actions.travel == Some(Travel::Practice) && !visit.in_town();
         visit.travel(&cmd.actions, q, p, &mut hero, &mut arenas);

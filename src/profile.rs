@@ -32,17 +32,17 @@ const FRAMES: usize = 360;
 const WARM: usize = 60;
 
 #[derive(Resource, Clone, Default)]
-struct RenderTime(Arc<Mutex<Phases>>);
+pub(crate) struct RenderTime(Arc<Mutex<Phases>>);
 
 #[derive(Default, Clone, Copy)]
-struct Phases {
-    render: u128,
-    surface: u128,
-    pipeline: u128,
-    graph: u128,
-    present: u128,
-    pipelines: usize,
-    sequence: usize,
+pub(crate) struct Phases {
+    pub(crate) render: u128,
+    pub(crate) surface: u128,
+    pub(crate) pipeline: u128,
+    pub(crate) graph: u128,
+    pub(crate) present: u128,
+    pub(crate) pipelines: usize,
+    pub(crate) sequence: usize,
 }
 
 #[derive(Resource)]
@@ -70,21 +70,14 @@ struct Run {
     total: usize,
 }
 
-pub fn install(app: &mut App, launch: Instant) {
-    let render = RenderTime::default();
-    let total = if std::env::args().any(|a| a == "--startup") {
-        180
-    } else {
-        FRAMES * SCENES.len()
-    };
-    if let Some(limit) =
-        std::env::args().find_map(|a| a.strip_prefix("--fps=").and_then(|s| s.parse::<u16>().ok()))
-    {
-        assert!(matches!(limit, 60 | 90 | 120));
-        app.world_mut()
-            .resource_mut::<crate::settings::Settings>()
-            .fps_limit = limit;
+impl RenderTime {
+    pub(crate) fn snapshot(&self) -> Phases {
+        *self.0.lock().unwrap()
     }
+}
+
+pub(crate) fn render_clock(app: &mut App, launch: Instant) {
+    let render = RenderTime::default();
     app.sub_app_mut(RenderApp)
         .insert_resource(render.clone())
         .insert_resource(RenderTimer {
@@ -136,8 +129,25 @@ pub fn install(app: &mut App, launch: Instant) {
                     .after(RenderGraphSystems::Finish),
             ),
         );
-    app.insert_resource(render)
-        .init_resource::<demo::Recording>()
+    app.insert_resource(render);
+}
+
+pub fn install(app: &mut App, launch: Instant) {
+    render_clock(app, launch);
+    let total = if std::env::args().any(|a| a == "--startup") {
+        180
+    } else {
+        FRAMES * SCENES.len()
+    };
+    if let Some(limit) =
+        std::env::args().find_map(|a| a.strip_prefix("--fps=").and_then(|s| s.parse::<u16>().ok()))
+    {
+        assert!(matches!(limit, 60 | 90 | 120));
+        app.world_mut()
+            .resource_mut::<crate::settings::Settings>()
+            .fps_limit = limit;
+    }
+    app.init_resource::<demo::Recording>()
         .insert_resource(Run {
             frame: 0,
             launch,
@@ -248,7 +258,7 @@ fn sample(
         graph,
         present,
         sequence,
-    } = *render.0.lock().unwrap();
+    } = render.snapshot();
     let focused = u8::from(window.focused);
     let elapsed = (run.start - run.launch).as_micros();
     let mut count = 0;

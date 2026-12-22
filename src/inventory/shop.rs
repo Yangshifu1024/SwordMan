@@ -17,6 +17,7 @@ pub enum Product {
 }
 
 impl Product {
+    #[cfg(test)]
     pub const ALL: [Self; 9] = [
         Self::Cake,
         Self::Jinchuang,

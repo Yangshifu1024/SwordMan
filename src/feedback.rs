@@ -88,8 +88,9 @@ struct Paint {
     colors: Vec<Tint>,
 }
 impl Paint {
-    // Two separate folded feathers rise from the flanks and meet above the hat.
-    fn swallow(&mut self, feet: Vec3, ticks: u16, landing: u8, detail: bool) {
+    // The guard turns slightly sideways on the camera axis. Bank away from
+    // that shoulder so even the longest blade leaves both wings visible.
+    fn swallow(&mut self, feet: Vec3, face: Vec2, ticks: u16, landing: u8, detail: bool) {
         let t = ticks.saturating_sub(1) as f32;
         let arrival = landing as f32 / 42.;
         let k = if landing > 0 {
@@ -104,8 +105,15 @@ impl Paint {
             (t / 22.).min(1.)
         };
         let wing = (t / 10.).sin();
-        let p =
-            feet + Vec3::Y * (0.28 + 2.38 * lift + 0.07 * wing) + Vec3::Z * (0.13 - 0.52 * lift);
+        let bank = if face.x - face.y * 0.3 > 0. { -1. } else { 1. };
+        let arc = lift * (1.06 + 0.66 * (1. - lift));
+        let p = feet
+            + vec3(
+                bank * arc,
+                0.28 + 2.67 * lift + 0.07 * wing,
+                0.13 - 0.52 * lift,
+            );
+        let size = size * (1. + 0.19 * lift);
         let y = up() * size;
         let jade = [0.07, 0.88, 0.71, 0.97];
         for side in [-1., 1.] {
@@ -185,6 +193,7 @@ impl Paint {
         feet: Vec3,
         trail: &mut Trail,
         grip: Option<&GlobalTransform>,
+        progress: &crate::progression::Progress,
     ) {
         let c = &hero.combat;
         // Travel and repeated cuts can keep both the same clip and facing.
@@ -241,6 +250,7 @@ impl Paint {
         let Some(grip) = grip else {
             return;
         };
+        let tip = crate::outfit::tip(progress.look());
         let begin = if a.kind == Strike::Plunge {
             7
         } else {
@@ -269,8 +279,8 @@ impl Paint {
                 let dir = Quat::IDENTITY.slerp(turn, t) * u;
                 [
                     origin + dir * 0.72,
-                    origin + dir * 1.54,
-                    origin + dir * 1.62,
+                    origin + dir * (tip - 0.07),
+                    origin + dir * (tip + 0.01),
                 ]
             };
             for k in 0..4 {
@@ -278,13 +288,32 @@ impl Paint {
                 let [x, y, z] = edge((k + 1) as f32 / 4.);
                 self.quad([a, b, y, x], fade(tint, opacity * 0.58));
                 self.quad([b, c, z, y], fade(WHITE, opacity));
+                if progress.glow() == 20 {
+                    self.quad(
+                        [
+                            a.lerp(b, 0.81),
+                            a.lerp(b, 0.85),
+                            x.lerp(y, 0.85),
+                            x.lerp(y, 0.81),
+                        ],
+                        fade(GOLD, opacity),
+                    );
+                }
             }
         }
     }
 }
 
 fn draw(
-    player: Single<(&Hero, &Visit, &crate::loot::Journal), With<LocalPlayer>>,
+    player: Single<
+        (
+            &Hero,
+            &Visit,
+            &crate::loot::Journal,
+            &crate::progression::Progress,
+        ),
+        With<LocalPlayer>,
+    >,
     prefs: Res<crate::settings::Settings>,
     arenas: Res<Arenas>,
     time: Res<Time<Fixed>>,
@@ -293,7 +322,7 @@ fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let (mesh, mut vis, mut trail) = batch.into_inner();
-    let (hero, visit, journal) = player.into_inner();
+    let (hero, visit, journal, progress) = player.into_inner();
     let arena = arenas.get(visit.scene);
     let c = &hero.combat;
     let alpha = if c.stop > 0 {
@@ -384,6 +413,7 @@ fn draw(
     if hero.recall.ticks > 0 || hero.recall.landing > 0 {
         brush.swallow(
             feet,
+            hero.combat.face,
             hero.recall.ticks,
             hero.recall.landing,
             prefs.quality.shadows != crate::settings::Shadows::Off,
@@ -419,7 +449,14 @@ fn draw(
             );
         }
     }
-    brush.sword(hero, visit.scene, feet, &mut trail, grips.iter().next());
+    brush.sword(
+        hero,
+        visit.scene,
+        feet,
+        &mut trail,
+        grips.iter().next(),
+        progress,
+    );
     if let Some((origin, age)) = c.wave {
         let t = age as f32 / 28.;
         let p = origin + Vec3::Y * 0.068;

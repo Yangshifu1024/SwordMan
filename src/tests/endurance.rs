@@ -52,12 +52,21 @@ const ROUTE: &[(f32, f32)] = &[
     (53., 118.),
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Mode {
+    #[default]
+    Hunt,
+    Mixed,
+    Basic,
+}
+
 #[derive(Default)]
 struct Patrol {
     next: usize,
     reverse: bool,
     since: u64,
-    quests: bool,
+    mode: Mode,
+    delivered: u32,
 }
 
 impl Patrol {
@@ -81,7 +90,8 @@ impl Patrol {
         if let Some(d) = target {
             self.since = tick;
             let near = d.length() < 3.1;
-            let ready = h.combat.cooldown[1] == 0 && h.combat.swing.is_none();
+            let ready =
+                self.mode != Mode::Basic && h.combat.cooldown[1] == 0 && h.combat.swing.is_none();
             if near && ready && h.grounded {
                 a.jump = true;
             } else if near && ready {
@@ -129,7 +139,7 @@ impl Patrol {
         let player = local_entity(app);
         let q = app.world().get::<Quests>(player).unwrap();
         let level = app.world().get::<Progress>(player).unwrap().level;
-        let task = q.ready(Npc::Inn).filter(|_| self.quests);
+        let task = q.ready(Npc::Inn).filter(|_| self.mode == Mode::Mixed);
         if !visit(app).in_town() {
             return self.field(app, level, tick, task.is_some());
         }
@@ -150,6 +160,7 @@ impl Patrol {
                 .get_mut(world, player)
                 .unwrap();
             q.deliver(task, Npc::Inn, &mut p, &mut b).unwrap();
+            self.delivered += 1;
             println!("task={} tick={tick}", task.name());
         }
         let d = REGION.gate() - pos;
@@ -167,8 +178,14 @@ impl Patrol {
     }
 }
 
-fn run(quests: bool) {
-    let label = if quests { "mixed" } else { "hunt" };
+#[derive(Clone, Copy, PartialEq)]
+enum Goal {
+    HalfHour,
+    Level15,
+}
+
+fn run(mode: Mode, goal: Goal) {
+    let label = format!("{mode:?}");
     let mut app = simulation();
     app.add_systems(Startup, (town::test_colliders, crate::terrain::colliders));
     let player = app
@@ -191,17 +208,25 @@ fn run(quests: bool) {
     }
     let started = app.world().resource::<Time<Fixed>>().elapsed();
     let clock = Instant::now();
-    let mut patrol = Patrol {
-        quests,
-        ..default()
-    };
+    let mut patrol = Patrol { mode, ..default() };
     let mut dead = HashSet::new();
     let mut rolls = Bag::default();
     let (mut elite, mut potions, mut sand, mut elite_sand, mut used, mut regen) =
         (0, 0, 0, 0, 0, 0);
     let (mut deaths, mut returns, mut field_ticks, mut peak_ai) = (0, 0, 0, 0);
     let mut total = 0;
-    for tick in 1..=TICKS {
+    let mut times = Vec::with_capacity(TICKS as usize);
+    let mut waves = Vec::new();
+    let mut peak_wave = 0;
+    let mut ticks = 0;
+    // Stop a stalled milestone run after 90 simulated minutes.
+    let limit = if goal == Goal::HalfHour {
+        TICKS
+    } else {
+        3 * TICKS
+    };
+    for tick in 1..=limit {
+        ticks = tick;
         let p = app.world().get::<Progress>(player).unwrap();
         let (level, xp, needed) = (p.level, p.xp, p.needed());
         let life = hero(&app).combat.life;
@@ -214,7 +239,10 @@ fn run(quests: bool) {
                 sequence: tick,
                 actions: input,
             });
+        let timer = Instant::now();
         app.update();
+        let micros = timer.elapsed().as_micros();
+        times.push(micros);
         let v = visit(&app);
         let h = hero(&app);
         let b = app.world().get::<Bag>(player).unwrap();
@@ -234,13 +262,14 @@ fn run(quests: bool) {
             peak_ai = peak_ai.max(arena.wild.as_ref().unwrap().full_ai);
             // Replaying the production loot rolls on an isolated bag includes
             // the drops left behind. Check both cursors against the real bag.
+            let before = dead.len();
             for m in arena.mobs.iter().filter(|m| m.hp == 0 && m.fallen == 20) {
                 if !dead.insert(m.id()) {
                     continue;
                 }
                 let rank = m.kind.rank();
                 elite += u32::from(rank == EnemyRank::Elite);
-                for stack in rolls.loot(rank, true) {
+                for stack in rolls.field_loot(rank, m.level) {
                     match stack.item {
                         Item::Jinchuang => potions += stack.count,
                         Item::Sand => {
@@ -254,6 +283,11 @@ fn run(quests: bool) {
                 }
             }
             assert_eq!((rolls.rng, rolls.pity), (b.rng, b.pity));
+            let kills = dead.len() - before;
+            if h.combat.wave.is_some_and(|(_, t)| t == 0) && kills > 1 {
+                waves.push(micros);
+                peak_wave = peak_wave.max(kills);
+            }
             // Positive life change excluding the fixed 50 HP dose. Same-tick
             // incoming damage can reduce this conservative recovery measure.
             regen += (h.combat.life - life - 50 * i32::from(drank)).max(0);
@@ -269,20 +303,27 @@ fn run(quests: bool) {
                 clock.elapsed().as_secs_f64()
             );
         }
+        if goal == Goal::Level15 && p.level >= 15 {
+            break;
+        }
         if p.points() > 0 {
             let mut p = app.world_mut().get_mut::<Progress>(player).unwrap();
             while p.points() > 0 {
-                let index = if p.qigong[6] == 0 { 6 } else { 0 };
+                let index = if mode != Mode::Basic && p.qigong[6] == 0 {
+                    6
+                } else {
+                    0
+                };
                 p.train(index).unwrap();
             }
         }
     }
     let time = app.world().resource::<Time<Fixed>>();
-    assert_eq!(time.elapsed() - started, time.timestep() * TICKS as u32);
+    assert_eq!(time.elapsed() - started, time.timestep() * ticks as u32);
     let b = app.world().get::<Bag>(player).unwrap();
     let p = app.world().get::<Progress>(player).unwrap();
     println!(
-        "{label} ticks={TICKS} field={field_ticks} kills={} elite={elite} peak_ai={peak_ai} level={} xp={total} gold={} drugs_dropped={potions} used={used} left={} regen={regen} sand_dropped={sand} elite_sand={elite_sand} sand_bag={} returns={returns} deaths={deaths} elapsed={:.2}s",
+        "{label} ticks={ticks} field={field_ticks} kills={} elite={elite} peak_ai={peak_ai} level={} xp={total} gold={} drugs_dropped={potions} used={used} left={} regen={regen} sand_dropped={sand} elite_sand={elite_sand} sand_bag={} returns={returns} deaths={deaths} elapsed={:.2}s",
         dead.len(),
         p.level,
         b.gold,
@@ -291,8 +332,43 @@ fn run(quests: bool) {
         clock.elapsed().as_secs_f64()
     );
     assert!(dead.len() > 100 && total > 1_000);
-    assert!(field_ticks > TICKS * 9 / 10);
-    if quests {
+    assert!(field_ticks > ticks * 9 / 10);
+    assert_eq!(patrol.delivered, u32::from(mode == Mode::Mixed));
+    if goal == Goal::Level15 {
+        assert_eq!(p.level, 15, "{label} failed to reach the first milestone");
+        let rate = total as f64 * 60. * 3600. / ticks as f64;
+        println!(
+            "{label} observed_seconds={:.2} xp_per_hour={rate:.2}",
+            ticks as f64 / 60.
+        );
+        for level in [15, 50, 100, 150, 200] {
+            let cost: u64 = (1..level)
+                .map(|level| Progress { level, ..default() }.needed())
+                .sum();
+            if level == 15 {
+                assert_eq!(cost + p.xp, total);
+            } else {
+                println!(
+                    "{label} estimate level={level} cost={cost} constant_rate_hours={:.4}",
+                    cost as f64 / rate
+                );
+            }
+        }
+    }
+    for (kind, mut samples) in [("app.update", times), ("plunge 2+", waves)] {
+        if samples.is_empty() {
+            continue;
+        }
+        samples.sort_unstable();
+        let n = samples.len();
+        println!(
+            "{label} {kind} count={n} p50_us={} p95_us={} p99_us={} peak_wave={peak_wave}",
+            samples[n / 2],
+            samples[95 * n / 100],
+            samples[99 * n / 100]
+        );
+    }
+    if mode == Mode::Mixed {
         assert!(returns > deaths);
     }
     b.validate().unwrap();
@@ -302,11 +378,29 @@ fn run(quests: bool) {
 #[test]
 #[ignore = "30 minutes at 60 Hz, real terrain and first chapter enemies"]
 fn endurance_pure_hunt() {
-    run(false);
+    run(Mode::Hunt, Goal::HalfHour);
 }
 
 #[test]
 #[ignore = "30 minutes including the wolf bounty and trip to the inn"]
 fn endurance_with_quest() {
-    run(true);
+    run(Mode::Mixed, Goal::HalfHour);
+}
+
+#[test]
+#[ignore = "30 minutes using only J and no regeneration skill"]
+fn endurance_basic_attacks() {
+    run(Mode::Basic, Goal::HalfHour);
+}
+
+#[test]
+#[ignore = "Fresh character to Lv.15 without quest rewards"]
+fn milestone_15_pure_hunt() {
+    run(Mode::Hunt, Goal::Level15);
+}
+
+#[test]
+#[ignore = "Fresh character to Lv.15 including the wolf bounty"]
+fn milestone_15_with_quest() {
+    run(Mode::Mixed, Goal::Level15);
 }

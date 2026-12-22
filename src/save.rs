@@ -77,6 +77,7 @@ pub struct Session {
     pub name: Option<String>,
     pub error: Option<String>,
     first: bool,
+    recovered_inn: bool,
     active: bool,
 }
 impl Session {
@@ -88,6 +89,7 @@ impl Session {
             name: None,
             error: None,
             first: false,
+            recovered_inn: false,
             active: false,
         };
         s.reload();
@@ -95,12 +97,14 @@ impl Session {
     }
     pub fn reload(&mut self) {
         self.error = None;
+        self.recovered_inn = false;
         self.name = None;
         self.revision = 0;
         self.data = default();
         match self.store.load(LOCAL) {
             Ok(Some(mut r)) => {
-                if r.data.inn.destination().is_none() {
+                if r.missing_inn || r.data.inn.destination().is_none() {
+                    self.recovered_inn = true;
                     r.data.inn = InnId::RAIN;
                 }
                 if let Err(err) = r.data.validate() {
@@ -118,7 +122,10 @@ impl Session {
     pub fn location_label(&self) -> &'static str {
         crate::town::nearest(self.data.safe.into()).name
     }
-    fn write(&mut self, next: Profile) -> Result<(), String> {
+    pub fn snapshot(&self) -> Profile {
+        self.data.clone()
+    }
+    pub fn write(&mut self, next: Profile) -> Result<(), String> {
         next.validate()?;
         self.revision = self.store.commit(LOCAL, self.revision, &next)?;
         self.data = next;
@@ -129,7 +136,7 @@ impl Session {
             return Err(e.clone());
         }
         let name = validate_name(name)?;
-        if self.data.name != name {
+        if self.data.name != name || self.recovered_inn {
             let first = self.revision == 0;
             self.write(Profile {
                 name: name.clone(),
@@ -196,7 +203,9 @@ fn restore(
     *v = Visit::start();
     h.reset_to(Hero::in_town(data.safe.into()));
     h.combat.life = data.life;
-    if session.first {
+    if session.recovered_inn {
+        panels.notify("原客栈登记已失效，已重新登记听雨客栈".into());
+    } else if session.first {
         panels.notify(format!(
             "掌柜    {}少侠，里面请！\n没听见钟，我还当是天亮早了。",
             c.name
@@ -322,5 +331,184 @@ fn rename_changes_only_name_and_invalid_records_are_protected() {
     let mut bad = Session::open(folder.clone());
     assert!(bad.enter("新档").is_err());
     assert_eq!(s.store.load(LOCAL).unwrap().unwrap().data, trained);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Exercise the live panel, transaction and reload path in an isolated directory.
+pub fn service_preview(app: &mut App) {
+    let folder = PathBuf::from(format!("target/services/{}", std::process::id()));
+    let mut session = Session::open(folder);
+    session.enter("沈听澜").unwrap();
+    session.first = false;
+    let mut p = session.snapshot();
+    use crate::inventory::{Item, Stack};
+    p.progress.level = 50;
+    p.progress.enhancement = 14;
+    p.safe = (crate::quests::Npc::Smith.position() + Vec2::X * 1.25).to_array();
+    p.bag
+        .grant(
+            12000,
+            &[Stack::new(Item::Sand, 36), Stack::new(Item::Jinchuang, 2)],
+        )
+        .unwrap();
+    p.bag.unlocked.extend([
+        crate::inventory::Product::FishSeal,
+        crate::inventory::Product::PineSeal,
+    ]);
+    session.write(p).unwrap();
+    app.insert_resource(session)
+        .init_resource::<crate::demo::Recording>()
+        .add_systems(
+            PreUpdate,
+            (
+                restore.before(crate::panels::input),
+                service_keys
+                    .after(restore)
+                    .after(bevy::input::InputSystems)
+                    .before(crate::panels::input)
+                    .run_if(not(resource_exists::<crate::loading::Loading>)),
+            ),
+        )
+        .add_systems(Last, checkpoint);
+}
+fn service_keys(
+    mut frame: Local<u32>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut cmd: Commands,
+    local: Single<(&mut Hero, &Progress, &crate::inventory::Bag), With<LocalPlayer>>,
+    session: Res<Session>,
+    pending: Query<(), With<Screenshot>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use crate::{inventory::Item, quests::Npc};
+    use KeyCode::*;
+    let (mut h, p, b) = local.into_inner();
+    *frame += 1;
+    let n = *frame;
+    keys.reset_all();
+    if n == 44 {
+        h.reset_to(Hero::in_town(Npc::Herbalist.position() + Vec2::Y * 1.3));
+    }
+    if n == 74 {
+        h.reset_to(Hero::in_town(Npc::Inn.position() + Vec2::Y * 1.3));
+    }
+    let key = match n {
+        6 | 49 | 81 => Some(KeyE),
+        11 | 16 | 28 | 54 | 59 => Some(Enter),
+        22 | 32 | 41 | 68 | 91 => Some(Escape),
+        25 => Some(KeyG),
+        35 => Some(KeyT),
+        99 => Some(KeyC),
+        _ => None,
+    };
+    if let Some(k) = key {
+        keys.press(k);
+    }
+    if matches!(n, 4 | 9 | 14 | 19 | 30 | 38 | 56 | 62 | 86 | 96 | 102) {
+        cmd.spawn(Screenshot::primary_window())
+            .observe(save_to_disk(format!("target/service-{n}.png")));
+    }
+    if n > 110 && pending.is_empty() {
+        let saved = session.store.load(LOCAL).unwrap().unwrap().data;
+        assert_eq!(
+            (p.enhancement, p.qigong[0], b.count(Item::Jinchuang)),
+            (15, 1, 3)
+        );
+        assert_eq!(saved.progress, *p);
+        assert_eq!(saved.bag, *b);
+        exit.write(AppExit::Success);
+    }
+}
+
+#[test]
+fn removed_inn_is_repaired_once_when_entering_and_progress_survives() {
+    let folder = std::env::temp_dir().join(format!("swordman-inn-{}", std::process::id()));
+    let old = Profile {
+        name: "行舟".into(),
+        inn: InnId(900),
+        life: 32,
+        ..default()
+    };
+    let store = FileStore::new(folder.clone());
+    store.commit(LOCAL, 0, &old).unwrap();
+    let mut s = Session::open(folder.clone());
+    assert!(s.recovered_inn);
+    assert_eq!(store.load(LOCAL).unwrap().unwrap().data, old);
+    s.enter("行舟").unwrap();
+    let s = Session::open(folder.clone());
+    assert!(!s.recovered_inn);
+    assert_eq!(
+        s.data,
+        Profile {
+            inn: InnId::RAIN,
+            ..old
+        }
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn forge_never_publishes_a_trade_that_failed_to_commit() {
+    use crate::{
+        inventory::{Bag, Item, Stack},
+        quests::Npc,
+        scene::Arenas,
+        settings::{Menu, Settings},
+    };
+    let folder = std::env::temp_dir().join(format!("swordman-forge-{}", std::process::id()));
+    let mut session = Session::open(folder.clone());
+    let mut profile = Profile {
+        name: "听雨".into(),
+        ..default()
+    };
+    profile
+        .bag
+        .grant(12000, &[Stack::new(Item::Sand, 36)])
+        .unwrap();
+    session.write(profile.clone()).unwrap();
+    session.name = Some(profile.name.clone());
+    let mut app = App::new();
+    app.init_resource::<Panels>()
+        .init_resource::<Menu>()
+        .init_resource::<Settings>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Arenas>()
+        .insert_resource(session)
+        .add_systems(PreUpdate, crate::panels::input);
+    let e = app
+        .world_mut()
+        .spawn((
+            LocalPlayer,
+            Character::swordsman(LOCAL, &profile.name, WeaponId(1)),
+            Visit::start(),
+            Hero::in_town(Npc::Smith.position() + Vec2::X * 1.25),
+            profile.bag.clone(),
+        ))
+        .id();
+    let tap = |app: &mut App, key| {
+        let mut k = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        k.reset_all();
+        k.press(key);
+        app.update();
+    };
+    tap(&mut app, KeyCode::KeyE);
+    assert!(app.world().resource::<Panels>().blocks());
+    tap(&mut app, KeyCode::Enter);
+    // Another session renames the character between the quote and confirmation.
+    let mut concurrent = Session::open(folder.clone());
+    concurrent.enter("归舟").unwrap();
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(app.world().get::<Bag>(e).unwrap(), &profile.bag);
+    assert_eq!(app.world().get::<Progress>(e).unwrap(), &profile.progress);
+    assert_eq!(Session::open(folder.clone()).data, concurrent.data);
+    // Re-open at the latest revision and prove the same input does buy one level.
+    app.insert_resource(concurrent)
+        .insert_resource(Panels::default());
+    app.world_mut().get_mut::<Character>(e).unwrap().name = "归舟".into();
+    for key in [KeyCode::KeyE, KeyCode::Enter, KeyCode::Enter] {
+        tap(&mut app, key);
+    }
+    assert_eq!(app.world().get::<Progress>(e).unwrap().enhancement, 1);
+    assert_eq!(Session::open(folder.clone()).data.progress.enhancement, 1);
     std::fs::remove_dir_all(folder).unwrap();
 }

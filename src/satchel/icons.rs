@@ -10,7 +10,7 @@ use bevy::{
 use std::collections::BTreeMap;
 
 #[derive(Resource)]
-pub(super) struct Icons(pub BTreeMap<Option<Item>, Handle<Image>>);
+pub(crate) struct Icons(pub BTreeMap<Option<Item>, Handle<Image>>);
 
 pub(super) fn load(mut cmd: Commands, mut images: ResMut<Assets<Image>>) {
     cmd.insert_resource(Icons(
@@ -35,7 +35,7 @@ impl Canvas {
     // Convex polygons on a 48-unit square. Coordinates progress clockwise.
     fn facet(&mut self, color: u32, points: &[(i32, i32)]) {
         let [_, r, g, b] = color.to_be_bytes();
-        for (i, pixel) in self.0.chunks_exact_mut(4).enumerate() {
+        for (i, pixel) in self.0.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = 2 * (i % SIDE) as i32 + 1;
             let y = 2 * (i / SIDE) as i32 + 1;
             let mut last = points[points.len() - 1];
@@ -193,4 +193,181 @@ fn paint(item: Option<Item>) -> Image {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     )
+}
+
+/// Reuse inventory facets for the six action slots. J and K have airborne variants.
+pub(crate) fn emblem(index: usize) -> Image {
+    let mut c = Canvas(vec![0; SIDE * SIDE * 4]);
+    let ice = 0xc5ffff;
+    let teal = 0x34899b;
+    match index {
+        0 | 6 => {
+            c.facet(ice, &[(3, 36), (21, 16), (44, 6), (25, 22)]);
+            c.facet(JADE, &[(3, 36), (25, 22), (44, 6), (27, 26)]);
+            c.facet(teal, &[(11, 43), (28, 30), (44, 16), (31, 33)]);
+            if index == 6 {
+                c.facet(GOLD, &[(6, 23), (12, 5), (23, 3)]);
+            }
+        }
+        1 | 7 => {
+            c.facet(GOLD, &[(5, 8), (10, 4), (39, 33), (35, 37)]);
+            c.facet(LIGHT, &[(16, 24), (25, 15), (44, 32), (32, 42)]);
+            c.facet(0xce7132, &[(16, 24), (25, 15), (31, 21), (22, 30)]);
+            if index == 7 {
+                c.facet(ice, &[(4, 33), (29, 44), (10, 43)]);
+                c.diamond(ice, 39, 9, 5);
+            }
+        }
+        2 => {
+            for n in [0, 15] {
+                c.facet(JADE, &[(5 + n, 7), (27 + n, 24), (14 + n, 24)]);
+                c.facet(ice, &[(14 + n, 24), (27 + n, 24), (5 + n, 41)]);
+            }
+        }
+        3 => {
+            for n in [0, 14] {
+                c.facet(ice, &[(24, 3 + n), (42, 21 + n), (24, 14 + n)]);
+                c.facet(JADE, &[(6, 21 + n), (24, 3 + n), (24, 14 + n)]);
+            }
+        }
+        _ => {
+            c.facet(ice, &[(2, 6), (26, 19), (22, 26)]);
+            c.facet(JADE, &[(22, 24), (46, 7), (30, 29)]);
+            c.facet(teal, &[(23, 22), (28, 28), (10, 42)]);
+            c.facet(JADE, &[(25, 20), (31, 45), (21, 26)]);
+            c.diamond(LIGHT, 25, 17, 5);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: SIDE as u32,
+            height: SIDE as u32,
+            ..default()
+        },
+        TextureDimension::D2,
+        c.0,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// Name-card seals. Opposing fish are cut out of round cinnabar; the pine,
+/// ridgeline and river are printed in positive relief on a square of paper.
+pub(crate) fn seal(product: crate::inventory::Product) -> Image {
+    use crate::inventory::Product;
+    const PAPER: u32 = 0xffe6b3;
+    const PALE: u32 = 0xfff4cf;
+    const RED: u32 = 0xc83a29;
+    const SHADE: u32 = 0x922c27;
+    const SUN: u32 = 0xf96b3c;
+    let mut c = Canvas(vec![0; SIDE * SIDE * 4]);
+    match product {
+        Product::FishSeal => {
+            for (radius, color) in [(23, PALE), (22, SHADE), (20, PAPER), (19, RED)] {
+                let ring = std::array::from_fn::<_, 12, _>(|i| {
+                    let angle = (i as f32 + 0.5) * std::f32::consts::TAU / 12.;
+                    let (y, x) = angle.sin_cos();
+                    (
+                        24 + (x * radius as f32).round() as i32,
+                        24 + (y * radius as f32).round() as i32,
+                    )
+                });
+                c.facet(color, &ring);
+            }
+            for side in [-1, 1] {
+                let mut cut = |color, points: &[(i32, i32)]| {
+                    let points: Vec<_> = points
+                        .iter()
+                        .map(|&(x, y)| (24 + side * (x - 24), 24 + side * (y - 24)))
+                        .collect();
+                    c.facet(color, &points);
+                };
+                cut(
+                    PAPER,
+                    &[(9, 19), (15, 14), (23, 12), (32, 17), (21, 22), (12, 22)],
+                );
+                cut(PALE, &[(9, 19), (15, 14), (23, 12), (19, 18)]);
+                cut(0xf7b477, &[(18, 18), (25, 18), (23, 22), (17, 24)]);
+                cut(PAPER, &[(27, 17), (34, 12), (34, 18)]);
+                cut(PAPER, &[(29, 17), (35, 16), (39, 22)]);
+                cut(SHADE, &[(14, 16), (16, 18), (14, 20), (12, 18)]);
+            }
+        }
+        Product::PineSeal => {
+            for (lo, color) in [(2, PALE), (3, RED), (5, PAPER)] {
+                let hi = 48 - lo;
+                c.facet(
+                    color,
+                    &[
+                        (lo + 2, lo),
+                        (hi - 2, lo),
+                        (hi, lo + 2),
+                        (hi, hi - 2),
+                        (hi - 2, hi),
+                        (lo + 2, hi),
+                        (lo, hi - 2),
+                        (lo, lo + 2),
+                    ],
+                );
+            }
+            // Round sun, overlapping crags and their shadow planes.
+            c.facet(
+                SUN,
+                &[
+                    (33, 8),
+                    (37, 8),
+                    (39, 10),
+                    (39, 14),
+                    (37, 16),
+                    (33, 16),
+                    (31, 14),
+                    (31, 10),
+                ],
+            );
+            c.facet(SUN, &[(9, 30), (23, 10), (37, 30)]);
+            c.facet(RED, &[(23, 10), (37, 30), (27, 30)]);
+            c.facet(PAPER, &[(23, 15), (26, 23), (23, 20)]);
+            c.facet(PAPER, &[(23, 15), (23, 20), (18, 22)]);
+            c.facet(RED, &[(20, 30), (34, 18), (41, 30)]);
+            c.facet(SHADE, &[(34, 18), (41, 30), (32, 30)]);
+            // One tiered pine near the left bank.
+            c.facet(SHADE, &[(12, 15), (14, 15), (16, 34), (12, 34)]);
+            for (y, w) in [(10, 5), (15, 6), (20, 7)] {
+                c.facet(SHADE, &[(13, y), (13 + w, y + 8), (13 - w, y + 8)]);
+            }
+            c.facet(RED, &[(7, 31), (20, 31), (29, 34), (7, 34)]);
+            c.facet(RED, &[(34, 32), (41, 32), (41, 39), (23, 39)]);
+            c.facet(RED, &[(8, 36), (24, 36), (16, 39), (8, 39)]);
+        }
+        _ => unreachable!("only the two ink-shop seals have a name-card imprint"),
+    }
+    Image::new(
+        Extent3d {
+            width: SIDE as u32,
+            height: SIDE as u32,
+            ..default()
+        },
+        TextureDimension::D2,
+        c.0,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+#[test]
+fn impressions_have_distinct_silhouettes_and_interior_cuts() {
+    use crate::inventory::Product;
+    let fish = seal(Product::FishSeal).data.unwrap();
+    let pine = seal(Product::PineSeal).data.unwrap();
+    let at = |pixels: &[u8], x: usize, y: usize| {
+        let offset = 4 * (2 * y * SIDE + 2 * x);
+        <[u8; 4]>::try_from(&pixels[offset..offset + 4]).unwrap()
+    };
+    // Round corners versus squared paper and matching dark eyes across the centre.
+    assert_eq!(at(&fish, 5, 5)[3], 0);
+    assert_eq!(at(&pine, 5, 5)[3], 255);
+    assert_eq!(at(&fish, 14, 18), [0x92, 0x2c, 0x27, 255]);
+    assert_eq!(at(&fish, 34, 30), [0x92, 0x2c, 0x27, 255]);
+    assert_eq!(at(&pine, 35, 12), [0xf9, 0x6b, 0x3c, 255]);
+    assert_ne!(at(&fish, 24, 24), at(&pine, 24, 24));
 }

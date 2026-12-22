@@ -1,5 +1,5 @@
 //! Local inventory overlay. The surrounding panel owns pause and dismissal.
-mod icons;
+pub(crate) mod icons;
 mod ui;
 
 use crate::{
@@ -121,7 +121,12 @@ impl Selection {
         *cursor = rows[..row].iter().sum::<usize>() + col;
     }
 
-    fn shortcuts(&mut self, keys: &ButtonInput<KeyCode>, bag: &Bag) -> Option<Action> {
+    fn shortcuts(
+        &mut self,
+        keys: &ButtonInput<KeyCode>,
+        bag: &Bag,
+        dose: KeyCode,
+    ) -> Option<Action> {
         use KeyCode::*;
         if let Some(i) = [Digit1, Digit2, Digit3, Digit4, Digit5]
             .iter()
@@ -148,7 +153,7 @@ impl Selection {
             keys.just_pressed(KeyR).then_some(Action::Reset)
         } else if keys.just_pressed(KeyL) {
             Some(Action::Lock)
-        } else if keys.just_pressed(KeyQ) {
+        } else if keys.just_pressed(dose) {
             Some(Action::Cycle)
         } else if keys.just_pressed(KeyA) {
             Some(Action::Auto(next(&THRESHOLDS, bag.auto)))
@@ -225,7 +230,7 @@ fn input(
             .find(|(_, pos)| pos.cursor_over)
             .map(|(a, _)| *a)
     } else {
-        selection.shortcuts(&keys, &bag)
+        selection.shortcuts(&keys, &bag, settings.extra[0])
     };
     if let Some(action) = action {
         selection.apply(action, &mut bag);

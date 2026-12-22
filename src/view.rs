@@ -156,6 +156,7 @@ fn bind(
         let Ok((name, joint)) = joints.get(id) else {
             continue;
         };
+        crate::outfit::bind(&mut cmd, id, name.as_str());
         if name.as_str() == "Grip" {
             cmd.entity(id).insert(crate::feedback::Grip);
         }
@@ -189,6 +190,7 @@ fn bind(
 }
 
 fn pose(
+    progress: Single<&crate::progression::Progress, With<LocalPlayer>>,
     hero: Single<&Hero, With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
@@ -251,7 +253,13 @@ fn pose(
                     if idx == 1 && a.kind == Strike::Rising && !a.has_hit() && a.t > 7 {
                         (0, 0.)
                     } else {
-                        (5 + a.kind as usize, a.animation_frame())
+                        let pose = if a.kind == Strike::Plunge && (14..=20).contains(&a.frame()) {
+                            let contact = 14. + progress.look() as f32 * 0.5;
+                            contact + (34. - contact) * a.frame().saturating_sub(17) as f32 / 3.
+                        } else {
+                            a.animation_frame()
+                        };
+                        (5 + a.kind as usize, pose)
                     }
                 }
                 _ => (clip, frame),

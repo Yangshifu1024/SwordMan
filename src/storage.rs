@@ -15,6 +15,7 @@ pub trait Store {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
+    pub missing_inn: bool,
     pub revision: u64,
     pub data: Profile,
 }
@@ -64,12 +65,14 @@ impl Store for FileStore {
         if file.revision == 0 || file.data.get("id").is_none() {
             return Err("角色存档缺少有效的版本或身份".into());
         }
+        let missing_inn = file.data.get("inn").is_none();
         let data: Profile = serde_json::from_value(file.data)
             .map_err(|_| "无法读取角色资料，请检查存档或更新游戏")?;
         if data.id != id {
             return Err("角色身份与存档不符".into());
         }
         Ok(Some(Record {
+            missing_inn,
             revision: file.revision,
             data,
         }))
@@ -141,10 +144,11 @@ mod tests {
     }
 
     fn profile(id: u64, name: &str) -> Profile {
-        let mut data = Profile::default();
-        data.id = CharacterId(id);
-        data.name = name.to_owned();
-        data
+        Profile {
+            id: CharacterId(id),
+            name: name.to_owned(),
+            ..Profile::default()
+        }
     }
 
     #[test]

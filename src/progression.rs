@@ -251,7 +251,7 @@ impl Progress {
             crit: 0.05 + 0.01 * f32::from(focus),
             crit_damage: 1.5 + 0.05 * f32::from(critical),
             dodge: 0.03 + 0.01 * f32::from(evasion),
-            speed: 5.4 * (1. + 0.008 * f32::from(pace)),
+            speed: crate::movement::SPEED * (1. + 0.008 * f32::from(pace)),
             regen: (1 + n / 10) * i32::from(recovery),
             penetration: 0.02 * f32::from(pierce),
             healing: 1. + 0.02 * f32::from(medicine),

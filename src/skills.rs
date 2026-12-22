@@ -101,6 +101,11 @@ impl Strike {
                 )
             }
         };
+        let degrees = if tier == 0 {
+            self.data().degrees
+        } else {
+            degrees
+        };
         Skill {
             name,
             effect,

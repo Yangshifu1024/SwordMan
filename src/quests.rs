@@ -417,12 +417,24 @@ impl Quests {
         )
     }
 
-    pub fn summary(&self, level: u16) -> String {
+    pub fn tracker(&self, level: u16) -> Option<(&'static str, String)> {
         match self.current() {
-            Some(q) => format!("{}   ·   {}", q.name(), self.status(q, level)),
-            None if self.muted => String::new(),
-            None => "第一章委托已全部完成".into(),
+            Some(q) => Some((q.name(), self.status(q, level))),
+            None if self.muted => None,
+            None => Some(("第一章委托已全部完成", String::new())),
         }
+    }
+
+    #[cfg(test)]
+    fn summary(&self, level: u16) -> String {
+        self.tracker(level)
+            .map_or_else(String::new, |(name, detail)| {
+                if detail.is_empty() {
+                    name.into()
+                } else {
+                    format!("{name}   ·   {detail}")
+                }
+            })
     }
 
     pub fn list(&self, level: u16) -> String {

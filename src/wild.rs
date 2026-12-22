@@ -90,6 +90,13 @@ pub(crate) struct Home {
 }
 
 impl Home {
+    // The opt-in rendered stress test moves packs into the station courtyard.
+    // Move the leash with each actor so the normal AI can pursue and attack.
+    pub(crate) fn profile_at_station(&mut self, local: Vec2) {
+        self.pos = local;
+        self.zone = 7;
+    }
+
     fn local(self, p: Vec3) -> Vec2 {
         (p - self.region.origin()).xz()
     }

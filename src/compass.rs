@@ -1,0 +1,618 @@
+//! A north-up local chart. Static roads and live markers share map-local
+//! metres, with a single texture instead of one UI entity per enemy.
+use crate::{
+    character::LocalPlayer,
+    enemy::Arena,
+    movement::Hero,
+    panels::Panels,
+    progression::Progress,
+    quests::{Npc, Quests},
+    residents,
+    scene::{Arenas, Region, Scene},
+    settings::{Menu, Settings},
+    town::{self, Visit},
+};
+use bevy::{
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    ui::FocusPolicy,
+};
+
+const WIDTH: usize = 216;
+const HEIGHT: usize = 120;
+const CENTER: Vec2 = vec2(WIDTH as f32 / 2., HEIGHT as f32 / 2.);
+const GOLD: Color = Color::srgb_u8(254, 216, 146);
+const JADE: Color = Color::srgb_u8(110, 240, 219);
+const GREEN: Color = Color::srgb_u8(135, 255, 148);
+const PAPER: Color = Color::srgb_u8(240, 238, 212);
+
+#[derive(Component)]
+struct Compass;
+#[derive(Component)]
+struct Chart;
+#[derive(Component)]
+enum Line {
+    Region,
+    Nearby,
+    Task,
+    Goal,
+}
+
+pub fn install(app: &mut App) {
+    app.add_systems(
+        Update,
+        update
+            .run_if(not(resource_exists::<crate::loading::Loading>))
+            .run_if(not(resource_exists::<crate::login::Login>)),
+    );
+}
+
+fn u(v: f32) -> Val {
+    vmin(v / 6.48)
+}
+
+pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
+    cmd.spawn((
+        Compass,
+        Node {
+            position_type: PositionType::Absolute,
+            right: u(14.),
+            top: u(12.),
+            width: u(WIDTH as f32 + 2.),
+            flex_direction: FlexDirection::Column,
+            border: UiRect::all(u(1.)),
+            padding: UiRect::axes(Val::ZERO, u(4.)),
+            ..default()
+        },
+        Visibility::Hidden,
+        GlobalZIndex(8),
+        BackgroundColor(Color::srgba_u8(9, 34, 42, 228)),
+        BorderColor::all(Color::srgba_u8(224, 186, 110, 201)),
+        Pickable::IGNORE,
+        FocusPolicy::Pass,
+    ))
+    .with_children(|ui| {
+        for (role, size) in [
+            (Line::Region, 15.),
+            (Line::Nearby, 13.),
+            (Line::Task, 15.),
+            (Line::Goal, 13.),
+        ] {
+            let header = matches!(role, Line::Region);
+            ui.spawn((
+                role,
+                Text::default(),
+                TextFont {
+                    font: FontSource::Handle(font.clone()),
+                    font_size: FontSize::VMin(size / 6.48),
+                    ..default()
+                },
+                TextColor(PAPER),
+                Node {
+                    margin: UiRect::axes(u(8.), u(2.)),
+                    ..default()
+                },
+                Pickable::IGNORE,
+                FocusPolicy::Pass,
+            ));
+            if header {
+                ui.spawn((
+                    Chart,
+                    ImageNode::default().with_mode(NodeImageMode::Stretch),
+                    Node {
+                        width: u(WIDTH as f32),
+                        height: u(HEIGHT as f32),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                    FocusPolicy::Pass,
+                ));
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+struct Refresh {
+    scene: Option<Scene>,
+    next: f64,
+    image: Option<Handle<Image>>,
+    pixels: Vec<u8>,
+}
+
+fn update(
+    player: Single<(&Hero, &Visit, &Progress, &Quests), With<LocalPlayer>>,
+    arenas: Res<Arenas>,
+    panels: Res<Panels>,
+    menu: Res<Menu>,
+    settings: Res<Settings>,
+    time: Res<Time<Real>>,
+    mut visible: Single<&mut Visibility, With<Compass>>,
+    mut image_node: Single<&mut ImageNode, With<Chart>>,
+    mut labels: Query<(&Line, &mut Text, &mut TextColor)>,
+    mut images: ResMut<Assets<Image>>,
+    mut refresh: Local<Refresh>,
+) {
+    let (hero, visit, progress, quests) = player.into_inner();
+    if visit.map || menu.blocks_game() || panels.blocks() {
+        visible.set_if_neq(Visibility::Hidden);
+        refresh.scene = None;
+        return;
+    }
+    visible.set_if_neq(Visibility::Inherited);
+    let scene = visit.scene;
+    let now = time.elapsed_secs_f64();
+    if refresh.scene == Some(scene) && now < refresh.next && !settings.is_changed() {
+        return;
+    }
+    refresh.scene = Some(scene);
+    refresh.next = now + 1. / 20.;
+    let arena = arenas.get(scene);
+    let focus = hero.feet(1.).xz() - origin(scene);
+    let destination = quests.destination();
+    let (quest, goal) = quests
+        .tracker(progress.level)
+        .unwrap_or(("任务列表", String::new()));
+    let quest_color = if destination.is_some() { GREEN } else { GOLD };
+    let map = match scene {
+        Scene::Town => "青墨镇",
+        Scene::Field(r) => r.name(),
+        Scene::Court(_) => "青岚庭",
+    };
+
+    for (role, mut text, mut color) in &mut labels {
+        let (content, tint) = match role {
+            Line::Region if matches!(scene, Scene::Court(_)) => {
+                (format!("{map}     ·     ↑ 北"), GOLD)
+            }
+            Line::Region => (
+                format!("{map}    ↑ 北      [ {} ] 地图", settings.key_label(17)),
+                GOLD,
+            ),
+            Line::Nearby => (
+                annotation(scene, focus, panels.mark, destination, arena),
+                JADE,
+            ),
+            Line::Task => (
+                format!("[ {} ]   {quest}", settings.key_label(16)),
+                quest_color,
+            ),
+            Line::Goal => (
+                goal.replace("级   ", "级\n"),
+                if destination.is_some() { GREEN } else { PAPER },
+            ),
+        };
+        text.set_if_neq(Text::new(content));
+        color.set_if_neq(TextColor(tint));
+    }
+
+    refresh.pixels.resize(WIDTH * HEIGHT * 4, 0);
+    let mut map = Map::new(&mut refresh.pixels, scene, focus);
+    map.paint(
+        arena,
+        hero.combat.face,
+        panels.mark,
+        destination,
+        quests.north_open(),
+    );
+    if let Some(handle) = &refresh.image {
+        if images.get(handle).and_then(|i| i.data.as_ref()) != Some(&refresh.pixels)
+            && let Some(mut image) = images.get_mut(handle)
+        {
+            image
+                .data
+                .as_mut()
+                .unwrap()
+                .copy_from_slice(&refresh.pixels);
+        }
+    } else {
+        let handle = images.add(Image::new(
+            Extent3d {
+                width: WIDTH as u32,
+                height: HEIGHT as u32,
+                ..default()
+            },
+            TextureDimension::D2,
+            refresh.pixels.clone(),
+            TextureFormat::Rgba8UnormSrgb,
+            default(),
+        ));
+        image_node.image = handle.clone();
+        refresh.image = Some(handle);
+    }
+}
+
+fn origin(scene: Scene) -> Vec2 {
+    match scene {
+        Scene::Town => town::ORIGIN.xz(),
+        Scene::Field(r) => r.origin().xz(),
+        Scene::Court(_) => Vec2::ZERO,
+    }
+}
+
+fn annotation(
+    scene: Scene,
+    focus: Vec2,
+    mark: Option<Region>,
+    destination: Option<Npc>,
+    arena: &Arena,
+) -> String {
+    let distance = |name: &str, p: Vec2| format!("◆  {name}    {:.0} 米", p.distance(focus));
+    match scene {
+        Scene::Town => {
+            if let Some(npc) = destination {
+                return distance(npc.name(), npc.position());
+            }
+            if let Some(r) = mark {
+                return distance(r.name(), r.gate());
+            }
+            if let Some(npc) = Npc::ALL
+                .into_iter()
+                .filter(|n| n.position().distance(focus) <= 14.)
+                .min_by(|a, b| {
+                    a.position()
+                        .distance_squared(focus)
+                        .total_cmp(&b.position().distance_squared(focus))
+                })
+            {
+                return distance(npc.name(), npc.position());
+            }
+            if let Some(r) = Region::near_gate(focus) {
+                return format!("城门  ·  通往{}", r.name());
+            }
+            town::nearest(focus).name.into()
+        }
+        Scene::Field(r) => {
+            if destination.is_some() || mark.is_some_and(|m| m != r) {
+                return distance("回青墨镇", r.entry());
+            }
+            if r == Region::Chama && focus.distance(residents::DRIVER) < 21. {
+                return distance("落铃驿马夫", residents::DRIVER);
+            }
+            if r == Region::Reed && focus.distance(residents::FERRY) < 16. {
+                return distance("渡船", residents::FERRY);
+            }
+            let count = arena
+                .mobs
+                .iter()
+                .filter(|m| {
+                    m.hp > 0 && (m.pos.xz() - origin(scene)).distance_squared(focus) <= 20. * 20.
+                })
+                .count();
+            format!("方圆 20 米    敌人 {count}")
+        }
+        Scene::Court(_) => format!("演武场    守卫 {}", arena.remaining()),
+    }
+}
+
+const BRASS: u32 = 0xffcf76;
+const DONE: u32 = 0x86ff8c;
+const WATER: u32 = 0x15415b;
+const DARK: u32 = 0x08202b;
+const ROAD: u32 = 0x557063;
+
+struct Map<'a> {
+    pixels: &'a mut [u8],
+    scene: Scene,
+    focus: Vec2,
+    scale: f32,
+}
+
+impl<'a> Map<'a> {
+    fn new(pixels: &'a mut [u8], scene: Scene, focus: Vec2) -> Self {
+        let scale = match scene {
+            Scene::Town => 2.6,
+            Scene::Field(_) => 3.,
+            Scene::Court(_) => 6.,
+        };
+        Self {
+            pixels,
+            scene,
+            focus,
+            scale,
+        }
+    }
+
+    fn point(&self, p: Vec2) -> Vec2 {
+        CENTER + (p - self.focus) * self.scale
+    }
+
+    /// Keep off-screen directions at the chart's rim with the correct bearing.
+    fn bearing(&self, p: Vec2) -> Vec2 {
+        let offset = self.point(p) - CENTER;
+        let ratio = (offset.abs() / (CENTER - Vec2::splat(9.))).max_element();
+        CENTER + offset / ratio.max(1.)
+    }
+
+    fn put(&mut self, x: i32, y: i32, color: u32) {
+        if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
+            let index = (y as usize * WIDTH + x as usize) * 4;
+            self.pixels[index..index + 4].copy_from_slice(&((color << 8) | 255).to_be_bytes());
+        }
+    }
+
+    fn diamond(&mut self, point: Vec2, radius: i32, color: u32) {
+        let p = point.round().as_ivec2();
+        if !(p - CENTER.as_ivec2())
+            .abs()
+            .cmple(CENTER.as_ivec2() + IVec2::splat(radius))
+            .all()
+        {
+            return;
+        }
+        for y in -radius..=radius {
+            let w = radius - y.abs();
+            for x in -w..=w {
+                self.put(p.x + x, p.y + y, color);
+            }
+        }
+    }
+
+    fn npc(&mut self, local: Vec2) {
+        let p = self.point(local);
+        self.diamond(p, 6, DARK);
+        self.diamond(p, 5, BRASS);
+        self.diamond(p, 3, 0x37dcc4);
+        self.diamond(p, 1, DARK);
+    }
+
+    fn gate(&mut self, p: Vec2, color: u32) {
+        let p = p.round().as_ivec2();
+        for x in -6_i32..=6 {
+            for y in -4..=4 {
+                if y <= -3 || (3..=4).contains(&x.abs()) || y == -1 && x.abs() < 4 {
+                    self.put(p.x + x, p.y + y, color);
+                }
+            }
+        }
+    }
+
+    fn target(&mut self, p: Vec2, color: u32) {
+        let p = self.bearing(p);
+        self.diamond(p, 8, DARK);
+        self.diamond(p, 7, color);
+        self.diamond(p, 4, DARK);
+        self.diamond(p, 2, color);
+    }
+
+    fn player(&mut self, face: Vec2) {
+        for y in -10..=10 {
+            for x in -10..=10 {
+                let d = vec2(x as f32, y as f32);
+                let z = d.dot(face);
+                let side = d.perp_dot(face).abs();
+                let edge = (side * 1.9 + z - 8.).max(-z - 3. - side * 0.55);
+                if edge <= 1.5 {
+                    let color = if edge > 0. {
+                        DARK
+                    } else if side < 2. {
+                        0xfff7de
+                    } else {
+                        0x60f4e9
+                    };
+                    self.put(x + CENTER.x as i32, y + CENTER.y as i32, color);
+                }
+            }
+        }
+    }
+
+    fn road(&mut self, a: Vec2, b: Vec2, width: f32) {
+        let (a, b) = (self.point(a), self.point(b));
+        let d = b - a;
+        let radius = width * self.scale * 0.32;
+        let min = (a.min(b) - Vec2::splat(radius)).as_ivec2().max(IVec2::ZERO);
+        let max = (a.max(b) + Vec2::splat(radius))
+            .as_ivec2()
+            .min((CENTER * 2.).as_ivec2());
+        for y in min.y..=max.y {
+            for x in min.x..=max.x {
+                let p = vec2(x as f32, y as f32) - a;
+                let t = (p.dot(d) / d.length_squared()).clamp(0., 1.);
+                if (p - d * t).length_squared() <= radius * radius {
+                    self.put(x, y, ROAD);
+                }
+            }
+        }
+    }
+
+    fn paint(
+        &mut self,
+        arena: &Arena,
+        face: Vec2,
+        mark: Option<Region>,
+        destination: Option<Npc>,
+        north_open: bool,
+    ) {
+        for y in 0..HEIGHT as i32 {
+            for x in 0..WIDTH as i32 {
+                let local = self.focus + (vec2(x as f32, y as f32) - CENTER) / self.scale;
+                self.put(x, y, surface(self.scene, local));
+            }
+        }
+        if let Scene::Field(r) = self.scene {
+            for &(track, width) in crate::terrain::routes(r) {
+                for edge in track.windows(2) {
+                    self.road(edge[0], edge[1], width);
+                }
+            }
+        }
+        for mob in &arena.mobs {
+            if mob.hp <= 0 {
+                continue;
+            }
+            let p = self.point(mob.pos.xz() - origin(self.scene));
+            if mob.elite() {
+                self.diamond(p, 6, DARK);
+                self.diamond(p, 5, BRASS);
+                self.diamond(p, 3, 0xff4a54);
+            } else {
+                self.diamond(p, 3, DARK);
+                self.diamond(p, 2, 0xff7760);
+            }
+        }
+        match self.scene {
+            Scene::Town => {
+                for r in Region::ALL {
+                    self.gate(
+                        self.point(r.gate()),
+                        if r == Region::Gorge && !north_open {
+                            0xa08c82
+                        } else {
+                            BRASS
+                        },
+                    );
+                }
+                for npc in Npc::ALL {
+                    self.npc(npc.position());
+                }
+                if let Some(r) = mark {
+                    self.target(r.gate(), BRASS);
+                }
+                if let Some(npc) = destination {
+                    self.target(npc.position(), DONE);
+                }
+            }
+            Scene::Field(r) => {
+                if r == Region::Chama {
+                    self.npc(residents::DRIVER);
+                }
+                if r == Region::Reed {
+                    self.npc(residents::FERRY);
+                }
+                self.gate(self.bearing(r.entry()), BRASS);
+                if destination.is_some() {
+                    self.target(r.entry(), DONE);
+                }
+            }
+            Scene::Court(_) => {}
+        }
+        self.player(face);
+    }
+}
+
+/// Simplified plan of the street grid, river bend, bridges and field crossings.
+fn surface(scene: Scene, p: Vec2) -> u32 {
+    let Vec2 { x, y } = p;
+    match scene {
+        Scene::Court(_) => {
+            if x.abs() > 9. || !(-6.2..=7.8).contains(&y) {
+                return DARK;
+            }
+            if crate::court::height(p) > 0. {
+                return ROAD;
+            }
+        }
+        Scene::Town => {
+            if !(-76.0..=84.).contains(&x) || !(-55.0..=61.).contains(&y) {
+                return DARK;
+            }
+            if x.abs() < 3.4
+                || y.abs() < 3.4
+                || (y + 21.).abs() < 2.3
+                || (y - 24.).abs() < 2.3
+                || (x + 24.).abs() < 1.9 && (-55.0..34.).contains(&y)
+                || (x - 39.).abs() < 2. && (-52.0..38.).contains(&y)
+                || (y - 49.).abs() < 1.9 && (-25.0..0.).contains(&x)
+            {
+                return ROAD;
+            }
+            let river = if y <= 32. {
+                (22.0..=34.).contains(&x)
+            } else if x >= 45. {
+                (43.0..=55.).contains(&y)
+            } else {
+                (121.0..=529.).contains(&p.distance_squared(vec2(45., 32.)))
+            };
+            if river {
+                return WATER;
+            }
+        }
+        Scene::Field(region) => {
+            if x.abs() > 105. || !(0.0..=240.).contains(&y) {
+                return DARK;
+            }
+            if region == Region::Chama && (145.0..=155.).contains(&y) {
+                return if (x + 25.).abs() < 4.5 || (x - 65.).abs() < 3. {
+                    ROAD
+                } else {
+                    WATER
+                };
+            }
+            if region == Region::Reed && (x > 65. || x > 47. && y < 108. || x > 9. && y < 38.) {
+                return WATER;
+            }
+        }
+    }
+    if x.rem_euclid(10.) < 0.35 || y.rem_euclid(10.) < 0.35 {
+        0x294d4f
+    } else {
+        0x193a40
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bearing_is_north_up_at_the_edge_and_at_full_range() {
+        let mut data = vec![];
+        let chart = Map::new(&mut data, Scene::Town, town::SPAWN);
+        assert_eq!(chart.point(town::SPAWN), CENTER);
+        let west = chart.bearing(Region::Pine.gate());
+        assert!(west.x < CENTER.x && west.y < CENTER.y);
+        assert!(west.y >= 8.);
+        let delta = Region::Pine.gate() - town::SPAWN;
+        assert!((west - CENTER).normalize().dot(delta.normalize()) > 0.9999);
+        assert_eq!(
+            chart.bearing(Npc::Inn.position()),
+            chart.point(Npc::Inn.position())
+        );
+        assert!(chart.bearing(Region::Chama.gate()).y > CENTER.y);
+    }
+
+    #[test]
+    fn crossings_and_ferry_banks_remain_visible() {
+        for y in [-21., 0., 24.] {
+            assert_eq!(surface(Scene::Town, vec2(28., y)), ROAD);
+        }
+        assert_eq!(surface(Scene::Town, vec2(28., 12.)), WATER);
+        let chama = Scene::Field(Region::Chama);
+        assert_eq!(surface(chama, vec2(-25., 150.)), ROAD);
+        assert_eq!(surface(chama, vec2(65., 150.)), ROAD);
+        assert_eq!(surface(chama, vec2(0., 150.)), WATER);
+        let pier = Scene::Field(Region::Reed);
+        assert_ne!(surface(pier, residents::FERRY), WATER);
+        assert_eq!(surface(pier, residents::FERRY + Vec2::X * 6.), WATER);
+    }
+
+    fn has_color(pixels: &[u8], color: u32) -> bool {
+        pixels
+            .as_chunks::<4>()
+            .0
+            .contains(&((color << 8) | 255).to_be_bytes())
+    }
+
+    #[test]
+    fn map_redraw_drops_old_battle_and_delivery_markers() {
+        let mut data = vec![0; WIDTH * HEIGHT * 4];
+        let mut arena = Arena::battle();
+        for mob in &mut arena.mobs {
+            if mob.elite() {
+                mob.hp = 0;
+            }
+        }
+        let mut court = Map::new(&mut data, Scene::Court(1), Vec2::ZERO);
+        court.paint(&arena, Vec2::X, None, None, false);
+        assert!(has_color(&data, 0xff7760));
+        assert!(!has_color(&data, 0xff4a54));
+        let mut town = Map::new(&mut data, Scene::Town, town::SPAWN);
+        town.paint(&Arena::default(), -Vec2::Y, None, Some(Npc::Ink), false);
+        assert!(!has_color(&data, 0xff7760));
+        assert!(has_color(&data, DONE));
+        let mut field = Map::new(&mut data, Scene::Field(Region::Chama), vec2(0., 30.));
+        field.paint(&Arena::default(), Vec2::Y, None, None, false);
+        assert!(!has_color(&data, DONE));
+        assert!(has_color(&data, BRASS));
+    }
+}

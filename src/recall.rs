@@ -41,11 +41,23 @@ fn interrupted(h: &mut Hero) {
     h.recall.notice = Some("归燕诀已打断");
 }
 
-pub fn unavailable(h: &Hero, v: &Visit, inn: InnId) -> Option<&'static str> {
+pub fn unavailable(
+    h: &Hero,
+    v: &Visit,
+    inn: InnId,
+    arena: &crate::enemy::Arena,
+) -> Option<&'static str> {
     if matches!(v.scene, Scene::Court(_)) {
         return Some("演武中无法施展");
     }
-    if let Scene::Field(crate::scene::Region::Gorge) = v.scene
+    if arena
+        .wild
+        .as_ref()
+        .is_some_and(|pop| pop.region == crate::scene::Region::Gorge)
+        && arena
+            .mobs
+            .iter()
+            .any(|m| m.kind == crate::wild::Kind::Boss && m.hp > 0)
         && (h.feet(1.) - crate::scene::Region::Gorge.origin())
             .xz()
             .distance(crate::wild::BOSS_HOME)
@@ -74,7 +86,7 @@ pub fn unavailable(h: &Hero, v: &Visit, inn: InnId) -> Option<&'static str> {
     }
     None
 }
-pub fn command(h: &mut Hero, v: &Visit, inn: InnId, a: &Actions) {
+pub fn command(h: &mut Hero, v: &Visit, inn: InnId, a: &Actions, arena: &crate::enemy::Arena) {
     let request = a.travel == Some(Travel::ReturnToInn);
     let acted = a.jump
         || a.direction != Vec2::ZERO
@@ -86,7 +98,7 @@ pub fn command(h: &mut Hero, v: &Visit, inn: InnId, a: &Actions) {
             interrupted(h)
         }
     } else if request && !acted {
-        if let Some(reason) = unavailable(h, v, inn) {
+        if let Some(reason) = unavailable(h, v, inn, arena) {
             h.recall.notice = Some(reason);
             return;
         }
@@ -143,6 +155,7 @@ fn bind_confirm_cancel_save_and_damage_on_the_last_tick() {
                 travel: Some(Travel::ReturnToInn),
                 ..default()
             },
+            &crate::enemy::Arena::default(),
         );
         for _ in 0..299 {
             finish(&mut h, &mut v, inn);
@@ -160,4 +173,28 @@ fn bind_confirm_cancel_save_and_damage_on_the_last_tick() {
         finish(&mut h, &mut v, inn);
         assert_eq!(h.placement, u64::from(!damage));
     }
+}
+
+#[test]
+fn defeated_boss_releases_recall_until_a_rematch_starts() {
+    use crate::{enemy::Arena, scene::Region::Gorge, wild::BOSS_HOME};
+    let mut arena = Arena::wild(Gorge);
+    let v = Visit {
+        scene: Scene::Field(Gorge),
+        ..default()
+    };
+    let h = Hero::field(Gorge, BOSS_HOME);
+    assert_eq!(
+        unavailable(&h, &v, InnId::RAIN, &arena),
+        Some("决战中无法施展")
+    );
+    arena
+        .mobs
+        .iter_mut()
+        .find(|m| m.kind == crate::wild::Kind::Boss)
+        .unwrap()
+        .hp = 0;
+    assert_eq!(unavailable(&h, &v, InnId::RAIN, &arena), None);
+    assert!(arena.reset_boss());
+    assert!(unavailable(&h, &v, InnId::RAIN, &arena).is_some());
 }

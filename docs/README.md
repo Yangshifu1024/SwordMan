@@ -12,7 +12,8 @@
 | 首次加载、画面呈现和最新实测 | [Metal System Trace 与加载界面](metal-performance.md) |
 | 查阅第一轮优化和复测方法 | [五场景帧时间分析和复测步骤](performance.md) |
 | 调整青墨镇和规划章节 | [当前开放范围、地标和章节设想](world/qingmo.md) |
-| 制作首张野外地图 | [茶马古道地形与场景稿](world/chama.md) · [分群与重生参数](game-design.md#spawns) |
+| 查看续航、掉落与 93 怪实测 | [茶马古道实测与复现](field-balance.md) |
+| 维护首张野外地图 | [茶马古道地形与场景稿](world/chama.md) · [分群与重生参数](game-design.md#spawns) |
 | 增加建筑、制作通用部件 | [Sculta 资源库、源文件、导出与放置](environment/README.md) |
 
 后续开发以[游戏设计文档](game-design.md)中的已确认决策为依据。查当前可玩行为时看项目说明，查模型、武器和特效时看美术规范。调整平衡数值时同步更新设计文档中的首轮参数和对应验收案例。

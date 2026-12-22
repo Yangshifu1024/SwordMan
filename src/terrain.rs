@@ -268,22 +268,26 @@ fn landmarks(region: Region) -> Vec<Lot> {
             add(Shed, 30., 151., 7., 4., 3.2);
         }
         Region::Reed => {
-            // A quay and three ferries along the eastern bank.
+            // The channel comes alongside the road again at the raider camp.
             for (x, z, w, d) in [
                 (57., 19., 96., 38.),
-                (76., 73., 58., 70.),
+                (66., 60., 78., 44.),
+                (76., 95., 58., 26.),
                 (85., 174., 40., 132.),
             ] {
                 add(Water, x, z, w, d, 10.);
             }
-            for (x, z) in [(12., 13.), (50., 64.), (68., 160.)] {
+            for (x, z) in [(11., 13.), (28.8, 60.), (68., 160.)] {
                 add(Ferry, x, z, 2.4, 6.4, 0.);
             }
-            for i in 0..10 {
-                add(Reeds, 7.9, 4. + i as f32 * 3.5, 1., 2., 0.8);
+            for z in [4., 7.5, 18., 21.5, 25., 28.5, 32., 35.5] {
+                add(Reeds, 9.94, z, 1., 2., 0.);
+            }
+            for z in [43., 46., 49., 52., 55., 65., 68., 71., 74., 77., 80.] {
+                add(Reeds, 26.6, z, 0.8, 1.2, 0.8);
             }
             add(Shed, -10., 20., 6., 5., 3.);
-            add(Shed, 31., 60., 5., 5., 3.);
+            add(Shed, 17., 45., 5., 5., 3.);
         }
         Region::Gorge => {
             for (x, z) in [
@@ -512,7 +516,7 @@ fn reveal(
         let fade = !visit.map
             && d.x.abs() < cover.half.x + 0.55
             && d.z + cover.half.z > 0.
-            && near * 0.81 < d.y + cover.half.y + 0.25;
+            && near * crate::view::PITCH.tan() < d.y + cover.half.y + 0.25;
         let target = if fade { &paint.ghost } else { &paint.matte };
         if mat.0 != *target {
             mat.0 = target.clone();
