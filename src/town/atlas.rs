@@ -42,7 +42,7 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
             BackgroundColor(Color::srgb_u8(12, 32, 39)),
         ));
     }
-    for i in 0..CHAMA.len() {
+    for i in 0..label_count() {
         cmd.spawn((
             Stop(i),
             Node {
@@ -161,9 +161,20 @@ const CHAMA: [(&str, Vec2); 10] = [
     ("马夫", vec2(6., 223.)),
 ];
 
+fn label_count() -> usize {
+    Region::ALL
+        .into_iter()
+        .map(|r| crate::terrain::stops(r).len())
+        .fold(CHAMA.len(), usize::max)
+}
+
 fn stop(r: Region, i: usize) -> Option<(&'static str, Vec2)> {
+    let stops = crate::terrain::stops(r);
+    if !stops.is_empty() {
+        return stops.get(i).copied();
+    }
     if r == Region::Chama {
-        return Some(CHAMA[i]);
+        return CHAMA.get(i).copied();
     }
     match i {
         0 => Some(CHAMA[0]),
@@ -234,7 +245,8 @@ pub(super) fn landscape(
             && let Ok(p) = cam.world_to_viewport(tr, pos)
         {
             node.display = Display::Flex;
-            node.left = px(p.x - 23.);
+            let half_width = 6. + 6.5 * name.chars().count() as f32;
+            node.left = px(p.x - half_width);
             node.top = px(p.y - 11.);
             if label.0 != name {
                 label.0 = name.into();
@@ -243,6 +255,20 @@ pub(super) fn landscape(
             node.display = Display::None;
         }
     }
+}
+
+#[test]
+fn map_labels_follow_the_authored_stops_without_spilling_into_another_map() {
+    for region in Region::ALL {
+        let stops = crate::terrain::stops(region);
+        if !stops.is_empty() {
+            let labels: Vec<_> = (0..label_count()).filter_map(|i| stop(region, i)).collect();
+            assert_eq!(labels, stops);
+        }
+    }
+    assert_eq!(stop(Region::Chama, CHAMA.len()), None);
+    assert_eq!(stop(Region::Pine, 1), Some(("松烟窑场", vec2(-6., 38.))));
+    assert!(crate::terrain::stops(Region::Pine).contains(&("云松栈道", vec2(56., 113.))));
 }
 
 #[test]

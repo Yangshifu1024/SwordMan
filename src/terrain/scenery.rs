@@ -557,6 +557,10 @@ pub(super) fn draw(s: &mut Stonework, lot: Lot, region: Region) {
         Horse => horse(s, p),
         Pillar => pillar(s, p, w, h, gorge),
         Ferry => ferry(s, p),
+        Cliff => structures::cliff(s, p, w, d, h),
+        Timber => structures::timber(s, p, w, d, h),
+        RampUp | RampDown | Deck => structures::walkway(s, p, lot),
+        Railing => structures::rail(s, p, d, h),
         Reeds => reeds(s, p),
     }
 }

@@ -126,7 +126,7 @@ impl Home {
 
     fn valid(self, point: Vec2, actors: &[Target<'_>], mobs: &[Demon]) -> bool {
         self.in_bounds(point)
-            && self.region.walkable(point)
+            && self.region.spawnable(point)
             && actors
                 .iter()
                 .all(|a| self.local(a.pos).distance_squared(point) >= 16.)
@@ -215,12 +215,22 @@ impl Arena {
             pack(1, -78., 61., 5, 1, &[WolfKing]);
             pack(3, 59., 89., 10, 1, &[Chief]);
             pack(7, 5., 208., 15, 1, &[Iron]);
+        } else if let Some(camps) = crate::terrain::camps(region) {
+            for (zone, camp) in camps.iter().enumerate() {
+                pack(
+                    zone as u8,
+                    camp.center.x,
+                    camp.center.y,
+                    camp.level,
+                    camp.count,
+                    camp.kinds,
+                );
+            }
         } else {
             let (min, max, mix, final_kind): (u16, u16, &[Kind], Kind) = match region {
-                Region::Pine => (12, 30, &[Beast, Wolf, Bandit], Chief),
                 Region::Reed => (15, 35, &[Raider, Archer, Wraith], Iron),
                 Region::Gorge => (30, 50, &[Wraith, Armored, Beast], Boss),
-                Region::Chama => unreachable!(),
+                Region::Chama | Region::Pine => unreachable!(),
             };
             let centers = [
                 (-6., 38.),
@@ -459,6 +469,37 @@ mod tests {
                 (low..=high).contains(&m.level) && region.walkable((m.pos - region.origin()).xz())
             }));
         }
+    }
+
+    #[test]
+    fn ridge_camps_use_the_same_road_and_marker_data_and_release_at_the_gate() {
+        let region = Region::Pine;
+        let mut arena = Arena::wild(region);
+        let camps = crate::terrain::camps(region).unwrap();
+        let mut spawned = arena.mobs.iter();
+        for camp in camps {
+            for i in 0..camp.count {
+                let m = spawned.next().unwrap();
+                assert_eq!(m.kind, camp.kinds[i % camp.kinds.len()]);
+                assert_eq!(m.level, camp.level);
+                let local = (m.pos - region.origin()).xz();
+                assert!(region.spawnable(local) && local.distance(camp.center) < 9.);
+            }
+        }
+        assert!(spawned.next().is_none());
+        let chief = arena.mobs.last().unwrap();
+        let &(label, marker) = crate::terrain::stops(region).last().unwrap();
+        assert_eq!(label, chief.kind.name());
+        assert!(marker.distance((chief.pos - region.origin()).xz()) < 0.01);
+        let mut combat = Combat::default();
+        let pop = arena.wild.as_mut().unwrap();
+        let first = arena.mobs[0].pos;
+        pop.prepare(&mut arena.mobs, &[target(&mut combat, first)]);
+        let chasing = |mob: &&Demon| mob.home.unwrap().chase;
+        assert_eq!(arena.mobs.iter().filter(chasing).count(), camps[0].count);
+        let safe = region.origin() + vec3(0., 0., region.entry().y);
+        pop.prepare(&mut arena.mobs, &[target(&mut combat, safe)]);
+        assert_eq!(arena.mobs.iter().filter(chasing).count(), 0);
     }
 
     #[test]

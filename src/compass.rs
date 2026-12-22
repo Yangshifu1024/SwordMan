@@ -287,17 +287,31 @@ fn annotation(
                     m.hp > 0 && (m.pos.xz() - origin(scene)).distance_squared(focus) <= 20. * 20.
                 })
                 .count();
+            // Keep delivery, transport and return-to-town guidance above
+            // nearby landmarks. Use the same local metres as the atlas.
+            if let Some(&(name, _)) = crate::terrain::stops(r)
+                .iter()
+                .filter(|(_, point)| point.distance_squared(focus) <= 20. * 20.)
+                .min_by(|(_, a), (_, b)| {
+                    a.distance_squared(focus)
+                        .total_cmp(&b.distance_squared(focus))
+                })
+            {
+                return format!("{name}  ·  20 米内敌人 {count}");
+            }
             format!("方圆 20 米    敌人 {count}")
         }
         Scene::Court(_) => format!("演武场    守卫 {}", arena.remaining()),
     }
 }
 
+const LANDMARK: u32 = 0xc8daa7;
 const BRASS: u32 = 0xffcf76;
 const DONE: u32 = 0x86ff8c;
 const WATER: u32 = 0x15415b;
 const DARK: u32 = 0x08202b;
 const ROAD: u32 = 0x557063;
+const DECK: u32 = 0xad8550;
 
 struct Map<'a> {
     pixels: &'a mut [u8],
@@ -404,7 +418,7 @@ impl<'a> Map<'a> {
         }
     }
 
-    fn road(&mut self, a: Vec2, b: Vec2, width: f32) {
+    fn road(&mut self, a: Vec2, b: Vec2, width: f32, color: u32) {
         let (a, b) = (self.point(a), self.point(b));
         let d = b - a;
         let radius = width * self.scale * 0.32;
@@ -417,7 +431,7 @@ impl<'a> Map<'a> {
                 let p = vec2(x as f32, y as f32) - a;
                 let t = (p.dot(d) / d.length_squared()).clamp(0., 1.);
                 if (p - d * t).length_squared() <= radius * radius {
-                    self.put(x, y, ROAD);
+                    self.put(x, y, color);
                 }
             }
         }
@@ -440,8 +454,21 @@ impl<'a> Map<'a> {
         if let Scene::Field(r) = self.scene {
             for &(track, width) in crate::terrain::routes(r) {
                 for edge in track.windows(2) {
-                    self.road(edge[0], edge[1], width);
+                    self.road(edge[0], edge[1], width, ROAD);
                 }
+            }
+            if let Some((track, width)) = crate::terrain::raised_route(r) {
+                for edge in track.windows(2) {
+                    self.road(edge[0], edge[1], width, DECK);
+                }
+            }
+            // Place landmarks below live enemy and NPC markers. The first
+            // stop is the town gate, already drawn with an off-screen bearing.
+            for &(_, local) in crate::terrain::stops(r).iter().skip(1) {
+                let p = self.point(local);
+                self.diamond(p, 5, DARK);
+                self.diamond(p, 4, LANDMARK);
+                self.diamond(p, 2, DARK);
             }
         }
         for mob in &arena.mobs {
@@ -599,6 +626,33 @@ mod tests {
             .as_chunks::<4>()
             .0
             .contains(&((color << 8) | 255).to_be_bytes())
+    }
+
+    #[test]
+    fn ridge_landmarks_share_atlas_coordinates_and_yield_to_quest_guidance() {
+        let scene = Scene::Field(Region::Pine);
+        let arena = Arena::default();
+        let (name, at) = crate::terrain::stops(Region::Pine)[1];
+        let focus = at + vec2(7., 0.);
+        let note = annotation(scene, focus, None, None, &arena);
+        assert!(note.contains(name) && note.contains("20 米内敌人 0"));
+        for (mark, destination) in [(Some(Region::Reed), None), (None, Some(Npc::Ink))] {
+            let note = annotation(scene, focus, mark, destination, &arena);
+            assert!(note.contains("回青墨镇"));
+        }
+        let mut data = vec![0; WIDTH * HEIGHT * 4];
+        let mut chart = Map::new(&mut data, scene, focus);
+        chart.paint(&arena, Vec2::Y, None, None, false);
+        let point = chart.point(at).as_uvec2();
+        let pixel = (point.y as usize * WIDTH + point.x as usize + 4) * 4;
+        assert_eq!(
+            &data[pixel..pixel + 4],
+            &((LANDMARK << 8) | 255).to_be_bytes()
+        );
+        assert!(!has_color(&data, DECK));
+        let mut bridge = Map::new(&mut data, scene, vec2(56., 112.));
+        bridge.paint(&arena, Vec2::Y, None, None, false);
+        assert!(has_color(&data, DECK));
     }
 
     #[test]

@@ -1,8 +1,10 @@
 //! Chapter one. Coordinates are local metres east and south of each trailhead.
 //! The collision plan is shared by Avian, spawn validation and ranged sight lines.
 mod ground;
+mod pine;
 mod preparation;
 mod scenery;
+mod structures;
 
 use crate::{
     court::geometry::{Stonework, polar},
@@ -95,8 +97,60 @@ const PASS: &[Vec2] = &[
 
 pub(crate) type Route = (&'static [Vec2], f32);
 
+// Road intersections, camp locations and map labels share local coordinates.
+// Combat owns the behaviour and timers of each enemy life.
+pub(crate) struct Camp {
+    pub center: Vec2,
+    pub level: u16,
+    pub count: usize,
+    pub kinds: &'static [crate::wild::Kind],
+}
+
+impl Camp {
+    const fn new(
+        center: Vec2,
+        level: u16,
+        count: usize,
+        kinds: &'static [crate::wild::Kind],
+    ) -> Self {
+        Self {
+            center,
+            level,
+            count,
+            kinds,
+        }
+    }
+}
+
+struct Plan {
+    roads: &'static [Route],
+    stops: &'static [(&'static str, Vec2)],
+    camps: &'static [Camp],
+}
+
+fn plan(region: Region) -> Option<&'static Plan> {
+    match region {
+        Region::Pine => Some(&pine::PLAN),
+        _ => None,
+    }
+}
+
+pub(crate) fn camps(region: Region) -> Option<&'static [Camp]> {
+    plan(region).map(|p| p.camps)
+}
+
+pub(crate) fn stops(region: Region) -> &'static [(&'static str, Vec2)] {
+    plan(region).map_or(&[], |p| p.stops)
+}
+
+pub(crate) fn raised_route(region: Region) -> Option<Route> {
+    (region == Region::Pine).then(pine::raised_route)
+}
+
 pub(crate) fn routes(region: Region) -> &'static [Route] {
-    if region == Region::Chama {
+    if let Some(p) = plan(region) {
+        p.roads
+    } else if region == Region::Chama {
         &[
             (MAIN, 8.8),
             (TEA, 5.),
@@ -144,6 +198,12 @@ enum Kind {
     Stone,
     Cargo,
     Arch,
+    Cliff,
+    Timber,
+    RampUp,
+    Deck,
+    RampDown,
+    Railing,
 }
 use Kind::*;
 
@@ -156,6 +216,10 @@ struct Lot {
 }
 
 impl Lot {
+    fn raised_path(self) -> bool {
+        matches!(self.kind, RampUp | Deck | RampDown)
+    }
+
     fn contains(&self, p: Vec2, margin: f32) -> bool {
         (p - self.center)
             .abs()
@@ -244,29 +308,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
             }
             add(Shed, -4.5, 218., 7., 5., 3.3);
         }
-        Region::Pine => {
-            for (x, z) in [
-                (-9., 16.),
-                (-17., 38.),
-                (35., 64.),
-                (-46., 84.),
-                (26., 109.),
-                (4., 190.),
-            ] {
-                add(Kiln, x, z, 4.8, 4.8, 3.6);
-            }
-            for i in 0..7 {
-                add(
-                    Pine,
-                    6.5 + i as f32 * 0.8,
-                    14. + i as f32 * 3.,
-                    0.63,
-                    0.63,
-                    5.5,
-                );
-            }
-            add(Shed, 30., 151., 7., 4., 3.2);
-        }
+        Region::Pine => pine::landmarks(&mut add),
         Region::Reed => {
             // The channel comes alongside the road again at the raider camp.
             for (x, z, w, d) in [
@@ -351,17 +393,69 @@ fn landmarks(region: Region) -> Vec<Lot> {
     lots
 }
 
+struct Geometry {
+    region: Region,
+    lots: Vec<Lot>,
+    surfaces: Vec<Lot>,
+}
+
+// Foot shadows and ground telegraphs only need the handful of elevated
+// surfaces. Do not scan every tree in the region for each marker.
+pub(crate) fn height(region: Region, local: Vec2) -> f32 {
+    for surface in &region.geometry().surfaces {
+        if surface.contains(local, 0.) {
+            let along = (local.y - surface.center.y) / surface.size.y;
+            return surface.height
+                * match surface.kind {
+                    Steps | RampUp => 0.5 + along,
+                    RampDown => 0.5 - along,
+                    _ => 1.,
+                };
+        }
+    }
+    0.
+}
+
 impl Region {
+    fn geometry(self) -> &'static Geometry {
+        static MAPS: LazyLock<[Geometry; Region::ALL.len()]> = LazyLock::new(|| {
+            Region::ALL.map(|region| {
+                let lots = landmarks(region);
+                let surfaces = lots
+                    .iter()
+                    .copied()
+                    .filter(|lot| lot.raised_path() || matches!(lot.kind, Steps | Terrace))
+                    .collect();
+                Geometry {
+                    region,
+                    lots,
+                    surfaces,
+                }
+            })
+        });
+        MAPS.iter().find(|map| map.region == self).unwrap()
+    }
+
     fn lots(self) -> &'static [Lot] {
-        static LAYOUTS: LazyLock<[(Region, Vec<Lot>); 4]> =
-            LazyLock::new(|| Region::ALL.map(|region| (region, landmarks(region))));
-        &LAYOUTS.iter().find(|(r, _)| *r == self).unwrap().1
+        &self.geometry().lots
+    }
+
+    fn open(self, local: Vec2, on_ground: bool) -> bool {
+        local.x.abs() <= 104.5
+            && (0.5..=239.5).contains(&local.y)
+            && !self
+                .lots()
+                .iter()
+                .any(|p| (on_ground || !p.raised_path()) && p.contains(local, 0.5))
     }
 
     pub fn walkable(self, local: Vec2) -> bool {
-        local.x.abs() <= 104.5
-            && (0.5..=239.5).contains(&local.y)
-            && !self.lots().iter().any(|p| p.contains(local, 0.5))
+        self.open(local, false)
+    }
+
+    // Enemies spawn at ground level. Never spawn inside a raised bridge.
+    pub(crate) fn spawnable(self, local: Vec2) -> bool {
+        self.open(local, true)
     }
 
     pub fn clear_line(self, from: Vec2, to: Vec2) -> bool {
@@ -391,13 +485,17 @@ pub fn colliders(mut cmd: Commands) {
         for l in region.lots().iter().filter(|l| l.height > 0.) {
             let p = at(l.center.x, l.center.y) + y(l.height * 0.5);
             let (w, d) = (l.size.x, l.size.y);
-            if l.kind == Steps {
-                // A continuous incline under the stair treads allows ordinary walking.
-                let rot = Quat::from_rotation_x(-(l.height / d).atan());
+            if matches!(l.kind, Steps | RampUp | RampDown) {
+                // A continuous incline under the planks or stair treads.
+                let sign = if l.kind == RampDown { 1. } else { -1. };
+                let rot = Quat::from_rotation_x(sign * (l.height / d).atan());
+                // Fill the tall ramp down to the ground so a side approach
+                // cannot slide the capsule underneath the sloping surface.
+                let depth = if l.kind == Steps { 0.2 } else { l.height + 0.2 };
                 parts.push((
-                    p - rot * y(0.1),
+                    p - rot * y(depth * 0.5),
                     rot,
-                    Collider::cuboid(w, 0.2, d.hypot(l.height)),
+                    Collider::cuboid(w, depth, d.hypot(l.height)),
                 ));
             } else {
                 parts.push((p, Quat::IDENTITY, Collider::cuboid(w, l.height, d)));

@@ -49,7 +49,10 @@ fn generate(region: Region) -> Vec<Part> {
     let mut land = Stonework::default();
     ground::draw(&mut land, region);
     for &lot in region.lots() {
-        if lot.height < 1.2 || matches!(lot.kind, Water | Steps | Terrace) {
+        if lot.height < 1.2
+            || lot.raised_path()
+            || matches!(lot.kind, Water | Steps | Terrace | Railing)
+        {
             scenery::draw(&mut land, lot, region);
             continue;
         }

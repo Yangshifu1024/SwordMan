@@ -3,7 +3,11 @@ use crate::{
     character::LocalPlayer,
     movement::Hero,
     progression::Progress,
-    scene::{Arenas, Region::*, Scene},
+    scene::{
+        Arenas,
+        Region::{self, *},
+        Scene,
+    },
     town::Visit,
 };
 use bevy::{
@@ -11,8 +15,94 @@ use bevy::{
     render::view::screenshot::{Screenshot, save_to_disk},
     time::TimeUpdateStrategy,
 };
+
+/// Cuts use local (east, south) metres. Between cuts every step, camera change
+/// and combat action passes through the same input adapter as interactive play.
+#[derive(Resource)]
+struct Tour {
+    cuts: &'static [(u32, Region, f32, f32, u16)],
+    buttons: &'static [(u32, u32, KeyCode)],
+    shots: &'static [(u32, &'static str)],
+}
+
+const FIELD: Tour = Tour {
+    cuts: &[
+        (1, Chama, -20., 49., 1),
+        (41, Chama, -25., 134., 10),
+        (60, Chama, 4., 205., 15),
+        (80, Pine, -6., 37., 20),
+        (100, Reed, 22., 60., 30),
+        (120, Gorge, 6., 219., 50),
+        (150, Chama, 5., 193., 200),
+        // See the same tea shed between the camera and the hero, then behind them.
+        (180, Chama, 22., 89., 10),
+        (192, Chama, 22., 95., 10),
+    ],
+    buttons: &[
+        (7, 20, KeyCode::KeyJ),
+        (26, 26, KeyCode::KeyM),
+        (33, 33, KeyCode::KeyM),
+        (134, 142, KeyCode::KeyJ),
+        (151, 151, KeyCode::KeyK),
+    ],
+    shots: &[
+        (5, "field-5"),
+        (17, "field-17"),
+        (30, "field-30"),
+        (48, "field-48"),
+        (68, "field-68"),
+        (87, "field-87"),
+        (109, "field-109"),
+        (130, "field-130"),
+        (158, "field-158"),
+        (172, "field-172"),
+        (187, "field-187"),
+        (199, "field-199"),
+    ],
+};
+
+const DECK_FRAME: u32 = 292;
+const RIDGE: Tour = Tour {
+    cuts: &[
+        (1, Pine, -8., 38., 20),
+        (36, Pine, 22., 66., 20),
+        (54, Pine, 48., 188., 28),
+        (72, Pine, 56., 77., 25),
+    ],
+    buttons: &[
+        (18, 18, KeyCode::KeyM),
+        (30, 30, KeyCode::KeyM),
+        (90, DECK_FRAME, KeyCode::KeyS),
+    ],
+    shots: &[
+        (9, "pine-kilns"),
+        (24, "pine-map"),
+        (44, "pine-fork"),
+        (62, "pine-camp"),
+        (81, "pine-foot"),
+        (140, "pine-ramp"),
+        (DECK_FRAME, "pine-deck"),
+    ],
+};
+
+fn route(flag: &str) -> Option<Tour> {
+    match flag {
+        "--field-preview" => Some(FIELD),
+        "--pine-preview" => Some(RIDGE),
+        _ => None,
+    }
+}
+
+pub fn requested() -> bool {
+    std::env::args().any(|flag| route(&flag).is_some())
+}
+
 pub fn install(app: &mut App) {
+    let tour = std::env::args()
+        .find_map(|flag| route(&flag))
+        .expect("field preview");
     app.insert_resource(TimeUpdateStrategy::ManualDuration(crate::demo::interval()))
+        .insert_resource(tour)
         .init_resource::<crate::demo::Recording>()
         .add_systems(
             PreUpdate,
@@ -23,6 +113,7 @@ pub fn install(app: &mut App) {
         );
 }
 fn advance(
+    tour: Res<Tour>,
     mut frame: Local<u32>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut cmd: Commands,
@@ -35,19 +126,7 @@ fn advance(
     *frame += 1;
     let n = *frame;
     keys.reset_all();
-    let route = [
-        (1, Chama, -20., 49., 1),
-        (41, Chama, -25., 134., 10),
-        (60, Chama, 4., 205., 15),
-        (80, Pine, -6., 37., 20),
-        (100, Reed, 22., 60., 30),
-        (120, Gorge, 6., 219., 50),
-        (150, Chama, 5., 193., 200),
-        // See the same tea shed between the camera and the hero, then behind them.
-        (180, Chama, 22., 89., 10),
-        (192, Chama, 22., 95., 10),
-    ];
-    for (start, r, x, z, level) in route {
+    for &(start, r, x, z, level) in tour.cuts {
         if n == start {
             v.scene = Scene::Field(r);
             v.map = false;
@@ -64,23 +143,40 @@ fn advance(
             h.combat.life = p.stats().max_life;
         }
     }
-    if n == 26 || n == 33 {
-        keys.press(KeyCode::KeyM);
+    for &(start, end, key) in tour.buttons {
+        if (start..=end).contains(&n) {
+            keys.press(key);
+        }
     }
-    if (7..=20).contains(&n) || (134..=142).contains(&n) {
-        keys.press(KeyCode::KeyJ);
-    }
-    if n == 151 {
-        keys.press(KeyCode::KeyK);
-    }
-    if matches!(
-        n,
-        5 | 17 | 30 | 48 | 68 | 87 | 109 | 130 | 158 | 172 | 187 | 199
-    ) {
+    if let Some((_, name)) = tour.shots.iter().find(|(frame, _)| *frame == n) {
+        if n == DECK_FRAME && v.scene == Scene::Field(Pine) {
+            let feet = h.feet(1.) - Pine.origin();
+            assert!(
+                (feet.x - 56.).abs() < 1. && (92.0..134.).contains(&feet.z) && feet.y > 2.5,
+                "failed to climb the timber walk, feet at {feet:?}"
+            );
+        }
         cmd.spawn(Screenshot::primary_window())
-            .observe(save_to_disk(format!("target/field-{n}.png")));
+            .observe(save_to_disk(format!("target/{name}.png")));
     }
-    if n >= 208 && pending.is_empty() {
+    if n >= tour.shots.last().unwrap().0 + 9 && pending.is_empty() {
         exit.write(AppExit::Success);
+    }
+}
+
+#[test]
+fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
+    for tour in [RIDGE] {
+        assert_eq!(tour.cuts.first().unwrap().0, 1);
+        for &(_, r, x, z, level) in tour.cuts {
+            assert!(r.spawnable(vec2(x, z)), "{r:?}: {x}, {z}");
+            let (min, max) = r.levels();
+            assert!((min..=max).contains(&level));
+        }
+        assert!(tour.shots.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for &(frame, _) in tour.shots {
+            let cut = tour.cuts.iter().rev().find(|cut| cut.0 <= frame).unwrap();
+            assert!(frame >= cut.0 + 5);
+        }
     }
 }

@@ -1,0 +1,167 @@
+//! Layered cliffs, lumber and raised paths shared by field layouts.
+use super::{Kind::*, Lot, Stonework, at, y};
+use bevy::prelude::*;
+
+const BEAM: u32 = 0x593634;
+const BRASS: u32 = 0xd79f50;
+
+pub(super) fn cliff(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32) {
+    // Keep the foot close to the rectangular collision footprint. Split the
+    // upper ledges into offset facets with sunlit edges and tufts of lichen.
+    let rim = [
+        (-1., -0.81),
+        (-0.76, -1.),
+        (0.84, -1.),
+        (1., -0.74),
+        (1., 0.81),
+        (0.69, 1.),
+        (-0.82, 1.),
+        (-1., 0.69),
+    ];
+    let section = |height, radius: f32, offset| {
+        rim.map(|(x, z)| {
+            let skew = (p.x * 0.38 + p.z * 0.79 + x * 6.8 + z * 1.55).sin();
+            p + vec3(
+                x * w * 0.5 * radius + offset,
+                height * (1. + skew * 0.085),
+                z * d * 0.5 * radius,
+            )
+        })
+    };
+    let mut last = section(-0.16, 1., 0.);
+    for (height, radius, offset, colors) in [
+        (0.34, 0.97, 0.10, [0x364446, 0x404e50, 0x455457]),
+        (0.39, 0.88, -0.13, [0x90a17c, 0x919579, 0x717e6a]),
+        (0.74, 0.91, -0.23, [0x516061, 0x596a6c, 0x4b575d]),
+        (0.96, 0.79, 0.06, [0x666b67, 0x586564, 0x636e69]),
+        (1., 0.70, 0.12, [0xa7a381, 0x8c9775, 0x73865a]),
+    ] {
+        let next = section(height * h, radius, offset);
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            s.quad(
+                [last[i], next[i], next[j], last[j]],
+                1.,
+                colors[(i + (p.z as usize / 7)) % 3],
+            );
+        }
+        last = next;
+    }
+    for i in 0..8 {
+        let a = last[i];
+        s.up(
+            [a, last[(i + 1) % 8], p + y(h)],
+            [0x718249, 0x576e45, 0x607857][i % 3],
+        );
+        if i % 3 == 0 {
+            s.crown(a, 0.84, [0x334b44, 0x587052, 0x819151]);
+        }
+    }
+}
+
+pub(super) fn timber(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32) {
+    let step = d / 5.;
+    for row in 0..4 {
+        for col in 0..(5 - row) {
+            let center = p + vec3(
+                0.,
+                (row as f32 + 0.5) * h / 4.,
+                (col as f32 - (4 - row) as f32 * 0.5) * step,
+            );
+            let length = w * (0.86 + s.random() * 0.14);
+            s.block(
+                center,
+                vec3(length, h * 0.24, step * 0.96),
+                [0x774331, 0x583730, 0x8e5e40][(row + col) % 3],
+            );
+            for side in [-1., 1.] {
+                let end = center + Vec3::X * side * length * 0.5;
+                s.block(end, vec3(0.035, h * 0.2, step * 0.88), 0xe1a361);
+                s.block(
+                    end + Vec3::X * side * 0.02,
+                    vec3(0.018, h * 0.09, step * 0.55),
+                    0x9d6034,
+                );
+            }
+        }
+    }
+    for side in [-1., 1.] {
+        let top = p + vec3(side * w * 0.3, h, 0.);
+        s.block(top, vec3(0.09, 0.049, step * 2.), 0xb49659);
+        for sign in [-1., 1.] {
+            s.taper(
+                top + at(0., sign * step),
+                p + at(side * w * 0.3, sign * d * 0.55),
+                0.055,
+                0.055,
+                5,
+                0xb49659,
+            );
+        }
+    }
+}
+
+// Use the same endpoints as the continuous Avian ramp. Board tops and
+// exposed edges follow the incline, without a chain of physical steps.
+pub(super) fn walkway(s: &mut Stonework, p: Vec3, lot: Lot) {
+    let (w, d, h) = (lot.size.x, lot.size.y, lot.height);
+    let surface = |t: f32| {
+        let fraction = match lot.kind {
+            RampUp => t,
+            RampDown => 1. - t,
+            _ => 1.,
+        };
+        p + vec3(0., h * fraction, (t - 0.5) * d)
+    };
+    let count = (d / 0.48).ceil() as usize;
+    let edge = Vec3::X * (w * 0.5);
+    for i in 0..count {
+        let a = surface(i as f32 / count as f32);
+        let b = surface((i as f32 + 0.97) / count as f32);
+        let top = [a - edge, b - edge, b + edge, a + edge];
+        s.quad(top, 1., [0xa1643f, 0xb57a4c, 0x97563a, 0xad6b44][i % 4]);
+        for k in 0..4 {
+            let (a, b) = (top[k], top[(k + 1) % 4]);
+            s.quad([a, a - y(0.17), b - y(0.17), b], 1., BEAM);
+        }
+        for side in [-1., 1.] {
+            let nail = (a + b) * 0.5 + edge * (side * 0.76);
+            s.block(nail, vec3(0.092, 0.029, 0.092), 0x413234);
+        }
+    }
+    for side in [-1., 1.] {
+        let offset = edge * (side * 0.84);
+        let n = (d / 3.).ceil() as usize;
+        for i in 0..n {
+            let a = surface(i as f32 / n as f32) + offset;
+            let b = surface((i + 1) as f32 / n as f32) + offset;
+            for (start, end) in [(a, b), (b, a)] {
+                let foot = start.with_y(-0.1);
+                if start.y > 0.3 {
+                    s.taper(foot, start - y(0.11), 0.23, 0.18, 6, BEAM);
+                    s.taper(foot, foot + y(0.43), 0.34, 0.31, 6, 0x545858);
+                }
+                if end.y > 1. {
+                    s.taper(foot + y(0.22), end - y(0.18), 0.125, 0.125, 5, 0x78452e);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn rail(s: &mut Stonework, p: Vec3, d: f32, h: f32) {
+    let count = (d / 3.).ceil() as usize;
+    let point = |i: usize| p + vec3(0., h, d * (i as f32 / count as f32 - 0.5));
+    s.block(p + y(h - 0.8), vec3(0.19, 0.17, d), BEAM);
+    for i in 0..=count {
+        let q = point(i);
+        s.taper(q - y(1.16), q, 0.128, 0.102, 6, BEAM);
+        s.taper(q - y(0.1), q + y(0.024), 0.13, 0.136, 6, BRASS);
+        if i < count {
+            let mid = (q + point(i + 1)) * 0.5;
+            for post in [q, point(i + 1)] {
+                s.taper(mid - y(0.32), post - y(0.17), 0.046, 0.046, 5, 0xe9ba75);
+            }
+        }
+    }
+}

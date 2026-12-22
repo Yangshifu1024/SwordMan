@@ -338,7 +338,11 @@ fn draw(
     {
         let p = m.previous.lerp(m.pos, alpha);
         if m.hp > 0 {
-            let center = p.with_y(court::height(p.xz()) + 0.04);
+            let floor = match visit.scene {
+                Scene::Field(region) => crate::terrain::height(region, (p - region.origin()).xz()),
+                _ => court::height(p.xz()),
+            };
+            let center = p.with_y(floor + 0.04);
             brush.arc(
                 center,
                 Vec2::X,

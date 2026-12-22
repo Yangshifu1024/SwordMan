@@ -111,7 +111,7 @@ fn main() {
     }
     let profile = std::env::args().any(|a| a == "--profile");
     let journey = std::env::args().any(|a| a == "--journey-preview");
-    let field = std::env::args().any(|a| a == "--field-preview");
+    let field = expedition::requested();
     let residents = std::env::args().any(|a| a == "--residents-preview");
     let service = std::env::args().any(|a| a == "--service-preview");
     let wardrobe = std::env::args().any(|a| a == "--wardrobe-preview");

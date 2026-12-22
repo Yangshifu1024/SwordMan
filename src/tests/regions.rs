@@ -18,6 +18,29 @@ const ACTOR: CharacterId = CharacterId(1);
 const TICKS: u32 = 30 * 60 * 60;
 const DOSES: u32 = 10;
 
+// Derive the turning points from the actual camps. Intermediate bends,
+// bridge approaches and other non-combat waypoints stay on the walked route.
+pub(super) fn camp_span(
+    region: Region,
+    levels: std::ops::RangeInclusive<u16>,
+    legacy: (usize, usize),
+) -> (usize, usize) {
+    let Some(camps) = crate::terrain::camps(region) else {
+        return legacy;
+    };
+    let road = crate::terrain::routes(region)[0].0;
+    let mut stops = road.iter().enumerate().filter_map(|(i, point)| {
+        camps
+            .iter()
+            .any(|camp| camp.center == *point && levels.contains(&camp.level))
+            .then_some(i)
+    });
+    let first = stops.next().expect("no camps in hunting band");
+    let last = stops.next_back().expect("hunting band has no return leg");
+    assert!(first > 0 && last < road.len() - 1);
+    (first, last)
+}
+
 // Set up completed prerequisites separately. The measured bag and progress
 // never receive the rewards used to open the northern gate.
 fn access(region: Region, level: u16) -> Quests {
@@ -156,7 +179,7 @@ struct Drops {
 impl Drops {
     fn record(&mut self, rank: EnemyRank, level: u16) {
         // A natural success on the 151st roll should not count as extra sand.
-        if rank == EnemyRank::Normal && self.rolls.pity == 150 {
+        if rank == EnemyRank::Normal && self.rolls.pity == crate::balance::PITY_LIMIT {
             let mut natural = self.rolls.clone();
             natural.pity = 0;
             if !natural
@@ -201,20 +224,8 @@ fn forge(stock: &Bag, actor: &Progress) -> (u8, u64, u32) {
     (p.enhancement, b.gold, b.count(Item::Sand))
 }
 
-fn sample(region: Region, level: u16, enhancement: u8, medicine: Product) {
-    let quick = medicine.contents()[0].0;
-    let mut bag = Bag {
-        quick,
-        auto: 50,
-        ..default()
-    };
-    bag.grant(0, &[Stack::new(quick, DOSES)]).unwrap();
-    let mut p = Progress {
-        level,
-        enhancement,
-        ..default()
-    };
-    train(&mut p);
+fn setup(region: Region, p: Progress, bag: Bag) -> (App, Entity) {
+    let level = p.level;
     let mut h = Hero::in_town(region.gate());
     h.combat.life = p.stats().max_life;
     let mut app = simulation();
@@ -239,6 +250,107 @@ fn sample(region: Region, level: u16, enhancement: u8, medicine: Product) {
     for _ in 0..6 {
         app.update();
     }
+    (app, player)
+}
+
+fn step(app: &mut App, actions: Actions, tick: u32) {
+    app.world_mut()
+        .resource_mut::<InputQueue>()
+        .submit(PlayerCommand {
+            actor: ACTOR,
+            sequence: tick.into(),
+            actions,
+        });
+    // All colliders are static. Reuse the spatial queries warmed above
+    // while still issuing one production command and fixed tick per frame.
+    let mut time = app.world_mut().resource_mut::<Time<Fixed>>();
+    let dt = time.timestep();
+    time.advance_by(dt);
+    app.world_mut().run_schedule(FixedUpdate);
+}
+
+#[test]
+fn town_gate_main_road_and_side_routes_are_walkable_in_both_directions() {
+    for region in [Region::Pine, Region::Reed, Region::Gorge] {
+        let Some(camps) = crate::terrain::camps(region) else {
+            continue;
+        };
+        let roads = crate::terrain::routes(region);
+        let (low, high) = region.levels();
+        let (_, end) = camp_span(region, low..=high, (2, 10));
+        let main = &roads[0].0[1..=end];
+        let mut patrol = Patrol::new(region);
+        let mut route = vec![region.entry()];
+        let mut branches = 0;
+        for &point in main {
+            route.push(point);
+            for &(branch, _) in &roads[1..] {
+                if branch.first() == Some(&point) {
+                    route.extend(branch.iter().skip(1));
+                    route.extend(branch.iter().rev().skip(1));
+                    branches += 1;
+                }
+            }
+        }
+        assert_eq!(branches, roads.len() - 1, "unconnected {region:?} branch");
+        assert!(
+            camps.iter().all(|c| route.contains(&c.center)),
+            "{region:?} camp off route"
+        );
+        route.extend(main.iter().rev().skip(1));
+        route.push(region.entry());
+        patrol.route = route;
+
+        // An equipped end-of-region character tests uninterrupted traversal.
+        // All enemies, physics, combat, gate checks and pickups remain active.
+        let mut p = Progress {
+            level: high,
+            enhancement: 10,
+            ..default()
+        };
+        train(&mut p);
+        let (mut app, _) = setup(region, p, Bag::default());
+        let mut tick = 0;
+        while patrol.crossings == 0 {
+            tick += 1;
+            let input = patrol.input(&app);
+            step(&mut app, input, tick);
+            assert_eq!(visit(&app).scene, Scene::Field(region));
+            assert!(
+                hero(&app).combat.life > 0 && tick < TICKS / 2,
+                "{region:?} tick={tick} pos={:?} next={:?}",
+                (feet(&app) - region.origin()).xz(),
+                patrol.route[patrol.next]
+            );
+        }
+        step(
+            &mut app,
+            Actions {
+                travel: Some(Travel::Interact),
+                ..default()
+            },
+            tick + 1,
+        );
+        assert!(visit(&app).in_town());
+        assert!(Visit::local(hero(&app)).distance(region.gate()) < 0.1);
+    }
+}
+
+fn sample(region: Region, level: u16, enhancement: u8, medicine: Product) {
+    let quick = medicine.contents()[0].0;
+    let mut bag = Bag {
+        quick,
+        auto: 50,
+        ..default()
+    };
+    bag.grant(0, &[Stack::new(quick, DOSES)]).unwrap();
+    let mut p = Progress {
+        level,
+        enhancement,
+        ..default()
+    };
+    train(&mut p);
+    let (mut app, player) = setup(region, p, bag);
     let start = app.world().resource::<Time<Fixed>>().elapsed();
     let mut patrol = Patrol::new(region);
     let mut drops = Drops::default();
@@ -249,19 +361,7 @@ fn sample(region: Region, level: u16, enhancement: u8, medicine: Product) {
         let was_alive = hero(&app).combat.life > 0;
         let was_town = visit(&app).in_town();
         let actions = patrol.input(&app);
-        app.world_mut()
-            .resource_mut::<InputQueue>()
-            .submit(PlayerCommand {
-                actor: ACTOR,
-                sequence: tick.into(),
-                actions,
-            });
-        // All colliders are static. Reuse the spatial queries warmed above
-        // while still issuing one production command and fixed tick per frame.
-        let mut time = app.world_mut().resource_mut::<Time<Fixed>>();
-        let dt = time.timestep();
-        time.advance_by(dt);
-        app.world_mut().run_schedule(FixedUpdate);
+        step(&mut app, actions, tick);
         let h = hero(&app);
         let v = visit(&app);
         let bag = app.world().get::<Bag>(player).unwrap();

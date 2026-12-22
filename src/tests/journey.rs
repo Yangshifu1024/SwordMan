@@ -72,10 +72,10 @@ impl Patrol {
             (Region::Chama, 4..=6) => (2, 17),
             (Region::Chama, 7..=9) => (2, 26),
             (Region::Chama, _) => (2, SOUTH.len() - 1),
-            (Region::Pine, 15..=19) => (2, 5),
-            (Region::Pine, 20..=24) => (4, 7),
-            (Region::Pine, _) => (6, 9),
-            (Region::Reed, _) => (7, 10),
+            (Region::Pine, 15..=19) => regions::camp_span(region, 12..=20, (2, 5)),
+            (Region::Pine, 20..=24) => regions::camp_span(region, 17..=24, (4, 7)),
+            (Region::Pine, _) => regions::camp_span(region, 22..=28, (6, 9)),
+            (Region::Reed, _) => regions::camp_span(region, 29..=35, (7, 10)),
             _ => unreachable!(),
         };
         let point = |i: usize| match region {

@@ -81,13 +81,13 @@ impl Patrol {
             }
             _ => {
                 let track = terrain::routes(r)[0].0;
-                let last = match r {
-                    Region::Pine => 5,
-                    Region::Reed => 7,
-                    _ if level < 40 => 7,
-                    _ => track.len() - 2,
+                let (first, last) = match r {
+                    Region::Pine => regions::camp_span(r, 12..=20, (2, 5)),
+                    Region::Reed => regions::camp_span(r, 15..=29, (2, 7)),
+                    _ if level < 40 => regions::camp_span(r, 30..=44, (2, 7)),
+                    _ => regions::camp_span(r, 30..=50, (2, track.len() - 2)),
                 };
-                (track, 2, last)
+                (track, first, last)
             }
         };
         let dt = tick - self.since;
