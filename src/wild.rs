@@ -31,6 +31,7 @@ pub enum Kind {
     InkHound,
     Stele,
     InkSpirit,
+    Warden,
 }
 pub(crate) mod species;
 use Kind::*;
@@ -371,7 +372,7 @@ impl Demon {
             Guard if self.elite() => 15,
             Guard => 10,
             Boss => 40 + 3 * i32::from(self.level),
-            WolfKing | Chief | Iron | AxeChief | Claw => 12 + 2 * i32::from(self.level),
+            WolfKing | Chief | Iron | AxeChief | Claw | Warden => 12 + 2 * i32::from(self.level),
             _ => 5 + i32::from(self.level),
         }
     }

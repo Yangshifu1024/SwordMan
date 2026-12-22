@@ -1,6 +1,9 @@
 //! Authored field economy. A rank selects one row for spawn, life and rewards.
 //! Quantities are integers, chances are per thousand except sand (percent).
 use crate::inventory::{EnemyRank, Item, Product};
+#[cfg(test)]
+mod builds;
+
 pub const PITY_LIMIT: u16 = 150;
 
 pub struct Encounter {
@@ -15,6 +18,15 @@ pub struct Encounter {
 }
 
 impl EnemyRank {
+    /// Reward is attached to the defeated enemy. Manual and unattended
+    /// play use the same table, independent of the winner's level.
+    pub const fn experience(self, level: u16) -> u64 {
+        match self {
+            Self::Elite if level >= 35 => 118,
+            _ => self.encounter().xp,
+        }
+    }
+
     pub const fn encounter(self) -> Encounter {
         use EnemyRank::*;
         let (hp_factor, respawn_seconds, xp, gold, sand, medicine, junk, gear) = match self {

@@ -250,6 +250,7 @@ impl Demon {
                     | Kind::Iron
                     | Kind::AxeChief
                     | Kind::Claw
+                    | Kind::Warden
                     | Kind::Boss
             )
     }

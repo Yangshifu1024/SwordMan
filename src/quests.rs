@@ -155,7 +155,7 @@ impl Quest {
                 "松烟岭 · 击败敌人",
                 8,
                 Npc::Ink,
-                1200,
+                5200,
                 300,
                 Item::SmallPill,
                 5,
@@ -166,7 +166,7 @@ impl Quest {
                 "白芦渡 · 击败敌人",
                 8,
                 Npc::Boatman,
-                1500,
+                6000,
                 360,
                 Item::SmallPill,
                 5,
@@ -177,7 +177,7 @@ impl Quest {
                 "沉砚峡 · 击败首领",
                 1,
                 Npc::Keeper,
-                4000,
+                24_000,
                 800,
                 Item::LargePill,
                 5,
@@ -750,11 +750,11 @@ mod tests {
                 assert_eq!(p.quests.ferry_open(), !west_first || i == 1);
                 assert_eq!(p.quests.north_open(), i == 1);
             }
-            assert_eq!((p.progress.level, p.progress.xp), (16, 849));
+            assert_eq!((p.progress.level, p.progress.xp), (19, 1249));
             assert!(!p.quests.active.contains_key(&Quest::Gorge));
             // The gate is already open, but the commission unlocks only at
             // Lv.30 (74,300 cumulative XP on the calibrated curve).
-            p.progress.gain(56_200);
+            p.progress.gain(47_700);
             assert_eq!(p.progress.level, 29);
             assert_eq!(p.quests.refresh(29), None);
             p.progress.gain(1);
@@ -765,7 +765,7 @@ mod tests {
             p.progress.gain(450);
             turn_in(&mut p, Quest::Gorge, Npc::Keeper);
             reload(&mut p);
-            assert_eq!((p.progress.level, p.progress.xp), (31, 299));
+            assert_eq!((p.progress.level, p.progress.xp), (34, 949));
             assert_eq!(p.bag.gold, 1_720);
             let items = [
                 Item::Quest,

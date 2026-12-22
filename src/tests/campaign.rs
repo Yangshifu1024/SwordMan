@@ -331,7 +331,7 @@ impl Ledger {
                     EnemyRank::Enhanced => 1,
                     EnemyRank::Elite | EnemyRank::Leader | EnemyRank::Boss => 2,
                 };
-                self.combat_xp[bucket] += rank.encounter().xp;
+                self.combat_xp[bucket] += rank.experience(m.level);
             }
         }
     }

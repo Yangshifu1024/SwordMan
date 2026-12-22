@@ -19,6 +19,7 @@ use bevy::{
 const GROUPS: &[(&str, [Kind; 3], u16)] = &[
     ("pine", [Tusk, Charcoal, AxeChief], 30),
     ("reed", [Hook, ReedBow, Claw], 35),
+    ("warden", [Stele, Warden, InkHound], 40),
     ("gorge", [InkHound, Stele, InkSpirit], 50),
 ];
 

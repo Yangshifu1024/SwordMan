@@ -2,7 +2,7 @@
 use super::{Camp, Kind, Kind::*, Plan, Stonework, TAU, at, polar, y};
 use crate::wild::{
     BOSS_HOME,
-    Kind::{Boss, InkHound, InkSpirit, Stele},
+    Kind::{Boss, InkHound, InkSpirit, Stele, Warden},
 };
 use bevy::prelude::*;
 
@@ -12,9 +12,12 @@ const MAIN: &[Vec2] = &[
     vec2(-6., 38.),
     vec2(-31., 63.),
     vec2(-31., 91.),
+    vec2(-15., 107.),
     vec2(0., 122.),
     vec2(34., 122.),
+    vec2(34., 136.),
     vec2(34., 151.),
+    vec2(19., 166.),
     vec2(6., 179.),
     vec2(BOSS_HOME.x, BOSS_HOME.y - 26.),
     BOSS_HOME,
@@ -26,9 +29,9 @@ const QUARRY: &[Vec2] = &[
     vec2(-31., 134.),
     vec2(-17., 148.),
     vec2(-17., 179.),
-    MAIN[8],
+    MAIN[11],
 ];
-const TOMB: &[Vec2] = &[MAIN[6], vec2(63., 122.), vec2(63., 151.), MAIN[7]];
+const TOMB: &[Vec2] = &[MAIN[7], vec2(63., 122.), vec2(63., 151.), MAIN[9]];
 
 pub(super) const PLAN: Plan = Plan {
     roads: &[(MAIN, 8.), (LEDGE, 5.6), (QUARRY, 6.6), (TOMB, 5.6)],
@@ -37,11 +40,14 @@ pub(super) const PLAN: Plan = Plan {
         ("峡口", MAIN[2]),
         ("断崖", LEDGE[1]),
         ("西隘", MAIN[4]),
-        ("墨化石阵", MAIN[5]),
-        ("残碑", MAIN[7]),
-        ("关隘", MAIN[8]),
-        ("封印台", MAIN[9]),
+        ("墨化石阵", MAIN[6]),
+        ("残碑", MAIN[9]),
+        ("关隘", MAIN[11]),
+        ("封印台", MAIN[12]),
         ("沉砚妖王", BOSS_HOME),
+        ("镇碑卫", MAIN[5]),
+        ("镇碑卫", MAIN[8]),
+        ("镇碑卫", MAIN[10]),
     ],
     camps: &[
         Camp::new(MAIN[2], 30, 3, &[InkHound, InkSpirit, InkSpirit]),
@@ -50,14 +56,17 @@ pub(super) const PLAN: Plan = Plan {
         Camp::new(LEDGE[2], 34, 5, &[InkHound, InkSpirit, InkHound]),
         Camp::new(MAIN[4], 35, 5, &[Stele, InkSpirit, InkHound]),
         Camp::new(QUARRY[1], 37, 5, &[InkHound, InkSpirit]),
-        Camp::new(MAIN[5], 38, 6, &[InkSpirit, InkHound, InkSpirit, Stele]),
+        Camp::new(MAIN[6], 38, 6, &[InkSpirit, InkHound, InkSpirit, Stele]),
         Camp::new(QUARRY[2], 39, 6, &[InkSpirit, Stele, InkSpirit]),
-        Camp::new(MAIN[6], 40, 6, &[InkSpirit, Stele, InkHound]),
+        Camp::new(MAIN[7], 40, 6, &[InkSpirit, Stele, InkHound]),
         Camp::new(TOMB[1], 41, 6, &[Stele, InkHound, InkSpirit]),
-        Camp::new(MAIN[7], 42, 6, &[InkHound, Stele, InkSpirit, Stele]),
+        Camp::new(MAIN[9], 42, 6, &[InkHound, Stele, InkSpirit, Stele]),
         Camp::new(TOMB[2], 44, 7, &[InkSpirit, Stele, InkSpirit]),
         Camp::new(QUARRY[3], 46, 7, &[InkHound, InkSpirit, Stele]),
-        Camp::new(MAIN[8], 48, 8, &[Stele, InkSpirit, Stele, InkHound]),
+        Camp::new(MAIN[11], 48, 8, &[Stele, InkSpirit, Stele, InkHound]),
+        Camp::new(MAIN[5], 36, 1, &[Warden]),
+        Camp::new(MAIN[8], 41, 1, &[Warden]),
+        Camp::new(MAIN[10], 46, 1, &[Warden]),
         Camp::new(BOSS_HOME, 50, 1, &[Boss]),
     ],
 };
@@ -261,8 +270,8 @@ fn seal(s: &mut Stonework, center: Vec2, radius: f32) {
 }
 
 pub(super) fn pavement(s: &mut Stonework) {
-    seal(s, MAIN[5], 5.7);
-    seal(s, MAIN[9], 4.7);
+    seal(s, MAIN[6], 5.7);
+    seal(s, MAIN[12], 4.7);
     seal(s, BOSS_HOME, 12.8);
     // Crossing the pass changes the road to long slate thresholds.
     for i in 0..22 {
@@ -309,7 +318,7 @@ mod tests {
             let point = (mob.pos - region.origin()).xz();
             assert!(region.spawnable(point));
             assert!(point.distance(region.entry()) > 18. + mob.reach());
-            let pursuit_limit = (point.y + 18.).min(MAIN[9].y);
+            let pursuit_limit = (point.y + 18.).min(MAIN[12].y);
             assert!(pursuit_limit + mob.reach() < BOSS_HOME.y - 14.);
         }
     }

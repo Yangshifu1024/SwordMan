@@ -47,9 +47,9 @@ impl Attack {
 impl Kind {
     // The render cache follows the enum's order. All non-court entries need
     // five rigid meshes, including those first encountered after travelling.
-    pub const FIELD: [Kind; 21] = [
+    pub const FIELD: [Kind; 22] = [
         Wolf, Fox, Bandit, Archer, Raider, Armored, WolfKing, Chief, Iron, Beast, Wraith, Boss,
-        Tusk, Charcoal, AxeChief, Hook, ReedBow, Claw, InkHound, Stele, InkSpirit,
+        Tusk, Charcoal, AxeChief, Hook, ReedBow, Claw, InkHound, Stele, InkSpirit, Warden,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -75,6 +75,7 @@ impl Kind {
             Claw => "螯甲水将",
             InkHound => "墨羽獒",
             Stele => "负碑甲士",
+            Warden => "镇碑卫",
             InkSpirit => "墨灯灵",
         }
     }
@@ -82,7 +83,7 @@ impl Kind {
     pub const fn rank(self) -> EnemyRank {
         match self {
             Armored | Beast | Tusk | Stele => EnemyRank::Enhanced,
-            WolfKing | Chief | Iron | AxeChief | Claw => EnemyRank::Elite,
+            WolfKing | Chief | Iron | AxeChief | Claw | Warden => EnemyRank::Elite,
             Boss => EnemyRank::Boss,
             _ => EnemyRank::Normal,
         }
@@ -98,6 +99,7 @@ impl Demon {
             Claw => 2.11,
             Tusk => 1.64,
             Stele => 2.24,
+            Warden => 2.56,
             Boss => 2.52,
             _ => 1.86,
         };
@@ -151,6 +153,17 @@ impl Demon {
             )
             .braced(),
             InkHound => Attack::new(Lane(0.48), 3.4, 25, 43),
+            Warden => Attack::new(
+                if self.overhead {
+                    Lane(0.84)
+                } else {
+                    Sector(151.)
+                },
+                2.93,
+                44,
+                51,
+            )
+            .braced(),
             Stele => Attack::new(Sector(121.), 2.1, 47, 58).braced(),
             InkSpirit => Attack::new(Lane(0.51), 7.2, 51, 52).projectile(),
             Guard | Bandit | Raider | Armored | Beast | Wraith => Attack::new(

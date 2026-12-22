@@ -355,16 +355,25 @@ fn elite_and_boss_markers_match_their_actual_encounters() {
         let stops = crate::terrain::stops(region);
         assert!(!stops.is_empty(), "no map labels for {region:?}");
         let arena = crate::enemy::Arena::wild(region);
-        let enemy = arena.mobs.iter().find(|m| m.elite()).unwrap();
-        let point = (enemy.pos - region.origin()).xz();
-        assert!(
-            stops
-                .iter()
-                .any(|&(name, p)| name == enemy.kind.name() && p.distance(point) < 0.1)
-        );
+        let mut elites = 0;
+        let mut boss_found = false;
+        for enemy in arena.mobs.iter().filter(|m| m.elite()) {
+            elites += 1;
+            let point = (enemy.pos - region.origin()).xz();
+            assert!(
+                stops
+                    .iter()
+                    .any(|&(name, p)| name == enemy.kind.name() && p.distance(point) < 0.1)
+            );
+            if enemy.kind == crate::wild::Kind::Boss {
+                boss_found = true;
+                assert!(point.distance(crate::wild::BOSS_HOME) < 0.1);
+            }
+        }
+        assert!(elites > 0);
+        assert_eq!(boss_found, region == Region::Gorge);
         if region == Region::Gorge {
-            assert_eq!(enemy.kind, crate::wild::Kind::Boss);
-            assert!(point.distance(crate::wild::BOSS_HOME) < 0.1);
+            assert_eq!(elites, 4);
         }
     }
 }

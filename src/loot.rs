@@ -125,7 +125,7 @@ pub fn settle(
                     continue;
                 };
                 let rank = m.kind.rank();
-                let xp = rank.encounter().xp;
+                let xp = rank.experience(m.level);
                 q.kill(region, m.kind);
                 let mut stacks = bag.field_loot(rank, m.level);
                 if region == crate::scene::Region::Chama

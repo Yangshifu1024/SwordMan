@@ -17,7 +17,7 @@ pub(super) fn draw(s: &mut Stonework, kind: Kind, part: Part) -> bool {
         Tusk => pine::boar(s, part),
         InkHound => gorge::hound(s, part),
         InkSpirit => gorge::spirit(s, part),
-        Charcoal | AxeChief | Hook | ReedBow | Claw | Stele => fighter(s, kind, part),
+        Charcoal | AxeChief | Hook | ReedBow | Claw | Stele | Warden => fighter(s, kind, part),
         _ => return false,
     }
     true
@@ -84,10 +84,11 @@ fn fighter(s: &mut Stonework, kind: Kind, part: Part) {
         Hook => (0x236076, 0x99ccb8),
         ReedBow => (0x3c5844, 0xd5b66c),
         Claw => (0x8d2943, 0xff9457),
+        Warden => (0x213340, 0xe4b361),
         Stele => (0x393050, 0xa994d5),
         _ => unreachable!(),
     };
-    let heavy = matches!(kind, AxeChief | Claw | Stele);
+    let heavy = matches!(kind, AxeChief | Claw | Stele | Warden);
     match part {
         Part::Body => {
             let width = if heavy { 0.432 } else { 0.34 };
@@ -139,6 +140,25 @@ fn fighter(s: &mut Stonework, kind: Kind, part: Part) {
             match kind {
                 Charcoal | AxeChief => pine::dress(s, kind),
                 Hook | ReedBow | Claw => reed::dress(s, kind),
+                Warden => {
+                    // Three split jade warding tablets in a fan above the shoulders.
+                    for side in [-1., 0., 1.] {
+                        let base = vec3(-0.28, 0.33, side * 0.23);
+                        let tip = vec3(-0.54, 1.54 - side.abs() * 0.25, side * 0.65);
+                        shaft(s, base, tip, 0.17, 0.119, 0x243046);
+                        shaft(s, base.lerp(tip, 0.73), tip, 0.162, 0.134, trim);
+                        shaft(
+                            s,
+                            tip,
+                            tip + vec3(-0.03, 0.14, side * 0.059),
+                            0.135,
+                            0.06,
+                            0x72d4cc,
+                        );
+                    }
+                    s.block(vec3(0.246, 0.92, 0.), vec3(0.112, 0.242, 0.24), trim);
+                    s.block(vec3(0.299, 0.981, 0.), vec3(0.034, 0.041, 0.218), INK);
+                }
                 _ => gorge::armour(s),
             }
         }
@@ -167,7 +187,21 @@ fn fighter(s: &mut Stonework, kind: Kind, part: Part) {
                 Hook if side > 0. => reed::hook(s),
                 ReedBow if side > 0. => reed::crossbow(s),
                 Claw => reed::pincer(s, side),
-                Stele => gorge::equipment(s, side),
+                Warden if side > 0. => {
+                    shaft(
+                        s,
+                        GRIP - Vec3::Y * 0.52,
+                        GRIP + Vec3::Y * 0.86,
+                        0.05,
+                        0.064,
+                        WOOD,
+                    );
+                    let top = GRIP + Vec3::Y * 0.79;
+                    s.block(top, vec3(0.64, 0.38, 0.33), 0x526477);
+                    s.block(top, vec3(0.18, 0.43, 0.385), trim);
+                    s.block(top + Vec3::X * 0.32, vec3(0.048, 0.32, 0.285), 0x72d4cc);
+                }
+                Warden | Stele => gorge::equipment(s, side),
                 _ => {}
             }
         }
@@ -178,7 +212,7 @@ fn fighter(s: &mut Stonework, kind: Kind, part: Part) {
 fn regional_models_have_five_finite_parts_and_distinct_body_geometry() {
     let mut bodies = Vec::new();
     for kind in [
-        Tusk, Charcoal, AxeChief, Hook, ReedBow, Claw, InkHound, Stele, InkSpirit,
+        Tusk, Charcoal, AxeChief, Hook, ReedBow, Claw, InkHound, Stele, InkSpirit, Warden,
     ] {
         assert_eq!(beast(kind), matches!(kind, Tusk | InkHound));
         for part in [
