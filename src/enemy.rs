@@ -1,4 +1,5 @@
 //! Independent foot positions for chasing, platform traversal and knock-up arcs.
+pub(crate) mod boss;
 use crate::{
     character::CharacterId,
     combat::{Combat, HANG, Strike, in_sector},
@@ -170,6 +171,7 @@ pub struct Demon {
     pub level: u16,
     pub(crate) home: Option<Home>,
     pub(crate) overhead: bool,
+    pub(crate) sequence: boss::Sequence,
     pub pos: Vec3,
     pub previous: Vec3,
     pub face: Vec2,
@@ -207,6 +209,7 @@ impl Demon {
             level: 1,
             home: None,
             overhead: false,
+            sequence: default(),
             pos,
             previous: pos,
             face: (-pos.xz()).normalize_or(Vec2::NEG_X),
@@ -251,7 +254,13 @@ impl Demon {
             )
     }
     pub fn scale(&self) -> f32 {
-        if self.elite() { 1.18 } else { 1. }
+        if self.kind == Kind::Boss {
+            1.36
+        } else if self.elite() {
+            1.18
+        } else {
+            1.
+        }
     }
     pub fn defense(&self) -> i32 {
         if self.weaken > 0 {
@@ -317,9 +326,16 @@ impl Demon {
         let distance = diff.xz().length();
         if self.grounded {
             self.face = to;
+            if self.kind == Kind::Boss {
+                self.plan_boss();
+            }
             if distance < self.reach() - 0.23 && diff.y.abs() < 0.86 && self.clear_shot(target.pos)
             {
-                self.overhead = !self.overhead;
+                if self.kind == Kind::Boss {
+                    self.commit_boss();
+                } else {
+                    self.overhead = !self.overhead;
+                }
                 self.windup = self.charge();
                 self.windup_target = Some(target.id);
                 return;
@@ -362,7 +378,9 @@ impl Demon {
         self.rest = self.attack().recovery;
         if let Some(t) = target {
             let diff = t.pos - self.pos;
-            let inside = if let Some(width) = self.line_width() {
+            let inside = if let Some(core) = self.safe_core() {
+                (core..=self.reach()).contains(&diff.xz().length())
+            } else if let Some(width) = self.line_width() {
                 in_line(diff.xz(), self.face * self.reach(), width)
             } else {
                 in_sector(diff.xz(), self.face, self.reach(), self.threat())
@@ -373,7 +391,7 @@ impl Demon {
             }
         }
         if self.overhead && self.attack().braced {
-            self.rest = 90;
+            self.rest = self.rest.max(90);
         }
     }
 

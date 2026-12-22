@@ -32,7 +32,7 @@ pub enum Kind {
     Stele,
     InkSpirit,
 }
-mod species;
+pub(crate) mod species;
 use Kind::*;
 
 impl Kind {

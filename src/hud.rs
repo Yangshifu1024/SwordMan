@@ -426,7 +426,24 @@ fn update(
             }
             Field::Guide if let Some(r) = region => {
                 let pos = (h.feet(1.) - r.origin()).xz();
-                if pos.y < 8. && pos.x.abs() < 6. {
+                if let Some(boss) = arena.mobs.iter().find(|m| {
+                    m.kind == crate::wild::Kind::Boss
+                        && m.hp > 0
+                        && m.pos.distance_squared(h.feet(1.)) < 144.
+                }) {
+                    let cue = if boss.windup > 0 {
+                        boss.sequence.pattern.cue()
+                    } else {
+                        "沉砚妖王"
+                    };
+                    format!(
+                        "第 {} 式    {}     {} / {}",
+                        boss.boss_phase(),
+                        cue,
+                        boss.hp,
+                        boss.max
+                    )
+                } else if pos.y < 8. && pos.x.abs() < 6. {
                     format!("{}   原路返回青墨镇", key(10))
                 } else if r == crate::scene::Region::Gorge
                     && pos.distance(crate::wild::BOSS_HOME) < 8.

@@ -10,6 +10,7 @@ use crate::{
 pub(crate) enum Area {
     Sector(f32),
     Lane(f32),
+    Ring(f32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -97,6 +98,7 @@ impl Demon {
             Claw => 2.11,
             Tusk => 1.64,
             Stele => 2.24,
+            Boss => 2.52,
             _ => 1.86,
         };
         h * self.scale()
@@ -110,7 +112,8 @@ impl Demon {
             Fox => Attack::new(Sector(75.), 1.62 * scale, 18, 46),
             Archer => Attack::new(Lane(0.35), 7.6, 44, 46).projectile(),
             Chief => Attack::new(Sector(145.), 1.62 * scale, 29, 46),
-            Iron | Boss => Attack::new(
+            Boss => self.sequence.pattern.attack(),
+            Iron => Attack::new(
                 if self.overhead {
                     Lane(0.72)
                 } else {
@@ -174,6 +177,7 @@ impl Demon {
     pub fn threat(&self) -> f32 {
         match self.attack().area {
             Area::Sector(angle) => angle,
+            Area::Ring(_) => 360.,
             _ => THREAT,
         }
     }
@@ -193,6 +197,7 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
             assert!(spec.reach > 0. && spec.charge > 0 && spec.recovery > 0);
             assert_eq!(spec.projectile, matches!(k, Archer | ReedBow | InkSpirit));
             match spec.area {
+                Area::Ring(inner) => assert!(inner > 0. && inner < spec.reach),
                 Area::Sector(a) => {
                     assert_eq!(d.threat(), a);
                     assert_eq!(d.line_width(), None);

@@ -351,11 +351,59 @@ fn draw(
                 0.,
                 [0.02, 0.01, 0.06, 0.44],
             );
+            if m.kind == crate::wild::Kind::Boss {
+                let tone = match m.boss_phase() {
+                    1 => GOLD,
+                    2 => CYAN,
+                    _ => [0.92, 0.36, 1., 1.],
+                };
+                let jewel = p + flat(m.face) * 0.65 + Vec3::Y * 1.22;
+                let a = Vec3::X * 0.13;
+                let b = up * 0.185;
+                brush.quad([jewel - b, jewel - a, jewel + b, jewel + a], tone);
+                for i in 0..m.boss_phase() {
+                    let axis = Vec2::from_angle(i as f32 * 2.094 + time.elapsed_secs() * 0.72);
+                    brush.arc(center, axis, 72., 1.04, 0.99, fade(tone, 0.87));
+                }
+            }
             if m.windup > 0 || m.slash > 0 {
                 let t = 1. - m.windup as f32 / m.charge() as f32;
                 let r = m.reach();
                 let col = if m.slash > 0 { ORANGE } else { RED };
-                if let Some(width) = m.line_width() {
+                if let Some(core) = m.safe_core() {
+                    // A safe disc remains visibly open even on low quality.
+                    brush.arc(center, m.face, 360., r, core, fade(col, 0.19));
+                    brush.arc(
+                        center,
+                        m.face,
+                        360.,
+                        core + (r - core) * t,
+                        core,
+                        fade(col, 0.35),
+                    );
+                    brush.arc(center, m.face, 360., core + 0.078, core, CYAN);
+                    brush.arc(center, m.face, 360., r, r - 0.075, ORANGE);
+                    let front = core + (r - core) * t;
+                    brush.arc(
+                        center + Vec3::Y * 0.083,
+                        m.face,
+                        360.,
+                        front,
+                        (front - 0.12).max(core),
+                        fade(ORANGE, 0.91),
+                    );
+                    if m.slash > 0 {
+                        let h = m.slash as f32 * 0.048;
+                        brush.arc(
+                            center + Vec3::Y * h,
+                            m.face,
+                            360.,
+                            r,
+                            r - 0.32,
+                            fade(CYAN, h * 1.7),
+                        );
+                    }
+                } else if let Some(width) = m.line_width() {
                     let tangent = flat(m.face.perp()) * width;
                     let line = flat(m.face) * r;
                     let a = center - tangent;

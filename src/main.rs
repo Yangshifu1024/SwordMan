@@ -118,9 +118,11 @@ fn main() {
     let service = std::env::args().any(|a| a == "--service-preview");
     let wardrobe = std::env::args().any(|a| a == "--wardrobe-preview");
     let character = std::env::args().any(|a| a == "--character-preview");
+    let king = std::env::args().any(|a| a == "--king-preview");
     let bestiary = std::env::args().any(|a| a == "--bestiary-preview");
     let benchmark = std::env::args().any(|a| a == "--field-profile");
-    let warm = bestiary
+    let warm = king
+        || bestiary
         || service
         || field
         || residents
@@ -160,7 +162,9 @@ fn main() {
     compass::install(&mut app);
     nameplates::install(&mut app);
     chime::install(&mut app);
-    if bestiary {
+    if king {
+        enemy::boss::preview::install(&mut app);
+    } else if bestiary {
         bestiary::install(&mut app);
     } else if benchmark {
         field_profile::install(&mut app);

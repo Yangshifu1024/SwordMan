@@ -1,5 +1,6 @@
 //! Five rigid parts per creature. Backs and muzzle point along local X.
 //! Silhouettes carry species and attack role even with nameplates hidden.
+mod king;
 mod regional;
 
 use super::*;
@@ -11,6 +12,10 @@ pub fn beast(k: Kind) -> bool {
 
 pub fn make(k: Kind, part: Part) -> Mesh {
     let mut s = Stonework::default();
+    if k == Boss {
+        king::draw(&mut s, part);
+        return s.finish();
+    }
     if regional::draw(&mut s, k, part) {
         return s.finish();
     }

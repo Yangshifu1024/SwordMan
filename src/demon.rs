@@ -255,6 +255,60 @@ fn animate(
             if model.0 != *handle {
                 model.0 = handle.clone();
             }
+            if m.kind == Boss {
+                use crate::enemy::boss::Pattern;
+                let tide = m.sequence.pattern == Pattern::Tide;
+                let split = matches!(m.sequence.pattern, Pattern::Split | Pattern::Finish);
+                let raised = lift * (1. - 0.18 * wind);
+                let rest = if m.windup == 0 && m.slash == 0 {
+                    1.
+                } else {
+                    0.
+                };
+                let (p, roll, yaw) = match *part {
+                    Part::Body => (
+                        vec3(0., 0.465 + bob, 0.),
+                        0.13 * raised - 0.26 * strike,
+                        if split || tide {
+                            0.
+                        } else {
+                            0.46 * raised - 0.39 * strike
+                        },
+                    ),
+                    Part::Arm(s) if s > 0. => {
+                        let (a, yaw) = if split {
+                            (0.16 + 0.8 * raised - 1.46 * strike, 0.)
+                        } else if tide {
+                            (0.18 + 0.28 * raised - 0.65 * strike, -0.66 * raised)
+                        } else {
+                            (
+                                0.16 * rest - 0.9 * (raised + strike),
+                                0.93 * raised - 1.11 * strike,
+                            )
+                        };
+                        (vec3(0., 1.05 + bob, s * 0.505), a - 0.18 * walk, yaw)
+                    }
+                    Part::Arm(s) => (
+                        vec3(0., 1.05 + bob, s * 0.505),
+                        -0.28
+                            + 0.2 * walk
+                            + if tide {
+                                1.6 * raised - 0.62 * strike
+                            } else {
+                                0.2 * raised
+                            },
+                        0.,
+                    ),
+                    Part::Boot(s) => (
+                        vec3(0., 0.482 + 0.08 * (s * walk).max(0.), s * 0.20),
+                        0.45 * s * walk,
+                        0.,
+                    ),
+                };
+                t.translation = p;
+                t.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(roll);
+                continue;
+            }
             if field::beast(m.kind) {
                 let (p, a) = match *part {
                     Part::Body => (
