@@ -19,6 +19,7 @@ const LOCAL: CharacterId = CharacterId(1);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub(crate) auto: crate::auto::History,
     pub id: CharacterId,
     pub name: String,
     pub school: School,
@@ -36,6 +37,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            auto: default(),
             id: LOCAL,
             name: String::new(),
             school: School::Swordsman,
@@ -59,7 +61,8 @@ impl Profile {
         if !self.name.is_empty() && validate_name(&self.name)? != self.name {
             return Err("名号含多余空格".into());
         }
-        if self.id != LOCAL
+        if !self.auto.valid()
+            || self.id != LOCAL
             || self.inn.destination().is_none()
             || self.region.is_some_and(|r| r.city() != self.city.scene())
             || (self.city == crate::scene::City::Chixia || self.inn == InnId::SUN)
@@ -203,6 +206,7 @@ fn restore(
             &mut Progress,
             &mut crate::inventory::Bag,
             &mut crate::quests::Quests,
+            &mut crate::auto::Pilot,
         ),
         With<LocalPlayer>,
     >,
@@ -210,7 +214,7 @@ fn restore(
     if session.active || session.name.is_none() {
         return;
     }
-    let (mut c, mut h, mut v, mut p, mut bag, mut q) = actor.into_inner();
+    let (mut c, mut h, mut v, mut p, mut bag, mut q, mut pilot) = actor.into_inner();
     let data = &session.data;
     *c = Character {
         id: data.id,
@@ -222,6 +226,7 @@ fn restore(
     *p = data.progress.clone();
     *bag = data.bag.clone();
     *q = data.quests.clone();
+    *pilot = data.auto.into();
     *v = Visit::in_city(data.city);
     h.reset_to(Hero::in_city(v.scene, data.safe.into()));
     h.combat.life = data.life;
@@ -247,17 +252,20 @@ fn checkpoint(
             &Progress,
             &crate::inventory::Bag,
             &crate::quests::Quests,
+            &mut crate::auto::Pilot,
         ),
         With<LocalPlayer>,
     >,
     time: Res<Time<Real>>,
     mut last: Local<f64>,
+    mut queue: Option<ResMut<crate::input::InputQueue>>,
+    mut halt: Option<ResMut<crate::auto::Halt>>,
     mut exit: MessageReader<AppExit>,
 ) {
     if !session.active {
         return;
     }
-    let (c, h, v, p, bag, q) = actor.into_inner();
+    let (c, h, v, p, bag, q, mut pilot) = actor.into_inner();
     let now = time.elapsed_secs_f64();
     let due = now - *last >= 3. || !exit.is_empty();
     let city_changed =
@@ -275,6 +283,7 @@ fn checkpoint(
     }
     *last = now;
     let mut next = session.data.clone();
+    next.auto = pilot.history();
     next.inn = c.inn;
     next.progress = p.clone();
     next.bag = bag.clone();
@@ -300,7 +309,10 @@ fn checkpoint(
     }
     if let Err(err) = session.write(next) {
         panels.notify(err.clone());
-        session.error = Some(err)
+        session.error = Some(err);
+        if let (Some(q), Some(h)) = (queue.as_deref_mut(), halt.as_deref_mut()) {
+            pilot.save_failed(q, h);
+        }
     } else {
         session.error = None;
     }

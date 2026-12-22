@@ -64,8 +64,8 @@ impl Quality {
 pub struct Settings {
     /// Up, left, down, right, jump, chain, heavy, dash.
     pub keys: [KeyCode; 8],
-    /// Medicine, recall, interact, secondary, leave, bag, stats, training, quests, map, skills.
-    pub extra: [KeyCode; 11],
+    /// Medicine, recall, interact, secondary, leave, bag, stats, training, quests, map, skills, auto hunt.
+    pub extra: [KeyCode; 12],
     pub fps_limit: u16,
     pub show_fps: bool,
     pub vsync: bool,
@@ -80,7 +80,7 @@ impl Default for Settings {
         Self {
             keys: [KeyW, KeyA, KeyS, KeyD, Space, KeyJ, KeyK, KeyL],
             extra: [
-                KeyQ, KeyR, KeyE, KeyF, Tab, KeyB, KeyC, KeyG, KeyT, KeyM, KeyP,
+                KeyQ, KeyR, KeyE, KeyF, Tab, KeyB, KeyC, KeyG, KeyT, KeyM, KeyP, KeyH,
             ],
             fps_limit: 90,
             show_fps: true,
@@ -207,9 +207,12 @@ impl Settings {
         // Only migrate known formats. Other array lengths are invalid.
         let kept = match raw.get_mut("extra") {
             None => 0,
-            Some(serde_json::Value::Array(extra)) if extra.len() == 10 => {
-                extra.push(serde_json::to_value(defaults.extra[10])?);
-                10
+            Some(serde_json::Value::Array(extra)) if matches!(extra.len(), 10 | 11) => {
+                let kept = extra.len();
+                for key in &defaults.extra[kept..] {
+                    extra.push(serde_json::to_value(key)?);
+                }
+                kept
             }
             _ => return serde_json::from_value::<Self>(raw)?.validate(),
         };
@@ -407,7 +410,7 @@ mod tests {
         assert_eq!(
             prefs.extra,
             [
-                KeyW, KeyR, KeyE, KeyF, Tab, KeyS, KeyC, KeyG, KeyT, KeyM, KeyL
+                KeyW, KeyR, KeyE, KeyF, Tab, KeyS, KeyC, KeyG, KeyT, KeyM, KeyL, KeyH
             ]
         );
         assert_eq!(prefs.rebind(9, KeyJ), Ok(true));
@@ -439,7 +442,7 @@ mod tests {
         for (map, skills) in [(KeyM, KeyP), (KeyP, KeyM)] {
             previous.extra[9] = map;
             let mut old = serde_json::to_value(previous).unwrap();
-            old["extra"].as_array_mut().unwrap().pop();
+            old["extra"].as_array_mut().unwrap().truncate(10);
             fs::write(&path, old.to_string()).unwrap();
             let mut current = Settings::load(&path).unwrap();
             let mut expected = previous;
@@ -453,6 +456,37 @@ mod tests {
             old["extra"].as_array_mut().unwrap().pop();
             fs::write(&path, old.to_string()).unwrap();
             assert!(Settings::load(&path).is_err());
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn adding_auto_hunt_reuses_displaced_keys_without_taking_legacy_h_or_p() {
+        use KeyCode::*;
+        let path = env::temp_dir().join(format!("swordman-hunt-{}.json", std::process::id()));
+        for (kept, map, dash, skills, hunt) in [
+            (11, KeyM, KeyL, KeyP, KeyH),
+            (11, KeyH, KeyL, KeyP, KeyM),
+            (11, KeyM, KeyH, KeyP, KeyL),
+            (10, KeyH, KeyP, KeyL, KeyM),
+        ] {
+            let mut old = Settings {
+                volumes: [0, 53, 100, 12],
+                ..default()
+            };
+            old.keys[7] = dash;
+            old.extra[9] = map;
+            let mut json = serde_json::to_value(old).unwrap();
+            json["extra"].as_array_mut().unwrap().truncate(kept);
+            fs::write(&path, json.to_string()).unwrap();
+            let mut prefs = Settings::load(&path).unwrap();
+            assert_eq!((prefs.keys, prefs.volumes), (old.keys, old.volumes));
+            assert_eq!(&prefs.extra[..kept], &old.extra[..kept]);
+            assert_eq!((prefs.extra[10], prefs.extra[11]), (skills, hunt));
+            assert_eq!(prefs.rebind(19, skills), Ok(true));
+            assert_eq!((prefs.extra[10], prefs.extra[11]), (hunt, skills));
+            prefs.save(&path).unwrap();
+            assert_eq!(Settings::load(&path).unwrap(), prefs);
         }
         fs::remove_file(path).unwrap();
     }
@@ -485,6 +519,7 @@ fn preview_inputs(
     *mouse = default();
     let key = match i {
         45 | 149 | 184 => Some(KeyCode::Escape),
+        53 => Some(KeyCode::KeyO),
         57 => Some(KeyCode::KeyU),
         60 => Some(KeyCode::KeyY),
         63 => Some(KeyCode::KeyI),
@@ -500,6 +535,7 @@ fn preview_inputs(
         keys.press(k);
     }
     let click = match i {
+        52 => Some(Bind(19)),
         54 => Some(Bind(5)),
         58 => Some(Bind(9)),
         61 => Some(Bind(18)),
@@ -540,6 +576,7 @@ fn preview_inputs(
         assert_eq!(active.keys[5], KeyCode::KeyU);
         assert_eq!(active.extra[1], KeyCode::KeyY);
         assert_eq!(active.extra[10], KeyCode::KeyI);
+        assert_eq!(active.extra[11], KeyCode::KeyO);
         assert_eq!(
             active.fps_limit,
             match i {

@@ -1,3 +1,4 @@
+mod auto;
 mod balance;
 mod bestiary;
 mod capture;
@@ -52,6 +53,7 @@ fn main() {
     let practice = std::env::args().any(|a| a == "--practice");
     let battle = std::env::args().any(|a| a == "--battle");
     let skills = std::env::args().any(|a| a == "--skills-preview");
+    let background = std::env::args().any(|a| a == "--auto-background");
     let mut app = App::new();
     app.add_plugins((
         DefaultPlugins
@@ -61,6 +63,7 @@ fn main() {
             })
             .set(WindowPlugin {
                 primary_window: Some(Window {
+                    focused: !background,
                     title: "SwordMan   /   青墨镇 · 赤霞城".into(),
                     resolution: if std::env::args().any(|a| a == "--service-preview")
                         && std::env::args().any(|a| a == "--narrow")
@@ -131,7 +134,10 @@ fn main() {
     let king = std::env::args().any(|a| a == "--king-preview");
     let bestiary = std::env::args().any(|a| a == "--bestiary-preview");
     let benchmark = std::env::args().any(|a| a == "--field-profile");
-    let warm = king
+    let auto_preview = std::env::args().any(|a| a == "--auto-preview");
+    let warm = background
+        || auto_preview
+        || king
         || skills
         || bestiary
         || service
@@ -153,7 +159,12 @@ fn main() {
                 "--loading-preview" | "--login-preview" | "--settings-preview"
             )
         });
-    if preview && !profile && !benchmark && std::env::args().any(|a| a == "--offscreen") {
+    if !background
+        && preview
+        && !profile
+        && !benchmark
+        && std::env::args().any(|a| a == "--offscreen")
+    {
         capture::install(&mut app);
     }
     settings::install(&mut app, scripted);
@@ -180,7 +191,12 @@ fn main() {
     compass::install(&mut app);
     nameplates::install(&mut app);
     chime::install(&mut app);
-    if king {
+    auto::install(&mut app);
+    if background {
+        auto::background::install(&mut app);
+    } else if auto_preview {
+        auto::preview::install(&mut app);
+    } else if king {
         enemy::boss::preview::install(&mut app);
     } else if skills {
         skills_preview::install(&mut app);

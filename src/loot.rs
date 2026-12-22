@@ -1,5 +1,6 @@
 //! Unclaimed drops are transient per-character state, never duplicated on reload.
 use crate::{
+    auto::Pilot,
     character::Character,
     input::InputQueue,
     inventory::{Bag, Item, Stack},
@@ -17,6 +18,16 @@ pub struct Drop {
     pub stack: Stack,
     ttl: u16,
 }
+
+// Count the accepted portion only. Neither filtering nor surplus quest cargo
+// means the player has run out of space.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Pickup {
+    gold: u64,
+    sand: u64,
+    overflow: bool,
+}
+
 #[derive(Component, Default)]
 pub struct Journal {
     pub drops: Vec<Drop>,
@@ -51,9 +62,9 @@ impl Journal {
         scene: Scene,
         pos: Vec3,
         manual: bool,
-    ) {
+    ) -> Pickup {
         let mut received = Vec::new();
-        let mut full = false;
+        let mut pickup = Pickup::default();
         for d in &mut self.drops {
             d.ttl = d.ttl.saturating_sub(1);
             let coin = d.stack.item == Item::Gold;
@@ -76,6 +87,11 @@ impl Journal {
             }
             let count = bag.pickup(&mut offered, manual);
             if count > 0 {
+                match d.stack.item {
+                    Item::Gold => pickup.gold += u64::from(count),
+                    Item::Sand => pickup.sand += u64::from(count),
+                    _ => {}
+                }
                 d.stack.count -= count;
                 quests.collect(d.stack.item, count);
                 received.push(format!("{}  +{}", d.stack.item.name(), count));
@@ -85,7 +101,7 @@ impl Journal {
                     self.rare = Some(d.stack.item);
                 }
             }
-            full |= offered.count > 0;
+            pickup.overflow |= offered.count > 0;
         }
         let needs_cargo = quests.needs_cargo();
         self.drops.retain(|d| {
@@ -94,9 +110,10 @@ impl Journal {
         for line in received {
             self.note(line);
         }
-        if full && self.lines.back().is_none_or(|s| s != "行囊已满") {
+        if pickup.overflow && self.lines.back().is_none_or(|s| s != "行囊已满") {
             self.note("行囊已满".into());
         }
+        pickup
     }
 }
 pub fn settle(
@@ -110,12 +127,17 @@ pub fn settle(
         &mut Quests,
         &mut Bag,
         &mut Journal,
+        Option<&mut Pilot>,
     )>,
 ) {
     if input.paused {
         return;
     }
-    for (c, mut v, mut h, mut p, mut q, mut bag, mut log) in &mut actors {
+    for (c, mut v, mut h, mut p, mut q, mut bag, mut log, pilot) in &mut actors {
+        let mut hunting = pilot.filter(|pilot| pilot.enabled());
+        if let Some(pilot) = hunting.as_deref_mut() {
+            pilot.stats.ticks += 1;
+        }
         q.refresh_at(v.home(), p.level);
         if let Scene::Field(region) = v.scene {
             let arena = arenas.get(v.scene);
@@ -126,6 +148,10 @@ pub fn settle(
                 };
                 let rank = m.kind.rank();
                 let xp = rank.experience(m.level);
+                if let Some(pilot) = hunting.as_deref_mut() {
+                    pilot.stats.kills += 1;
+                    pilot.stats.xp += xp;
+                }
                 q.kill(region, m.kind);
                 let mut stacks = bag.field_loot(rank, m.level);
                 if region == crate::scene::Region::Chama
@@ -153,11 +179,19 @@ pub fn settle(
         let manual = std::mem::take(&mut h.medicine);
         let gained = bag.tick_medicine(manual, &mut h.combat.life, stats.max_life, stats.healing);
         if gained > 0 {
+            if let Some(pilot) = hunting.as_deref_mut() {
+                pilot.stats.doses += 1;
+            }
             log.note(format!("{}  气血 +{}", bag.quick.name(), gained));
         }
         let manual = std::mem::take(&mut h.pickup);
         if h.combat.life > 0 && !log.drops.is_empty() {
-            log.pickup(&mut bag, &mut q, v.scene, h.feet(1.), manual);
+            let pickup = log.pickup(&mut bag, &mut q, v.scene, h.feet(1.), manual);
+            if let Some(mut pilot) = hunting {
+                pilot.stats.gold += pickup.gold;
+                pilot.stats.sand += pickup.sand;
+                pilot.overflow |= pickup.overflow;
+            }
         }
     }
 }
@@ -180,7 +214,14 @@ fn partial_loot_stays_in_the_same_scene_and_f_bypasses_filter() {
             Stack::new(Item::RareGear, 1),
         ],
     );
-    log.pickup(&mut bag, &mut quests, Scene::Town, Vec3::ZERO, false);
+    assert_eq!(
+        log.pickup(&mut bag, &mut quests, Scene::Town, Vec3::ZERO, false),
+        Pickup {
+            gold: 4,
+            sand: 1,
+            overflow: true
+        }
+    );
     assert_eq!(
         (bag.gold, bag.count(Item::Sand), log.drops.len()),
         (4, 999, 2)
@@ -188,7 +229,14 @@ fn partial_loot_stays_in_the_same_scene_and_f_bypasses_filter() {
     bag.slots.clear();
     log.pickup(&mut bag, &mut quests, Scene::Court(0), Vec3::ZERO, true);
     assert_eq!(log.drops.len(), 2);
-    log.pickup(&mut bag, &mut quests, Scene::Town, Vec3::ZERO, false);
+    assert_eq!(
+        log.pickup(&mut bag, &mut quests, Scene::Town, Vec3::ZERO, false),
+        Pickup {
+            gold: 0,
+            sand: 2,
+            overflow: false
+        }
+    );
     assert_eq!(log.drops.len(), 1);
     log.pickup(&mut bag, &mut quests, Scene::Town, Vec3::ZERO, true);
     assert_eq!(bag.count(Item::RareGear), 1);
@@ -237,7 +285,10 @@ fn simultaneous_fox_drops_stop_at_the_remaining_cargo_even_after_full_bag_and_fi
             Vec3::X * 10.,
             vec![Stack::new(Item::Quest, 1), Stack::new(Item::Sand, 1)],
         );
-        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, manual);
+        assert!(
+            !log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, manual)
+                .overflow
+        );
         assert_eq!(bag.count(Item::Quest), 3);
         assert_eq!(quests.ready(Npc::Boatman), Some(Quest::Cargo));
         assert_eq!(log.drops.len(), 1);

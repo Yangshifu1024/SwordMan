@@ -231,10 +231,7 @@ impl Customer<'_> {
 
     /// A resupply trip has a per-visit cap. A normal Buy order instead requires
     /// the exact requested quantity. No substitution, bundle or sale is allowed.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Used by the upcoming automated resupply route")
-    )]
+
     pub fn restock(&self, session: &Session, medicine: Item, cap: u32) -> Result<Ticket, String> {
         let product = stock(Npc::Herbalist, self.visit.scene)
             .iter()
@@ -262,6 +259,24 @@ impl Customer<'_> {
         arenas: &mut Arenas,
         ticket: &Ticket,
     ) -> Result<Effect, String> {
+        self.commit_order(session, arenas, ticket, None)
+    }
+    pub fn buy_for_pilot(
+        &mut self,
+        s: &mut Session,
+        arenas: &mut Arenas,
+        ticket: &Ticket,
+        history: crate::auto::History,
+    ) -> Result<Effect, String> {
+        self.commit_order(Some(s), arenas, ticket, Some(history))
+    }
+    fn commit_order(
+        &mut self,
+        session: Option<&mut Session>,
+        arenas: &mut Arenas,
+        ticket: &Ticket,
+        auto: Option<crate::auto::History>,
+    ) -> Result<Effect, String> {
         if let Some(error) = session.as_deref().and_then(|s| s.error.as_ref()) {
             return Err(error.clone());
         }
@@ -282,6 +297,10 @@ impl Customer<'_> {
         }
         let mut staged = self.snapshot(session.as_deref());
         let mut effect = ticket.order.apply(&mut staged)?;
+        if let Some(mut history) = auto {
+            history.purchase(self.bag.gold - staged.bag.gold);
+            staged.auto = history;
+        }
         let destination = match effect {
             Effect::CoachRide => {
                 let scene = staged.city.scene();

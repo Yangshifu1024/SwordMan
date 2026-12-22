@@ -1,3 +1,5 @@
+mod auto;
+mod auto_long;
 mod campaign;
 mod input;
 mod instances;

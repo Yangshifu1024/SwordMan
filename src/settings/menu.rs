@@ -500,10 +500,10 @@ const KEY_ROWS: &[&[usize]] = &[
     &[3, 7, 15],
     &[10, 8, 16],
     &[11, 9, 17],
-    &[12],
+    &[12, 19],
 ];
 
-const KEY_NAMES: [(&str, &str); 19] = [
+const KEY_NAMES: [(&str, &str); 20] = [
     ("向上", "Move up"),
     ("向左", "Move left"),
     ("向下", "Move down"),
@@ -523,6 +523,7 @@ const KEY_NAMES: [(&str, &str); 19] = [
     ("任务", "Quests"),
     ("大地图", "Map"),
     ("武功", "Skills"),
+    ("自动挂机", "Auto hunt"),
 ];
 type VideoRow = (&'static str, &'static str, &'static [Choice]);
 fn video_rows() -> [VideoRow; 6] {
@@ -1210,6 +1211,7 @@ mod tests {
         assert_eq!(grid.len(), Settings::default().bindings().count());
         assert_eq!(KEY_NAMES[18].0, "武功");
         assert_eq!(Settings::default().key_label(18), "P");
+        assert_eq!(Settings::default().key_label(19), "H");
     }
 
     fn menu_app() -> (App, Entity) {

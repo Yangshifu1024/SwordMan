@@ -21,6 +21,7 @@ const SKIN: f32 = 0.003;
 pub struct Movement;
 impl Plugin for Movement {
     fn build(&self, app: &mut App) {
+        crate::auto::simulation(app);
         app.insert_resource(Time::<Fixed>::from_hz(60.))
             .init_resource::<InputQueue>()
             .init_resource::<Arenas>()

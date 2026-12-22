@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The offline session controls one entity. This marker is never a save key.
 #[derive(Resource)]
+#[require(crate::auto::Pilot)]
 pub struct LocalPlayer;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
