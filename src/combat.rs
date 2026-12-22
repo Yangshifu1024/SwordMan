@@ -5,7 +5,7 @@ use crate::{
     input::SlotInput,
     movement::{Hero, JUMP_SPEED},
     progression::{Progress, Stats},
-    skills::{Control, DASH_END, PATH_HALF_WIDTH, Skill, in_line},
+    skills::{Control, DASH_END, DASH_START, PATH_HALF_WIDTH, Skill, in_line},
 };
 use bevy::prelude::*;
 use std::collections::{HashMap, VecDeque};
@@ -17,6 +17,7 @@ pub const HANG: u8 = 16;
 pub const LIFE: i32 = 100;
 pub const ARC: f32 = 120.;
 const BUFFER: u8 = 15;
+const DASH_TICKS: usize = (DASH_END - DASH_START + 1) as usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strike {
@@ -88,6 +89,14 @@ enum Contact {
     Strike,
 }
 
+/// A plunge's afterimage can outlive the attack or a mid-combo level-up.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Impact {
+    pub origin: Vec3,
+    pub skill: Skill,
+    pub center_bonus: bool,
+}
+
 /// A new swing owns one damage window, including all its active frames.
 /// Chaining, cancelling or finishing the strike drops its target history.
 #[derive(Debug)]
@@ -102,7 +111,8 @@ pub struct Swing {
     speed_remainder: u8,
     crit: bool,
     chain: u16,
-    center_bonus: bool,
+    pub(crate) center_bonus: bool,
+    path: [Vec3; DASH_TICKS + 1],
 }
 
 pub fn in_sector(delta: Vec2, face: Vec2, reach: f32, degrees: f32) -> bool {
@@ -111,6 +121,10 @@ pub fn in_sector(delta: Vec2, face: Vec2, reach: f32, degrees: f32) -> bool {
 }
 
 impl Swing {
+    pub(crate) fn hit(&self, id: MobId) -> bool {
+        self.hits.contains_key(&id)
+    }
+
     pub fn has_hit(&self) -> bool {
         !self.hits.is_empty()
     }
@@ -120,7 +134,27 @@ impl Swing {
     }
 
     pub fn dash_speed(&self) -> f32 {
-        self.skill.distance * (60. / 8.)
+        self.skill.distance * (60. / DASH_TICKS as f32)
+    }
+
+    pub(crate) fn traveling(&self, frame: u8) -> bool {
+        self.kind == Dash && (DASH_START..=DASH_END).contains(&frame)
+    }
+
+    pub(crate) fn active(&self, frame: u8) -> bool {
+        let d = self.kind.data();
+        (d.start..d.end).contains(&frame)
+            && !(self.kind == Dash && self.skill.tier > 0 && frame < DASH_END)
+    }
+
+    /// Actual swept endpoints, including turns and shortened steps at walls.
+    pub(crate) fn path(&self) -> &[Vec3] {
+        let end = self.frame.min(DASH_END);
+        if self.skill.tier > 0 && self.traveling(end) {
+            &self.path[..usize::from(end - DASH_START) + 2]
+        } else {
+            &[]
+        }
     }
 
     // Sample exactly the pose used by the most recent simulation tick.
@@ -177,13 +211,12 @@ pub struct Combat {
     pub stop: u8,
     pub hang: u8,
     pub cooldown: [u8; 3],
-    pub wave_radius: f32,
     stats: Stats,
     rolls: u32,
     field: bool,
     pub life: i32,
     pub invulnerable: u8,
-    pub wave: Option<(Vec3, u8)>,
+    pub(crate) wave: Option<(Impact, u8)>,
     pub tick: u64,
     pub chain: u16,
     pub kills: Vec<MobId>,
@@ -202,7 +235,6 @@ impl Default for Combat {
             stop: 0,
             hang: 0,
             cooldown: [0; 3],
-            wave_radius: RADIUS,
             stats: Stats::default(),
             rolls: 0x8a31_d62f,
             field: false,
@@ -402,7 +434,7 @@ impl Combat {
         }
         self.wave = self
             .wave
-            .and_then(|(pos, t)| (t < 27).then_some((pos, t + 1)));
+            .and_then(|(impact, t)| (t < 27).then_some((impact, t + 1)));
         let request = self.queue.front().copied().or(self.held);
         let next = request.and_then(|key| self.allowed(key, air));
         if let Some(kind) = next {
@@ -429,6 +461,7 @@ impl Combat {
                 crit,
                 chain: self.chain,
                 center_bonus: false,
+                path: [Vec3::ZERO; DASH_TICKS + 1],
             });
         }
         self.ttl = self.ttl.saturating_sub(1);
@@ -466,14 +499,11 @@ impl Hero {
                 return;
             }
             a.t = PLUNGE_HIT;
-            self.combat.wave = Some((origin, 0));
-            self.combat.wave_radius = a.skill.reach;
         }
 
         let d = a.kind.data();
         let face = self.combat.face;
-        let swept = a.kind == Dash && a.skill.tier >= 1;
-        let active = (d.start..d.end).contains(&a.t) && (!swept || a.t >= DASH_END);
+        let active = a.active(a.t);
         if active && a.skill.tier >= 6 && matches!(a.kind, Heavy | Plunge) {
             // Resolve the bonus before iterating so the first mob also benefits.
             a.center_bonus |= mobs.iter().any(|m| {
@@ -481,11 +511,24 @@ impl Hero {
                 m.hp > 0 && a.connects(delta, face, m) && a.skill.center(a.kind, delta.xz(), face)
             });
         }
-        if swept && (4..=DASH_END).contains(&a.t) {
-            let from = self.feet(0.).xz();
+        if active && a.kind == Plunge {
+            self.combat.wave = Some((
+                Impact {
+                    origin,
+                    skill: a.skill,
+                    center_bonus: a.center_bonus,
+                },
+                0,
+            ));
+        }
+        if a.skill.tier > 0 && a.traveling(a.t) {
+            let i = usize::from(a.t - DASH_START);
+            a.path[i] = self.feet(0.);
+            a.path[i + 1] = origin;
+            let from = a.path[i].xz();
             for m in mobs.iter_mut().filter(|m| m.hp > 0 && !m.elite()) {
                 let dy = m.pos.y - origin.y;
-                if !a.hits.contains_key(&m.id())
+                if !a.hit(m.id())
                     && dy + 1.75 > d.low
                     && dy + 0.05 < d.high
                     && in_line(m.pos.xz() - from, origin.xz() - from, PATH_HALF_WIDTH)
@@ -498,7 +541,7 @@ impl Hero {
                         });
                     }
                 }
-                if a.t == DASH_END && a.skill.tier >= 3 && a.hits.contains_key(&m.id()) {
+                if a.t == DASH_END && a.skill.tier >= 3 && a.hit(m.id()) {
                     m.control(a.skill.path_finish((m.pos - origin).xz(), face));
                 }
             }

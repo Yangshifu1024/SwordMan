@@ -34,6 +34,7 @@ mod scene;
 mod services;
 mod settings;
 mod skills;
+mod skills_preview;
 mod storage;
 mod terrain;
 mod town;
@@ -50,6 +51,7 @@ fn main() {
     let battle_demo = std::env::args().any(|a| a == "--battle-demo");
     let practice = std::env::args().any(|a| a == "--practice");
     let battle = std::env::args().any(|a| a == "--battle");
+    let skills = std::env::args().any(|a| a == "--skills-preview");
     let mut app = App::new();
     app.add_plugins((
         DefaultPlugins
@@ -108,7 +110,7 @@ fn main() {
         *app.world_mut()
             .resource_mut::<scene::Arenas>()
             .get_mut(default()) = enemy::Arena::battle();
-    } else if !demo && !practice {
+    } else if !demo && !practice && !skills {
         input::start_in_town(&mut app);
     }
     let profile = std::env::args().any(|a| a == "--profile");
@@ -122,6 +124,7 @@ fn main() {
     let bestiary = std::env::args().any(|a| a == "--bestiary-preview");
     let benchmark = std::env::args().any(|a| a == "--field-profile");
     let warm = king
+        || skills
         || bestiary
         || service
         || field
@@ -164,6 +167,8 @@ fn main() {
     chime::install(&mut app);
     if king {
         enemy::boss::preview::install(&mut app);
+    } else if skills {
+        skills_preview::install(&mut app);
     } else if bestiary {
         bestiary::install(&mut app);
     } else if benchmark {

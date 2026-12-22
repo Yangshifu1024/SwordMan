@@ -1,5 +1,7 @@
 //! One transparent batch for reach cues, enemy warnings and combat effects.
 //! Every sword trail sample comes from the animated two-handed grip.
+mod sword;
+
 use crate::{
     character::LocalPlayer,
     combat::Strike,
@@ -30,7 +32,7 @@ impl Plugin for Feedback {
 pub struct Grip;
 #[derive(Component, Default)]
 struct Trail {
-    attack: Option<(Scene, u64, Strike)>,
+    attack: Option<(Scene, u64, u64, Strike)>,
     face: Vec2,
     samples: Vec<(u64, Vec3, Vec3)>,
 }
@@ -81,13 +83,14 @@ fn flat(xz: Vec2) -> Vec3 {
 #[derive(Default)]
 struct Paint {
     up: Vec3,
+    detail: bool,
     positions: Vec<Vec3>,
     colors: Vec<Tint>,
 }
 impl Paint {
     // The guard turns slightly sideways on the camera axis. Bank away from
     // that shoulder so even the longest blade leaves both wings visible.
-    fn swallow(&mut self, feet: Vec3, face: Vec2, ticks: u16, landing: u8, detail: bool) {
+    fn swallow(&mut self, feet: Vec3, face: Vec2, ticks: u16, landing: u8) {
         let t = ticks.saturating_sub(1) as f32;
         let arrival = landing as f32 / 42.;
         let k = if landing > 0 {
@@ -124,7 +127,7 @@ impl Paint {
             self.tri([root - y * 0.12, root, tip], fade(CYAN, 0.73));
             self.tri([root - y * 0.12, root, tail], jade);
             self.tri([root, root + y * 0.21, root + x * 0.082], WHITE);
-            if t >= 252. && detail {
+            if t >= 252. && self.detail {
                 self.tri(
                     [tail, tail + x * 0.04, tail - y * ((t - 252.) / 80.)],
                     fade(GOLD, 0.78),
@@ -183,122 +186,6 @@ impl Paint {
             );
         }
     }
-    fn sword(
-        &mut self,
-        hero: &Hero,
-        scene: Scene,
-        feet: Vec3,
-        trail: &mut Trail,
-        grip: Option<&GlobalTransform>,
-        progress: &crate::progression::Progress,
-    ) {
-        let c = &hero.combat;
-        // Travel and repeated cuts can keep both the same clip and facing.
-        let attack = c.swing.as_ref().map(|a| (scene, a.started_at, a.kind));
-        if attack != trail.attack || c.face != trail.face || c.tick == 0 {
-            trail.samples.clear();
-            trail.face = c.face;
-            trail.attack = attack;
-        }
-        let Some(a) = &c.swing else {
-            return;
-        };
-        let d = a.kind.data();
-        let f = a.frame();
-        let tint = if a.kind.strong() { GOLD } else { CYAN };
-        if a.kind != Strike::Plunge && f < d.end + 4 {
-            let reach = a.skill.reach;
-            let live = (d.start..d.end).contains(&f);
-            let intensity = if f < d.start {
-                0.34
-            } else if live {
-                1.
-            } else {
-                (d.end + 4 - f) as f32 / 5.
-            };
-            let p = feet + Vec3::Y * 0.052;
-            self.arc(
-                p,
-                c.face,
-                a.skill.degrees,
-                reach,
-                0.,
-                fade(tint, 0.13 * intensity),
-            );
-            self.arc(
-                p,
-                c.face,
-                a.skill.degrees,
-                reach,
-                reach - if live { 0.079 } else { 0.034 },
-                fade(tint, intensity),
-            );
-            if live {
-                self.arc(
-                    p + Vec3::Y * 0.04,
-                    c.face,
-                    a.skill.degrees - 8.,
-                    reach - 0.12,
-                    reach - 0.155,
-                    fade(WHITE, 0.92),
-                );
-            }
-        }
-        let Some(grip) = grip else {
-            return;
-        };
-        let tip = crate::outfit::tip(progress.look());
-        let begin = if a.kind == Strike::Plunge {
-            7
-        } else {
-            d.start.saturating_sub(3)
-        };
-        if f < begin || f >= d.end + 6 {
-            return;
-        }
-        trail
-            .samples
-            .retain(|(t, _, _)| *t <= c.tick && c.tick - *t <= 6);
-        if trail.samples.last().is_none_or(|(t, _, _)| *t != c.tick) {
-            trail.samples.push((
-                c.tick,
-                grip.translation(),
-                grip.affine().transform_vector3(Vec3::X).normalize_or_zero(),
-            ));
-        }
-        for (i, pair) in trail.samples.windows(2).enumerate() {
-            let [(_, p, u), (_, q, v)] = [pair[0], pair[1]];
-            let opacity = (i + 1) as f32 / trail.samples.len() as f32
-                * (1. - f.saturating_sub(d.end) as f32 / 6.);
-            let turn = Quat::from_rotation_arc(u, v);
-            let edge = |t: f32| {
-                let origin = p.lerp(q, t);
-                let dir = Quat::IDENTITY.slerp(turn, t) * u;
-                [
-                    origin + dir * 0.72,
-                    origin + dir * (tip - 0.07),
-                    origin + dir * (tip + 0.01),
-                ]
-            };
-            for k in 0..4 {
-                let [a, b, c] = edge(k as f32 / 4.);
-                let [x, y, z] = edge((k + 1) as f32 / 4.);
-                self.quad([a, b, y, x], fade(tint, opacity * 0.58));
-                self.quad([b, c, z, y], fade(WHITE, opacity));
-                if progress.glow() == 20 {
-                    self.quad(
-                        [
-                            a.lerp(b, 0.81),
-                            a.lerp(b, 0.85),
-                            x.lerp(y, 0.85),
-                            x.lerp(y, 0.81),
-                        ],
-                        fade(GOLD, opacity),
-                    );
-                }
-            }
-        }
-    }
 }
 
 fn draw(
@@ -330,7 +217,11 @@ fn draw(
     let feet = hero.feet(alpha);
     let pitch = visit.camera_mode().pitch();
     let up = vec3(0., pitch.cos(), -pitch.sin());
-    let mut brush = Paint { up, ..default() };
+    let mut brush = Paint {
+        up,
+        detail: prefs.quality.shadows != crate::settings::Shadows::Off,
+        ..default()
+    };
     for m in arena
         .mobs
         .iter()
@@ -451,11 +342,7 @@ fn draw(
             }
         }
         if m.flash > 0 {
-            brush.spark(
-                p + Vec3::Y * 1.16 + Vec3::Z * 0.4,
-                1. - m.flash as f32 / 10.,
-                GOLD,
-            );
+            brush.contact(p, m, c.swing.as_ref());
         }
         if m.hp == 0 && m.fallen > 0 {
             brush.spark(p + Vec3::Y * 0.83, 1. - m.fallen as f32 / 20., RED);
@@ -467,7 +354,6 @@ fn draw(
             hero.combat.face,
             hero.recall.ticks,
             hero.recall.landing,
-            prefs.quality.shadows != crate::settings::Shadows::Off,
         );
     }
     for drop in journal
@@ -508,49 +394,6 @@ fn draw(
         grips.iter().next(),
         progress,
     );
-    if let Some((origin, age)) = c.wave {
-        let t = age as f32 / 28.;
-        let p = origin + Vec3::Y * 0.068;
-        let r = c.wave_radius * (1. - (1. - t).powi(5)).max(0.2);
-        brush.arc(
-            p,
-            Vec2::X,
-            360.,
-            c.wave_radius,
-            0.,
-            fade(GOLD, 0.16 * (1. - t)),
-        );
-        brush.arc(
-            p,
-            Vec2::X,
-            360.,
-            c.wave_radius,
-            c.wave_radius - 0.048,
-            fade(GOLD, 1. - t),
-        );
-        brush.arc(p, Vec2::X, 360., r, r - 0.16, fade(WHITE, 1. - t));
-        brush.arc(
-            p,
-            Vec2::X,
-            360.,
-            r * 0.82,
-            r * 0.82 - 0.08,
-            fade(CYAN, 1. - t),
-        );
-        for i in 0..24 {
-            let axis = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 24.);
-            let base = p + flat(axis) * r * 0.92;
-            let side = flat(axis.perp()) * 0.13;
-            brush.tri(
-                [
-                    base - side,
-                    base + side,
-                    base + flat(axis) * 0.18 + Vec3::Y * (1. - t) * (0.34 + (i % 3) as f32 * 0.26),
-                ],
-                fade(GOLD, 1. - t),
-            );
-        }
-    }
     if c.invulnerable > 0 {
         let p = feet + Vec3::Y * 0.05;
         if c.invulnerable > 36 {

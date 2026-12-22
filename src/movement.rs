@@ -337,11 +337,7 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
         _ => (h.velocity.y - 30. * dt).max(-22.),
     };
     let mut sweep = h.velocity;
-    let dash = h
-        .combat
-        .swing
-        .as_ref()
-        .is_some_and(|a| a.kind == Strike::Dash && (4..=11).contains(&a.t));
+    let dash = h.combat.swing.as_ref().is_some_and(|a| a.traveling(a.t));
     if dash {
         let speed = h.combat.swing.as_ref().unwrap().dash_speed();
         sweep.x = h.combat.face.x * speed;

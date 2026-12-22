@@ -7,7 +7,10 @@ use crate::{
 use bevy::prelude::*;
 
 pub const PATH_HALF_WIDTH: f32 = 0.62;
+pub const DASH_START: u8 = 4;
 pub const DASH_END: u8 = 11;
+pub const CENTER_DEGREES: f32 = 36.;
+pub const CORE_RATIO: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Skill {
@@ -107,9 +110,9 @@ pub fn in_line(delta: Vec2, travel: Vec2, half_width: f32) -> bool {
 impl Skill {
     pub fn center(self, kind: Strike, delta: Vec2, facing: Vec2) -> bool {
         if kind == Strike::Plunge {
-            delta.length() <= self.reach * 0.5
+            delta.length() <= self.reach * CORE_RATIO
         } else {
-            in_sector(delta, facing, self.reach, 36.)
+            in_sector(delta, facing, self.reach, CENTER_DEGREES)
         }
     }
 
@@ -309,6 +312,48 @@ mod tests {
     }
 
     #[test]
+    fn shock_keeps_the_plunge_form_and_center_bonus_after_leveling_and_cancel() {
+        for level in [29, 59, 89, 119, 149, 179, 180] {
+            let before = at(level);
+            let after = at(level + 1);
+            let mut h = start(&before, Plunge);
+            h.combat.begin(false, &after, false);
+            let origin = h.feet(1.);
+            h.resolve(&mut [Demon::new(1., 0., 9999, 0)]);
+            press(&mut h.combat, Dash);
+            for age in 0..28 {
+                let (impact, elapsed) = h.combat.wave.unwrap();
+                assert_eq!((elapsed, impact.origin), (age, origin));
+                assert_eq!(impact.skill, Plunge.skill(&before));
+                assert_eq!(impact.center_bonus, level == 180);
+                h.combat.begin(false, &after, false);
+                h.resolve(&mut []);
+                assert_eq!(h.combat.swing.as_ref().unwrap().skill, Dash.skill(&after));
+            }
+            assert!(h.combat.wave.is_none());
+        }
+    }
+
+    #[test]
+    fn dash_only_shows_the_finisher_during_its_actual_damage_window() {
+        for level in [29, 30, 180] {
+            let mut h = start(&at(level), Dash);
+            for frame in 0..Dash.data().length - 1 {
+                h.resolve(&mut []);
+                let s = h.combat.swing.as_ref().unwrap();
+                assert_eq!(s.traveling(frame), (4..=11).contains(&frame));
+                let start = if level == 29 { 8 } else { 11 };
+                assert_eq!(s.active(frame), (start..15).contains(&frame));
+                if level == 29 || frame < 4 {
+                    assert!(s.path().is_empty());
+                } else {
+                    assert_eq!(s.path().len(), usize::from(frame.min(11) - 4) + 2);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn faster_animation_and_cancel_windows_use_the_same_attack_clock() {
         let mut p = at(50);
         p.qigong[13] = 20;
@@ -439,6 +484,10 @@ mod tests {
         assert!(m.stagger >= 30);
         let h = app.world().get::<Hero>(hero).unwrap();
         assert_eq!(h.combat.chain, 1);
+        let path = h.combat.swing.as_ref().unwrap().path();
+        assert_eq!(path.len(), 9);
+        // The physics solver can nudge the grounded capsule after travel ends.
+        assert!(path.last().unwrap().xz().distance(h.feet(1.).xz()) < 1e-4);
         assert!(
             (h.feet(1.).x - 3.).abs() < 0.01,
             "{:?} {:?}",
