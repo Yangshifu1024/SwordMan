@@ -16,7 +16,13 @@ struct Output(ImageRenderTarget);
 
 pub fn install(app: &mut App) {
     app.add_systems(PostStartup, setup)
-        .add_systems(First, select)
+        .add_systems(
+            PreUpdate,
+            (
+                point_at_window.before(bevy::ui::UiSystems::Focus),
+                select.after(bevy::ui::UiSystems::Focus),
+            ),
+        )
         .add_systems(Last, redirect);
 }
 fn setup(
@@ -34,6 +40,16 @@ fn setup(
         handle: images.add(surface),
         scale_factor: window.resolution.scale_factor(),
     }));
+}
+// Bevy routes pointer input only to Window targets. Restore the real
+// window around Focus so previews exercise the normal UI hit test,
+// including clipping, scaling and drag capture on the paper doll.
+fn point_at_window(out: Res<Output>, mut cameras: Query<&mut RenderTarget, With<Camera>>) {
+    for mut target in &mut cameras {
+        if matches!(&*target,RenderTarget::Image(i) if i.handle==out.0.handle) {
+            *target = RenderTarget::Window(default());
+        }
+    }
 }
 fn select(
     mut cmd: Commands,

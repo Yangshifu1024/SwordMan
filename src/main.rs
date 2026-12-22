@@ -138,7 +138,14 @@ fn main() {
         || demo
         || battle_demo
         || std::env::args().any(|a| matches!(a.as_str(), "--town-preview" | "--preview"));
-    if scripted && !profile && !benchmark && std::env::args().any(|a| a == "--offscreen") {
+    let preview = scripted
+        || std::env::args().any(|a| {
+            matches!(
+                a.as_str(),
+                "--loading-preview" | "--login-preview" | "--settings-preview"
+            )
+        });
+    if preview && !profile && !benchmark && std::env::args().any(|a| a == "--offscreen") {
         capture::install(&mut app);
     }
     settings::install(&mut app, scripted);

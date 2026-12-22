@@ -29,19 +29,58 @@ const DIRECTIONS: [&str; 8] = [
     "north-east",
 ];
 const FRAMES: usize = 108;
-const RECALL: usize = OUTFITS.len() * FRAMES;
+const ACTION_FRAMES: usize = OUTFITS.len() * FRAMES;
+const TURN: usize = DIRECTIONS.len() * 4;
+const LOW: Quality = Quality {
+    aa: Aa::Off,
+    shadows: Shadows::Off,
+};
 
 #[derive(Resource, Default)]
 struct Sequence {
     frame: usize,
     contacts: [bool; OUTFITS.len()],
+    // Additional turntables only. The original 68 captures stay unchanged
+    // unless --wardrobe-boundaries accompanies --wardrobe-preview.
+    boundaries: Vec<(u16, u8, bool)>,
+}
+
+impl Sequence {
+    fn recall(&self) -> usize {
+        ACTION_FRAMES + self.boundaries.len() * TURN
+    }
+
+    fn stage(&self, frame: usize) -> (usize, Option<(u16, u8, bool)>) {
+        match frame.checked_sub(ACTION_FRAMES) {
+            None => (frame % FRAMES, None),
+            Some(i) => (i % TURN, Some(self.boundaries[i / TURN])),
+        }
+    }
+}
+
+fn boundary_samples() -> Vec<(u16, u8, bool)> {
+    // Before/after each theme transition with matching light and view.
+    // Change quality once, then leave Lv.200 +100 equipped for recall.
+    let mut samples = Vec::new();
+    for band in 0..10 {
+        let first = 5 + band * 20;
+        for level in [first - 1, first] {
+            samples.push((level, (band * 10 + 5) as u8, band >= 5));
+        }
+    }
+    samples.extend([(1, 100, true), (200, 100, true)]);
+    samples
 }
 
 pub fn install(app: &mut App) {
     std::fs::create_dir_all("target/wardrobe").expect("wardrobe preview directory");
+    let mut sequence = Sequence::default();
+    if std::env::args().any(|arg| arg == "--wardrobe-boundaries") {
+        sequence.boundaries = boundary_samples();
+    }
     app.insert_resource(TimeUpdateStrategy::ManualDuration(crate::demo::interval()))
         .init_resource::<crate::demo::Recording>()
-        .init_resource::<Sequence>()
+        .insert_resource(sequence)
         .add_systems(
             PreUpdate,
             advance
@@ -70,13 +109,10 @@ fn advance(
     keys.reset_all();
     let frame = sequence.frame;
     sequence.frame += 1;
-    if frame >= RECALL {
-        match frame - RECALL {
+    if frame >= sequence.recall() {
+        match frame - sequence.recall() {
             0 => {
-                settings.quality = Quality {
-                    aa: Aa::Off,
-                    shadows: Shadows::Off,
-                };
+                settings.quality = LOW;
                 visit.scene = Scene::Field(Region::Chama);
                 h.reset_to(Hero::field(Region::Chama, vec2(0., 10.)));
                 h.combat.life = progress.stats().max_life;
@@ -91,10 +127,17 @@ fn advance(
         }
         return;
     }
-    let step = frame % FRAMES;
+    let (step, sample) = sequence.stage(frame);
     if step == 0 {
         visit.scene = Scene::default();
-        let (level, enhancement) = OUTFITS[frame / FRAMES];
+        let (level, enhancement) = if let Some((level, enhancement, low)) = sample {
+            if low && settings.quality != LOW {
+                settings.quality = LOW;
+            }
+            (level, enhancement)
+        } else {
+            OUTFITS[frame / FRAMES]
+        };
         *progress = Progress {
             level,
             enhancement,
@@ -140,8 +183,8 @@ fn inspect(
                 progress.level, progress.enhancement
             )));
     };
-    if frame >= RECALL {
-        match frame - RECALL {
+    if frame >= sequence.recall() {
+        match frame - sequence.recall() {
             32 => capture(&mut cmd, "recall-low-start"),
             99 => capture(&mut cmd, "recall-low-cast"),
             161 => capture(&mut cmd, "recall-low-flight"),
@@ -150,7 +193,7 @@ fn inspect(
         }
         return;
     }
-    let step = frame % FRAMES;
+    let (step, sample) = sequence.stage(frame);
     let swing = hero.combat.swing.as_ref().map(|s| (s.kind, s.frame()));
     let name = match swing {
         Some((Strike::Heavy, 10 | 11)) => "lift",
@@ -202,5 +245,17 @@ fn inspect(
         );
         sequence.contacts[frame / FRAMES] = true;
     }
-    capture(&mut cmd, name);
+    if let Some((level, enhancement, low)) = sample {
+        assert_eq!((progress.level, progress.enhancement), (level, enhancement));
+        // Inspect the grip and tip at every heading. Save a single matching
+        // view per transition plus eight views at both low-quality extremes.
+        if level == 1 || level == 200 || step / 4 == (level as usize / 20) % 8 {
+            capture(
+                &mut cmd,
+                &format!("boundary-{}-{name}", if low { "low" } else { "high" }),
+            );
+        }
+    } else {
+        capture(&mut cmd, name);
+    }
 }
