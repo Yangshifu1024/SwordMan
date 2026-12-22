@@ -277,8 +277,8 @@ fn project(
             if resident.scene == visit.scene {
                 add(
                     Label {
-                        name: resident.npc.name(),
-                        level: resident.npc.display_level(),
+                        name: resident.npc.at(resident.scene.home()).0,
+                        level: resident.npc.level_at(resident.scene.home()),
                         rank: Rank::Service,
                     },
                     tr.translation(),

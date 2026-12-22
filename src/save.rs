@@ -29,6 +29,7 @@ pub struct Profile {
     pub bag: crate::inventory::Bag,
     pub quests: crate::quests::Quests,
     pub region: Option<crate::scene::Region>,
+    pub city: crate::scene::City,
     /// Last safe, grounded town coordinates, independent of the bound inn.
     pub safe: [f32; 2],
 }
@@ -44,6 +45,7 @@ impl Default for Profile {
             bag: default(),
             quests: default(),
             region: None,
+            city: default(),
             life: crate::combat::LIFE,
             safe: SPAWN.to_array(),
         }
@@ -59,6 +61,9 @@ impl Profile {
         }
         if self.id != LOCAL
             || self.inn.destination().is_none()
+            || self.region.is_some_and(|r| r.city() != self.city.scene())
+            || (self.city == crate::scene::City::Chixia || self.inn == InnId::SUN)
+                && self.progress.level < 50
             || !self.school.accepts(self.weapon)
             || !(1..=self.school.stats(&self.progress).max_life).contains(&self.life)
             || !self.safe.iter().all(|v| v.abs() <= 86.)
@@ -119,8 +124,11 @@ impl Session {
             Err(err) => self.error = Some(err),
         }
     }
+    pub fn chapter(&self) -> &'static str {
+        self.data.city.title()
+    }
     pub fn location_label(&self) -> &'static str {
-        crate::town::nearest(self.data.safe.into()).name
+        crate::town::nearest_in(self.data.city.scene(), self.data.safe.into()).name
     }
     pub fn snapshot(&self) -> Profile {
         self.data.clone()
@@ -214,8 +222,8 @@ fn restore(
     *p = data.progress.clone();
     *bag = data.bag.clone();
     *q = data.quests.clone();
-    *v = Visit::start();
-    h.reset_to(Hero::in_town(data.safe.into()));
+    *v = Visit::in_city(data.city);
+    h.reset_to(Hero::in_city(v.scene, data.safe.into()));
     h.combat.life = data.life;
     if session.recovered_inn {
         panels.notify("原客栈登记已失效，已重新登记听雨客栈".into());
@@ -252,7 +260,10 @@ fn checkpoint(
     let (c, h, v, p, bag, q) = actor.into_inner();
     let now = time.elapsed_secs_f64();
     let due = now - *last >= 3. || !exit.is_empty();
+    let city_changed =
+        !matches!(v.scene, crate::scene::Scene::Court(_)) && v.scene.home() != session.data.city;
     if !due
+        && !city_changed
         && (session.error.is_some()
             || (c.inn == session.data.inn
                 && p == &session.data.progress
@@ -274,7 +285,11 @@ fn checkpoint(
         None
     };
     if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
-        next.safe = Visit::local(h).to_array();
+        next.safe = v.position(h).to_array();
+        next.city = v.scene.home();
+    } else if city_changed {
+        next.city = v.scene.home();
+        next.safe = SPAWN.to_array();
     }
     if !matches!(v.scene, crate::scene::Scene::Court(_)) && h.combat.life > 0 {
         next.life = h.combat.life
@@ -383,7 +398,12 @@ pub fn service_preview(app: &mut App) {
     use crate::inventory::{Item, Stack};
     p.progress.level = 50;
     p.progress.enhancement = 14;
-    p.safe = (crate::quests::Npc::Smith.position() + Vec2::X * 1.25).to_array();
+    p.safe = if std::env::args().any(|s| s == "--city-preview") {
+        crate::town::chixia::ARRIVAL
+    } else {
+        crate::quests::Npc::Smith.position() + Vec2::X * 1.25
+    }
+    .to_array();
     p.bag
         .grant(
             12000,
@@ -425,6 +445,51 @@ fn service_keys(
     *frame += 1;
     let n = *frame;
     keys.reset_all();
+    if std::env::args().any(|s| s == "--city-preview") {
+        use crate::scene::Scene;
+        let key = match n {
+            6 | 60 | 115 => Some(KeyE),
+            11 | 17 | 65 | 70 | 120 | 125 => Some(Enter),
+            31 | 39 => Some(KeyM),
+            79 => Some(Escape),
+            _ => None,
+        };
+        if let Some(k) = key {
+            keys.press(k);
+        }
+        if n == 41 {
+            assert_eq!(session.data.city, crate::scene::City::Chixia);
+            assert_eq!(session.data.inn, InnId::RAIN);
+        }
+        if let Some(pos) = match n {
+            42 => Some(vec2(0., 49.)),
+            51 => Some(Npc::Inn.position() + Vec2::Y * 1.3),
+            82 => Some(Npc::Herbalist.position() + Vec2::Y * 1.3),
+            90 => Some(vec2(0., -46.)),
+            99 => Some(vec2(28., 0.)),
+            107 => Some(crate::town::chixia::ARRIVAL),
+            _ => None,
+        } {
+            let mut h2 = Hero::in_city(Scene::Chixia, pos);
+            h2.combat.life = p.stats().max_life;
+            h.reset_to(h2);
+        }
+        if matches!(
+            n,
+            4 | 9 | 14 | 24 | 35 | 48 | 57 | 63 | 68 | 75 | 87 | 96 | 104 | 118 | 122 | 131
+        ) {
+            cmd.spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!("target/city-{n}.png")));
+        }
+        if n > 136 && pending.is_empty() {
+            let data = session.store.load(LOCAL).unwrap().unwrap().data;
+            assert_eq!(data.city, crate::scene::City::Qingmo);
+            assert_eq!(data.inn, InnId::SUN);
+            assert_eq!(data.progress, *p);
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
     if n == 44 {
         h.reset_to(Hero::in_town(Npc::Herbalist.position() + Vec2::Y * 1.3));
     }

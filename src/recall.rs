@@ -18,8 +18,16 @@ pub struct Recall {
 }
 
 impl InnId {
+    pub fn city(self) -> crate::scene::City {
+        if self == Self::SUN {
+            crate::scene::City::Chixia
+        } else {
+            crate::scene::City::Qingmo
+        }
+    }
     pub fn destination(self) -> Option<(&'static str, Vec2)> {
         match self {
+            Self::SUN => Some(("迎沙客栈", SPAWN)),
             Self::RAIN => Some(("听雨客栈", SPAWN)),
             #[cfg(test)]
             Self(2) => Some(("测试客栈", vec2(3., 3.))),
@@ -81,7 +89,7 @@ pub fn unavailable(
     let Some((_, p)) = inn.destination() else {
         return Some("客栈暂不可用");
     };
-    if v.in_town() && Visit::local(h).distance_squared(p) < 0.64 {
+    if v.scene == inn.city().scene() && v.position(h).distance_squared(p) < 0.64 {
         return Some("已在客栈");
     }
     None
@@ -130,8 +138,8 @@ pub fn finish(h: &mut Hero, v: &mut Visit, inn: InnId) {
         h.recall.notice = Some("客栈暂不可用，请稍候再试");
         return;
     };
-    *v = Visit::start();
-    h.relocate(Hero::in_town(p));
+    *v = Visit::in_city(inn.city());
+    h.relocate(Hero::in_city(v.scene, p));
     h.recall.landing = 42;
     h.recall.notice = Some(name);
 }

@@ -26,6 +26,7 @@ pub enum Effect {
     Skills,
     Ferry,
     SouthGate,
+    CoachRide,
     Save(String),
 }
 
@@ -44,6 +45,7 @@ enum Action {
     Ferry,
     Rescue,
     SouthGate,
+    CoachRide,
     Talk,
 }
 
@@ -108,10 +110,17 @@ impl Dialogue {
             return vec![Ferry];
         }
         let mut options = Vec::with_capacity(6);
-        options.extend(p.quests.deliveries(self.npc).map(Claim));
+        let west = p.city == crate::scene::City::Chixia;
+        if !west {
+            options.extend(p.quests.deliveries(self.npc).map(Claim));
+        }
         match self.npc {
             Npc::Inn => options.extend([Bind, Rest]),
+            Npc::Clerk if west => options.push(CoachRide),
             Npc::Clerk => {
+                if p.progress.level >= 50 {
+                    options.push(CoachRide);
+                }
                 let regions = match p.progress.level {
                     0..=11 => [Chama, Pine],
                     12..=14 => [Pine, Chama],
@@ -120,10 +129,14 @@ impl Dialogue {
                     _ => [Gorge, Reed],
                 };
                 options.extend(regions.map(Mark));
+                if p.progress.level < 50 {
+                    options.push(CoachRide);
+                }
             }
             Npc::Keeper | Npc::Granny => {}
             Npc::Coach => options.extend([Skills, Respec]),
             Npc::Smith => options.extend([Enhance, Preview]),
+            Npc::Ink | Npc::Boatman if west => {}
             Npc::Ink => options.push(Mark(Pine)),
             Npc::Herbalist => {}
             Npc::Trader => options.push(Sell),
@@ -280,6 +293,7 @@ impl Dialogue {
             Sell => Order::Sell(self.selling.clone()),
             Ferry => Order::Ferry,
             Rescue => Order::Rescue,
+            CoachRide => Order::CoachRide,
             SouthGate => Order::SouthGate,
             Talk | Preview => {
                 self.detail = None;

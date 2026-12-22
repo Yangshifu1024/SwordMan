@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scene {
     Town,
+    Chixia,
     Field(Region),
     Court(u64),
 }
@@ -31,7 +32,78 @@ pub enum Region {
     Reed,
     Gorge,
 }
+/// Persistent home of a safe point, independent of both the temporary
+/// instance a player is visiting and the inn bound to their recall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum City {
+    #[default]
+    Qingmo,
+    Chixia,
+}
+impl City {
+    pub fn scene(self) -> Scene {
+        match self {
+            Self::Qingmo => Scene::Town,
+            Self::Chixia => Scene::Chixia,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Qingmo => "青墨镇",
+            Self::Chixia => "赤霞城",
+        }
+    }
+    pub fn other(self) -> Self {
+        match self {
+            Self::Qingmo => Self::Chixia,
+            Self::Chixia => Self::Qingmo,
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Qingmo => "第一章　·　青墨镇",
+            Self::Chixia => "第二章　·　赤霞城",
+        }
+    }
+    pub fn inn(self) -> crate::character::InnId {
+        use crate::character::InnId;
+        match self {
+            Self::Qingmo => InnId::RAIN,
+            Self::Chixia => InnId::SUN,
+        }
+    }
+}
+impl Scene {
+    pub fn is_city(self) -> bool {
+        matches!(self, Self::Town | Self::Chixia)
+    }
+    pub fn origin(self) -> Vec3 {
+        match self {
+            Self::Town => crate::town::ORIGIN,
+            Self::Chixia => vec3(768., 0., 0.),
+            Self::Court(_) => Vec3::ZERO,
+            Self::Field(r) => r.origin(),
+        }
+    }
+    pub fn home(self) -> City {
+        match self {
+            Self::Chixia => City::Chixia,
+            Self::Field(r) => r.city().home(),
+            _ => City::Qingmo,
+        }
+    }
+    pub fn gates(self) -> impl Iterator<Item = Region> {
+        Region::ALL.into_iter().filter(move |r| r.city() == self)
+    }
+    pub fn gate_at(self, p: Vec2) -> Option<Region> {
+        self.gates().find(|r| p.distance(r.gate()) < 4.5)
+    }
+}
 impl Region {
+    pub fn city(self) -> Scene {
+        Scene::Town
+    }
+
     pub const ALL: [Self; 4] = [Self::Chama, Self::Pine, Self::Reed, Self::Gorge];
     pub fn origin(self) -> Vec3 {
         match self {
@@ -68,6 +140,7 @@ impl Region {
             Self::Gorge => vec2(0., -46.),
         }
     }
+    #[cfg(test)]
     pub fn near_gate(pos: Vec2) -> Option<Self> {
         Self::ALL.into_iter().find(|r| pos.distance(r.gate()) < 4.5)
     }
@@ -90,6 +163,7 @@ impl Default for Arenas {
             next: 1,
             rooms: BTreeMap::from([
                 (Scene::Town, Arena::default()),
+                (Scene::Chixia, Arena::default()),
                 (Scene::default(), Arena::default()),
             ]),
         }

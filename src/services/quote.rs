@@ -133,6 +133,7 @@ impl Dialogue {
                 Action::Rest => Controls::Confirm("歇脚"),
                 Action::Ferry => Controls::Confirm("上船"),
                 Action::Rescue => Controls::Confirm("解救马夫"),
+                Action::CoachRide => Controls::Confirm("确认乘车"),
                 Action::SouthGate => Controls::Confirm("返回南门"),
                 Action::Claim(_) => Controls::Confirm("交付委托"),
                 Action::Mark(_) | Action::Skills => unreachable!("immediate actions have no offer"),
@@ -156,7 +157,7 @@ impl Dialogue {
         use Tone::*;
         match action {
             Claim(q) => Line::new(q.name(), "交付委托", Jade).item(Item::Quest),
-            Bind => Line::new("设为回城点", "听雨客栈", Jade),
+            Bind => Line::new("设为回城点", p.city.inn().destination().unwrap().0, Jade),
             Rest => Line::new("歇脚，回满气血", "免费", Jade),
             Skills => Line::new("请教连招与武功进阶", "免费", Jade),
             Respec => Line::new(
@@ -208,6 +209,11 @@ impl Dialogue {
             }
             Rescue if p.quests.can_rescue() => Line::new("救出马夫", "铁辕已败", Jade),
             Rescue => Line::new("救出马夫", "先击败铁辕", Muted),
+            CoachRide => Line::new(
+                format!("乘驿车前往{}", p.city.other().name()),
+                "Lv.50  ·  免费",
+                Jade,
+            ),
             SouthGate => Line::new("随马夫回青墨镇南门", "免费", Jade),
             Talk => Line::new(self.subject(p), "闲谈", Paper),
         }
@@ -364,7 +370,7 @@ impl Dialogue {
             Bind => Quote::new(
                 vec![
                     Line::new("当前", p.inn.destination().map_or("未登记", |d| d.0), Paper),
-                    Line::new("目标", "听雨客栈", Jade),
+                    Line::new("目标", p.city.inn().destination().unwrap().0, Jade),
                 ],
                 "登记后，归燕诀会送你回到客栈灯下。",
             ),
@@ -397,6 +403,18 @@ impl Dialogue {
                 "乘船往返不会更改客栈登记。",
             ),
             Rescue => Quote::note("击败铁辕后，替马夫松绑，问问商队的下落。"),
+            CoachRide => Quote::new(
+                vec![
+                    Line::new("前往", p.city.other().name(), Jade),
+                    Line::new(
+                        "当前等级",
+                        format!("Lv.{}   /   50", p.progress.level),
+                        Gold,
+                    ),
+                    Line::new("归燕诀", p.inn.destination().unwrap().0, Paper),
+                ],
+                "驿车往返免费，客栈登记保持不变。",
+            ),
             SouthGate => {
                 Quote::note("驿道已经安全，这就回青墨镇南门？\n想留在这里也成，随时来找我。")
             }
@@ -411,8 +429,8 @@ impl Dialogue {
         let mut text = format!(
             "{} · {} {} {} {} 金\n",
             self.site(),
-            self.npc.role(),
-            self.npc.name(),
+            self.npc.at(p.city).2,
+            self.npc.at(p.city).0,
             p.name,
             p.bag.gold
         );

@@ -13,17 +13,24 @@ use bevy::prelude::*;
 const LEFT: f32 = 310.;
 const W: f32 = 526.;
 
-pub(super) fn art(npc: Npc) -> Image {
-    portrait::draw(npc)
+pub(super) fn art(npc: Npc, west: bool) -> Image {
+    portrait::draw(npc, west)
 }
 
 pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, failed: bool) {
     let place = match d.npc {
         Npc::Driver => "茶马古道",
         Npc::Boatman if d.site() == "白芦渡" => "归帆埠往返",
-        _ => "青墨镇",
+        _ => p.city.name(),
     };
-    ui.title(d.site(), place);
+    ui.title(
+        if p.city == crate::scene::City::Chixia {
+            d.npc.at(p.city).1
+        } else {
+            d.site()
+        },
+        place,
+    );
     let coins = p.bag.gold.to_string();
     let amount_w = 27. + 10. * coins.len() as f32;
     let coin = 800. - amount_w;
@@ -49,13 +56,13 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
     );
 
     let npc = d.npc;
-    ui.image(28., 84., 256., 270., ui.portrait(npc));
+    ui.image(28., 84., 256., 270., ui.portrait(npc, p.city));
     ui.gradient(28., 310., 256., 45., DARK.with_alpha(0.), DARK, true);
     ui.rect(28., 354., 256., 70., DARK);
     ui.frame(28., 84., 256., 340., LINE);
     ui.rect(48., 367., 54., 1., GOLD);
     ui.diamond(102., 367., 4., GOLD);
-    ui.text(47., 376., 24., PAPER, npc.name());
+    ui.text(47., 376., 24., PAPER, npc.at(p.city).0);
     ui.right(
         145.,
         372.,
@@ -63,12 +70,12 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
         35.,
         15.,
         JADE,
-        format!("Lv.{}", npc.display_level()),
+        format!("Lv.{}", npc.level_at(p.city)),
     );
-    let ribbon_h = npc.role().chars().count() as f32 * 20. + 20.;
+    let ribbon_h = npc.at(p.city).2.chars().count() as f32 * 20. + 20.;
     ui.rect(44., 84., 30., ribbon_h, Color::srgb_u8(146, 56, 39));
     ui.frame(47., 84., 24., ribbon_h - 3., GOLD.with_alpha(0.62));
-    for (i, c) in npc.role().chars().enumerate() {
+    for (i, c) in npc.at(p.city).2.chars().enumerate() {
         ui.center(
             44.,
             93. + 20. * i as f32,

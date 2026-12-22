@@ -7,7 +7,7 @@ use crate::{
     movement::Hero,
     quests::{Npc, Quests},
     scene::{Region, Scene},
-    town::{self, Visit},
+    town::Visit,
 };
 use bevy::prelude::*;
 use std::f32::consts::TAU;
@@ -40,8 +40,8 @@ pub fn nearby(hero: &Hero, visit: &Visit) -> Option<Npc> {
     }
     let p = hero.feet(1.);
     match visit.scene {
-        Scene::Town => {
-            let local = (p - town::ORIGIN).xz();
+        Scene::Town | Scene::Chixia => {
+            let local = visit.position(hero);
             Npc::ALL
                 .into_iter()
                 .filter_map(|npc| {
@@ -122,18 +122,16 @@ fn spawn(
         idle: enamel.clone(),
         completed,
     });
-    let town = Npc::ALL
-        .into_iter()
-        .map(|npc| (Scene::Town, npc, npc.position()));
+    let town = [Scene::Town, Scene::Chixia].into_iter().flat_map(|city| {
+        Npc::ALL
+            .into_iter()
+            .map(move |npc| (city, npc, npc.position()))
+    });
     for (scene, npc, at) in town.chain([
         (Scene::Field(Region::Chama), Npc::Driver, DRIVER),
         (Scene::Field(Region::Reed), Npc::Boatman, FERRY),
     ]) {
-        let origin = if let Scene::Field(r) = scene {
-            r.origin()
-        } else {
-            town::ORIGIN
-        };
+        let origin = scene.origin();
         let rest = match npc {
             Npc::Inn | Npc::Ink | Npc::Trader => 0.52,
             Npc::Smith | Npc::Granny | Npc::Coach => -0.69,
@@ -141,7 +139,11 @@ fn spawn(
             Npc::Boatman | Npc::Driver => -0.89,
         };
         let position = origin + vec3(at.x, 0., at.y);
-        let rig = model(npc);
+        let rig = if scene == Scene::Chixia {
+            caravan(npc, true)
+        } else {
+            model(npc)
+        };
         let marker = commands
             .spawn((
                 Marker,
@@ -278,6 +280,24 @@ fn y(h: f32) -> Vec3 {
 
 // All figures face local +Z. Their hand positions are the anchors for tools.
 fn model(npc: Npc) -> gesture::Rig {
+    caravan(npc, false)
+}
+pub(crate) fn desert_dye(npc: Npc) -> u32 {
+    use Npc::*;
+    match npc {
+        Inn => 0x9b392e,
+        Clerk => 0x1b4770,
+        Keeper => 0x5a3045,
+        Coach => 0x194059,
+        Smith => 0x804020,
+        Granny => 0x903d56,
+        Ink => 0x165c75,
+        Herbalist => 0x22696d,
+        Trader => 0xae3722,
+        _ => 0x32325b,
+    }
+}
+fn caravan(npc: Npc, west: bool) -> gesture::Rig {
     use Npc::*;
     let mut s = Stonework::default();
     let mut working = Stonework::default();
@@ -293,6 +313,31 @@ fn model(npc: Npc) -> gesture::Rig {
         Trader => (0xa8672e, 0xfed16b, INK, 1.17),
         Boatman => (0x286388, 0xa9d2c6, 0x342d32, 1.05),
         Driver => (0x784132, 0xe0b163, 0x493329, 1.05),
+    };
+    let (cloth, trim) = if west {
+        let dye = desert_dye(npc);
+        // A desert travel mantle with a gold clasp and two long shaded tails.
+        for side in [-1., 1.] {
+            s.block(
+                vec3(side * 0.174 * bulk, 1.37, -0.192),
+                vec3(0.32 * bulk, 0.155, 0.22),
+                0xe7b168,
+            );
+            s.block(
+                vec3(side * 0.158 * bulk, 1.13, -0.23),
+                vec3(0.218 * bulk, 0.423, 0.111),
+                dye,
+            );
+            s.block(
+                vec3(side * 0.158 * bulk, 0.946, -0.23),
+                vec3(0.224 * bulk, 0.06, 0.119),
+                0xf6bf63,
+            );
+        }
+        s.block(vec3(0., 1.306, 0.226), vec3(0.119, 0.143, 0.09), 0xffc155);
+        (dye, 0xf6c571)
+    } else {
+        (cloth, trim)
     };
     let skirt = matches!(npc, Inn | Granny | Herbalist | Clerk | Ink);
     let hem = if skirt { 0.16 } else { 0.47 };
@@ -666,7 +711,7 @@ mod tests {
             input::{Actions, InputQueue, PlayerCommand},
         };
         let mut app = crate::tests::simulation();
-        app.add_systems(Startup, town::test_colliders);
+        app.add_systems(Startup, crate::town::test_colliders);
         let players = Npc::ALL.map(|npc| {
             let goal = npc.position();
             assert!(!Visit::entrance(goal) && Region::near_gate(goal).is_none());

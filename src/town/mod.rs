@@ -2,6 +2,7 @@
 //! spaces apart lets Avian keep both sets of static colliders across visits.
 pub(crate) mod atlas;
 pub(crate) mod buildings;
+pub(crate) mod chixia;
 mod landscape;
 mod models;
 pub(crate) mod occlusion;
@@ -15,7 +16,7 @@ use crate::{
     court::geometry::{Stonework, polar},
     input::{Actions, Travel},
     movement::Hero,
-    scene::{Arenas, Region, Scene},
+    scene::{Arenas, City, Region, Scene},
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -30,6 +31,7 @@ pub const OVERHEAD: f32 = 64_f32.to_radians();
 #[derive(Component, Default)]
 pub struct Visit {
     pub scene: Scene,
+    pub court_origin: City,
     pub map: bool,
     pub reading: bool,
 }
@@ -41,7 +43,16 @@ impl Visit {
         }
     }
     pub fn in_town(&self) -> bool {
-        self.scene == Scene::Town
+        self.scene.is_city()
+    }
+    pub fn in_city(city: City) -> Self {
+        Self {
+            scene: city.scene(),
+            ..default()
+        }
+    }
+    pub fn position(&self, h: &Hero) -> Vec2 {
+        (h.feet(1.) - self.scene.origin()).xz()
     }
     pub fn local(hero: &Hero) -> Vec2 {
         (hero.feet(1.) - ORIGIN).xz()
@@ -63,12 +74,12 @@ impl Visit {
             let local = (hero.feet(1.) - r.origin()).xz();
             if input.travel == Some(Interact) {
                 if hero.combat.life <= 0 {
-                    *self = Self::start();
-                    hero.reset_to(Hero::in_town(SPAWN));
+                    *self = Self::in_city(r.city().home());
+                    hero.reset_to(Hero::in_city(r.city(), SPAWN));
                     hero.combat.life = p.stats().max_life;
                 } else if local.y < 8. && local.x.abs() < 6. {
-                    *self = Self::start();
-                    hero.relocate(Hero::in_town(r.gate()));
+                    *self = Self::in_city(r.city().home());
+                    hero.relocate(Hero::in_city(r.city(), r.gate()));
                 } else if r == Region::Gorge
                     && (4.0..=8.).contains(&local.distance(crate::wild::BOSS_HOME))
                 {
@@ -84,7 +95,7 @@ impl Visit {
         }
         if self.in_town()
             && input.travel == Some(Interact)
-            && let Some(r) = Region::near_gate(Self::local(hero))
+            && let Some(r) = self.scene.gate_at(self.position(hero))
         {
             if r == Region::Gorge && !q.north_open() {
                 hero.recall.notice = Some("北闸封闭，请查明松烟与红绳两条线索");
@@ -98,7 +109,8 @@ impl Visit {
             return;
         }
         match (self.in_town(), input.travel) {
-            (true, Some(Interact | Practice)) if Self::entrance(Self::local(hero)) => {
+            (true, Some(Interact | Practice)) if Self::entrance(self.position(hero)) => {
+                self.court_origin = self.scene.home();
                 self.scene = arenas.enter(input.travel == Some(Interact));
                 self.reading = false;
                 hero.relocate(Hero::default());
@@ -112,13 +124,13 @@ impl Visit {
                 self.reading = false;
             }
             (false, Some(ReturnToTown)) => {
-                *self = Self::start();
+                *self = Self::in_city(self.court_origin);
                 // Leaving after defeat must still allow movement in the town.
                 if hero.combat.life == 0 {
-                    hero.reset_to(Hero::in_town(COURT));
+                    hero.reset_to(Hero::in_city(self.scene, COURT));
                     hero.combat.life = p.stats().max_life;
                 } else {
-                    hero.relocate(Hero::in_town(COURT));
+                    hero.relocate(Hero::in_city(self.scene, COURT));
                 }
             }
             (false, Some(Restart)) => {
@@ -259,8 +271,15 @@ pub const SITES: [Site; 16] = [
         "北街   ·   往西沿街走，见到松树下挂着金纹的门楼，就是青岚庭。",
     ),
 ];
-pub fn nearest(p: Vec2) -> &'static Site {
-    SITES
+pub fn sites(scene: Scene) -> &'static [Site; 16] {
+    if scene == Scene::Chixia {
+        &chixia::SITES
+    } else {
+        &SITES
+    }
+}
+pub fn nearest_in(scene: Scene, p: Vec2) -> &'static Site {
+    sites(scene)
         .iter()
         .min_by(|a, b| p.distance_squared(a.p).total_cmp(&p.distance_squared(b.p)))
         .unwrap()
@@ -359,46 +378,79 @@ pub fn build(
     mut meshes: ResMut<Assets<Mesh>>,
     finishes: Res<occlusion::Finishes>,
 ) {
-    let mut town = Town::landscape();
-    spawn_blocks(&mut cmd, &town);
-    let solid = finishes.solid(Scene::Town);
-    town.spawn_models(&mut cmd, &assets, solid);
-    // Coarse cells let the camera and shadow frustum cull distant forests
-    // without submitting dozens of tiny batches in the atlas.
-    for ground in town.ground.spatial_batches(64.) {
-        cmd.spawn((
-            Mesh3d(meshes.add(ground.finish())),
-            MeshMaterial3d(solid.clone()),
-            Transform::from_translation(ORIGIN),
-        ));
-    }
-    for p in town.pieces.drain(..) {
-        let mut e = cmd.spawn((
-            Mesh3d(meshes.add(p.mesh.finish())),
-            MeshMaterial3d(solid.clone()),
-            Transform::from_translation(ORIGIN + p.pos)
-                .with_rotation(Quat::from_rotation_y(p.turn)),
-        ));
-        if let Some(c) = p.cover {
-            e.insert(c);
+    for (scene, mut town) in [
+        (Scene::Town, Town::landscape()),
+        (Scene::Chixia, chixia::layout()),
+    ] {
+        let origin = scene.origin();
+        spawn_blocks(&mut cmd, &town, origin);
+        let solid = finishes.solid(scene);
+        if scene == Scene::Town {
+            town.spawn_models(&mut cmd, &assets, solid);
         }
-        if let Some(anim) = p.motion {
-            if let Motion::Stroll { person, .. } = anim {
-                e.insert(person);
+        // Coarse cells let the camera and shadow frustum cull distant forests
+        // without submitting dozens of tiny batches in the atlas.
+        for ground in town.ground.spatial_batches(64.) {
+            cmd.spawn((
+                Mesh3d(meshes.add(ground.finish())),
+                MeshMaterial3d(solid.clone()),
+                Transform::from_translation(origin),
+            ));
+        }
+        for p in town.pieces.drain(..) {
+            let mut e = cmd.spawn((
+                Mesh3d(meshes.add(p.mesh.finish())),
+                MeshMaterial3d(solid.clone()),
+                Transform::from_translation(origin + p.pos)
+                    .with_rotation(Quat::from_rotation_y(p.turn)),
+            ));
+            if let Some(c) = p.cover {
+                e.insert(c.in_city(scene));
             }
-            e.insert(Moving {
-                anim,
-                base: ORIGIN + p.pos,
-            });
+            if let Some(anim) = p.motion {
+                if let Motion::Stroll { person, .. } = anim {
+                    e.insert(person);
+                }
+                e.insert(Moving {
+                    anim,
+                    base: origin + p.pos,
+                });
+            }
         }
     }
 }
-fn spawn_blocks(cmd: &mut Commands, t: &Town) {
+pub(crate) fn arrivals_clear(scene: Scene, p: Vec2) -> bool {
+    scene.is_city()
+        && !navigation_blocks(scene)
+            .iter()
+            .any(|&(center, size, angle)| {
+                if center.y + size.y / 2. <= 0.1 || center.y - size.y / 2. > 1.8 {
+                    return false;
+                }
+                let local = Rot2::radians(angle) * (p - center.xz());
+                (local.abs() - size.xz() * 0.5)
+                    .max(Vec2::ZERO)
+                    .length_squared()
+                    < 0.50 * 0.50
+            })
+}
+pub(crate) fn navigation_blocks(scene: Scene) -> &'static [(Vec3, Vec3, f32)] {
+    use std::sync::OnceLock;
+    type Blocks = Vec<(Vec3, Vec3, f32)>;
+    static EAST: OnceLock<Blocks> = OnceLock::new();
+    static WEST: OnceLock<Blocks> = OnceLock::new();
+    match scene {
+        Scene::Town => EAST.get_or_init(|| Town::landscape().blocks),
+        Scene::Chixia => WEST.get_or_init(|| chixia::layout().blocks),
+        _ => &[],
+    }
+}
+fn spawn_blocks(cmd: &mut Commands, t: &Town, origin: Vec3) {
     for &(p, size, a) in &t.blocks {
         cmd.spawn((
             RigidBody::Static,
             Collider::cuboid(size.x, size.y, size.z),
-            Transform::from_translation(ORIGIN + p).with_rotation(Quat::from_rotation_y(a)),
+            Transform::from_translation(origin + p).with_rotation(Quat::from_rotation_y(a)),
         ));
     }
 }
@@ -457,5 +509,6 @@ impl Plugin for Qingmo {
 
 #[cfg(test)]
 pub(crate) fn test_colliders(mut cmd: Commands) {
-    spawn_blocks(&mut cmd, &Town::landscape());
+    spawn_blocks(&mut cmd, &Town::landscape(), ORIGIN);
+    spawn_blocks(&mut cmd, &chixia::layout(), Scene::Chixia.origin());
 }

@@ -90,8 +90,12 @@ impl Hero {
         h
     }
     pub fn in_town(p: Vec2) -> Self {
+        Self::in_city(Scene::Town, p)
+    }
+    pub fn in_city(scene: Scene, p: Vec2) -> Self {
+        debug_assert!(scene.is_city());
         let mut h = Self::default();
-        h.center += crate::town::ORIGIN + vec3(p.x, 0., p.y);
+        h.center += scene.origin() + vec3(p.x, 0., p.y);
         h.previous = h.center;
         h.yaw = std::f32::consts::FRAC_PI_2;
         h.combat.face = Vec2::NEG_Y;
@@ -314,8 +318,8 @@ fn step(
             if h.center.y < -5. {
                 h.relocate(if let Scene::Field(r) = scene {
                     Hero::field(r, r.entry())
-                } else if scene == Scene::Town {
-                    Hero::in_town(crate::town::SPAWN)
+                } else if scene.is_city() {
+                    Hero::in_city(scene, crate::town::SPAWN)
                 } else {
                     Hero::default()
                 });

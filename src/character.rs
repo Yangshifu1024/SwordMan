@@ -23,6 +23,7 @@ pub struct InnId(pub u64);
 
 impl InnId {
     pub const RAIN: Self = Self(1);
+    pub const SUN: Self = Self(101);
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

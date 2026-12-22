@@ -721,7 +721,7 @@ fn tools(c: &mut Print, npc: Npc) {
     }
 }
 
-pub(super) fn draw(npc: Npc) -> Image {
+pub(super) fn draw(npc: Npc, west: bool) -> Image {
     let (coat, trim, hair) = match npc {
         Inn => (0xab5574, 0xfcbd89, 0x352337),
         Clerk => (0x3b6796, 0xbce1dd, INK),
@@ -737,8 +737,107 @@ pub(super) fn draw(npc: Npc) -> Image {
     };
     let mut c = Print(vec![0; W * H * 4]);
     horizon(&mut c, npc);
+    let (coat, trim) = if west {
+        // Light catches the windward facets of the western mesa.
+        c.facet(
+            0xb8623c,
+            &[
+                (0, 123),
+                (16, 88),
+                (58, 89),
+                (74, 127),
+                (159, 163),
+                (198, 92),
+                (249, 93),
+                (256, 107),
+                (256, 270),
+                (0, 270),
+            ],
+        );
+        c.facet(
+            0xeea761,
+            &[(0, 123), (16, 88), (39, 88), (28, 142), (0, 166)],
+        );
+        c.facet(
+            0x793c37,
+            &[
+                (196, 131),
+                (208, 93),
+                (223, 93),
+                (238, 148),
+                (256, 158),
+                (256, 200),
+            ],
+        );
+        c.facet(
+            0xdda052,
+            &[
+                (0, 174),
+                (74, 155),
+                (188, 173),
+                (256, 129),
+                (256, 270),
+                (0, 270),
+            ],
+        );
+        (crate::residents::desert_dye(npc), 0xf6c571)
+    } else {
+        (coat, trim)
+    };
     clothing(&mut c, npc, coat, trim);
     features(&mut c, npc, hair, trim);
+    if west {
+        let blue = 0x194966;
+        // Folded sun cloth and a pendant over the travelling mantle.
+        c.facet(
+            shade(coat),
+            &[
+                (52, 160),
+                (105, 189),
+                (152, 185),
+                (202, 158),
+                (190, 211),
+                (114, 222),
+                (56, 193),
+            ],
+        );
+        c.facet(
+            blue,
+            &[
+                (54, 153),
+                (113, 184),
+                (166, 181),
+                (196, 158),
+                (185, 189),
+                (114, 209),
+                (61, 182),
+            ],
+        );
+        c.stroke(trim, (61, 182), (114, 209), 2);
+        c.stroke(trim, (114, 209), (185, 189), 2);
+        c.disc(trim, 115, 202, 10);
+        c.disc(0x377578, 115, 202, 6);
+        c.facet(SUN, &[(113, 202), (116, 197), (118, 202), (115, 205)]);
+        if matches!(npc, Clerk | Keeper | Boatman | Coach) {
+            c.facet(
+                blue,
+                &[
+                    (61, 76),
+                    (94, 55),
+                    (172, 52),
+                    (191, 66),
+                    (127, 64),
+                    (63, 88),
+                ],
+            );
+            c.stroke(trim, (66, 84), (130, 62), 2);
+            c.disc(trim, 147, 59, 6);
+        } else {
+            c.stroke(trim, (173, 121), (179, 151), 2);
+            c.disc(trim, 179, 152, 6);
+            c.disc(blue, 179, 152, 3);
+        }
+    }
     tools(&mut c, npc);
     Image::new(
         Extent3d {
@@ -757,9 +856,11 @@ pub(super) fn draw(npc: Npc) -> Image {
 fn residents_have_distinct_opaque_portraits() {
     let mut art = std::collections::BTreeSet::new();
     for npc in Npc::ALL.into_iter().chain([Npc::Driver]) {
-        let data = draw(npc).data.unwrap();
-        assert_eq!(data.len(), W * H * 4);
-        assert!(data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
-        assert!(art.insert(data));
+        for west in [true, false] {
+            let data = draw(npc, west).data.unwrap();
+            assert_eq!(data.len(), W * H * 4);
+            assert!(data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            assert!(art.insert(data));
+        }
     }
 }

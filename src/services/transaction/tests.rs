@@ -1,7 +1,7 @@
 //! Authoritative service calls without a renderer, a dialogue or a key event.
 use super::*;
 use crate::{
-    character::WeaponId,
+    character::{InnId, WeaponId},
     inventory::{CAPACITY, Stack},
     quests::Stage,
     wild::Kind,
@@ -148,5 +148,82 @@ fn claims_and_training_use_the_same_durable_transaction_as_town_services() {
         assert_eq!(c.progress.enhancement, 1);
         assert_eq!(c.bag.gold, Quest::Wolves.details().gold - fee - gold);
         assert_eq!(Session::open(folder.into()).snapshot(), c.snapshot(Some(s)));
+    });
+}
+
+#[test]
+fn lv50_rides_without_quest_clues_keep_the_inn_and_save_only_after_commit() {
+    use crate::scene::City;
+    scenario("coach", |c, s, arenas, folder| {
+        c.hero.reset_to(Hero::in_town(Npc::Clerk.position()));
+        c.progress.level = 49;
+        let order = c.prepare(Some(s), Order::CoachRide);
+        let before = s.revision();
+        assert!(c.execute(Some(s), arenas, &order).is_err());
+        assert_eq!(s.revision(), before);
+        assert_eq!(c.visit.scene, Scene::Town);
+        c.progress.level = 50;
+        let order = c.prepare(Some(s), Order::CoachRide);
+        assert_eq!(c.execute(Some(s), arenas, &order), Ok(Effect::CoachRide));
+        assert!(c.execute(Some(s), arenas, &order).is_err());
+        assert_eq!(c.visit.scene, Scene::Chixia);
+        assert_eq!(c.character.inn, InnId::RAIN);
+        let saved = Session::open(folder.to_owned()).snapshot();
+        assert_eq!(saved.city, City::Chixia);
+        assert_eq!(saved.safe, crate::town::chixia::ARRIVAL.to_array());
+        assert_eq!(saved.inn, InnId::RAIN);
+        assert_eq!(
+            c.visit
+                .position(c.hero)
+                .distance(crate::town::chixia::ARRIVAL)
+                < 0.001,
+            true
+        );
+        c.hero
+            .reset_to(Hero::in_city(Scene::Chixia, Npc::Inn.position()));
+        let register = c.prepare(Some(s), Order::Bind);
+        assert!(matches!(
+            c.execute(Some(s), arenas, &register),
+            Ok(Effect::Save(_))
+        ));
+        assert_eq!(c.character.inn, InnId::SUN);
+        c.hero
+            .reset_to(Hero::in_city(Scene::Chixia, Npc::Clerk.position()));
+        let back = c.prepare(Some(s), Order::CoachRide);
+        assert_eq!(c.execute(Some(s), arenas, &back), Ok(Effect::CoachRide));
+        assert_eq!(c.visit.scene, Scene::Town);
+        assert_eq!(c.character.inn, InnId::SUN);
+        assert_eq!(
+            Session::open(folder.to_owned()).snapshot().city,
+            City::Qingmo
+        );
+        let mut conflict = Session::open(folder.to_owned());
+        let mut data = conflict.snapshot();
+        data.bag.gold += 1;
+        conflict.write(data).unwrap();
+        let fail = c.prepare(Some(s), Order::CoachRide);
+        assert!(c.execute(Some(s), arenas, &fail).is_err());
+        assert_eq!(c.visit.scene, Scene::Town);
+        assert_eq!(c.character.inn, InnId::SUN);
+        assert_eq!(
+            Session::open(folder.to_owned()).snapshot().city,
+            City::Qingmo
+        );
+        c.hero.reset_to(Hero::in_town(crate::town::SPAWN));
+        crate::recall::command(
+            c.hero,
+            c.visit,
+            c.character.inn,
+            &crate::input::Actions {
+                travel: Some(crate::input::Travel::ReturnToInn),
+                ..Default::default()
+            },
+            arenas.get(c.visit.scene),
+        );
+        for _ in 0..crate::recall::TICKS {
+            crate::recall::finish(c.hero, c.visit, c.character.inn);
+        }
+        assert_eq!(c.visit.scene, Scene::Chixia);
+        assert!(c.visit.position(c.hero).distance(crate::town::SPAWN) < 0.001);
     });
 }

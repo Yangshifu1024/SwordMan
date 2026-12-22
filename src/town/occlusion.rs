@@ -175,6 +175,11 @@ impl Cover {
     pub(super) fn town(pos: Vec3, half: Vec3) -> Self {
         Self::new(Scene::Town, ORIGIN + pos + Vec3::Y * half.y, half)
     }
+    pub(super) fn in_city(mut self, scene: Scene) -> Self {
+        self.scene = scene;
+        self.center += scene.origin() - ORIGIN;
+        self
+    }
     pub(crate) fn field(region: Region, center: Vec3, half: Vec3) -> Self {
         Self::new(Scene::Field(region), region.origin() + center, half)
     }

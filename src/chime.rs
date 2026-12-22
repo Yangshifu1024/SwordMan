@@ -63,6 +63,7 @@ impl Playback {
 fn theme(scene: Scene, boss: bool) -> Music {
     match scene {
         Scene::Town => Music::Town,
+        Scene::Chixia => Music::Oasis,
         Scene::Court(_) => Music::Court,
         Scene::Field(_) if boss => Music::King,
         Scene::Field(Region::Chama) => Music::Path,

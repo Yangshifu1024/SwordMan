@@ -117,11 +117,11 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
 pub(super) fn labels(
     player: Single<(&Hero, &Visit, &Character), With<LocalPlayer>>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
-    mut query: Query<(&Key, &mut Node)>,
+    mut query: Query<(&Key, &mut Node, &mut Text)>,
 ) {
     let (hero, visit, actor) = player.into_inner();
     let (cam, tr) = *camera;
-    for (key, mut node) in &mut query {
+    for (key, mut node, mut label) in &mut query {
         if !visit.map || !visit.in_town() && key.0.is_some() {
             if node.display != Display::None {
                 node.display = Display::None;
@@ -129,11 +129,13 @@ pub(super) fn labels(
             continue;
         }
         let (target, offset) = if let Some(i) = key.0 {
-            let p = SITES[i].p;
+            let sites = super::sites(visit.scene);
+            let p = sites[i].p;
+            label.set_if_neq(Text::new(sites[i].name));
             (
-                ORIGIN + at(p.x, p.y),
+                visit.scene.origin() + at(p.x, p.y),
                 vec2(
-                    if SITES[i].name.chars().count() == 4 {
+                    if sites[i].name.chars().count() == 4 {
                         -38.
                     } else {
                         -31.
@@ -287,8 +289,10 @@ pub(super) fn landscape(
         }
         let dest = if let Some(r) = region {
             stop(r, *i).map(|(n, p)| (n, r.origin() + at(p.x, p.y)))
-        } else if player.map && player.in_town() && *i < 4 {
-            let r = Region::ALL[*i];
+        } else if player.map
+            && player.in_town()
+            && let Some(r) = player.scene.gates().nth(*i)
+        {
             let p = r.gate();
             let name = if panels.mark == Some(r) {
                 match r {
@@ -300,7 +304,7 @@ pub(super) fn landscape(
             } else {
                 r.name()
             };
-            Some((name, ORIGIN + at(p.x, p.y)))
+            Some((name, player.scene.origin() + at(p.x, p.y)))
         } else {
             None
         };
@@ -477,7 +481,7 @@ fn fields_keep_town_framing_across_travel_and_map_toggles() {
             ..default()
         });
         player.get_mut::<Hero>().unwrap().reset_to(match scene {
-            Scene::Town => Hero::in_town(SPAWN),
+            Scene::Town | Scene::Chixia => Hero::in_city(scene, SPAWN),
             Scene::Field(r) => Hero::field(r, r.entry()),
             Scene::Court(_) => Hero::default(),
         });

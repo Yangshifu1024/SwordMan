@@ -37,7 +37,7 @@ pub enum Action {
 #[derive(Resource)]
 pub(super) struct Library {
     pub(super) model: Handle<Image>,
-    portraits: BTreeMap<Npc, Handle<Image>>,
+    portraits: BTreeMap<(Npc, bool), Handle<Image>>,
     glyphs: [Handle<Image>; 16],
     pub(super) seals: BTreeMap<Product, Handle<Image>>,
 }
@@ -48,7 +48,9 @@ pub(super) fn load(mut cmd: Commands, mut images: ResMut<Assets<Image>>) {
         portraits: Npc::ALL
             .into_iter()
             .chain([Npc::Driver])
-            .map(|npc| (npc, images.add(dialogue::art(npc))))
+            .flat_map(|npc| [false, true].into_iter().map(move |west| (npc, west)))
+            .filter(|&(n, w)| n != Npc::Driver || !w)
+            .map(|(npc, west)| ((npc, west), images.add(dialogue::art(npc, west))))
             .collect(),
         glyphs: std::array::from_fn(|i| images.add(runes::draw(i))),
         seals: super::SEALS
@@ -230,8 +232,12 @@ impl Canvas<'_, '_> {
     pub fn item(&mut self, x: f32, y: f32, size: f32, item: Item) {
         self.image(x, y, size, size, self.icons.0[&Some(item)].clone());
     }
-    pub fn portrait(&self, npc: Npc) -> Handle<Image> {
-        self.art.portraits[&npc].clone()
+    pub fn portrait(&self, npc: Npc, city: crate::scene::City) -> Handle<Image> {
+        self.art.portraits[&(
+            npc,
+            city == crate::scene::City::Chixia && npc != Npc::Driver,
+        )]
+            .clone()
     }
     pub fn glyph(&self, i: usize) -> Handle<Image> {
         self.art.glyphs[i].clone()

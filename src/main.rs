@@ -61,7 +61,7 @@ fn main() {
             })
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "SwordMan   /   第一章 · 青墨镇".into(),
+                    title: "SwordMan   /   青墨镇 · 赤霞城".into(),
                     resolution: if std::env::args().any(|a| a == "--service-preview")
                         && std::env::args().any(|a| a == "--narrow")
                     {
@@ -125,7 +125,7 @@ fn main() {
     let journey = std::env::args().any(|a| a == "--journey-preview");
     let field = expedition::requested();
     let residents = std::env::args().any(|a| a == "--residents-preview");
-    let service = std::env::args().any(|a| a == "--service-preview");
+    let service = std::env::args().any(|a| a == "--service-preview" || a == "--city-preview");
     let wardrobe = std::env::args().any(|a| a == "--wardrobe-preview");
     let character = std::env::args().any(|a| a == "--character-preview");
     let king = std::env::args().any(|a| a == "--king-preview");

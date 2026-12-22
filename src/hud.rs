@@ -328,8 +328,8 @@ fn update(
     let air = !h.grounded;
     let chain = c.can_chain(air);
     let stock = bag.count(bag.quick);
-    let site = town::nearest(Visit::local(h));
-    let gate = crate::scene::Region::near_gate(Visit::local(h));
+    let site = town::nearest_in(v.scene, v.position(h));
+    let gate = v.scene.gate_at(v.position(h));
     let region = if let crate::scene::Scene::Field(r) = v.scene {
         Some(r)
     } else {
@@ -430,7 +430,9 @@ fn update(
                     r.name().into()
                 }
             }
-            Field::Action if v.in_town() => format!("青墨镇   ·   {}", site.name),
+            Field::Action if v.in_town() => {
+                format!("{}   ·   {}", v.scene.home().name(), site.name)
+            }
             Field::Action => format!(
                 "青岚庭   ·   {}     {} 连击",
                 if arena.mobs.is_empty() {
@@ -444,14 +446,19 @@ fn update(
                 format!("↑ 北    ·    朱红为当前位置       [ {} ] 收起地图", key(17))
             }
             Field::Guide if c.life == 0 && region.is_some() => String::new(),
-            Field::Guide if v.in_town() && Visit::entrance(Visit::local(h)) => format!(
+            Field::Guide if v.in_town() && Visit::entrance(v.position(h)) => format!(
                 "{}  挑战守卫       {}  自由练习       {}  离场回镇",
                 key(10),
                 key(11),
                 key(12)
             ),
             Field::Guide if let Some(npc) = crate::residents::nearby(h, v) => {
-                format!("{}   {}    ·    {}", key(10), npc.name(), npc.role())
+                format!(
+                    "{}   {}    ·    {}",
+                    key(10),
+                    npc.at(v.scene.home()).0,
+                    npc.at(v.scene.home()).2
+                )
             }
             Field::Guide if let Some(r) = region => {
                 let pos = (h.feet(1.) - r.origin()).xz();
@@ -466,7 +473,7 @@ fn update(
                         "留意红色预警    ·    避开后反击".into()
                     }
                 } else if pos.y < 8. && pos.x.abs() < 6. {
-                    format!("{}   原路返回青墨镇", key(10))
+                    format!("{}   原路返回{}", key(10), r.city().home().name())
                 } else if r == crate::scene::Region::Gorge
                     && pos.distance(crate::wild::BOSS_HOME) < 8.
                     && arena
@@ -503,6 +510,7 @@ fn update(
                     }
                 )
             }
+            Field::Guide if v.reading && v.scene == crate::scene::Scene::Chixia => site.note.into(),
             Field::Guide if v.reading => quests.town_note(site.name, site.note).into(),
             Field::Guide if v.in_town() => format!(
                 "{}  移动    {}  见闻    {}  角色    {}  武功    {}  行囊    {}  地图    {}  气功    {}  任务    Esc  设置",

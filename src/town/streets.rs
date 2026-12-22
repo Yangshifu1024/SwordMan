@@ -256,7 +256,7 @@ impl Town {
             self.solid(p, 5.96, 1.105, 0.61);
         }
     }
-    fn resident(&mut self, p: Vec3, i: usize, length: f32, person: Townsperson) {
+    pub(super) fn resident(&mut self, p: Vec3, i: usize, length: f32, person: Townsperson) {
         let mut s = Stonework::default();
         let c = [0x96532c, 0x38706b, 0x405276, 0x87354a, 0x577249][i % 5];
         for d in [-1., 1.] {

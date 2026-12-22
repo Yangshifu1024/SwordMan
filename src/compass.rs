@@ -157,13 +157,15 @@ fn update(
     refresh.next = now + 1. / 20.;
     let arena = arenas.get(scene);
     let focus = hero.feet(1.).xz() - origin(scene);
-    let destination = quests.destination();
+    let destination = quests
+        .destination()
+        .filter(|_| scene.home() == crate::scene::City::Qingmo);
     let (quest, goal) = quests
         .tracker(progress.level)
         .unwrap_or(("任务列表", String::new()));
     let quest_color = if destination.is_some() { GREEN } else { GOLD };
     let map = match scene {
-        Scene::Town => "青墨镇",
+        Scene::Town | Scene::Chixia => scene.home().name(),
         Scene::Field(r) => r.name(),
         Scene::Court(_) => "青岚庭",
     };
@@ -178,7 +180,13 @@ fn update(
                 GOLD,
             ),
             Line::Nearby => (
-                annotation(scene, focus, panels.mark, destination, arena),
+                annotation(
+                    scene,
+                    focus,
+                    panels.mark.filter(|r| r.city().home() == scene.home()),
+                    destination,
+                    arena,
+                ),
                 JADE,
             ),
             Line::Task => (
@@ -199,7 +207,7 @@ fn update(
     map.paint(
         arena,
         hero.combat.face,
-        panels.mark,
+        panels.mark.filter(|r| r.city().home() == scene.home()),
         destination,
         quests.north_open(),
     );
@@ -232,7 +240,7 @@ fn update(
 
 fn origin(scene: Scene) -> Vec2 {
     match scene {
-        Scene::Town => town::ORIGIN.xz(),
+        Scene::Town | Scene::Chixia => scene.origin().xz(),
         Scene::Field(r) => r.origin().xz(),
         Scene::Court(_) => Vec2::ZERO,
     }
@@ -247,9 +255,9 @@ fn annotation(
 ) -> String {
     let distance = |name: &str, p: Vec2| format!("◆  {name}    {:.0} 米", p.distance(focus));
     match scene {
-        Scene::Town => {
+        Scene::Town | Scene::Chixia => {
             if let Some(npc) = destination {
-                return distance(npc.name(), npc.position());
+                return distance(npc.at(scene.home()).0, npc.position());
             }
             if let Some(r) = mark {
                 return distance(r.name(), r.gate());
@@ -263,16 +271,23 @@ fn annotation(
                         .total_cmp(&b.position().distance_squared(focus))
                 })
             {
-                return distance(npc.name(), npc.position());
+                return distance(npc.at(scene.home()).0, npc.position());
             }
-            if let Some(r) = Region::near_gate(focus) {
+            if let Some(r) = scene.gate_at(focus) {
                 return format!("城门  ·  通往{}", r.name());
             }
-            town::nearest(focus).name.into()
+            town::nearest_in(scene, focus).name.into()
         }
         Scene::Field(r) => {
             if destination.is_some() || mark.is_some_and(|m| m != r) {
-                return distance("回青墨镇", r.entry());
+                return distance(
+                    if r.city() == Scene::Chixia {
+                        "回赤霞城"
+                    } else {
+                        "回青墨镇"
+                    },
+                    r.entry(),
+                );
             }
             if r == Region::Chama && focus.distance(residents::DRIVER) < 21. {
                 return distance("落铃驿马夫", residents::DRIVER);
@@ -323,7 +338,7 @@ struct Map<'a> {
 impl<'a> Map<'a> {
     fn new(pixels: &'a mut [u8], scene: Scene, focus: Vec2) -> Self {
         let scale = match scene {
-            Scene::Town => 2.6,
+            Scene::Town | Scene::Chixia => 2.6,
             Scene::Field(_) => 3.,
             Scene::Court(_) => 6.,
         };
@@ -490,8 +505,8 @@ impl<'a> Map<'a> {
             }
         }
         match self.scene {
-            Scene::Town => {
-                for r in Region::ALL {
+            Scene::Town | Scene::Chixia => {
+                for r in self.scene.gates() {
                     self.gate(
                         self.point(r.gate()),
                         if r == Region::Gorge && !north_open {
@@ -541,7 +556,7 @@ fn surface(scene: Scene, p: Vec2) -> u32 {
                 return ROAD;
             }
         }
-        Scene::Town => {
+        Scene::Town | Scene::Chixia => {
             if !(-76.0..=84.).contains(&x) || !(-55.0..=61.).contains(&y) {
                 return DARK;
             }
@@ -555,7 +570,9 @@ fn surface(scene: Scene, p: Vec2) -> u32 {
             {
                 return ROAD;
             }
-            let river = if y <= 32. {
+            let river = if scene == Scene::Chixia {
+                town::chixia::water(p)
+            } else if y <= 32. {
                 (22.0..=34.).contains(&x)
             } else if x >= 45. {
                 (43.0..=55.).contains(&y)

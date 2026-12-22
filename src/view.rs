@@ -40,7 +40,7 @@ impl Visit {
     pub(crate) fn camera_mode(&self) -> CameraMode {
         match (self.scene, self.map) {
             (Scene::Court(_), _) => CameraMode::Court,
-            (Scene::Town, true) => CameraMode::TownMap,
+            (Scene::Town | Scene::Chixia, true) => CameraMode::TownMap,
             (Scene::Field(_), true) => CameraMode::FieldMap,
             (_, false) => CameraMode::Explore,
         }
@@ -354,7 +354,7 @@ pub(crate) fn follow(
         camera.translation = (if let Scene::Field(r) = visit.scene {
             r.origin() + vec3(0., 0., 120.)
         } else {
-            crate::town::ORIGIN + vec3(4., 0., 3.)
+            visit.scene.origin() + vec3(4., 0., 3.)
         }) + offset * 180.;
         *placement = None;
         return;
@@ -363,7 +363,7 @@ pub(crate) fn follow(
     let mut focus = feet;
     if visit.in_town() {
         // Ease north a little so the three storeys fit above the approaching hero.
-        let distance = (feet - crate::town::ORIGIN).xz().distance(vec2(0., -55.));
+        let distance = (feet - visit.scene.origin()).xz().distance(vec2(0., -55.));
         let t = ((20. - distance) / 15.).clamp(0., 1.);
         focus.z -= 5.4 * t * t * (3. - 2. * t);
     }

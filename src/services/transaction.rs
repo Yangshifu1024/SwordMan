@@ -2,7 +2,7 @@
 //! and save revision. The live components change only after a successful write.
 use super::{Effect, FARE};
 use crate::{
-    character::{Character, CharacterId, InnId},
+    character::{Character, CharacterId},
     inventory::{Bag, Item, Product},
     movement::Hero,
     progression::Progress,
@@ -37,7 +37,8 @@ pub(crate) fn snapshot(
     data.bag = b.clone();
     data.quests = q.clone();
     if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
-        data.safe = Visit::local(h).to_array();
+        data.city = v.scene.home();
+        data.safe = v.position(h).to_array();
     }
     data.region = if let Scene::Field(r) = v.scene {
         Some(r)
@@ -73,6 +74,7 @@ pub(crate) enum Order {
     Ferry,
     Rescue,
     SouthGate,
+    CoachRide,
     Train(usize),
 }
 
@@ -85,11 +87,12 @@ impl Order {
         match *self {
             Self::Buy(product, _) | Self::Quick(product) => stock(npc).contains(&product),
             Self::Sell(_) => npc == Npc::Trader,
-            Self::Claim(q) => npc == q.details().npc,
+            Self::Claim(q) => scene == Scene::Town && npc == q.details().npc,
             Self::Bind | Self::Rest => npc == Npc::Inn,
             Self::Respec => npc == Npc::Coach,
             Self::Enhance => npc == Npc::Smith,
-            Self::Ferry => npc == Npc::Boatman,
+            Self::CoachRide => npc == Npc::Clerk && scene.is_city(),
+            Self::Ferry => npc == Npc::Boatman && scene == Scene::Town,
             Self::Rescue | Self::SouthGate => npc == Npc::Driver,
             Self::Train(_) => false,
         }
@@ -119,11 +122,11 @@ impl Order {
                 format!("{}    {}", q.name(), q.reward())
             }
             Bind => {
-                if p.inn == InnId::RAIN {
+                if p.inn == p.city.inn() {
                     return Err("已在此落脚".into());
                 }
-                recall::bind(&mut p.inn, InnId::RAIN, true)?;
-                "已登记听雨客栈".into()
+                recall::bind(&mut p.inn, p.city.inn(), true)?;
+                format!("已登记{}", p.inn.destination().unwrap().0)
             }
             Rest => {
                 if p.life <= 0 {
@@ -155,6 +158,17 @@ impl Order {
                 p.quests.rescue()?;
                 p.quests.refresh(p.progress.level);
                 "救出马夫    红绳指向白芦渡，马铃沾了松烟岭的烟灰".into()
+            }
+            CoachRide => {
+                if p.progress.level < 50 {
+                    return Err("驿车需达到 Lv.50".into());
+                }
+                if p.region.is_some() {
+                    return Err("请在城镇驿站乘车".into());
+                }
+                p.city = p.city.other();
+                p.safe = crate::town::chixia::ARRIVAL.to_array();
+                return Ok(Effect::CoachRide);
             }
             SouthGate => {
                 if !p.quests.rescued() {
@@ -266,6 +280,14 @@ impl Customer<'_> {
         let mut staged = self.snapshot(session.as_deref());
         let mut effect = ticket.order.apply(&mut staged)?;
         let destination = match effect {
+            Effect::CoachRide => {
+                let scene = staged.city.scene();
+                let pos = staged.safe.into();
+                if !crate::town::arrivals_clear(scene, pos) {
+                    return Err("驿站道路不通".into());
+                }
+                Some((scene, Hero::in_city(scene, pos)))
+            }
             Effect::Ferry if self.visit.in_town() => {
                 let pos = vec2(5., 12.7);
                 if !Region::Reed.walkable(pos) {

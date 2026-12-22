@@ -465,7 +465,7 @@ pub(super) fn draw(
             node.display = display;
         }
     }
-    let location = format!("第一章　·　青墨镇　·　{}", session.location_label());
+    let location = format!("{}　·　{}", session.chapter(), session.location_label());
     use Mode::{First, Recovery, Rename, Returning};
     for (label, mut text, mut color) in &mut labels {
         let (value, tint) = match label {

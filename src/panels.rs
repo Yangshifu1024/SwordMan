@@ -332,6 +332,15 @@ pub fn input(
         }
         Ok(Effect::Skills) => panels.show_skills(&p),
         Ok(Effect::Save(msg)) => panels.status = msg,
+        Ok(Effect::CoachRide) => {
+            panels.close();
+            panels.mark = None;
+            panels.notify(format!(
+                "驿车抵达{}    归燕诀仍指向{}",
+                v.scene.home().name(),
+                c.inn.destination().unwrap().0
+            ));
+        }
         Ok(Effect::Ferry | Effect::SouthGate) => {
             panels.close();
             panels.notify(

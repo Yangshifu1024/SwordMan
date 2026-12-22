@@ -55,6 +55,33 @@ impl Npc {
             Self::Driver => ("马夫", "落铃驿", "商队车夫"),
         }
     }
+    pub fn at(self, city: crate::scene::City) -> (&'static str, &'static str, &'static str) {
+        use Npc::*;
+        if city == crate::scene::City::Qingmo {
+            return (self.name(), self.site(), self.role());
+        }
+        match self {
+            Inn => ("桑娘", "迎沙客栈", "掌柜"),
+            Clerk => ("沈驿", "赤霞驿", "驿丞"),
+            Keeper => ("乌老", "日轮关", "守闸人"),
+            Coach => ("卫烈", "飞沙武馆", "教头"),
+            Smith => ("铁昆", "赤炉坊", "铁匠"),
+            Granny => ("枣婆婆", "胡杨里", "街坊"),
+            Ink => ("迟衡", "量水台", "量水师"),
+            Herbalist => ("苏木", "绿洲药市", "药师"),
+            Trader => ("陆百川", "绿洲药市", "行商"),
+            Boatman => ("骆九", "行商栈", "驼队长"),
+            Driver => self.identity(),
+        }
+    }
+    pub fn level_at(self, city: crate::scene::City) -> u16 {
+        self.display_level()
+            + if city == crate::scene::City::Chixia {
+                50
+            } else {
+                0
+            }
+    }
     pub fn name(self) -> &'static str {
         self.identity().0
     }
