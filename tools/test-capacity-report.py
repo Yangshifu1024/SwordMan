@@ -72,8 +72,8 @@ class TestCapacity(unittest.TestCase):
     def test_repeat_boundaries_and_comparability(self):
         for rev, role, best in [('A', 'baseline', 1), ('B', 'candidate', 2)]:
             args = dict(revision=rev, role=role)
-            self.fixture(0, **args)
             for _ in range(3):
+                self.fixture(0, **args)
                 self.fixture(best, **args)
                 self.fixture(best+1, {1: dict(engaged=best)}, **args)
         self.assertIn('容量倍率=2/1=2.000×', self.report())
@@ -81,6 +81,15 @@ class TestCapacity(unittest.TestCase):
         self.assertIn('容量倍率=2/1=2.000×', self.report())
         self.fixture(1, {1: dict(engaged=0)}, revision='A', role='baseline')
         self.assertNotIn('容量倍率=', self.report())
+
+    def test_texture_does_not_count_even_with_focus(self):
+        for _ in range(3):
+            self.fixture(0, surface='texture')
+            self.fixture(1, surface='texture')
+            self.fixture(2, {1: dict(engaged=1)}, surface='texture')
+        out = self.report()
+        self.assertIn('离屏诊断=9', out)
+        self.assertNotIn('前台应用容量=', out)
 
     def test_reject_partial_export(self):
         self.fixture(1, sample_frames=120)

@@ -134,6 +134,10 @@ def inspect(folder):
         reasons.append('未观测到双方有效命中与伤害')
     if any(r['deaths'] for r in sample):
         reasons.append('测量期间出现死亡')
+    surface = meta.get('surface','window')
+    if surface != 'window':
+        reasons.insert(0, '离屏渲染，排除')
+    diagnostic = bool(lost) or surface != 'window'
     if lost:
         reasons.insert(0, f'失焦{lost}帧含预热，排除')
     # Render timings are last-completed snapshots. Do not re-count stale
@@ -148,7 +152,7 @@ def inspect(folder):
             last = seq
     stages = {k: percentiles([r[k] for r in draws])[1] for k in DRAWS} if draws else {}
     stage = '/'.join(f'{v/1000:.3f}' for v in stages.values()) or '未采集'
-    label = '诊断' if lost else '失败' if reasons else '通过'
+    label = '诊断' if diagnostic else '失败' if reasons else '通过'
     revision = str(meta['revision'])
     role = meta.get('role', '')
     mode = meta.get('mode', 'manual')
@@ -173,8 +177,8 @@ def inspect(folder):
         duration = ('ticks', int(meta['warm_ticks']), int(meta['sample_ticks']))
         if any(abs(a-b) > 2 for a,b in zip(counts, duration[1:])):
             raise ValueError('fixed-step window differs from replay')
-    config += (mode, meta.get('pace','window'), meta.get('display_hz'), *window, *duration)
-    return Run(config, revision, role, count, not lost, not reasons, p95, main,
+    config += (mode, surface, meta.get('pace','window'), meta.get('display_hz'), *window, *duration)
+    return Run(config, revision, role, count, not diagnostic, not reasons, p95, main,
                stages.get('render_us'), stages.get('surface_us'))
 
 
@@ -199,9 +203,9 @@ def capacity(runs):
     groups, unfocused = defaultdict(list), defaultdict(list)
     for run in runs:
         (groups if run.focused else unfocused)[run.count].append(run)
-    contrast(unfocused, '失焦诊断')
+    contrast(unfocused, '独立诊断')
     contrast(groups, '前台')
-    if not groups.get(0) or not all(r.passed for r in groups[0]):
+    if len(groups[0]) < REPEATS or not all(r.passed for r in groups[0]):
         print('  基线不可计算，缺少前台空场或空场未稳定达标')
         return
     failed = [n for n, group in groups.items() if not all(r.passed for r in group)]
@@ -239,11 +243,12 @@ def main():
         print('数据缺失或损坏，无法汇总', file=sys.stderr)
         return 2
     for config, variants in groups.items():
-        keys = FIXTURE + ['mode', 'display_hz'] + WINDOW + ['warm', 'sample']
+        keys = FIXTURE + ['mode', 'surface', 'pace', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
         print('\n同条件 ' + ' '.join(f'{k}={v}' for k, v in zip(keys, config)))
         values = defaultdict(list)
         for (revision, role), runs in variants.items():
-            print(f'{revision} {role} 失焦诊断={sum(not r.focused for r in runs)}')
+            label = '失焦诊断' if config[len(FIXTURE)+1] == 'window' else '离屏诊断'
+            print(f'{revision} {role} {label}={sum(not r.focused for r in runs)}')
             values[role].append(capacity(runs))
         if 'baseline' in values or 'candidate' in values:
             a, b = values['baseline'], values['candidate']

@@ -49,6 +49,7 @@ struct Trial {
     life: i32,
     csv: String,
     ready: bool,
+    proof: bool,
 }
 
 pub(crate) fn install(app: &mut App, count: usize) {
@@ -61,13 +62,67 @@ pub(crate) fn install(app: &mut App, count: usize) {
     if std::env::args().any(|a| a == "--capacity-no-vsync") {
         app.world_mut().resource_mut::<Settings>().vsync = false;
     }
+    let proof = std::env::args().any(|a| a == "--capacity-proof");
+    if proof || std::env::args().any(|a| a == "--capacity-texture") {
+        // Covered windows can skip surface acquisition. Force a full-size
+        // colour attachment for a separate GPU diagnostic, never presentation.
+        crate::capture::install(app);
+    }
+    if proof {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1. / 60.),
+        ))
+        .add_systems(PostUpdate, take_proof);
+    }
+    let columns = concat!(
+        "frame,warm,focused,width,height,fps,vsync,aa,shadows,requested,alive,engaged,visible,",
+        "attacking,hero_hits,enemy_hits,out_damage,in_damage,deaths,steps,meshes,triangles,",
+        "main_us,render_seq,render_us,pipeline_us,surface_us,graph_us,present_us,",
+        "full_ai,hit_stop,sim_us,tick,life,interval_us\n"
+    );
     app.init_resource::<crate::demo::Recording>()
-        .insert_resource(Trial{count,start:None,step_start:None,frame:0,tick:0,sample:default(),hp:Vec::new(),life:0,ready:false,
-            csv:String::from("frame,warm,focused,width,height,fps,vsync,aa,shadows,requested,alive,engaged,visible,attacking,hero_hits,enemy_hits,out_damage,in_damage,deaths,steps,meshes,triangles,main_us,render_seq,render_us,pipeline_us,surface_us,graph_us,present_us,full_ai,hit_stop,sim_us,tick,life,interval_us\n")})
-        .add_systems(First,start.run_if(not(resource_exists::<crate::loading::Loading>)))
-        .add_systems(RunFixedMainLoop,setup.after(input::read_keys).in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop))
-        .add_systems(FixedUpdate, (drive.before(input::consume),audit.after(crate::loot::settle)))
-        .add_systems(Last,record);
+        .insert_resource(Trial {
+            count,
+            start: None,
+            step_start: None,
+            frame: 0,
+            tick: 0,
+            sample: default(),
+            hp: Vec::new(),
+            life: 0,
+            csv: columns.into(),
+            ready: false,
+            proof,
+        })
+        .add_systems(
+            First,
+            start.run_if(not(resource_exists::<crate::loading::Loading>)),
+        )
+        .add_systems(
+            RunFixedMainLoop,
+            setup
+                .after(input::read_keys)
+                .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+        )
+        .add_systems(
+            FixedUpdate,
+            (
+                drive.before(input::consume),
+                audit.after(crate::loot::settle),
+            ),
+        )
+        .add_systems(Last, record);
+}
+
+fn take_proof(mut cmd: Commands, trial: Res<Trial>) {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    if matches!(trial.tick, 60 | 105 | 195 | 315) {
+        cmd.spawn(Screenshot::primary_window())
+            .observe(save_to_disk(format!(
+                "target/perf/pack-{}-{}.png",
+                trial.count, trial.tick
+            )));
+    }
 }
 
 fn start(mut r: ResMut<Trial>, mut exit: MessageWriter<AppExit>) {
@@ -77,7 +132,9 @@ fn start(mut r: ResMut<Trial>, mut exit: MessageWriter<AppExit>) {
     }
     if r.tick >= END {
         std::fs::create_dir_all("target/perf").unwrap();
-        std::fs::write("target/perf/capacity.csv", &r.csv).unwrap();
+        if !r.proof {
+            std::fs::write("target/perf/capacity.csv", &r.csv).unwrap();
+        }
         eprintln!(
             "capacity {} actors {} frames {} ticks",
             r.count, r.frame, r.tick

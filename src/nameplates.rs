@@ -178,10 +178,12 @@ impl Layout {
             let r = Rect::from_corners(min, min + size);
             if r.min.cmpge(Vec2::ZERO).all()
                 && r.max.cmple(screen).all()
-                && self
-                    .occupied
-                    .iter()
-                    .all(|other| r.intersect(*other).is_empty())
+                && self.occupied.iter().all(|other| {
+                    r.max.y <= other.min.y
+                        || r.min.y >= other.max.y
+                        || r.max.x <= other.min.x
+                        || r.min.x >= other.max.x
+                })
             {
                 self.occupied.push(r.inflate(2. * unit));
                 return Some(r);
@@ -236,13 +238,18 @@ fn project(
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     actors: WorldActors,
     mut layout: Local<Layout>,
-    mut plates: Query<(&mut Plate, &mut Node, &Children), Without<Stem>>,
+    mut plates: Query<(&mut Plate, &mut Node, &mut UiTransform, &Children), Without<Stem>>,
     mut stems: Query<(&mut Node, &mut BackgroundColor), With<Stem>>,
     mut texts: Query<(&mut Text, &mut TextColor, &mut TextFont)>,
 ) {
     let (hero, visit, journal) = player.into_inner();
     let (cam, transform) = *camera;
     let screen = cam.logical_viewport_size().unwrap_or_default();
+    // Layout positions are rounded to whole logical pixels by place(). At
+    // integral DPI moving the root via UiTransform lands on the same physical
+    // pixels without invalidating the text layout. Retain Taffy's original
+    // rounding of edges on fractional-scale monitors.
+    let translate = cam.target_scaling_factor().is_some_and(|s| s.fract() == 0.);
     let hud_scale = crate::hud::scale(screen);
     let unit = hud_scale.max(0.82);
     let view = |p| cam.world_to_viewport(transform, p).ok();
@@ -314,7 +321,7 @@ fn project(
     }
     layout.candidates.sort_by_key(|c| c.label.rank);
     let mut index = 0;
-    for (mut plate, mut node, children) in &mut plates {
+    for (mut plate, mut node, mut offset, children) in &mut plates {
         let next = loop {
             let Some(&c) = layout.candidates.get(index) else {
                 break None;
@@ -331,30 +338,43 @@ fn project(
             continue;
         };
         if plate.0 != Some((label, unit)) {
-            plate.0 = Some((label, unit));
-            node.width = px(rect.width());
-            node.height = px(rect.height());
-            node.column_gap = px(5. * unit);
+            let previous = plate.0.replace((label, unit));
+            let last = previous.map(|(label, _)| label);
+            if (node.width, node.height, node.column_gap)
+                != (px(rect.width()), px(rect.height()), px(5. * unit))
+            {
+                node.width = px(rect.width());
+                node.height = px(rect.height());
+                node.column_gap = px(5. * unit);
+            }
             let (name_color, level_color) = label.rank.colors();
-            for (i, value, color, size) in [
-                (0, label.name.to_owned(), name_color, 13.),
-                (1, format!("Lv.{}", label.level), level_color, 11.),
-            ] {
+            for (i, color, size) in [(0, name_color, 13.), (1, level_color, 11.)] {
                 let (mut text, mut tint, mut font) = texts.get_mut(children[i]).unwrap();
-                text.0 = value;
-                tint.0 = color;
-                font.font_size = FontSize::Px((size * unit).round());
+                if i == 0 && last.is_none_or(|old| old.name != label.name) {
+                    label.name.clone_into(&mut text.0);
+                }
+                if i == 1 && last.is_none_or(|old| old.level != label.level) {
+                    text.0 = format!("Lv.{}", label.level);
+                }
+                tint.set_if_neq(TextColor(color));
+                let size = FontSize::Px((size * unit).round());
+                if font.font_size != size {
+                    font.font_size = size;
+                }
             }
             let (_, mut tint) = stems.get_mut(children[2]).unwrap();
-            tint.0 = name_color.with_alpha(0.8);
+            tint.set_if_neq(BackgroundColor(name_color.with_alpha(0.8)));
         }
-        if node.display == Display::None
-            || node.left != px(rect.min.x)
-            || node.top != px(rect.min.y)
-        {
+        let (base, shift) = if translate {
+            (Vec2::ZERO, rect.min)
+        } else {
+            (rect.min, Vec2::ZERO)
+        };
+        offset.set_if_neq(UiTransform::from_xy(px(shift.x), px(shift.y)));
+        if node.display == Display::None || node.left != px(base.x) || node.top != px(base.y) {
             node.display = Display::Flex;
-            node.left = px(rect.min.x);
-            node.top = px(rect.min.y);
+            node.left = px(base.x);
+            node.top = px(base.y);
         }
         let (mut stem, _) = stems.get_mut(children[2]).unwrap();
         let thickness = (1.5 * unit).round();
@@ -414,6 +434,86 @@ mod tests {
             assert!(!npc.name().is_empty());
             assert!((1..=50).contains(&npc.display_level()));
         }
+    }
+
+    #[test]
+    fn moving_an_integer_pixel_label_keeps_its_layout_and_text_clean() {
+        use crate::{scene::Scene, wild};
+        use bevy::camera::RenderTargetInfo;
+
+        #[derive(Resource, Default)]
+        struct Writes(usize, usize);
+        let mut app = App::new();
+        app.init_resource::<Arenas>()
+            .init_resource::<Menu>()
+            .init_resource::<Panels>()
+            .init_resource::<Writes>()
+            .add_systems(Startup, |mut cmd: Commands| setup(&mut cmd, default()))
+            .add_systems(Update, project)
+            .add_systems(
+                Last,
+                |nodes: Query<(), (With<Plate>, Changed<Node>)>,
+                 texts: Query<(), Changed<Text>>,
+                 mut writes: ResMut<Writes>| {
+                    *writes = Writes(nodes.iter().count(), texts.iter().count());
+                },
+            );
+        let scene = Scene::Field(Region::Chama);
+        *app.world_mut().resource_mut::<Arenas>().get_mut(scene) = wild::capacity(1);
+        app.world_mut().spawn((
+            LocalPlayer,
+            Hero::field(Region::Chama, wild::STATION),
+            Visit { scene, ..default() },
+            Journal::default(),
+        ));
+        let guard = app
+            .world_mut()
+            .spawn((
+                Guard(0),
+                GlobalTransform::from_translation(vec3(0., 0., 0.5)),
+                Visibility::Visible,
+            ))
+            .id();
+        let camera = |scale: f32| {
+            let mut cam = Camera::default();
+            cam.computed.clip_from_view = Mat4::from_scale(vec3(0.1, 0.1, 1.));
+            cam.computed.target_info = Some(RenderTargetInfo {
+                physical_size: (vec2(1152., 648.) * scale).as_uvec2(),
+                scale_factor: scale,
+            });
+            cam
+        };
+        let view = app
+            .world_mut()
+            .spawn((WorldCamera, camera(2.), GlobalTransform::IDENTITY))
+            .id();
+        app.update();
+        let world = app.world_mut();
+        let id = world
+            .query_filtered::<(Entity, &Node), With<Plate>>()
+            .iter(world)
+            .find(|(_, n)| n.display == Display::Flex)
+            .unwrap()
+            .0;
+        world
+            .entity_mut(guard)
+            .insert(GlobalTransform::from_translation(vec3(0.5, 0., 0.5)));
+        app.update();
+        let Writes(nodes, texts) = *app.world().resource::<Writes>();
+        assert_eq!((nodes, texts), (0, 0));
+        let shift = app.world().get::<UiTransform>(id).unwrap().translation;
+        assert_ne!(shift.x, px(0.));
+        app.world_mut().resource_mut::<Arenas>().get_mut(scene).mobs[0].level += 1;
+        app.update();
+        assert_eq!(app.world().resource::<Writes>().1, 1);
+        app.world_mut().entity_mut(view).insert(camera(1.25));
+        app.update();
+        let node = app.world().get::<Node>(id).unwrap();
+        assert_eq!((node.left, node.top), (shift.x, shift.y));
+        assert_eq!(
+            app.world().get::<UiTransform>(id).unwrap().translation.x,
+            px(0.)
+        );
     }
 
     #[test]

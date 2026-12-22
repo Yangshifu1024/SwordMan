@@ -13,7 +13,7 @@ use crate::{
 use bevy::{
     camera::visibility::{NoFrustumCulling, VisibilitySystems},
     light::NotShadowCaster,
-    mesh::PrimitiveTopology,
+    mesh::{PrimitiveTopology, VertexAttributeValues},
     prelude::*,
 };
 
@@ -88,6 +88,46 @@ struct Paint {
     colors: Vec<Tint>,
 }
 impl Paint {
+    // The batch keeps the same three attributes for its lifetime. Reuse
+    // their allocations and avoid a Modified event when a hit stop or a
+    // paused simulation produces exactly the same vertices and colours.
+    fn matches(&self, mesh: &Mesh) -> bool {
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            return false;
+        };
+        points.len() == self.positions.len()
+            && points
+                .iter()
+                .zip(&self.positions)
+                .all(|(a, b)| *a == b.to_array())
+            && matches!(mesh.attribute(Mesh::ATTRIBUTE_COLOR),
+                Some(VertexAttributeValues::Float32x4(colors)) if colors == &self.colors)
+    }
+
+    fn upload(&self, mesh: &mut Mesh) {
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        else {
+            unreachable!()
+        };
+        points.clear();
+        points.extend(self.positions.iter().map(|v| v.to_array()));
+        let Some(VertexAttributeValues::Float32x3(normals)) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
+        else {
+            unreachable!()
+        };
+        normals.resize(self.positions.len(), Vec3::Y.to_array());
+        let Some(VertexAttributeValues::Float32x4(colors)) =
+            mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
+        else {
+            unreachable!()
+        };
+        colors.clone_from(&self.colors);
+    }
+
     fn lane(
         &mut self,
         center: Vec3,
@@ -191,19 +231,41 @@ impl Paint {
         self.tri([a, c, d], tint);
     }
     fn arc(&mut self, p: Vec3, dir: Vec2, degrees: f32, outer: f32, inner: f32, tint: Tint) {
+        // Full-circle foot shadows use the same sixty directions each frame.
+        static CIRCLE: std::sync::LazyLock<[Vec3; 61]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|i| {
+                flat(
+                    Vec2::from_angle((i as f32 / 60. - 0.5) * 360_f32.to_radians()).rotate(Vec2::X),
+                )
+            })
+        });
         let steps = (degrees / 6.).ceil() as usize;
+        if steps == 0 {
+            return;
+        }
+        let circle = (degrees == 360. && dir == Vec2::X).then(|| &*CIRCLE);
         let axis = |i: usize| {
+            if let Some(points) = circle {
+                return points[i];
+            }
             flat(
                 Vec2::from_angle((i as f32 / steps as f32 - 0.5) * degrees.to_radians())
                     .rotate(dir),
             )
         };
-        for i in 0..steps {
-            let (a, b) = (axis(i), axis(i + 1));
-            self.quad(
-                [p + a * inner, p + a * outer, p + b * outer, p + b * inner],
-                tint,
-            );
+        let mut a = axis(0);
+        for i in 1..=steps {
+            let b = axis(i);
+            if inner == 0. {
+                // The second triangle in a filled sector had two corners at p.
+                self.tri([p, p + a * outer, p + b * outer], tint);
+            } else {
+                self.quad(
+                    [p + a * inner, p + a * outer, p + b * outer, p + b * inner],
+                    tint,
+                );
+            }
+            a = b;
         }
     }
     fn bar(&mut self, mid: Vec3, width: f32, height: f32, tint: Tint) {
@@ -251,6 +313,7 @@ fn draw(
     grips: Query<&GlobalTransform, With<Grip>>,
     batch: Single<(&Mesh3d, &mut Visibility, &mut Trail)>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut brush: Local<Paint>,
 ) {
     let (mesh, mut vis, mut trail) = batch.into_inner();
     let (hero, visit, journal, progress) = player.into_inner();
@@ -264,11 +327,10 @@ fn draw(
     let feet = hero.feet(alpha);
     let pitch = visit.camera_mode().pitch();
     let up = vec3(0., pitch.cos(), -pitch.sin());
-    let mut brush = Paint {
-        up,
-        detail: prefs.quality.shadows != crate::settings::Shadows::Off,
-        ..default()
-    };
+    brush.up = up;
+    brush.detail = prefs.quality.shadows != crate::settings::Shadows::Off;
+    brush.positions.clear();
+    brush.colors.clear();
     for m in arena
         .mobs
         .iter()
@@ -458,12 +520,63 @@ fn draw(
         );
     }
     if brush.positions.is_empty() {
-        *vis = Visibility::Hidden;
+        vis.set_if_neq(Visibility::Hidden);
         return;
     }
-    *vis = Visibility::Visible;
-    let mut mesh = meshes.get_mut(&mesh.0).unwrap();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y; brush.positions.len()]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, brush.positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, brush.colors);
+    vis.set_if_neq(Visibility::Visible);
+    if !brush.matches(meshes.get(&mesh.0).unwrap()) {
+        brush.upload(&mut meshes.get_mut(&mesh.0).unwrap());
+    }
+}
+
+#[test]
+fn filled_and_hollow_warnings_keep_every_non_degenerate_triangle_and_tint() {
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![Vec3::ZERO; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0_f32; 4]; 3]);
+    let p = vec3(-1.3, 0.04, 334.);
+    for (dir, degrees, outer, inner) in [
+        (Vec2::X, 360_f32, 0.4, 0.),
+        (Vec2::from_angle(1.37), 114., 1.62, 0.),
+        (Vec2::from_angle(-0.69), 151., 2.93, 2.75),
+        (Vec2::Y, 360., 4.6, 1.04),
+        (Vec2::X, 360., 1.04, 0.99),
+    ] {
+        let mut batch = Paint::default();
+        batch.arc(p, dir, degrees, outer, inner, RED);
+        let steps = (degrees / 6.).ceil() as usize;
+        let axis = |i: usize| {
+            flat(
+                Vec2::from_angle((i as f32 / steps as f32 - 0.5) * degrees.to_radians())
+                    .rotate(dir),
+            )
+        };
+        let mut reference = Paint::default();
+        for i in 0..steps {
+            let (a, b) = (axis(i), axis(i + 1));
+            reference.quad(
+                [p + a * inner, p + a * outer, p + b * outer, p + b * inner],
+                RED,
+            );
+        }
+        let points: Vec<_> = reference
+            .positions
+            .chunks_exact(3)
+            .filter(|t| t[0] != t[2])
+            .flatten()
+            .copied()
+            .collect();
+        assert_eq!(batch.positions, points);
+        assert_eq!(batch.colors, vec![RED; points.len()]);
+        assert!(!batch.matches(&mesh));
+        batch.upload(&mut mesh);
+        assert!(batch.matches(&mesh));
+        assert_eq!(
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().len(),
+            points.len()
+        );
+        batch.colors[0] = CYAN;
+        assert!(!batch.matches(&mesh));
+    }
 }

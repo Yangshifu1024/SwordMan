@@ -114,7 +114,10 @@ fn sync_player_name(
 }
 
 #[derive(Component)]
-struct Damage(usize);
+struct Damage {
+    index: usize,
+    shown: Option<(i32, bool)>,
+}
 #[derive(Component)]
 struct Fps;
 
@@ -217,7 +220,10 @@ fn setup(
     crate::settings::spawn(&mut cmd, font.clone());
     for i in 0..crate::demon::pool_size() {
         cmd.spawn((
-            Damage(i),
+            Damage {
+                index: i,
+                shown: None,
+            },
             Node {
                 position_type: PositionType::Absolute,
                 display: Display::None,
@@ -579,40 +585,40 @@ fn numbers(
     visit: Single<&Visit, With<LocalPlayer>>,
     arenas: Res<Arenas>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
-    mut values: Query<(&Damage, &mut Text, &mut TextColor, &mut Node)>,
+    mut values: Query<(&mut Damage, &mut Text, &mut TextColor, &mut Node)>,
 ) {
     let arena = arenas.get(visit.scene);
     let (camera, transform) = *camera;
-    for (Damage(index), mut text, mut color, mut node) in &mut values {
-        let Some(m) = arena.mobs.get(*index) else {
-            node.display = Display::None;
-            continue;
-        };
-        let position = m.pos + Vec3::Y * 1.86 * m.scale();
-        if m.number_time > 0
-            && let Ok(p) = camera.world_to_viewport(transform, position)
+    for (mut slot, mut text, mut color, mut node) in &mut values {
+        if let Some(m) = arena.mobs.get(slot.index)
+            && m.number_time > 0
+            && let Ok(p) = camera.world_to_viewport(transform, m.pos + Vec3::Y * 1.86 * m.scale())
         {
             let phase = 1. - m.number_time as f32 / 20.;
-            node.display = Display::Flex;
-            node.left = px(p.x + if m.face.x > 0. { -53. } else { 31. });
-            node.top = px(p.y - 42. - phase * 20.);
-            let value = if m.critical {
-                format!("会心 {}", m.damage)
-            } else {
-                m.damage.to_string()
-            };
-            if text.0 != value {
-                text.0 = value;
+            let left = px(p.x + if m.face.x > 0. { -53. } else { 31. });
+            let top = px(p.y - 42. - phase * 20.);
+            if node.display != Display::Flex || node.left != left || node.top != top {
+                node.display = Display::Flex;
+                node.left = left;
+                node.top = top;
             }
-            color.0 = if m.critical {
+            if slot.shown != Some((m.damage, m.critical)) {
+                slot.shown = Some((m.damage, m.critical));
+                text.0 = if m.critical {
+                    format!("会心 {}", m.damage)
+                } else {
+                    m.damage.to_string()
+                };
+            }
+            let tint = if m.critical {
                 RED
             } else if m.damage >= 16 {
                 GOLD
             } else {
                 PAPER
             };
-            color.0.set_alpha(((1. - phase) * 3.).min(1.));
-        } else {
+            color.set_if_neq(TextColor(tint.with_alpha(((1. - phase) * 3.).min(1.))));
+        } else if node.display != Display::None {
             node.display = Display::None;
         }
     }

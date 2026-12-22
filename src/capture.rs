@@ -1,6 +1,6 @@
 //! Opt-in screenshot path for a covered or sleeping display. Keep logical
 //! points, render resolution, all UI and the character's own target intact.
-//! Never enabled for performance measurements or ordinary gameplay.
+//! Only for previews and explicitly separate offscreen GPU diagnostics.
 use bevy::{
     camera::{ImageRenderTarget, RenderTarget},
     prelude::*,

@@ -32,6 +32,23 @@ enum Part {
 #[derive(Component)]
 pub(crate) struct Guard(pub usize);
 
+// Only local articulation is cached. An actor may move, turn or fall over
+// without changing any of its five local transforms. Bosses also pose from
+// attack patterns and health phases, so they always take the full path.
+#[derive(Component, Default, PartialEq)]
+struct LastPose(Option<Pose>);
+
+#[derive(PartialEq)]
+struct Pose {
+    model: usize,
+    grounded: bool,
+    overhead: bool,
+    walk: f32,
+    flash: u8,
+    windup: u8,
+    slash: u8,
+}
+
 // Keep the normal startup pool, including in the empty-scene baseline.
 pub(crate) fn pool_size() -> usize {
     let count = crate::capacity::requested().unwrap_or_default();
@@ -257,17 +274,22 @@ fn spawn(
         })
     }));
     for index in 0..pool_size() {
-        cmd.spawn((Guard(index), Transform::default(), Visibility::default()))
-            .with_children(|root| {
-                for (part, mesh) in pieces.into_iter().zip(&models[0]) {
-                    root.spawn((
-                        part,
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(armour.0[0].clone()),
-                        Transform::default(),
-                    ));
-                }
-            });
+        cmd.spawn((
+            Guard(index),
+            LastPose::default(),
+            Transform::default(),
+            Visibility::default(),
+        ))
+        .with_children(|root| {
+            for (part, mesh) in pieces.into_iter().zip(&models[0]) {
+                root.spawn((
+                    part,
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(armour.0[0].clone()),
+                    Transform::default(),
+                ));
+            }
+        });
     }
     cmd.insert_resource(armour);
     cmd.insert_resource(ModelsByKind(models));
@@ -279,7 +301,16 @@ fn animate(
     player: Single<(&Hero, &Visit), With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     armour: Res<Armour>,
-    mut roots: Query<(&Guard, &Children, &mut Transform, &mut Visibility), Without<Part>>,
+    mut roots: Query<
+        (
+            &Guard,
+            &Children,
+            &mut LastPose,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        Without<Part>,
+    >,
     mut parts: Query<(
         &Part,
         &mut Transform,
@@ -289,11 +320,17 @@ fn animate(
 ) {
     let (hero, visit) = player.into_inner();
     let arena = arenas.get(visit.scene);
-    for (guard, children, mut root, mut vis) in &mut roots {
+    let feet = hero.feet(1.);
+    let alpha = if hero.combat.stop > 0 {
+        1.
+    } else {
+        fixed.overstep_fraction()
+    };
+    for (guard, children, mut last, mut root, mut vis) in &mut roots {
         let mob = arena
             .mobs
             .get(guard.0)
-            .filter(|m| visit.map || m.pos.distance_squared(hero.feet(1.)) < 19. * 19.);
+            .filter(|m| visit.map || m.pos.distance_squared(feet) < 19. * 19.);
         let Some(m) = mob else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
@@ -308,28 +345,15 @@ fn animate(
         } else {
             0.
         };
-        let alpha = if hero.combat.stop > 0 {
-            1.
-        } else {
-            fixed.overstep_fraction()
-        };
-        root.translation = m.previous.lerp(m.pos, alpha);
-        root.rotation =
-            Quat::from_rotation_y((-m.face.y).atan2(m.face.x)) * Quat::from_rotation_z(dead * 1.43);
-        root.scale = Vec3::splat(0.9 * m.scale() * (1. - dead * dead));
-        let flash = (m.flash as f32 / 10.).powi(2);
-        let material = &armour.0[m.flash as usize];
-        let wind = m.windup as f32 / m.charge() as f32;
-        let strike = m.slash as f32 / 10.;
+        root.set_if_neq(Transform {
+            translation: m.previous.lerp(m.pos, alpha),
+            rotation: Quat::from_rotation_y((-m.face.y).atan2(m.face.x))
+                * Quat::from_rotation_z(dead * 1.43),
+            scale: Vec3::splat(0.9 * m.scale() * (1. - dead * dead)),
+        });
         let distance = (m.pos - m.previous).xz().length();
         let walk = if m.grounded && distance > 0.002 {
             (m.stride - (1. - alpha) * distance * crate::enemy::STRIDE_RATE).sin()
-        } else {
-            0.
-        };
-        let bob = 0.032 * walk.abs() - 0.085 * strike;
-        let lift = if m.windup > 0 {
-            (1. - wind).min(0.35) / 0.35
         } else {
             0.
         };
@@ -337,6 +361,28 @@ fn animate(
             usize::from(m.elite())
         } else {
             1 + m.kind as usize
+        };
+        let pose = (!m.kind.is_boss()).then_some(Pose {
+            model: kind,
+            grounded: m.grounded,
+            overhead: m.overhead,
+            walk,
+            flash: m.flash,
+            windup: m.windup,
+            slash: m.slash,
+        });
+        if !last.set_if_neq(LastPose(pose)) && last.0.is_some() {
+            continue;
+        }
+        let flash = (m.flash as f32 / 10.).powi(2);
+        let material = &armour.0[m.flash as usize];
+        let wind = m.windup as f32 / m.charge() as f32;
+        let strike = m.slash as f32 / 10.;
+        let bob = 0.032 * walk.abs() - 0.085 * strike;
+        let lift = if m.windup > 0 {
+            (1. - wind).min(0.35) / 0.35
+        } else {
+            0.
         };
         for (i, child) in children.iter().enumerate() {
             let Ok((part, mut t, mut model, mut paint)) = parts.get_mut(child) else {
@@ -350,7 +396,7 @@ fn animate(
                 model.0 = handle.clone();
             }
             if let Some(pose) = field::frontier::pose(m, *part, walk, bob, lift, strike, flash) {
-                *t = pose;
+                t.set_if_neq(pose);
                 continue;
             }
             if m.kind == Boss {
@@ -403,8 +449,10 @@ fn animate(
                         0.,
                     ),
                 };
-                t.translation = p;
-                t.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(roll);
+                t.set_if_neq(
+                    Transform::from_translation(p)
+                        .with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_z(roll)),
+                );
                 continue;
             }
             if field::beast(m.kind) {
@@ -419,8 +467,9 @@ fn animate(
                     ),
                     Part::Boot(side) => (vec3(-0.37, 0.56 + bob, side * 0.16), -0.55 * side * walk),
                 };
-                t.translation = p;
-                t.rotation = Quat::from_rotation_z(a);
+                t.set_if_neq(
+                    Transform::from_translation(p).with_rotation(Quat::from_rotation_z(a)),
+                );
                 continue;
             }
             let (p, angle) = match *part {
@@ -447,8 +496,9 @@ fn animate(
                     0.48 * s * walk + if m.grounded { 0. } else { s * 0.55 },
                 ),
             };
-            t.translation = p;
-            t.rotation = Quat::from_rotation_z(angle);
+            t.set_if_neq(
+                Transform::from_translation(p).with_rotation(Quat::from_rotation_z(angle)),
+            );
         }
     }
 }
@@ -524,4 +574,63 @@ fn capacity_counts_complete_living_models_from_the_current_camera_once() {
     camera.is_active = true;
     arena.mobs[0].hp = 0;
     assert_eq!(measure(&world, &camera, &visible, &arena), (0, 0));
+}
+
+#[test]
+fn stationary_parts_stay_clean_and_reuse_tracks_motion_hit_and_species() {
+    use crate::{
+        scene::{Region::Chama, Scene},
+        wild,
+    };
+    #[derive(Default, Resource)]
+    struct Writes([usize; 4]);
+    fn count(
+        roots: Query<(), (With<Guard>, Changed<Transform>)>,
+        parts: Query<(), (With<Part>, Changed<Transform>)>,
+        meshes: Query<(), (With<Part>, Changed<Mesh3d>)>,
+        paints: Query<(), (With<Part>, Changed<MeshMaterial3d<StandardMaterial>>)>,
+        mut writes: ResMut<Writes>,
+    ) {
+        writes.0 = [
+            roots.iter().count(),
+            parts.iter().count(),
+            meshes.iter().count(),
+            paints.iter().count(),
+        ];
+    }
+    let scene = Scene::Field(Chama);
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Time<Fixed>>()
+        .init_resource::<Arenas>()
+        .init_resource::<Writes>()
+        .add_plugins(Models)
+        .add_systems(Last, count);
+    app.world_mut().spawn((
+        LocalPlayer,
+        Visit { scene, ..default() },
+        Hero::field(Chama, wild::STATION),
+    ));
+    *app.world_mut().resource_mut::<Arenas>().get_mut(scene) = wild::capacity(1);
+    app.update();
+    let check = |app: &mut App, expected: [usize; 4]| {
+        app.update();
+        assert_eq!(app.world().resource::<Writes>().0, expected);
+    };
+    check(&mut app, [0; 4]);
+    {
+        let mut scenes = app.world_mut().resource_mut::<Arenas>();
+        let m = &mut scenes.get_mut(scene).mobs[0];
+        m.pos.x += 0.1;
+        m.previous = m.pos;
+    }
+    check(&mut app, [1, 0, 0, 0]);
+    app.world_mut().resource_mut::<Arenas>().get_mut(scene).mobs[0].flash = 10;
+    check(&mut app, [0, 1, 0, 5]);
+    check(&mut app, [0; 4]);
+    app.world_mut().resource_mut::<Arenas>().get_mut(scene).mobs[0].kind = Wolf;
+    check(&mut app, [0, 5, 5, 0]);
+    app.world_mut().resource_mut::<Arenas>().get_mut(scene).mobs[0].flash = 0;
+    check(&mut app, [0, 1, 0, 5]);
 }
