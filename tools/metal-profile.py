@@ -11,7 +11,6 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-FRAMES = ROOT / 'target/perf/frames.csv'
 
 
 def run_instruments(command, out):
@@ -66,18 +65,24 @@ def main():
     binary = args.bin.resolve()
     out = (args.output or ROOT / 'target/perf' / time.strftime('metal-%Y%m%d-%H%M%S')).resolve()
     command = [str(binary), '--profile', *[v for v in args.args if v != '--']]
+    source_name = 'frames.csv'
+    if '--field-profile' in command:
+        source_name = 'field-frames.csv'
+    elif '--ui-profile' in command and '--startup' not in command:
+        source_name = 'ui-frames.csv'
+    frames = ROOT / 'target/perf' / source_name
     if not binary.is_file():
         raise SystemExit('Build first with cargo build --release --locked')
     out.mkdir(parents=True, exist_ok=False)
-    previous = FRAMES.stat().st_mtime_ns if FRAMES.exists() else None
+    previous = frames.stat().st_mtime_ns if frames.exists() else None
     if args.instruments:
         run_instruments(command, out)
     else:
         run_metal(command, out)
-    if not FRAMES.exists() or FRAMES.stat().st_mtime_ns == previous:
+    if not frames.exists() or frames.stat().st_mtime_ns == previous:
         raise SystemExit('No new CSV. Verify the game finished its benchmark.')
-    shutil.copyfile(FRAMES, out / 'frames.csv')
-    with FRAMES.open(newline='') as source:
+    shutil.copyfile(frames, out / 'frames.csv')
+    with frames.open(newline='') as source:
         rows = list(csv.DictReader(source))
     unfocused = sum(row.get('focused') == '0' for row in rows)
     if unfocused:

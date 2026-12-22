@@ -11,7 +11,8 @@ use crate::{
 };
 use bevy::{
     app::RunFixedMainLoopSystems,
-    camera::visibility::VisibleEntities,
+    camera::{RenderTarget, visibility::VisibleEntities},
+    light::NotShadowCaster,
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
@@ -20,6 +21,7 @@ use bevy::{
         view::prepare_windows,
     },
     time::TimeUpdateStrategy,
+    ui::RelativeCursorPosition,
 };
 use std::{
     any::TypeId,
@@ -29,6 +31,7 @@ use std::{
 };
 
 const SCENES: [&str; 5] = ["spawn", "street", "market", "map", "battle"];
+const UI_SCENES: [&str; 5] = ["sheet", "drag", "toggle", "eaves", "panels"];
 const FRAMES: usize = 360;
 const WARM: usize = 60;
 
@@ -65,10 +68,11 @@ impl RenderTimer {
 #[derive(Resource)]
 struct Run {
     frame: usize,
-    start: Instant,
+    start: Option<Instant>,
     csv: String,
     launch: Instant,
     total: usize,
+    ui: bool,
 }
 
 impl RenderTime {
@@ -135,8 +139,12 @@ pub(crate) fn render_clock(app: &mut App, launch: Instant) {
 
 pub fn install(app: &mut App, launch: Instant) {
     render_clock(app, launch);
-    let total = if std::env::args().any(|a| a == "--startup") {
+    let startup = std::env::args().any(|a| a == "--startup");
+    let ui = !startup && std::env::args().any(|a| a == "--ui-profile");
+    let total = if startup {
         180
+    } else if ui {
+        FRAMES * UI_SCENES.len()
     } else {
         FRAMES * SCENES.len()
     };
@@ -153,18 +161,29 @@ pub fn install(app: &mut App, launch: Instant) {
             frame: 0,
             launch,
             total,
-            start: Instant::now(),
+            ui,
+            start: None,
             csv: "scene,frame,warm,main_us,render_us,surface_us,meshes,triangles,elapsed_us,render_seq,pipeline_us,pipelines,graph_us,present_us,focused,interval_us\n"
                 .into(),
         })
         .add_systems(First, begin)
-        .add_systems(
+        .add_systems(Last, sample);
+    if ui {
+        app.add_systems(
+            PreUpdate,
+            drive_ui
+                .after(bevy::input::InputSystems)
+                .before(bevy::ui::UiSystems::Focus),
+        )
+        .add_systems(Last, audit_ui.before(sample));
+    } else {
+        app.add_systems(
             RunFixedMainLoop,
             drive
                 .before(read_keys)
                 .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
-        )
-        .add_systems(Last, sample);
+        );
+    }
     if !std::env::args().any(|a| a == "--live-clock") {
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1. / 60.,
@@ -172,17 +191,185 @@ pub fn install(app: &mut App, launch: Instant) {
     }
 }
 
-fn begin(mut run: ResMut<Run>, mut exit: MessageWriter<AppExit>) {
+fn begin(
+    mut run: ResMut<Run>,
+    loading: Option<Res<crate::loading::Loading>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    // Preserve startup timing for --profile. The UI route needs the actual
+    // character camera and panel input, both owned by Loading until playable.
+    if run.ui && loading.is_some() {
+        return;
+    }
     let now = Instant::now();
-    if run.frame > 0 {
-        let elapsed = (now - run.start).as_micros();
+    if let Some(start) = run.start {
+        let elapsed = (now - start).as_micros();
         writeln!(run.csv, "{elapsed}").unwrap();
     }
-    run.start = now;
+    run.start = Some(now);
     if run.frame == run.total {
         std::fs::create_dir_all("target/perf").unwrap();
-        std::fs::write("target/perf/frames.csv", &run.csv).unwrap();
+        let file = if run.ui { "ui-frames" } else { "frames" };
+        std::fs::write(format!("target/perf/{file}.csv"), &run.csv).unwrap();
         exit.write(AppExit::Success);
+    }
+}
+
+// Each key edge is consumed by the ordinary panel system. A second press
+// closes the page before opening a different one.
+fn ui_key(scene: usize, i: usize) -> Option<KeyCode> {
+    use KeyCode::*;
+    match scene {
+        0 if i == 0 => Some(KeyC),
+        2 if i > 0 && i.is_multiple_of(10) => Some(KeyC),
+        4 if i.is_multiple_of(6) => Some([KeyP, KeyG, KeyB][i / 12 % 3]),
+        _ => None,
+    }
+}
+
+#[test]
+fn ui_route_holds_the_character_for_drag_then_releases_before_walking() {
+    let mut open = None;
+    let mut switches = [0; 3];
+    for scene in 0..UI_SCENES.len() {
+        for i in 0..FRAMES {
+            if let Some(key) = ui_key(scene, i) {
+                if let Some(previous) = open.take() {
+                    assert_eq!(previous, key);
+                } else {
+                    open = Some(key);
+                    if scene == 4 {
+                        let index = [KeyCode::KeyP, KeyCode::KeyG, KeyCode::KeyB]
+                            .iter()
+                            .position(|k| *k == key)
+                            .unwrap();
+                        switches[index] += 1;
+                    }
+                }
+            }
+            if scene == 1 {
+                assert_eq!(open, Some(KeyCode::KeyC));
+            } else if scene == 3 {
+                assert_eq!(open, None);
+            }
+        }
+    }
+    assert_eq!(open, None);
+    assert_eq!(switches, [10; 3]);
+}
+
+fn drive_ui(
+    run: Res<Run>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut window: Single<&mut Window>,
+    mut hero: Single<&mut Hero, With<LocalPlayer>>,
+    target: Single<&RenderTarget, (With<Camera3d>, Without<WorldCamera>)>,
+    areas: Query<(&ComputedNode, &UiGlobalTransform, &ImageNode), With<RelativeCursorPosition>>,
+    mut right: Local<bool>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if keys.just_pressed(KeyCode::Escape) {
+        exit.write(AppExit::Success);
+        return;
+    }
+    if run.start.is_none() || run.frame >= run.total {
+        return;
+    }
+    let scene = run.frame / FRAMES;
+    let i = run.frame % FRAMES;
+    keys.reset_all();
+    if i == 0 {
+        eprintln!("profile {}", UI_SCENES[scene]);
+        let start = if scene == 3 { vec2(1.8, 37.) } else { SPAWN };
+        hero.reset_to(Hero::in_town(start));
+    }
+    if let Some(key) = ui_key(scene, i) {
+        keys.press(key);
+    }
+    if scene == 1 {
+        // Find the live render target, independent of window scale or layout.
+        let handle = target.as_image().expect("character render target");
+        let (node, transform, _) = areas
+            .iter()
+            .find(|(_, _, image)| &image.image == handle)
+            .expect("character sheet must remain open for the drag");
+        let x = 0.5 - (i % 120).abs_diff(60) as f32 / 60.;
+        let cursor = transform.translation + Vec2::X * (x * 0.9 * node.size().x);
+        window.set_physical_cursor_position(Some(cursor.as_dvec2()));
+        mouse.press(MouseButton::Left);
+    } else {
+        mouse.release(MouseButton::Left);
+    }
+    if scene == 3 {
+        // Walk the service lane along the north face of the Rain Inn. Use
+        // actual position so the same route works with --live-clock.
+        let x = Visit::local(&hero).x;
+        if x < -13.5 {
+            *right = true;
+        } else if x > 1.5 {
+            *right = false;
+        }
+        keys.press(if *right { KeyCode::KeyD } else { KeyCode::KeyA });
+    }
+}
+
+#[derive(Default)]
+struct UiAudit {
+    eye: Vec3,
+    active: usize,
+    rotated: usize,
+    open: usize,
+    bag: usize,
+    faded: usize,
+    restored: bool,
+}
+
+// Report actual state changes instead of treating injected input as evidence.
+fn audit_ui(
+    run: Res<Run>,
+    panels: Res<crate::panels::Panels>,
+    preview: Single<(&Camera, &Transform), (With<Camera3d>, Without<WorldCamera>)>,
+    roofs: Query<(&Name, Has<NotShadowCaster>), With<crate::town::occlusion::Cover>>,
+    mut audit: Local<UiAudit>,
+) {
+    if run.start.is_none() || run.frame >= run.total {
+        return;
+    }
+    let scene = UI_SCENES[run.frame / FRAMES];
+    let i = run.frame % FRAMES;
+    let (cam, pose) = *preview;
+    if i == WARM {
+        *audit = UiAudit {
+            eye: pose.translation,
+            ..default()
+        };
+    }
+    if i < WARM {
+        return;
+    }
+    audit.open += usize::from(panels.blocks());
+    audit.bag += usize::from(panels.bag_open());
+    if cam.is_active {
+        audit.active += 1;
+        audit.rotated += usize::from(audit.eye != pose.translation);
+        audit.eye = pose.translation;
+    }
+    if scene == "eaves" {
+        let faded = roofs
+            .iter()
+            .any(|(name, hidden)| hidden && name.ends_with("tingyu-inn.glb"));
+        if faded {
+            audit.faded += 1;
+        } else if audit.faded > 0 {
+            audit.restored = true;
+        }
+    }
+    if i == FRAMES - 1 {
+        eprintln!(
+            "profile {scene}: blocked={} bag={} preview={} rotated={} faded={} restored={}",
+            audit.open, audit.bag, audit.active, audit.rotated, audit.faded, audit.restored
+        );
     }
 }
 
@@ -239,7 +426,11 @@ fn sample(
     meshes: Res<Assets<Mesh>>,
     window: Single<&Window>,
 ) {
-    let Some(scene) = SCENES.get(run.frame / FRAMES) else {
+    let Some(start) = run.start else {
+        return;
+    };
+    let scenes = if run.ui { &UI_SCENES } else { &SCENES };
+    let Some(scene) = scenes.get(run.frame / FRAMES) else {
         return;
     };
     let i = run.frame % FRAMES;
@@ -250,7 +441,7 @@ fn sample(
             window.present_mode
         );
     }
-    let main = run.start.elapsed().as_micros();
+    let main = start.elapsed().as_micros();
     let Phases {
         render: last,
         surface,
@@ -261,7 +452,7 @@ fn sample(
         sequence,
     } = render.snapshot();
     let focused = u8::from(window.focused);
-    let elapsed = (run.start - run.launch).as_micros();
+    let elapsed = (start - run.launch).as_micros();
     let mut count = 0;
     let mut triangles = 0;
     for &e in visible.iter(TypeId::of::<Mesh3d>()) {

@@ -1,0 +1,280 @@
+//! Field meshes can be built off the main thread. Only the renderable scene
+//! waits for them. Static collision and gameplay still use the same lots.
+use super::{Kind::*, Region, Stonework, ground, scenery};
+use crate::{
+    character::LocalPlayer,
+    loading::Loading,
+    login::Login,
+    movement::Hero,
+    quests::Quests,
+    scene::Scene,
+    town::{
+        Visit,
+        occlusion::{Cover, Finishes},
+    },
+};
+use bevy::{
+    camera::primitives::MeshAabb,
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready},
+};
+use std::{collections::BTreeMap, vec::IntoIter};
+
+// The inn spawn is 8 m from the south gate. Start on approach, before the
+// 4.5 m interaction radius, without scheduling work for a stationary login.
+fn nearby(pos: Vec2, north_open: bool) -> Option<Region> {
+    Region::ALL
+        .into_iter()
+        .find(|&r| (r != Region::Gorge || north_open) && pos.distance_squared(r.gate()) < 7.5 * 7.5)
+}
+
+struct Part {
+    mesh: Mesh,
+    cover: Option<Cover>,
+}
+
+impl Part {
+    fn new(geometry: Stonework, cover: Option<Cover>) -> Self {
+        let mut mesh = geometry.finish();
+        // Bounds are immutable. Calculate them once alongside the geometry.
+        mesh.final_aabb = mesh.get_aabb().map(Into::into);
+        Self { mesh, cover }
+    }
+}
+
+// Keep the original draw order and seeds. Only low props join the terrain
+// batches. Each possible camera obstruction needs an independent material.
+fn generate(region: Region) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut land = Stonework::default();
+    ground::draw(&mut land, region);
+    for &lot in region.lots() {
+        if lot.height < 1.2 || matches!(lot.kind, Water | Steps | Terrace) {
+            scenery::draw(&mut land, lot, region);
+            continue;
+        }
+        let mut model = Stonework::default();
+        scenery::draw(&mut model, lot, region);
+        let width = if matches!(lot.kind, Pine | Gold) {
+            lot.height * 0.84
+        } else {
+            lot.size.x
+        };
+        let center = vec3(lot.center.x, lot.height * 0.5, lot.center.y);
+        let half = vec3(width, lot.height, lot.size.y.max(width * 0.5)) * 0.5;
+        parts.push(Part::new(model, Some(Cover::field(region, center, half))));
+    }
+    parts.extend(land.spatial_batches(30.).map(|cell| Part::new(cell, None)));
+    parts
+}
+
+enum Stage {
+    Generating(Task<Vec<Part>>),
+    Uploading(IntoIter<Part>),
+    Ready,
+}
+
+struct Field {
+    root: Entity,
+    stage: Stage,
+}
+
+impl Field {
+    fn new(cmd: &mut Commands, region: Region, entering: bool) -> Self {
+        let root = cmd
+            .spawn((
+                Visibility::Hidden,
+                Transform::from_translation(region.origin()),
+            ))
+            .id();
+        let stage = if entering {
+            // Scripted teleports can skip the approach altogether.
+            Stage::Uploading(generate(region).into_iter())
+        } else {
+            Stage::Generating(AsyncComputeTaskPool::get().spawn(async move { generate(region) }))
+        };
+        Self { root, stage }
+    }
+
+    fn prepare(
+        &mut self,
+        cmd: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        matte: &Handle<StandardMaterial>,
+        entering: bool,
+    ) {
+        if let Stage::Generating(task) = &mut self.stage {
+            let parts = if entering {
+                // A dash may beat the worker. Finish this one map before
+                // revealing it instead of showing a partial first frame.
+                block_on(task)
+            } else if let Some(parts) = check_ready(task) {
+                parts
+            } else {
+                return;
+            };
+            self.stage = Stage::Uploading(parts.into_iter());
+        }
+        let Stage::Uploading(parts) = &mut self.stage else {
+            return;
+        };
+        // Bound both small prop count and dense ground uploads per town frame.
+        let mut vertices = 0;
+        for (i, part) in parts.by_ref().enumerate() {
+            vertices += part.mesh.count_vertices();
+            let mut entity = cmd.spawn((
+                ChildOf(self.root),
+                Mesh3d(meshes.add(part.mesh)),
+                MeshMaterial3d(matte.clone()),
+            ));
+            if let Some(cover) = part.cover {
+                entity.insert(cover);
+            }
+            if !entering && (i >= 31 || vertices >= 80_000) {
+                return;
+            }
+        }
+        self.stage = Stage::Ready;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Cache {
+    fields: BTreeMap<Region, Field>,
+    visible: Option<Entity>,
+}
+
+impl Cache {
+    fn prepare(
+        &mut self,
+        cmd: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        region: Region,
+        matte: &Handle<StandardMaterial>,
+        entering: bool,
+    ) -> Option<Entity> {
+        let field = self
+            .fields
+            .entry(region)
+            .or_insert_with(|| Field::new(cmd, region, entering));
+        field.prepare(cmd, meshes, matte, entering);
+        entering.then_some(field.root)
+    }
+
+    fn show(&mut self, cmd: &mut Commands, root: Option<Entity>) {
+        if self.visible == root {
+            return;
+        }
+        if let Some(previous) = self.visible {
+            cmd.entity(previous).insert(Visibility::Hidden);
+        }
+        if let Some(next) = root {
+            cmd.entity(next).insert(Visibility::Inherited);
+        }
+        self.visible = root;
+    }
+}
+
+pub(super) fn build(
+    mut cmd: Commands,
+    local: Single<(&Hero, &Visit, &Quests), With<LocalPlayer>>,
+    mut cache: Local<Cache>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    finishes: Res<Finishes>,
+    loading: Option<Res<Loading>>,
+    login: Option<Res<Login>>,
+) {
+    let (hero, visit, quests) = local.into_inner();
+    let target = match visit.scene {
+        Scene::Field(region) => Some(region),
+        Scene::Town if loading.is_none() && login.is_none() => {
+            nearby(Visit::local(hero), quests.north_open())
+        }
+        _ => None,
+    };
+    let visible = target.and_then(|region| {
+        let scene = Scene::Field(region);
+        cache.prepare(
+            &mut cmd,
+            &mut meshes,
+            region,
+            finishes.solid(scene),
+            visit.scene == scene,
+        )
+    });
+    cache.show(&mut cmd, visible);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefetch_starts_outside_the_interaction_radius_only_at_an_open_gate() {
+        assert_eq!(nearby(crate::town::SPAWN, true), None);
+        assert_eq!(nearby(Vec2::ZERO, true), None);
+        for r in Region::ALL {
+            let approach = r.gate() - r.gate().normalize() * 6.;
+            assert_eq!(Region::near_gate(approach), None);
+            assert_eq!(nearby(approach, true), Some(r));
+            assert_eq!(nearby(approach, false), (r != Region::Gorge).then_some(r));
+        }
+    }
+
+    #[test]
+    fn approach_stages_hidden_meshes_and_fast_entry_reuses_every_part() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let world = app.world_mut();
+        let mut cache = Cache::default();
+        let mut meshes = Assets::<Mesh>::default();
+        let r = Region::Chama;
+        let matte = Handle::default();
+        let prepare = |cache: &mut Cache, world: &mut World, meshes: &mut Assets<Mesh>, enter| {
+            let visible = cache.prepare(&mut world.commands(), meshes, r, &matte, enter);
+            cache.show(&mut world.commands(), visible);
+            world.flush();
+        };
+        // Capture the generated set before polling it. Even a worker that
+        // finishes immediately cannot publish a batch before this snapshot.
+        let mut field = Field::new(&mut world.commands(), r, false);
+        let root = field.root;
+        let Stage::Generating(task) = &mut field.stage else {
+            panic!("expected a pending worker")
+        };
+        let parts = block_on(task);
+        let count = parts.len();
+        let covers = parts.iter().filter(|p| p.cover.is_some()).count();
+        assert!(covers > 0 && covers < count);
+        let vertices: usize = parts.iter().map(|p| p.mesh.count_vertices()).sum();
+        field.stage = Stage::Uploading(parts.into_iter());
+        cache.fields.insert(r, field);
+        prepare(&mut cache, world, &mut meshes, false);
+        assert!((1..count).contains(&meshes.len()));
+        assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden));
+
+        prepare(&mut cache, world, &mut meshes, true);
+        assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Inherited));
+        assert_eq!(
+            world.get::<Transform>(root).unwrap().translation,
+            r.origin()
+        );
+        assert_eq!(world.get::<Children>(root).unwrap().len(), count);
+        assert_eq!(world.query::<&Cover>().iter(world).count(), covers);
+        assert_eq!(
+            meshes
+                .iter()
+                .map(|(_, m)| m.count_vertices())
+                .sum::<usize>(),
+            vertices
+        );
+        assert!(meshes.iter().all(|(_, m)| m.final_aabb.is_some()));
+        cache.show(&mut world.commands(), None);
+        world.flush();
+        assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden));
+        prepare(&mut cache, world, &mut meshes, true);
+        assert_eq!(cache.visible, Some(root));
+        assert_eq!(meshes.len(), count);
+        assert_eq!(cache.fields.len(), 1);
+    }
+}

@@ -28,8 +28,10 @@ enum Part {
 pub(crate) struct Guard(pub usize);
 #[derive(Resource)]
 struct ModelsByKind(Vec<[Handle<Mesh>; 5]>);
-#[derive(Component)]
-struct Armour(Handle<StandardMaterial>);
+// One immutable material for each tick of hit flash, shared across all
+// actors and armour pieces. Simultaneous hits never re-upload materials.
+#[derive(Resource)]
+struct Armour([Handle<StandardMaterial>; 11]);
 
 fn mesh(part: Part, elite: bool) -> Mesh {
     let mut s = Stonework::default();
@@ -154,28 +156,28 @@ fn spawn(
         debug_assert_eq!(models.len(), k as usize + 1);
         models.push(pieces.map(|part| meshes.add(field::make(k, part))));
     }
-    for index in 0..93 {
-        let mat = mats.add(StandardMaterial {
+    let armour = Armour(std::array::from_fn(|tick| {
+        let flash = (tick as f32 / 10.).powi(2);
+        mats.add(StandardMaterial {
+            emissive: LinearRgba::rgb(flash * 0.64, flash * 0.23, flash * 0.055),
             perceptual_roughness: 0.8,
             ..default()
-        });
-        cmd.spawn((
-            Guard(index),
-            Armour(mat.clone()),
-            Transform::default(),
-            Visibility::default(),
-        ))
-        .with_children(|root| {
-            for (part, mesh) in pieces.into_iter().zip(&models[0]) {
-                root.spawn((
-                    part,
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(mat.clone()),
-                    Transform::default(),
-                ));
-            }
-        });
+        })
+    }));
+    for index in 0..93 {
+        cmd.spawn((Guard(index), Transform::default(), Visibility::default()))
+            .with_children(|root| {
+                for (part, mesh) in pieces.into_iter().zip(&models[0]) {
+                    root.spawn((
+                        part,
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(armour.0[0].clone()),
+                        Transform::default(),
+                    ));
+                }
+            });
     }
+    cmd.insert_resource(armour);
     cmd.insert_resource(ModelsByKind(models));
 }
 
@@ -184,13 +186,18 @@ fn animate(
     arenas: Res<Arenas>,
     player: Single<(&Hero, &Visit), With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    mut roots: Query<(&Guard, &Armour, &Children, &mut Transform, &mut Visibility), Without<Part>>,
-    mut parts: Query<(&Part, &mut Transform, &mut Mesh3d)>,
+    armour: Res<Armour>,
+    mut roots: Query<(&Guard, &Children, &mut Transform, &mut Visibility), Without<Part>>,
+    mut parts: Query<(
+        &Part,
+        &mut Transform,
+        &mut Mesh3d,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
 ) {
     let (hero, visit) = player.into_inner();
     let arena = arenas.get(visit.scene);
-    for (guard, mat, children, mut root, mut vis) in &mut roots {
+    for (guard, children, mut root, mut vis) in &mut roots {
         let mob = arena
             .mobs
             .get(guard.0)
@@ -219,10 +226,7 @@ fn animate(
             Quat::from_rotation_y((-m.face.y).atan2(m.face.x)) * Quat::from_rotation_z(dead * 1.43);
         root.scale = Vec3::splat(0.9 * m.scale() * (1. - dead * dead));
         let flash = (m.flash as f32 / 10.).powi(2);
-        let glow = LinearRgba::rgb(flash * 0.64, flash * 0.23, flash * 0.055);
-        if mats.get(&mat.0).unwrap().emissive != glow {
-            mats.get_mut(&mat.0).unwrap().emissive = glow;
-        }
+        let material = &armour.0[m.flash as usize];
         let wind = m.windup as f32 / m.charge() as f32;
         let strike = m.slash as f32 / 10.;
         let distance = (m.pos - m.previous).xz().length();
@@ -243,9 +247,12 @@ fn animate(
             1 + m.kind as usize
         };
         for (i, child) in children.iter().enumerate() {
-            let Ok((part, mut t, mut model)) = parts.get_mut(child) else {
+            let Ok((part, mut t, mut model, mut paint)) = parts.get_mut(child) else {
                 continue;
             };
+            if paint.0 != *material {
+                paint.0 = material.clone();
+            }
             let handle = &models.0[kind][i];
             if model.0 != *handle {
                 model.0 = handle.clone();

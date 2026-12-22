@@ -80,9 +80,10 @@ def profile(paths):
         with open(path, newline='') as f:
             for row in csv.DictReader(f):
                 unfocused += row.get('focused') == '0'
-                scene = row.pop('scene')
+                scene = row.get('scene') or row['stage']
                 group = warmup if int(row['warm']) else groups
-                sample = {k: int(v) for k, v in row.items()}
+                sample = {k: int(row[k]) for k in ('interval_us', 'main_us', 'render_us',
+                                                    'surface_us', 'meshes', 'triangles')}
                 group[scene].append(sample)
                 group['all'].append(sample)
 

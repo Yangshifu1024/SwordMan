@@ -3,6 +3,9 @@
 mod landscape;
 use crate::view::WorldCamera;
 use bevy::{
+    camera::visibility::NoFrustumCulling,
+    light::NotShadowCaster,
+    mesh::PrimitiveTopology,
     prelude::*,
     render::{
         ExtractSchedule, MainWorld, RenderApp,
@@ -24,6 +27,38 @@ pub(crate) struct Loading {
 }
 
 #[derive(Component)]
+struct WarmEffect;
+
+// Exercise both vertex-colour effect pipelines under the existing cover.
+// Zero area and zero alpha keep the probes invisible even at a camera cut.
+fn effects(
+    mut cmd: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
+    let probe = meshes.add(
+        Mesh::new(PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![Vec3::ZERO; 3])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y; 3])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0_f32; 4]; 3]),
+    );
+    for alpha_mode in [AlphaMode::Blend, AlphaMode::Add] {
+        cmd.spawn((
+            WarmEffect,
+            NoFrustumCulling,
+            NotShadowCaster,
+            Mesh3d(probe.clone()),
+            MeshMaterial3d(mats.add(StandardMaterial {
+                unlit: true,
+                cull_mode: None,
+                alpha_mode,
+                ..default()
+            })),
+        ));
+    }
+}
+
+#[derive(Component)]
 struct Cover;
 #[derive(Component)]
 struct Fill;
@@ -41,7 +76,7 @@ pub fn install(app: &mut App, launch: Instant) {
         preview,
         failed: false,
     })
-    .add_systems(PostStartup, begin)
+    .add_systems(PostStartup, (begin, effects))
     .add_systems(Update, advance.run_if(resource_exists::<Loading>));
     app.sub_app_mut(RenderApp)
         .add_systems(ExtractSchedule, report);
@@ -90,6 +125,7 @@ fn advance(
     mut boot: ResMut<Loading>,
     assets: Res<AssetServer>,
     meshes: Query<&Mesh3d>,
+    probes: Query<Entity, With<WarmEffect>>,
     grip: Query<(), With<crate::feedback::Grip>>,
     camera: Query<Entity, With<Camera2d>>,
     mut world: Single<(&mut Camera, &bevy::camera::visibility::VisibleEntities), With<WorldCamera>>,
@@ -104,8 +140,7 @@ fn advance(
     let (world, visible) = &mut *world;
     let world_visible = visible
         .iter(std::any::TypeId::of::<Mesh3d>())
-        .next()
-        .is_some();
+        .any(|id| !probes.contains(*id));
     let models = !grip.is_empty()
         && meshes
             .iter()
@@ -178,6 +213,9 @@ fn advance(
             boot.frames,
             boot.pipelines
         );
+        for probe in &probes {
+            cmd.entity(probe).despawn();
+        }
         cmd.entity(*cover).despawn();
         cmd.remove_resource::<Loading>();
         clock.unpause();

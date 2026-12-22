@@ -1,24 +1,22 @@
 //! Chapter one. Coordinates are local metres east and south of each trailhead.
 //! The collision plan is shared by Avian, spawn validation and ranged sight lines.
 mod ground;
+mod preparation;
 mod scenery;
 
 use crate::{
-    character::LocalPlayer,
     court::geometry::{Stonework, polar},
-    scene::{Region, Scene},
-    town::{
-        Visit,
-        occlusion::{Cover, Finishes},
-    },
+    scene::Region,
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use std::{f32::consts::TAU, sync::LazyLock};
 
 pub fn install(app: &mut App) {
+    // Gate proximity controls rendering work only. World queries always see
+    // the full collision layout, including fields never visited by this client.
     app.add_systems(Startup, colliders)
-        .add_systems(Update, build);
+        .add_systems(Update, preparation::build);
 }
 
 fn at(x: f32, z: f32) -> Vec3 {
@@ -408,53 +406,6 @@ pub fn colliders(mut cmd: Commands) {
         cmd.spawn((
             RigidBody::Static,
             Collider::compound(parts),
-            Transform::from_translation(region.origin()),
-        ));
-    }
-}
-
-fn build(
-    mut cmd: Commands,
-    visit: Single<&Visit, With<LocalPlayer>>,
-    mut loaded: Local<Vec<Region>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    finishes: Res<Finishes>,
-) {
-    let Scene::Field(region) = visit.scene else {
-        return;
-    };
-    if loaded.contains(&region) {
-        return;
-    }
-    loaded.push(region);
-    let matte = finishes.solid(visit.scene);
-    let mut land = Stonework::default();
-    ground::draw(&mut land, region);
-    for &lot in region.lots() {
-        if lot.height < 1.2 || lot.kind == Water || lot.kind == Steps || lot.kind == Terrace {
-            scenery::draw(&mut land, lot, region);
-            continue;
-        }
-        let mut model = Stonework::default();
-        scenery::draw(&mut model, lot, region);
-        let width = if matches!(lot.kind, Pine | Gold) {
-            lot.height * 0.84
-        } else {
-            lot.size.x
-        };
-        let center = vec3(lot.center.x, lot.height * 0.5, lot.center.y);
-        let half = vec3(width, lot.height, lot.size.y.max(width * 0.5)) * 0.5;
-        cmd.spawn((
-            Mesh3d(meshes.add(model.finish())),
-            MeshMaterial3d(matte.clone()),
-            Transform::from_translation(region.origin()),
-            Cover::field(region, center, half),
-        ));
-    }
-    for mesh in land.spatial_batches(30.) {
-        cmd.spawn((
-            Mesh3d(meshes.add(mesh.finish())),
-            MeshMaterial3d(matte.clone()),
             Transform::from_translation(region.origin()),
         ));
     }
