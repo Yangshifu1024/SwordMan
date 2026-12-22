@@ -5523,6 +5523,7 @@ dependencies = [
  "avian3d",
  "bevy",
  "bevy_input",
+ "cpal",
  "serde",
  "serde_json",
 ]

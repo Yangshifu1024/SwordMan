@@ -1,177 +1,176 @@
-//! The sand cue belongs to the local presentation, independent of pickup,
-//! stacking and filtering. The fixed simulation only raises a pending flag.
-use crate::{character::LocalPlayer, loot::Journal};
+//! Presentation-only audio. The simulation raises events even if the machine
+//! has no audio device. A single bounded output queue feeds a background mixer.
+mod device;
+mod mix;
+mod score;
+
+use crate::{
+    character::LocalPlayer,
+    combat::Strike,
+    loot::Journal,
+    movement::Hero,
+    panels::Panels,
+    progression::Progress,
+    scene::{Arenas, Region, Scene},
+    settings::{Menu, Settings},
+    town::Visit,
+};
 use bevy::prelude::*;
-use std::{f32::consts::TAU, thread};
+use mix::{Cue, Message as Sound};
+use score::Music;
+const RATE: u32 = 24_000;
 
 pub fn install(app: &mut App) {
-    app.add_systems(Update, ring.run_if(any_with_component::<Window>));
+    app.add_systems(Update, play.run_if(any_with_component::<Window>));
 }
 
-fn ring(
-    mut journal: Single<&mut Journal, With<LocalPlayer>>,
-    mut worker: Local<Option<thread::JoinHandle<()>>>,
+#[derive(Default)]
+struct Playback {
+    output: Option<device::Output>,
+    attempted: bool,
+    music: Option<Music>,
+    levels: Option<[u8; 4]>,
+    state: Option<Samples>,
+    menu: bool,
+}
+#[derive(Default)]
+struct Samples {
+    scene: Scene,
+    health: i32,
+    level: u16,
+    step: i32,
+    strike: Option<u64>,
+    hit: bool,
+    enemy: bool,
+}
+impl Playback {
+    fn send(&self, m: Sound) -> bool {
+        self.output.as_ref().is_some_and(|o| o.send(m))
+    }
+    fn trigger(&self, c: Cue) {
+        self.send(Sound::Trigger(c));
+    }
+    fn set(&mut self, music: Music, volumes: [u8; 4]) {
+        if self.levels != Some(volumes) && self.send(Sound::Levels(volumes)) {
+            self.levels = Some(volumes);
+        }
+        if self.music != Some(music) && self.send(Sound::Track(music)) {
+            self.music = Some(music);
+        }
+    }
+}
+
+fn theme(scene: Scene, boss: bool) -> Music {
+    match scene {
+        Scene::Town => Music::Town,
+        Scene::Court(_) => Music::Court,
+        Scene::Field(_) if boss => Music::King,
+        Scene::Field(Region::Chama) => Music::Path,
+        Scene::Field(Region::Pine) => Music::Pine,
+        Scene::Field(Region::Reed) => Music::Reed,
+        Scene::Field(Region::Gorge) => Music::Gorge,
+    }
+}
+
+fn play(
+    mut output: Local<Playback>,
+    settings: Res<Settings>,
+    login: Option<Res<crate::login::Login>>,
+    menu: Res<Menu>,
+    panels: Res<Panels>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    arenas: Res<Arenas>,
+    mut player: Query<(&Visit, &Hero, &Progress, &mut Journal), With<LocalPlayer>>,
 ) {
-    if !journal.sand_chime {
-        return;
-    }
-    journal.sand_chime = false;
-    if worker.as_ref().is_some_and(|handle| !handle.is_finished()) {
-        return;
-    }
-    *worker = thread::Builder::new()
-        .name("sand chime".into())
-        .spawn(|| play(&chime()))
-        .ok();
-}
-
-const RATE: u32 = 24_000;
-const SAMPLES: u32 = RATE / 2;
-
-// A pair of lightly inharmonic strikes a fifth apart, with a short attack
-// and a faster decay on the glassy partials. Mono signed 16-bit PCM.
-fn chime() -> Vec<u8> {
-    let bytes = SAMPLES * 2;
-    let mut wav = Vec::with_capacity((44 + bytes) as usize);
-    wav.extend(b"RIFF");
-    wav.extend((36 + bytes).to_le_bytes());
-    wav.extend(b"WAVEfmt ");
-    wav.extend(16_u32.to_le_bytes());
-    wav.extend(1_u16.to_le_bytes());
-    wav.extend(1_u16.to_le_bytes());
-    wav.extend(RATE.to_le_bytes());
-    wav.extend((RATE * 2).to_le_bytes());
-    wav.extend(2_u16.to_le_bytes());
-    wav.extend(16_u16.to_le_bytes());
-    wav.extend(b"data");
-    wav.extend(bytes.to_le_bytes());
-    let strike = |t: f32, hz: f32| {
-        if t <= 0. {
-            return 0.;
+    if !output.attempted {
+        output.attempted = true;
+        let preview = std::env::args().any(|s| {
+            s.ends_with("-preview")
+                || matches!(
+                    s.as_str(),
+                    "--offscreen" | "--battle-demo" | "--demo" | "--preview"
+                )
+        });
+        if !preview {
+            output.output = device::Output::open();
         }
-        let phase = TAU * hz * t;
-        let ring = phase.sin()
-            + (-19. * t).exp() * (0.37 * (phase * 2.64).sin() + 0.14 * (phase * 4.1).sin());
-        (t * 390.).min(1.) * (-10. * t).exp() * ring
-    };
-    for i in 0..SAMPLES {
-        let t = i as f32 / RATE as f32;
-        let fade = ((SAMPLES - 1 - i) as f32 / 720.).min(1.);
-        let tone = strike(t, 880.) + 0.75 * strike(t - 0.087, 1320.);
-        wav.extend(((tone * fade * 7300.) as i16).to_le_bytes());
     }
-    wav
-}
-
-#[cfg(target_os = "macos")]
-fn play(wav: &[u8]) {
-    use std::{
-        fs::{File, remove_file},
-        io::Write,
-        process::{self, Command, Stdio},
-        time::SystemTime,
-    };
-    // afplay needs a seekable input. Create a private, exclusive file and
-    // remove it after the child exits, even on playback or write failure.
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let file = std::env::temp_dir().join(format!("swordman-{}-{nonce}.wav", process::id()));
-    use std::os::unix::fs::OpenOptionsExt;
-    let Ok(mut stream) = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&file)
-    else {
+    let now_open = panels.blocks() || menu.blocks_game();
+    if now_open != output.menu {
+        output.trigger(Cue::Open);
+        output.menu = now_open;
+    }
+    if (now_open || login.is_some())
+        && (keys.just_pressed(KeyCode::Enter) || mouse.just_pressed(MouseButton::Left))
+    {
+        output.trigger(Cue::Confirm);
+    }
+    if login.is_some() {
+        output.set(Music::Login, settings.volumes);
+        output.state = None;
+        return;
+    }
+    let Ok((visit, h, p, mut log)) = player.single_mut() else {
         return;
     };
-    if stream.write_all(wav).is_ok() {
-        drop(stream);
-        let _ = Command::new("/usr/bin/afplay")
-            .arg(&file)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    if log.sand_chime {
+        output.trigger(Cue::Sand);
+        log.sand_chime = false;
     }
-    let _ = remove_file(file);
-}
-
-#[cfg(target_os = "linux")]
-fn play(wav: &[u8]) {
-    use std::{
-        io::Write,
-        process::{Command, Stdio},
+    if output.output.is_none() {
+        return;
+    }
+    let mut now = Samples {
+        scene: visit.scene,
+        health: h.combat.life,
+        level: p.level,
+        step: (h.stride_at(1.) / 0.93) as i32,
+        ..default()
     };
-    for player in ["/usr/bin/paplay", "/usr/bin/aplay"] {
-        if let Ok(mut child) = Command::new(player)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            if let Some(mut pipe) = child.stdin.take() {
-                let _ = pipe.write_all(wav);
-            }
-            if child.wait().is_ok_and(|s| s.success()) {
-                break;
+    let mut boss = false;
+    for m in &arenas.get(visit.scene).mobs {
+        if m.pos.distance_squared(h.feet(1.)) > 144. {
+            continue;
+        }
+        boss |= m.kind == crate::wild::Kind::Boss && m.hp > 0;
+        now.hit |= m.flash > 0;
+        now.enemy |= m.slash > 0;
+    }
+    output.set(theme(visit.scene, boss), settings.volumes);
+    let prev = output.state.as_ref().filter(|prev| prev.scene == now.scene);
+    if let Some(prev) = prev {
+        if prev.health > now.health || now.hit && !prev.hit {
+            output.trigger(Cue::Hit);
+        }
+        if prev.level < now.level {
+            output.trigger(Cue::Level);
+        }
+        if now.enemy && !prev.enemy {
+            output.trigger(Cue::Enemy);
+        }
+        if h.grounded && now.step > prev.step && h.combat.swing.is_none() {
+            output.trigger(Cue::Step);
+        }
+    }
+    if let Some(s) = &h.combat.swing {
+        let frame = s.frame();
+        if s.active(frame) || s.traveling(frame) || frame >= s.kind.data().end {
+            now.strike = Some(s.started_at);
+            if prev.is_none_or(|p| p.strike != now.strike) {
+                output.trigger(match s.kind {
+                    Strike::Dash => Cue::Rush,
+                    Strike::Plunge | Strike::Heavy => Cue::Heavy,
+                    _ => Cue::Blade,
+                });
             }
         }
     }
+    output.state = Some(now);
 }
-
-#[cfg(target_os = "windows")]
-fn play(wav: &[u8]) {
-    #[link(name = "winmm")]
-    unsafe extern "system" {
-        fn PlaySoundW(sound: *const u8, module: *mut std::ffi::c_void, flags: u32) -> i32;
-    }
-    const SND_MEMORY: u32 = 4;
-    const SND_NODEFAULT: u32 = 2;
-    // SAFETY: SND_MEMORY interprets the pointer as an in-memory WAV. Only
-    // chime() supplies bytes and playback is synchronous for their lifetime.
-    unsafe {
-        PlaySoundW(
-            wav.as_ptr(),
-            std::ptr::null_mut(),
-            SND_MEMORY | SND_NODEFAULT,
-        );
-    }
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-fn play(_: &[u8]) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cue_is_half_a_second_of_unclipped_audio_with_silent_edges() {
-        let wav = chime();
-        assert_eq!(&wav[..4], b"RIFF");
-        assert_eq!(&wav[8..16], b"WAVEfmt ");
-        assert_eq!(&wav[24..28], &RATE.to_le_bytes());
-        assert_eq!(&wav[40..44], &(SAMPLES * 2).to_le_bytes());
-        let samples: Vec<_> = wav[44..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .copied()
-            .map(i16::from_le_bytes)
-            .collect();
-        assert_eq!(samples.len(), SAMPLES as usize);
-        assert_eq!(samples[0], 0);
-        assert_eq!(samples.last(), Some(&0));
-        let peak = |v: &[i16]| v.iter().map(|s| s.unsigned_abs()).max().unwrap();
-        assert!(peak(&samples) < 16_000);
-        assert!(peak(&samples[..240]) > 4_000);
-        assert!(peak(&samples[2160..2400]) > 3_000);
-        assert!(peak(&samples[samples.len() - 480..]) < 200);
-    }
-
     #[test]
     fn no_window_leaves_simulation_and_device_untouched() {
         let mut app = App::new();

@@ -8,6 +8,7 @@ enum Page {
     #[default]
     Keys,
     Video,
+    Audio,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub(super) enum Action {
     Resume,
     Keyboard,
     Graphics,
+    Sound,
     Restart,
     Quit,
     CancelQuit,
@@ -26,6 +28,8 @@ pub(super) enum Action {
     Preset(Quality),
     Anti(Aa),
     Shadow(Shadows),
+    Mute(usize),
+    Volume(usize),
     Reset,
     Apply,
 }
@@ -55,6 +59,8 @@ pub struct Menu {
     draft: Settings,
     capture: Option<usize>,
     pending_modifier: Option<KeyCode>,
+    dragging: Option<usize>,
+    unmuted: [u8; 4],
     quit_from: Option<QuitOrigin>,
     focus: Action,
     notice: Notice,
@@ -71,6 +77,8 @@ impl Default for Menu {
             draft: default(),
             capture: None,
             pending_modifier: None,
+            dragging: None,
+            unmuted: Settings::default().volumes,
             quit_from: None,
             focus: Resume,
             notice: default(),
@@ -94,6 +102,8 @@ impl Menu {
         match a {
             Keyboard => self.page == Page::Keys,
             Graphics => self.page == Page::Video,
+            Sound => self.page == Page::Audio,
+            Mute(i) => v.volumes[i] == 0,
             Bind(i) => self.capture == Some(i),
             Rate(n) => v.fps_limit == n,
             Show(b) => v.show_fps == b,
@@ -105,11 +115,41 @@ impl Menu {
         }
     }
 
+    fn volume(&mut self, i: usize, value: u8) {
+        let previous = self.draft.volumes[i];
+        if previous != value {
+            if value == 0 {
+                self.unmuted[i] = previous;
+            }
+            self.draft.volumes[i] = value;
+            self.notice = Notice::Changed;
+        }
+    }
+
+    fn reset_page(&mut self) {
+        let defaults = Settings::default();
+        match self.page {
+            Page::Keys => {
+                self.draft.keys = defaults.keys;
+                self.draft.extra = defaults.extra;
+            }
+            Page::Video => {
+                self.draft = Settings {
+                    keys: self.draft.keys,
+                    extra: self.draft.extra,
+                    volumes: self.draft.volumes,
+                    ..defaults
+                };
+            }
+            Page::Audio => self.draft.volumes = defaults.volumes,
+        }
+    }
+
     fn navigate(&mut self, dx: i32, dy: i32) {
         let sidebar: &[Action] = if self.in_court {
-            &[Resume, Keyboard, Graphics, Restart, Quit]
+            &[Resume, Keyboard, Graphics, Sound, Restart, Quit]
         } else {
-            &[Resume, Keyboard, Graphics, Quit]
+            &[Resume, Keyboard, Graphics, Sound, Quit]
         };
         if let Some(index) = sidebar.iter().position(|a| *a == self.focus) {
             if dy != 0 {
@@ -118,6 +158,7 @@ impl Menu {
                 match self.focus {
                     Keyboard => self.page = Page::Keys,
                     Graphics => self.page = Page::Video,
+                    Sound => self.page = Page::Audio,
                     _ => {}
                 }
             }
@@ -125,20 +166,33 @@ impl Menu {
                 self.focus = match self.page {
                     Page::Keys => Bind(KEY_ROWS[0][0]),
                     Page::Video => video_rows()[0].2[0].0,
+                    Page::Audio => Volume(0),
                 };
             }
             return;
         }
-        let mut rows: Vec<Vec<Action>> = Vec::new();
-        if self.page == Page::Keys {
-            for indices in KEY_ROWS {
-                rows.push(indices.iter().copied().map(Bind).collect());
-            }
-        } else {
-            for (_, _, choices) in video_rows() {
-                rows.push(choices.iter().map(|c| c.0).collect());
-            }
+        if let Volume(i) = self.focus
+            && dx != 0
+        {
+            self.volume(
+                i,
+                (i32::from(self.draft.volumes[i]) + dx * 5).clamp(0, 100) as u8,
+            );
+            return;
         }
+        let mut rows: Vec<Vec<Action>> = match self.page {
+            Page::Keys => KEY_ROWS
+                .iter()
+                .map(|r| r.iter().copied().map(Bind).collect())
+                .collect(),
+            Page::Video => video_rows()
+                .into_iter()
+                .map(|(_, _, choices)| choices.iter().map(|c| c.0).collect())
+                .collect(),
+            Page::Audio => (0..CHANNELS.len())
+                .map(|i| vec![Mute(i), Volume(i)])
+                .collect(),
+        };
         rows.push(vec![Reset, Apply]);
         let (y, x) = rows
             .iter()
@@ -149,6 +203,7 @@ impl Menu {
             self.focus = match self.page {
                 Page::Keys => Keyboard,
                 Page::Video => Graphics,
+                Page::Audio => Sound,
             };
             return;
         }
@@ -168,6 +223,7 @@ impl Menu {
         self.closing = true;
         self.capture = None;
         self.pending_modifier = None;
+        self.dragging = None;
         time.unpause();
     }
 }
@@ -195,6 +251,9 @@ pub(super) fn input(
         if menu.pending_modifier.is_some() {
             menu.pending_modifier = None;
         }
+        if menu.dragging.is_some() {
+            menu.dragging = None;
+        }
         return;
     }
     let esc = keys.just_pressed(Escape);
@@ -204,6 +263,7 @@ pub(super) fn input(
             menu.open = true;
             menu.in_court = matches!(visit.scene, Scene::Court(_));
             menu.draft = *prefs;
+            menu.unmuted = Settings::default().volumes;
             menu.notice = Notice::Hint;
             menu.focus = Action::Resume;
             menu.quit_from = shortcut.then_some(QuitOrigin::Game);
@@ -217,6 +277,7 @@ pub(super) fn input(
         }
         menu.capture = None;
         menu.pending_modifier = None;
+        menu.dragging = None;
         menu.quit_from = Some(QuitOrigin::Menu);
         return;
     }
@@ -291,15 +352,41 @@ pub(super) fn input(
         menu.close(&mut clock);
         return;
     }
+    // Only a fresh press on a slider starts a drag. Normalized UI coordinates
+    // keep both ends reachable at every scale, even outside the track.
+    if menu.page == Page::Audio {
+        if mouse.just_pressed(MouseButton::Left)
+            || !mouse.pressed(MouseButton::Left)
+            || moved
+            || tab
+            || enter
+        {
+            menu.dragging = match clicked {
+                Some(Volume(i)) => Some(i),
+                _ => None,
+            };
+        }
+        if let Some(i) = menu.dragging {
+            menu.focus = Volume(i);
+            if let Some(pos) = buttons
+                .iter()
+                .find(|(a, _)| **a == Volume(i))
+                .and_then(|(_, pos)| pos.normalized)
+            {
+                menu.volume(i, ((pos.x + 0.5).clamp(0., 1.) * 100.).round() as u8);
+            }
+            return;
+        }
+    }
     if moved {
         menu.navigate(dx, dy);
         return;
     }
     let action = if tab {
-        if menu.page == Page::Keys {
-            Graphics
-        } else {
-            Keyboard
+        match menu.page {
+            Page::Keys => Graphics,
+            Page::Video => Sound,
+            Page::Audio => Keyboard,
         }
     } else if enter {
         menu.focus
@@ -320,11 +407,11 @@ pub(super) fn input(
                 menu.close(&mut clock);
             }
         }
-        Keyboard | Graphics => {
-            menu.page = if action == Keyboard {
-                Page::Keys
-            } else {
-                Page::Video
+        Keyboard | Graphics | Sound => {
+            menu.page = match action {
+                Keyboard => Page::Keys,
+                Graphics => Page::Video,
+                _ => Page::Audio,
             };
             menu.notice = if *prefs == menu.draft {
                 Notice::Hint
@@ -344,19 +431,16 @@ pub(super) fn input(
         Preset(q) => menu.draft.quality = q,
         Anti(a) => menu.draft.quality.aa = a,
         Shadow(s) => menu.draft.quality.shadows = s,
-        Reset => {
-            let defaults = Settings::default();
-            if menu.page == Page::Keys {
-                menu.draft.keys = defaults.keys;
-                menu.draft.extra = defaults.extra;
+        Mute(i) | Volume(i) => {
+            let value = if menu.draft.volumes[i] == 0 {
+                menu.unmuted[i]
             } else {
-                menu.draft = Settings {
-                    keys: menu.draft.keys,
-                    extra: menu.draft.extra,
-                    ..defaults
-                };
-            }
+                0
+            };
+            menu.volume(i, value);
+            menu.focus = Mute(i);
         }
+        Reset => menu.reset_page(),
         Apply => match menu.draft.save(&path.0) {
             Ok(()) => {
                 prefs.set_if_neq(menu.draft);
@@ -388,6 +472,7 @@ pub(super) enum Pane {
     Confirmation,
     Keys,
     Video,
+    Audio,
     CourtOnly,
 }
 #[derive(Component)]
@@ -398,9 +483,13 @@ pub(super) enum Caption {
     Status,
     Key(usize),
     Quality,
+    Mute(usize),
+    Volume(usize),
 }
 #[derive(Component)]
 pub(super) struct CopyText(bool);
+#[derive(Component)]
+pub(super) struct Fill(usize);
 
 type Choice = (Action, &'static str, &'static str);
 // The keyboard navigator follows the same row order as the rendered grid.
@@ -526,7 +615,7 @@ impl Style {
                 en,
                 if matches!(
                     action,
-                    Resume | Keyboard | Graphics | Restart | Quit | Apply
+                    Resume | Keyboard | Graphics | Sound | Restart | Quit | Apply
                 ) {
                     16.
                 } else {
@@ -536,6 +625,8 @@ impl Style {
             ));
             if let Bind(i) = action {
                 t.insert((Caption::Key(i), CopyText(self.0.is_some())));
+            } else if let Mute(i) = action {
+                t.insert((Caption::Mute(i), CopyText(self.0.is_some())));
             }
         });
     }
@@ -571,6 +662,97 @@ fn line(ui: &mut ChildSpawnerCommands, w: f32) {
         },
         BackgroundColor(EDGE),
     ));
+}
+
+const CHANNELS: [(&str, &str, &str, &str); 4] = [
+    ("背景音乐", "Music", "城镇、野外与首领", "Town, field, boss"),
+    ("环境声", "Ambience", "风声与流水", "Wind and water"),
+    (
+        "游戏音效",
+        "Effects",
+        "脚步、剑鸣与受击",
+        "Steps and combat",
+    ),
+    ("界面音效", "Interface", "菜单与提示", "Menus and alerts"),
+];
+
+fn audio(body: &mut ChildSpawnerCommands, s: &Style) {
+    body.spawn((Pane::Audio, column(564., 272.)))
+        .with_children(|ui| {
+            ui.spawn(s.text(
+                "拖动滑条或按 ← → 调节音量，按 Enter 静音或恢复。",
+                "Drag a slider or use Left / Right. Enter mutes or restores a channel.",
+                14.,
+                GOLD,
+            ));
+            for (i, (zh, en, detail, hint)) in CHANNELS.into_iter().enumerate() {
+                ui.spawn(row(564., 51.)).with_children(|r| {
+                    r.spawn(Node {
+                        align_items: AlignItems::Start,
+                        ..column(132., 40.)
+                    })
+                    .with_children(|label| {
+                        label.spawn(s.text(zh, en, 16., PAPER));
+                        label.spawn(s.text(detail, hint, 12., MUTED));
+                    });
+                    s.button(r, (Mute(i), "", ""), 76., 33.);
+                    r.spawn((
+                        Volume(i),
+                        RelativeCursorPosition::default(),
+                        Node {
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(4)),
+                            ..row(276., 33.)
+                        },
+                        BackgroundColor(TILE),
+                        BorderColor::all(EDGE),
+                    ))
+                    .with_children(|track| {
+                        track
+                            .spawn((
+                                Node {
+                                    width: percent(100.),
+                                    height: px(5),
+                                    ..default()
+                                },
+                                BackgroundColor(INK),
+                            ))
+                            .with_children(|line| {
+                                line.spawn((
+                                    Fill(i),
+                                    Node {
+                                        height: percent(100.),
+                                        width: percent(0.),
+                                        ..default()
+                                    },
+                                    BackgroundColor(JADE),
+                                ))
+                                .with_children(|fill| {
+                                    fill.spawn((
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            width: px(11),
+                                            height: px(11),
+                                            right: px(-5.5),
+                                            top: px(-3),
+                                            border: UiRect::all(px(1)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(GOLD),
+                                        BorderColor::all(INK),
+                                        UiTransform::from_rotation(Rot2::degrees(45.)),
+                                    ));
+                                });
+                            });
+                    });
+                    r.spawn(Node {
+                        justify_content: JustifyContent::End,
+                        ..row(52., 36.)
+                    })
+                    .with_children(|amount| s.caption(amount, Caption::Volume(i), 16., JADE));
+                });
+            }
+        });
 }
 
 // Layered flat shapes echo the brass guard and jade blade on the character.
@@ -697,7 +879,7 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     line(nav, 146.);
                     nav.spawn(Node {
                         flex_direction: FlexDirection::Column,
-                        row_gap: px(9),
+                        row_gap: px(7),
                         ..default()
                     })
                     .with_children(|c| {
@@ -705,12 +887,13 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                             (Resume, "继续游戏", "Resume"),
                             (Keyboard, "键位设置", "Controls"),
                             (Graphics, "画面设置", "Graphics"),
+                            (Sound, "声音设置", "Sound"),
                         ] {
-                            s.button(c, entry, 158., 43.);
+                            s.button(c, entry, 158., 39.);
                         }
-                        c.spawn((Pane::CourtOnly, row(158., 43.)))
+                        c.spawn((Pane::CourtOnly, row(158., 39.)))
                             .with_children(|r| {
-                                s.button(r, (Restart, "重新演武", "Restart court"), 158., 43.);
+                                s.button(r, (Restart, "重新演武", "Restart court"), 158., 39.);
                             });
                     });
                     line(nav, 146.);
@@ -725,7 +908,7 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     body.spawn(row(564., 34.)).with_children(|bar| {
                         s.caption(bar, Caption::Title, 25., PAPER);
                         bar.spawn(s.text(
-                            "↑↓ 选择    → 进入    ← 返回    Tab 切页    Enter 确认    Esc 继续",
+                            "方向键选择    Tab 切页    Enter 确认    Esc 继续",
                             "Arrows move    Tab switch    Enter select    Esc resume",
                             13.,
                             MUTED,
@@ -779,6 +962,7 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                                 });
                             }
                         });
+                    audio(body, s);
                     line(body, 564.);
                     s.caption(body, Caption::Status, 14., MUTED);
                     body.spawn(row(564., 43.)).with_children(|actions| {
@@ -799,6 +983,7 @@ pub(super) fn draw(
     window: Single<&Window>,
     mut panels: Query<&mut UiTransform, With<Panel>>,
     mut panes: Query<(&Pane, &mut Node)>,
+    mut fills: Query<(&Fill, &mut Node), Without<Pane>>,
     mut buttons: Query<(
         &Action,
         &RelativeCursorPosition,
@@ -820,6 +1005,7 @@ pub(super) fn draw(
             Pane::Confirmation => menu.quit_from.is_some(),
             Pane::Keys => menu.page == Page::Keys,
             Pane::Video => menu.page == Page::Video,
+            Pane::Audio => menu.page == Page::Audio,
             Pane::CourtOnly => menu.in_court,
         };
         let target = if visible {
@@ -833,6 +1019,14 @@ pub(super) fn draw(
     }
     if !menu.open {
         return;
+    }
+    if menu.page == Page::Audio {
+        for (fill, mut node) in &mut fills {
+            let width = percent(f32::from(menu.draft.volumes[fill.0]));
+            if node.width != width {
+                node.width = width;
+            }
+        }
     }
     let scale = (window.width() / 870.).min(window.height() / 538.).min(1.2);
     for mut panel in &mut panels {
@@ -869,12 +1063,24 @@ pub(super) fn draw(
         let tr = |zh: &'static str, en: &'static str| if lang.0 { zh } else { en };
         let mut tint = PAPER;
         let value = match *cap {
-            Caption::Title => if menu.page == Page::Keys {
-                tr("键位设置", "Controls")
-            } else {
-                tr("画面设置", "Graphics")
+            Caption::Title => match menu.page {
+                Page::Keys => tr("键位设置", "Controls"),
+                Page::Video => tr("画面设置", "Graphics"),
+                Page::Audio => tr("声音设置", "Sound"),
             }
             .to_owned(),
+            Caption::Mute(i) => if menu.draft.volumes[i] == 0 {
+                tint = JADE;
+                tr("恢复", "Unmute")
+            } else {
+                tr("静音", "Mute")
+            }
+            .to_owned(),
+            Caption::Volume(i) => {
+                let level = menu.draft.volumes[i];
+                tint = if level == 0 { MUTED } else { JADE };
+                format!("{level}%")
+            }
             Caption::Quality => {
                 tint = GOLD;
                 if [Quality::LOW, Quality::MEDIUM, Quality::HIGH].contains(&menu.draft.quality) {
@@ -940,7 +1146,10 @@ pub(super) fn draw(
                         "Press a new key. Conflicts swap bindings. Esc cancels.",
                     ),
                     Notice::Hint
-                        if matches!(menu.focus, Resume | Keyboard | Graphics | Restart | Quit) =>
+                        if matches!(
+                            menu.focus,
+                            Resume | Keyboard | Graphics | Sound | Restart | Quit
+                        ) =>
                     {
                         tr(
                             "上下键选择左侧菜单。选中「退出游戏」按 Enter，确认后退出。",
@@ -950,6 +1159,10 @@ pub(super) fn draw(
                     Notice::Hint if menu.page == Page::Keys => tr(
                         "选择键位后按下新键。方向键选择，回车确认。",
                         "Select a binding and press a key. Arrows navigate, Enter selects.",
+                    ),
+                    Notice::Hint if menu.page == Page::Audio => tr(
+                        "各路音量独立保存。选择「应用设置」后生效。",
+                        "Each channel is saved separately. Select Apply to hear changes.",
                     ),
                     Notice::Hint => tr(
                         "预设会调整抗锯齿与阴影。实际帧率受屏幕刷新率和性能影响。",
@@ -1032,9 +1245,10 @@ mod tests {
             (ArrowDown, Graphics, Page::Video),
             (ArrowRight, Rate(60), Page::Video),
             (ArrowLeft, Graphics, Page::Video),
-            (ArrowDown, Quit, Page::Video),
-            (ArrowDown, Resume, Page::Video),
-            (ArrowUp, Quit, Page::Video),
+            (ArrowDown, Sound, Page::Audio),
+            (ArrowDown, Quit, Page::Audio),
+            (ArrowDown, Resume, Page::Audio),
+            (ArrowUp, Quit, Page::Audio),
         ] {
             press(&mut app, key);
             let menu = app.world().resource::<Menu>();
@@ -1122,7 +1336,7 @@ mod tests {
     fn restart_is_only_offered_in_the_court_and_consumed_once_after_closing() {
         let (mut app, player) = menu_app();
         app.world_mut().get_mut::<Visit>(player).unwrap().scene = Scene::Court(10);
-        for key in [Escape, ArrowDown, ArrowDown, ArrowDown] {
+        for key in [Escape, ArrowDown, ArrowDown, ArrowDown, ArrowDown] {
             press(&mut app, key);
         }
         assert_eq!(app.world().resource::<Menu>().focus, Restart);
@@ -1172,5 +1386,95 @@ mod tests {
         assert_eq!(app.world().resource::<Settings>().fps_limit, 60);
         assert_eq!(Settings::load(&file).unwrap().fps_limit, 60);
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn audio_mute_restores_the_draft_and_only_apply_changes_the_saved_mix() {
+        let (mut app, _) = menu_app();
+        let file = std::env::temp_dir().join(format!("swordman-mix-{}.json", std::process::id()));
+        app.insert_resource(Store(file.clone()));
+        for key in [Escape, Tab, Tab, ArrowRight, ArrowRight, Enter] {
+            press(&mut app, key);
+        }
+        assert_eq!(
+            app.world().resource::<Menu>().draft.volumes,
+            [0, 25, 45, 35]
+        );
+        press(&mut app, Enter);
+        assert_eq!(
+            app.world().resource::<Menu>().draft.volumes,
+            [30, 25, 45, 35]
+        );
+        assert_eq!(*app.world().resource::<Settings>(), Settings::default());
+        for key in [
+            ArrowRight, ArrowDown, Enter, ArrowRight, ArrowUp, ArrowUp, Enter,
+        ] {
+            press(&mut app, key);
+        }
+        assert_eq!(Settings::load(&file).unwrap().volumes, [30, 0, 45, 35]);
+        for key in [ArrowDown, ArrowLeft, Escape] {
+            press(&mut app, key);
+        }
+        assert_eq!(app.world().resource::<Settings>().volumes, [30, 0, 45, 35]);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn slider_clamps_drag_motion_and_stops_when_changing_pages() {
+        let (mut app, _) = menu_app();
+        let slider = app
+            .world_mut()
+            .spawn((
+                Volume(2),
+                RelativeCursorPosition {
+                    cursor_over: true,
+                    normalized: Some(Vec2::ZERO),
+                },
+            ))
+            .id();
+        for key in [Escape, Tab, Tab] {
+            press(&mut app, key);
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        chord(&mut app, &[]);
+        assert_eq!(
+            app.world().resource::<Menu>().draft.volumes,
+            [25, 25, 50, 35]
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        for (x, expected) in [(0.68, 100), (-0.7, 0), (-0.32, 18)] {
+            *app.world_mut()
+                .get_mut::<RelativeCursorPosition>(slider)
+                .unwrap() = RelativeCursorPosition {
+                cursor_over: false,
+                normalized: Some(vec2(x, 0.)),
+            };
+            chord(&mut app, &[]);
+            assert_eq!(app.world().resource::<Menu>().draft.volumes[2], expected);
+        }
+        press(&mut app, Tab);
+        assert!(app.world().resource::<Menu>().dragging.is_none());
+        assert_eq!(app.world().resource::<Menu>().page, Page::Keys);
+    }
+
+    #[test]
+    fn resetting_one_page_cannot_reset_audio_or_custom_keys_on_another() {
+        let mut m = Menu::default();
+        m.draft.keys[1] = KeyU;
+        m.draft.quality = Quality::LOW;
+        m.draft.volumes = [2, 100, 0, 30];
+        m.page = Page::Video;
+        m.reset_page();
+        assert_eq!(m.draft.volumes, [2, 100, 0, 30]);
+        m.page = Page::Audio;
+        m.draft.quality = Quality::MEDIUM;
+        m.reset_page();
+        assert_eq!(m.draft.volumes, Settings::default().volumes);
+        assert_eq!(m.draft.keys[1], KeyU);
+        assert_eq!(m.draft.quality, Quality::MEDIUM);
     }
 }

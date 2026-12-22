@@ -70,6 +70,8 @@ pub struct Settings {
     pub show_fps: bool,
     pub vsync: bool,
     pub quality: Quality,
+    /// Music, ambience, effects, interface. Zero silences a channel.
+    pub volumes: [u8; 4],
 }
 
 impl Default for Settings {
@@ -84,6 +86,7 @@ impl Default for Settings {
             show_fps: true,
             vsync: true,
             quality: Quality::HIGH,
+            volumes: [25, 25, 45, 35],
         }
     }
 }
@@ -125,6 +128,7 @@ impl Settings {
 
     fn validate(self) -> io::Result<Self> {
         if !matches!(self.fps_limit, 60 | 90 | 120)
+            || self.volumes.iter().any(|&v| v > 100)
             || self
                 .bindings()
                 .enumerate()
@@ -132,7 +136,7 @@ impl Settings {
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "invalid frame rate or bindings",
+                "invalid frame rate, volume or bindings",
             ));
         }
         Ok(self)
@@ -363,6 +367,31 @@ mod tests {
     }
 
     #[test]
+    fn older_settings_keep_keys_and_video_and_gain_independent_audio_channels() {
+        let path = env::temp_dir().join(format!("swordman-audio-{}.json", std::process::id()));
+        let mut old = Settings {
+            fps_limit: 60,
+            quality: Quality::LOW,
+            ..default()
+        };
+        old.rebind(3, KeyCode::KeyU).unwrap();
+        old.rebind(16, KeyCode::KeyY).unwrap();
+        let mut json = serde_json::to_value(old).unwrap();
+        json.as_object_mut().unwrap().remove("volumes");
+        fs::write(&path, json.to_string()).unwrap();
+        let mut current = Settings::load(&path).unwrap();
+        assert_eq!(current, old);
+        assert_eq!(current.volumes, [25, 25, 45, 35]);
+        current.volumes = [0, 100, 31, 76];
+        current.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), current);
+        current.volumes[0] = 101;
+        assert!(current.save(&path).is_err());
+        assert_eq!(Settings::load(&path).unwrap().volumes, [0, 100, 31, 76]);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn legacy_bindings_win_conflicts_and_survive_repeated_loads() {
         use KeyCode::*;
         let path = env::temp_dir().join(format!("swordman-legacy-{}.json", std::process::id()));
@@ -450,14 +479,17 @@ fn preview_inputs(
     let arena = arenas.get(visit.scene);
     let i = *frame;
     *frame += 1;
+    // A preview can run while the desktop is covered or unfocused.
+    window.focused = true;
     *keys = default();
     *mouse = default();
     let key = match i {
-        45 | 149 | 165 => Some(KeyCode::Escape),
+        45 | 149 | 184 => Some(KeyCode::Escape),
         57 => Some(KeyCode::KeyU),
         60 => Some(KeyCode::KeyY),
         63 => Some(KeyCode::KeyI),
-        64 => Some(KeyCode::Tab),
+        64 | 161 => Some(KeyCode::Tab),
+        169 => Some(KeyCode::ArrowRight),
         140 => {
             keys.press(KeyCode::ControlLeft);
             Some(KeyCode::KeyQ)
@@ -485,6 +517,11 @@ fn preview_inputs(
         130 => Some(Show(true)),
         132 => Some(Rate(90)),
         134 => Some(Apply),
+        163 => Some(Reset),
+        165 => Some(Mute(0)),
+        167 => Some(Volume(1)),
+        171 => Some(Mute(3)),
+        173 => Some(Apply),
         _ => None,
     };
     if let Some(action) = click {
@@ -495,7 +532,7 @@ fn preview_inputs(
     if i == 48 {
         *frozen = Some((hero.feet(1.), arena.mobs.iter().map(|m| m.pos).collect()));
     }
-    if matches!(i, 94 | 122 | 159) {
+    if matches!(i, 94 | 122 | 159 | 180) {
         let (h, mobs) = frozen.as_ref().unwrap();
         assert_eq!(*h, hero.feet(1.));
         assert_eq!(*mobs, arena.mobs.iter().map(|m| m.pos).collect::<Vec<_>>());
@@ -511,8 +548,11 @@ fn preview_inputs(
                 _ => 90,
             }
         );
-        assert_eq!(active.show_fps, i == 159);
-        assert_eq!(active.vsync, i == 159);
+        assert_eq!(active.show_fps, i >= 159);
+        assert_eq!(active.vsync, i >= 159);
+        if i == 180 {
+            assert_eq!(active.volumes, [0, 55, 45, 0]);
+        }
         assert_eq!(
             *active,
             Settings::load(Path::new("target/settings-preview/settings-v1.json")).unwrap()
@@ -537,9 +577,10 @@ fn preview_inputs(
         122 => "low",
         144 => "quit",
         159 => "custom",
-        180 => "resume",
+        180 => "audio",
+        198 => "resume",
         _ => {
-            if i > 182 && pending.is_empty() {
+            if i > 200 && pending.is_empty() {
                 exit.write(AppExit::Success);
             }
             return;
