@@ -112,3 +112,14 @@ python3 tools/metal-profile.py -- --field-profile
 python3 tools/perf-report.py target/perf/ui-frames.csv
 python3 tools/perf-report.py target/perf/field-frames.csv
 ```
+
+## M14.6 · 双城版本
+
+Apple M4，macOS 27.3，接电，物理分辨率 2304 × 1296，Fifo、4× MSAA、高阴影。使用 `--continuous --mute-output`，分别叠加 `--field-profile` 和 `--profile --ui-profile`。两轮启动均在 571 毫秒开放操作，管线数 30。进程峰值驻留内存以界面轮的 801,767,424 字节为记录，M13 同轮为 679,313,408 字节。这是两个进程峰值，无法仅据此判断存在泄漏。
+
+| 场景 | 去预热帧数 | 应用间隔 P50 / P95 / P99，毫秒 | 超 33.33 毫秒 |
+| --- | ---: | --- | ---: |
+| 野外四段 | 1,440 | 16.87 / 17.84 / 18.43 | 0 |
+| 面板与过檐 | 1,500 | 16.75 / 17.46 / 18.23 | 0 |
+
+窗口全程失焦，Metal 无可归属的实际呈现记录。角色页未接收真实拖动，另用离屏脚本查验。遮挡段有 237 帧屋檐淡出，离场恢复。常规野外压测会按帧替换震地波次，含清场阶段，不作为同屏持续活跃容量基线。

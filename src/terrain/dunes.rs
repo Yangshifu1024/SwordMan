@@ -178,7 +178,7 @@ pub(super) fn ridge(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32) {
     // prevailing wind; no neighbouring dune reuses the same straight edge.
     let section = |u: f32| {
         let x = u * w * 0.5;
-        let crest = (1. - u * u * 0.91) * (0.93 + 0.07 * (u * 7. + p.z).sin());
+        let crest = (1. - u * u * 0.98) * (0.89 + 0.11 * (u * 7. + p.z).sin());
         let v = (p.x * 0.5 + p.z * 0.33 + u * 3.5).sin() * 0.06;
         [
             (-0.5, -0.13),
@@ -189,7 +189,13 @@ pub(super) fn ridge(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32) {
             (0.38, 0.27),
             (0.5, -0.13),
         ]
-        .map(|(z, lift)| p + vec3(x, lift * crest * h - 0.065, d * z))
+        .map(|(z, lift)| {
+            p + vec3(
+                x,
+                lift * crest * h - 0.065,
+                d * (z * (1. - u * u * 0.54) + v * 0.49),
+            )
+        })
     };
     let mut prev = section(-1.);
     for i in 1..=12 {
@@ -249,24 +255,53 @@ pub(super) fn palm(s: &mut Stonework, p: Vec3, h: f32) {
 }
 
 pub(super) fn pool(s: &mut Stonework, p: Vec3, w: f32, d: f32) {
-    for i in 0..14 {
-        let x = |j| p + at(w * (j as f32 / 14. - 0.5), 0.) - y(0.064);
-        let (a, b) = (x(i), x(i + 1));
-        let n = at(0., d * 0.5);
-        let c = match i {
-            0 | 13 => 0x59bd9f,
-            1 | 12 => 0x399d8b,
-            _ => 0x218388,
+    let (u, v) = (at(w * 0.5, 0.), at(0., d * 0.5));
+    let p = p - y(0.071);
+    s.quad([p - u - v, p - u + v, p + u + v, p + u - v], 1., 0x55b69f);
+    // The centre shelf carries the deeper water. Taper both contours inside
+    // the collision outline instead of changing hue at every straight seam.
+    if w == SHELVES[2].2 {
+        let q = p + y(0.006);
+        let edge = |i: usize, scale: f32| {
+            let a = std::f32::consts::TAU * i as f32 / 48.;
+            let k = scale * (0.94 + 0.04 * (5. * a + p.z).sin() + 0.02 * (8. * a).cos());
+            q + at(
+                15.2 * a.cos() * (1. - 0.51 * a.sin().powi(2)) + 2.1 * a.sin(),
+                11.94 * a.sin(),
+            ) * k
         };
-        s.quad([a - n, a + n, b + n, b - n], 1., c);
-        for _ in 0..5 {
-            let q = a.lerp(b, s.random() * 0.53) + n * (s.random() * 1.94 - 0.97) + y(0.006);
-            let tip = q + at(0.52 + s.random() * 0.4, 0.);
-            s.up(
-                [q, q + at(0.2, 0.08), tip],
-                if i % 3 == 0 { 0xc3ead6 } else { 0x58aca4 },
-            );
+        for i in 0..48 {
+            let next = (i + 1) % 48;
+            for (inner, outer, c) in [
+                (0.85, 1., 0x3aa790),
+                (0.67, 0.85, 0x2f968b),
+                (0.48, 0.67, 0x238c87),
+            ] {
+                s.quad(
+                    [
+                        edge(i, inner),
+                        edge(next, inner),
+                        edge(next, outer),
+                        edge(i, outer),
+                    ],
+                    1.,
+                    c,
+                );
+            }
+            s.up([q, edge(i, 0.48), edge(next, 0.48)], 0x218388);
         }
+    }
+    for i in 0..60 {
+        let q =
+            p + at(
+                (s.random() - 0.5) * (w - 1.8),
+                (s.random() - 0.5) * (d - 0.19),
+            ) + y(0.013);
+        let tip = q + at(0.32 + s.random() * 0.47, 0.);
+        s.up(
+            [q, q + at(0.18, 0.076), tip],
+            if i % 3 == 0 { 0xc3ead6 } else { 0x7ec6ae },
+        );
     }
 }
 
@@ -287,10 +322,27 @@ pub(super) fn ground(s: &mut Stonework) {
                         let t = (j as f32 + s.random()) / steps as f32;
                         let v = center + a.lerp(b, t);
                         let q = at(v.x, v.y) - y(0.083);
-                        let r = 0.34 + s.random() * 0.44;
-                        s.crown(q - y(r * 0.33), r, [0x977550, 0xba9c6f, 0xd7c490]);
-                        if s.random() < 0.41 {
+                        let r = 0.26 + s.random() * 0.48;
+                        s.crown(q - y(r * 0.35), r, [0x977550, 0xba9c6f, 0xd7c490]);
+                        let reed = 0.16 + 0.18 * (v.x * 0.7 + v.y * 0.9).sin();
+                        if s.random() < reed {
                             super::scenery::reeds(s, q);
+                        } else if j % 3 == 0 {
+                            let to_pool = (center - v).normalize_or_zero();
+                            let toward = at(to_pool.x, to_pool.y);
+                            let q = q + toward * (0.36 + s.random() * 0.7) + y(0.038);
+                            for k in 0..4 {
+                                let t = q + polar(k as f32 * 2.4) * (0.16 + s.random() * 0.35);
+                                let radius = 0.095 + s.random() * 0.116;
+                                s.taper(
+                                    t,
+                                    t + y(0.008),
+                                    radius,
+                                    radius,
+                                    7,
+                                    if k % 2 == 0 { 0x608849 } else { 0x829e4c },
+                                );
+                            }
                         }
                     }
                 };

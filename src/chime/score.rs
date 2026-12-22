@@ -16,11 +16,14 @@ pub(super) enum Music {
     King,
     Oasis,
     Dunes,
+    Canyon,
+    Sun,
+    Sluice,
 }
 use Music::*;
 
-pub(super) const TRACKS: [Music; 10] = [
-    Login, Town, Path, Pine, Reed, Gorge, Court, King, Oasis, Dunes,
+pub(super) const TRACKS: [Music; 13] = [
+    Login, Town, Path, Pine, Reed, Gorge, Court, King, Oasis, Dunes, Canyon, Sun, Sluice,
 ];
 
 // Gong, shang, jue, zhi, yu. Melody degrees extend into the next octave.
@@ -121,6 +124,41 @@ pub(super) fn music(track: Music) -> Vec<f32> {
             ],
             [1, 1, 4, 5, 3, 4, 2, 1],
         ),
+        // Short off-beats under the caravan call, a suspended version
+        // in the dry channel, then the same falling fourth on the gate drum.
+        Canyon => (
+            59,
+            106,
+            [
+                [5, -1, 2, 3, 4, 0, 2, 1],
+                [2, 3, 5, -1, 6, 0, 4, 5],
+                [7, 6, 5, 3, 4, 0, 2, -1],
+                [1, 2, 4, 3, 2, -1, 1, 0],
+            ],
+            [5, 2, 4, 1, 3, 5, 2, 1],
+        ),
+        Sun => (
+            56,
+            76,
+            [
+                [5, 0, 0, 2, 0, 3, 4, 0],
+                [2, -1, 1, 0, 0, 0, -1, 2],
+                [4, 0, 5, 0, 7, 0, 6, 5],
+                [3, 0, 4, 3, 1, 0, -1, -1],
+            ],
+            [1, 2, 5, 4, 3, 2, 5, 1],
+        ),
+        Sluice => (
+            56,
+            132,
+            [
+                [5, 2, 1, -1, 5, 2, 4, 1],
+                [2, 3, 4, 0, 2, 4, 5, -1],
+                [7, 6, 5, 2, 6, 5, 4, 2],
+                [3, -1, 4, 5, 2, 4, 1, 0],
+            ],
+            [5, 1, 2, 1, 4, 5, 2, 1],
+        ),
         Oasis => (
             63,
             91,
@@ -146,7 +184,7 @@ pub(super) fn music(track: Music) -> Vec<f32> {
     };
     let beat = RATE as usize * 30 / bpm as usize;
     let mut sound = vec![0.; beat * 64];
-    let drums = matches!(track, Court | King | Gorge | Dunes);
+    let drums = matches!(track, Court | King | Gorge | Dunes | Canyon | Sluice);
     for (bar, degree) in bass.into_iter().enumerate() {
         let start = bar * 8 * beat;
         let fundamental = pitch(root - 24, degree);
@@ -192,7 +230,9 @@ pub(super) fn music(track: Music) -> Vec<f32> {
                     );
                 }
             }
-            if drums && (i == 0 || i == 4 || i == 7 && (bar % 2 == 1 || track == King)) {
+            if drums
+                && (i == 0 || i == 4 || i == 7 && (bar % 2 == 1 || matches!(track, King | Sluice)))
+            {
                 note(
                     &mut sound,
                     start + i * beat,

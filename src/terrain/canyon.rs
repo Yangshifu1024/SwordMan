@@ -199,28 +199,61 @@ pub(super) fn platform(s: &mut Stonework, p: Vec3, lot: Lot) {
         };
         p + vec3(x, h * lift - 0.005, d * (t - 0.5))
     };
+    // Staggered sandstone courses. Shared endpoints keep the two ramp
+    // joints flush with the deck; the thin seams expose the darker mortar.
     let rows = d as usize;
+    let half = w * 0.5;
+    let tile = |left: f32, right: f32, a: f32, b: f32| {
+        [
+            point(left, a),
+            point(left, b),
+            point(right, b),
+            point(right, a),
+        ]
+    };
+    s.quad(
+        tile(-half, half, 0., 1.).map(|v| v - y(0.004)),
+        1.,
+        0x974a36,
+    );
     for j in 0..rows {
-        let a = j as f32 / rows as f32;
-        let b = (j + 1) as f32 / rows as f32;
-        for i in 0..8 {
-            let left = w * (i as f32 / 8. - 0.5);
-            let right = left + w / 8.;
-            let shade = if i == 0 || i == 7 {
-                [0xd8a058, 0xe4ae69][j % 2]
-            } else {
-                [0xb96342, 0xc97647, 0xc16b40, 0xca734a][(i * 3 + j * 7 + j / 2) % 4]
-            };
+        let a = (j as f32 + 0.009) / rows as f32;
+        let b = (j as f32 + 0.991) / rows as f32;
+        for (left, right) in [(-half, -4.56), (4.56, half)] {
             s.quad(
-                [
-                    point(left, a),
-                    point(left, b),
-                    point(right, b),
-                    point(right, a),
-                ],
+                tile(left, right, a, b),
                 1.,
-                shade,
+                if j % 3 == 0 { 0xd09156 } else { 0xd99a5a },
             );
+        }
+        let mut left: f32 = -4.56;
+        let mut i = 0;
+        while left < 4.55 {
+            let span = if i == 0 && j % 2 == 0 {
+                1.06
+            } else {
+                2.23 + s.random() * 0.55
+            };
+            let mut right = (left + span).min(4.56);
+            if right > 3.92 {
+                right = 4.56;
+            }
+            let shade = [0xbb6941, 0xc17347, 0xbe6e43, 0xc47445][(s.random() * 4.) as usize];
+            s.quad(tile(left + 0.01, right - 0.01, a, b), 1., shade);
+            if i == 2 || i == 0 && j % 3 == 1 {
+                let x = left + (right - left) * 0.56;
+                let raised = |x, t| point(x, t) + y(0.002);
+                s.up(
+                    [
+                        raised(x - 0.16, b),
+                        raised(x - 0.09, b),
+                        raised(x, a + (b - a) * 0.76),
+                    ],
+                    0x954d30,
+                );
+            }
+            left = right;
+            i += 1;
         }
     }
     for sign in [-1., 1.] {
@@ -284,6 +317,39 @@ pub(super) fn vessel(s: &mut Stonework, p: Vec3, h: f32) {
 }
 
 pub(super) fn ground(s: &mut Stonework) {
+    // Windward scree and eroded skirts break up the distant rock grid.
+    // The extra facets never form a walkable step or a new obstacle.
+    let r = crate::scene::Region::Canyon;
+    for lot in r
+        .lots()
+        .iter()
+        .filter(|lot| lot.kind == Cliff && lot.size.x <= 3.2)
+    {
+        let dir = polar(s.random() * TAU);
+        let n = at(-dir.z, dir.x);
+        let center = at(lot.center.x, lot.center.y) - y(0.067);
+        let reach = 2.1 + s.random() * 3.1;
+        for sign in [-1., 1.] {
+            let tip = center + dir * sign * reach;
+            let middle = center + dir * sign * 1.74;
+            let width = n * (1.4 + s.random() * 1.2);
+            s.up([center, middle + width, tip], 0xa94e32);
+            s.up([center, middle - width * 0.78, tip], 0xbc633b);
+            for j in 0..5 {
+                let a = tip.lerp(middle, s.random()) + n * (s.random() - 0.5) * 2.1 + y(0.004);
+                let e = polar(s.random() * TAU) * (0.12 + s.random() * 0.43);
+                let f = at(e.z, -e.x) * 0.49;
+                let q = a + y(0.04 + 0.07 * s.random());
+                s.up([a - e, a - f, q], 0x894329);
+                s.up([a - f, a + e, q], 0xb45c36);
+                s.up(
+                    [a + e, a + f, q],
+                    if j % 2 == 0 { 0xdc8145 } else { 0xcb7042 },
+                );
+                s.up([a + f, a - e, q], 0xd58b4e);
+            }
+        }
+    }
     // Splinters lead from the overturned cart to the transport yard.
     for center in [at(-12., 36.), at(-60., 59.), at(13., 205.)] {
         for i in 0..42 {
@@ -304,11 +370,27 @@ pub(super) fn ground(s: &mut Stonework) {
         for side in [-1., 1.] {
             s.block(base + at(1.05 * side, 0.), vec3(0.25, 0.22, 1.56), 0xe8a867);
         }
-        if j % 4 != 0 {
-            s.block(
-                base + y(0.052),
-                vec3(1.81, 0.01, 1.51),
-                [0x407f83, 0x466a64][j % 2],
+        let p = base + y(0.056);
+        let broken = 0.46 * (j as f32 * 2.1).sin();
+        for sign in [-1., 1.] {
+            if j == 5 && sign > 0. || j == 7 && sign < 0. {
+                continue;
+            }
+            let a = p + at(sign * 0.92, -0.76);
+            let b = p + at(sign * 0.92, 0.76);
+            let c = p + at(broken + sign * 0.073, 0.76);
+            let e = p + at(-broken + sign * 0.029, -0.76);
+            let m = p + at(broken + sign * 0.049, 0.09);
+            s.up([a, b, m], 0x536e66);
+            s.up([b, c, m], 0x587c6e);
+            s.up([a, e, m], 0x4d786c);
+        }
+        for _ in 0..5 {
+            let q = p + at((s.random() - 0.5) * 1.57, (s.random() - 0.5) * 1.38) + y(0.009);
+            let blade = polar(s.random() * TAU) * (s.random() * 0.13 + 0.09);
+            s.up(
+                [q - blade, q + blade, q + at(-blade.z, blade.x) * 0.72],
+                0xb88550,
             );
         }
     }

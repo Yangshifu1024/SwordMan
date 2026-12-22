@@ -65,14 +65,15 @@ fn theme(scene: Scene, boss: bool) -> Music {
         Scene::Town => Music::Town,
         Scene::Chixia => Music::Oasis,
         Scene::Court(_) => Music::Court,
+        Scene::Field(Region::Sun) if boss => Music::Sluice,
         Scene::Field(_) if boss => Music::King,
         Scene::Field(Region::Chama) => Music::Path,
         Scene::Field(Region::Pine) => Music::Pine,
         Scene::Field(Region::Reed) => Music::Reed,
         Scene::Field(Region::Gorge) => Music::Gorge,
-        Scene::Field(Region::Sun) => Music::Gorge,
+        Scene::Field(Region::Sun) => Music::Sun,
         Scene::Field(Region::Dunes) => Music::Dunes,
-        Scene::Field(Region::Canyon) => Music::Dunes,
+        Scene::Field(Region::Canyon) => Music::Canyon,
     }
 }
 
