@@ -85,10 +85,34 @@ const RIDGE: Tour = Tour {
     ],
 };
 
+const MARSH: Tour = Tour {
+    cuts: &[
+        (1, Reed, 5., 14., 15),
+        (20, Reed, 20., 60., 21),
+        (54, Reed, -64., 58., 20),
+        (72, Reed, -31., 103., 24),
+        (90, Reed, 19., 103., 25),
+        (108, Reed, 53., 159., 30),
+        (128, Reed, 6., 217., 35),
+    ],
+    buttons: &[(34, 34, KeyCode::KeyM), (47, 47, KeyCode::KeyM)],
+    shots: &[
+        (10, "reed-ferry"),
+        (28, "reed-pier"),
+        (40, "reed-map"),
+        (62, "reed-marsh"),
+        (80, "reed-bridge"),
+        (98, "reed-ford"),
+        (117, "reed-stockade"),
+        (140, "reed-elite"),
+    ],
+};
+
 fn route(flag: &str) -> Option<Tour> {
     match flag {
         "--field-preview" => Some(FIELD),
         "--pine-preview" => Some(RIDGE),
+        "--reed-preview" => Some(MARSH),
         _ => None,
     }
 }
@@ -166,10 +190,16 @@ fn advance(
 
 #[test]
 fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
-    for tour in [RIDGE] {
+    for tour in [RIDGE, MARSH] {
         assert_eq!(tour.cuts.first().unwrap().0, 1);
         for &(_, r, x, z, level) in tour.cuts {
-            assert!(r.spawnable(vec2(x, z)), "{r:?}: {x}, {z}");
+            // A zero-height footbridge is walkable, but deliberately not
+            // a valid enemy spawn. Elevated decks are reached by walking.
+            let point = vec2(x, z);
+            assert!(
+                r.walkable(point) && crate::terrain::height(r, point) == 0.,
+                "{r:?}: {x}, {z}"
+            );
             let (min, max) = r.levels();
             assert!((min..=max).contains(&level));
         }

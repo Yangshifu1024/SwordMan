@@ -3,6 +3,7 @@
 mod ground;
 mod pine;
 mod preparation;
+mod reed;
 mod scenery;
 mod structures;
 
@@ -131,6 +132,7 @@ struct Plan {
 fn plan(region: Region) -> Option<&'static Plan> {
     match region {
         Region::Pine => Some(&pine::PLAN),
+        Region::Reed => Some(&reed::PLAN),
         _ => None,
     }
 }
@@ -250,6 +252,52 @@ impl Lot {
     }
 }
 
+// East-west channels use the same two openings for Avian, navigation,
+// surface drawing and the limits of each bank's encounters.
+#[derive(Clone, Copy)]
+struct Channel {
+    north: f32,
+    south: f32,
+    bridge: (f32, f32),
+    ford: (f32, f32),
+}
+
+fn channel(region: Region) -> Option<Channel> {
+    match region {
+        Region::Chama => Some(Channel {
+            north: 145.,
+            south: 155.,
+            bridge: (-25., 9.),
+            ford: (65., 6.),
+        }),
+        Region::Reed => Some(reed::RIVER),
+        _ => None,
+    }
+}
+
+pub(crate) fn water(region: Region, local: Vec2) -> bool {
+    region
+        .geometry()
+        .waters
+        .iter()
+        .any(|lot| lot.contains(local, 0.))
+}
+
+pub(crate) fn crossing(region: Region, local: Vec2) -> bool {
+    channel(region).is_some_and(|river| {
+        (river.north..=river.south).contains(&local.y)
+            && [river.bridge, river.ford]
+                .iter()
+                .any(|&(x, width)| (local.x - x).abs() < width * 0.5)
+    })
+}
+
+pub(crate) fn on_reed_bank(home: Vec2, local: Vec2) -> bool {
+    let river = reed::RIVER;
+    (home.y < river.north && local.y < river.north - 1.)
+        || (home.y > river.south && local.y > river.south + 1.)
+}
+
 fn landmarks(region: Region) -> Vec<Lot> {
     let mut lots = Vec::new();
     let mut add = |kind, x, z, w, d, height| {
@@ -264,12 +312,26 @@ fn landmarks(region: Region) -> Vec<Lot> {
         add(Pillar, 4.8 * side, 2., 0.62, 0.62, 3.8);
         add(Flag, 5.7 * side, 10., 0.28, 0.28, 3.);
     }
+    if let Some(river) = channel(region) {
+        let (bridge, span) = river.bridge;
+        let (ford, width) = river.ford;
+        for (west, east) in [
+            (-105., bridge - span * 0.5),
+            (bridge + span * 0.5, ford - width * 0.5),
+            (ford + width * 0.5, 105.),
+        ] {
+            add(
+                Water,
+                (west + east) * 0.5,
+                (river.north + river.south) * 0.5,
+                east - west,
+                river.south - river.north,
+                10.,
+            );
+        }
+    }
     match region {
         Region::Chama => {
-            // Only the bridge and the stepping stones break the river barrier.
-            for (west, east) in [(-105., -29.5), (-20.5, 62.), (68., 105.)] {
-                add(Water, (west + east) * 0.5, 150., east - west, 10., 10.);
-            }
             add(Cart, -14.4, 49., 2.2, 3.1, 1.8);
             add(Gold, -12.7, 47.8, 0.72, 0.72, 4.8);
             add(Stone, -25.7, 45.8, 1.5, 1.2, 0.9);
@@ -309,28 +371,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
             add(Shed, -4.5, 218., 7., 5., 3.3);
         }
         Region::Pine => pine::landmarks(&mut add),
-        Region::Reed => {
-            // The channel comes alongside the road again at the raider camp.
-            for (x, z, w, d) in [
-                (57., 19., 96., 38.),
-                (66., 60., 78., 44.),
-                (76., 95., 58., 26.),
-                (85., 174., 40., 132.),
-            ] {
-                add(Water, x, z, w, d, 10.);
-            }
-            for (x, z) in [(11., 13.), (28.8, 60.), (68., 160.)] {
-                add(Ferry, x, z, 2.4, 6.4, 0.);
-            }
-            for z in [4., 7.5, 18., 21.5, 25., 28.5, 32., 35.5] {
-                add(Reeds, 9.94, z, 1., 2., 0.);
-            }
-            for z in [43., 46., 49., 52., 55., 65., 68., 71., 74., 77., 80.] {
-                add(Reeds, 26.6, z, 0.8, 1.2, 0.8);
-            }
-            add(Shed, -10., 20., 6., 5., 3.);
-            add(Shed, 17., 45., 5., 5., 3.);
-        }
+        Region::Reed => reed::landmarks(&mut add),
         Region::Gorge => {
             for (x, z) in [
                 (-7., 12.),
@@ -397,6 +438,7 @@ struct Geometry {
     region: Region,
     lots: Vec<Lot>,
     surfaces: Vec<Lot>,
+    waters: Vec<Lot>,
 }
 
 // Foot shadows and ground telegraphs only need the handful of elevated
@@ -426,10 +468,16 @@ impl Region {
                     .copied()
                     .filter(|lot| lot.raised_path() || matches!(lot.kind, Steps | Terrace))
                     .collect();
+                let waters = lots
+                    .iter()
+                    .copied()
+                    .filter(|lot| lot.kind == Water)
+                    .collect();
                 Geometry {
                     region,
                     lots,
                     surfaces,
+                    waters,
                 }
             })
         });

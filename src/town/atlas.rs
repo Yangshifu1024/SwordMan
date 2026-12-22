@@ -1,7 +1,7 @@
 //! The map uses the same camera, meshes and landmarks as the walkable town.
 use super::*;
 use crate::{
-    character::LocalPlayer,
+    character::{Character, LocalPlayer},
     hud::PlayerName,
     view::{WorldCamera, WorldSun},
 };
@@ -101,11 +101,11 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
     }
 }
 pub(super) fn labels(
-    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    player: Single<(&Hero, &Visit, &Character), With<LocalPlayer>>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     mut query: Query<(&Key, &mut Node)>,
 ) {
-    let (hero, visit) = player.into_inner();
+    let (hero, visit, actor) = player.into_inner();
     let (cam, tr) = *camera;
     for (key, mut node) in &mut query {
         if !visit.map || !visit.in_town() && key.0.is_some() {
@@ -137,9 +137,15 @@ pub(super) fn labels(
             (hero.feet(1.), vec2(-10., -30.))
         };
         if let Ok(p) = cam.world_to_viewport(tr, target) {
+            let mut pos = p + offset;
+            if matches!(visit.scene, Scene::Field(_))
+                && let Some(screen) = cam.logical_viewport_size()
+            {
+                pos = player_tag(p, screen, &actor.name).min;
+            }
             node.display = Display::Flex;
-            node.left = px(p.x + offset.x);
-            node.top = px(p.y + offset.y);
+            node.left = px(pos.x);
+            node.top = px(pos.y);
         }
     }
 }
@@ -169,42 +175,86 @@ fn label_count() -> usize {
 }
 
 fn stop(r: Region, i: usize) -> Option<(&'static str, Vec2)> {
-    let stops = crate::terrain::stops(r);
-    if !stops.is_empty() {
-        return stops.get(i).copied();
-    }
-    if r == Region::Chama {
-        return CHAMA.get(i).copied();
-    }
-    match i {
-        0 => Some(CHAMA[0]),
-        1 => Some((r.name(), vec2(-6., 38.))),
-        2 if r == Region::Reed => Some(("码头", vec2(15., 19.))),
-        3 => Some(("山道", vec2(-32., 84.))),
-        4 => Some(("营地", vec2(38., 163.))),
-        5 => Some((
-            match r {
-                Region::Gorge => "沉砚妖王",
-                Region::Reed => "重甲水匪",
-                _ => "山匪头目",
-            },
-            vec2(6., 220.),
-        )),
-        _ => None,
+    match r {
+        Region::Chama => CHAMA.get(i).copied(),
+        Region::Pine | Region::Reed => crate::terrain::stops(r).get(i).copied(),
+        Region::Gorge => match i {
+            0 => Some(CHAMA[0]),
+            1 => Some((r.name(), vec2(-6., 38.))),
+            3 => Some(("山道", vec2(-32., 84.))),
+            4 => Some(("营地", vec2(38., 163.))),
+            5 => Some((crate::wild::Kind::Boss.name(), crate::wild::BOSS_HOME)),
+            _ => None,
+        },
     }
 }
+
+// Atlas tags are unscaled logical pixels. The HUD scales relative to its
+// design viewport, so keep its bands clear even on a narrow window.
+fn player_tag(anchor: Vec2, screen: Vec2, name: &str) -> Rect {
+    let unit = crate::hud::scale(screen);
+    let size = vec2(44. + 17. * name.chars().count() as f32, 29.);
+    let top = 50. * unit;
+    let bottom = (screen.y - 112. * unit - size.y).max(top);
+    let pos = vec2(
+        (anchor.x - 10.).clamp(0., (screen.x - size.x).max(0.)),
+        (anchor.y - 33.).clamp(top, bottom),
+    );
+    Rect::from_corners(pos, pos + size)
+}
+
+#[derive(Default)]
+pub(super) struct FieldLabels(Vec<Rect>);
+
+impl FieldLabels {
+    fn begin(&mut self, screen: Vec2, player: Rect) {
+        let unit = crate::hud::scale(screen);
+        let (x, y) = (screen.x * 0.5, screen.y);
+        self.0.clear();
+        self.0.extend([
+            player.inflate(2.),
+            Rect::new(x - 124. * unit, 0., x + 124. * unit, 49. * unit),
+            Rect::new(x - 100. * unit, y - 112. * unit, x + 100. * unit, y),
+            Rect::new(0., y - 76. * unit, screen.x, y),
+        ]);
+    }
+
+    fn pin(&mut self, screen: Vec2, anchor: Vec2, size: Vec2) -> Vec2 {
+        let base = anchor - size * 0.5;
+        let bounds = (screen - size).max(Vec2::ZERO);
+        let mut pos = base.clamp(Vec2::ZERO, bounds);
+        for row in [0., 1., -1., 2., -2., 3., -3.] {
+            let p = (base + Vec2::Y * row * 25.).clamp(Vec2::ZERO, bounds);
+            let rect = Rect::from_corners(p, p + size);
+            if self.0.iter().all(|other| other.intersect(rect).is_empty()) {
+                pos = p;
+                break;
+            }
+        }
+        self.0.push(Rect::from_corners(pos, pos + size).inflate(2.));
+        pos
+    }
+}
+
 pub(super) fn landscape(
-    player: Single<&Visit, With<LocalPlayer>>,
+    player: Single<(&Hero, &Visit, &Character), With<LocalPlayer>>,
+    mut layout: Local<FieldLabels>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     panels: Res<crate::panels::Panels>,
     mut labels: Query<(&Stop, &mut Text, &mut Node)>,
     mut sides: Query<(&Border, &mut Node), Without<Stop>>,
 ) {
     let (cam, tr) = *camera;
+    let (hero, player, actor) = player.into_inner();
     let region = match player.scene {
         Scene::Field(r) if player.map => Some(r),
         _ => None,
     };
+    let screen = cam.logical_viewport_size().unwrap_or_default();
+    if region.is_some() {
+        let anchor = cam.world_to_viewport(tr, hero.feet(1.)).unwrap_or_default();
+        layout.begin(screen, player_tag(anchor, screen, &actor.name));
+    }
     for (side, mut node) in &mut sides {
         if region.is_some()
             && let Some(view) = cam.logical_viewport_size()
@@ -245,9 +295,14 @@ pub(super) fn landscape(
             && let Ok(p) = cam.world_to_viewport(tr, pos)
         {
             node.display = Display::Flex;
-            let half_width = 6. + 6.5 * name.chars().count() as f32;
-            node.left = px(p.x - half_width);
-            node.top = px(p.y - 11.);
+            let size = vec2(12. + 13. * name.chars().count() as f32, 22.);
+            let pos = if region.is_some() {
+                layout.pin(screen, p, size)
+            } else {
+                p - size * 0.5
+            };
+            node.left = px(pos.x);
+            node.top = px(pos.y);
             if label.0 != name {
                 label.0 = name.into();
             }
@@ -269,6 +324,39 @@ fn map_labels_follow_the_authored_stops_without_spilling_into_another_map() {
     assert_eq!(stop(Region::Chama, CHAMA.len()), None);
     assert_eq!(stop(Region::Pine, 1), Some(("松烟窑场", vec2(-6., 38.))));
     assert!(crate::terrain::stops(Region::Pine).contains(&("云松栈道", vec2(56., 113.))));
+}
+
+#[test]
+fn elite_marker_matches_the_actual_reed_encounter() {
+    let arena = crate::enemy::Arena::wild(Region::Reed);
+    let enemy = arena.mobs.iter().find(|m| m.elite()).unwrap();
+    let point = (enemy.pos - Region::Reed.origin()).xz();
+    assert!(
+        crate::terrain::stops(Region::Reed)
+            .iter()
+            .any(|&(name, p)| name == enemy.kind.name() && p.distance(point) < 0.1)
+    );
+}
+
+#[test]
+fn field_names_avoid_long_player_tags_and_the_map_controls() {
+    for screen in [vec2(960., 540.), vec2(1152., 648.), vec2(1920., 1080.)] {
+        let mut labels = FieldLabels::default();
+        let center = screen * 0.5;
+        let tag = player_tag(center, screen, "青墨听澜破晓长风");
+        labels.begin(screen, tag);
+        for anchor in [center, center + vec2(12., 7.), screen * vec2(0.5, 0.86)] {
+            let size = vec2(64., 22.);
+            let at = labels.pin(screen, anchor, size);
+            let rect = Rect::from_corners(at, at + size);
+            assert!(
+                labels.0[..labels.0.len() - 1]
+                    .iter()
+                    .all(|r| r.intersect(rect).is_empty())
+            );
+            assert!(rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(screen).all());
+        }
+    }
 }
 
 #[test]

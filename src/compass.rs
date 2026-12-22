@@ -425,13 +425,17 @@ impl<'a> Map<'a> {
         let min = (a.min(b) - Vec2::splat(radius)).as_ivec2().max(IVec2::ZERO);
         let max = (a.max(b) + Vec2::splat(radius))
             .as_ivec2()
-            .min((CENTER * 2.).as_ivec2());
+            .min((CENTER * 2.).as_ivec2() - IVec2::ONE);
         for y in min.y..=max.y {
             for x in min.x..=max.x {
                 let p = vec2(x as f32, y as f32) - a;
                 let t = (p.dot(d) / d.length_squared()).clamp(0., 1.);
                 if (p - d * t).length_squared() <= radius * radius {
-                    self.put(x, y, color);
+                    // Rounded trail ends must not extend the walkable bank.
+                    let i = (y as usize * WIDTH + x as usize) * 4;
+                    if self.pixels[i..i + 4] != ((WATER << 8) | 255).to_be_bytes() {
+                        self.put(x, y, color);
+                    }
                 }
             }
         }
@@ -566,15 +570,11 @@ fn surface(scene: Scene, p: Vec2) -> u32 {
             if x.abs() > 105. || !(0.0..=240.).contains(&y) {
                 return DARK;
             }
-            if region == Region::Chama && (145.0..=155.).contains(&y) {
-                return if (x + 25.).abs() < 4.5 || (x - 65.).abs() < 3. {
-                    ROAD
-                } else {
-                    WATER
-                };
-            }
-            if region == Region::Reed && (x > 65. || x > 47. && y < 108. || x > 9. && y < 38.) {
+            if crate::terrain::water(region, p) {
                 return WATER;
+            }
+            if crate::terrain::crossing(region, p) {
+                return ROAD;
             }
         }
     }
@@ -619,6 +619,33 @@ mod tests {
         let pier = Scene::Field(Region::Reed);
         assert_ne!(surface(pier, residents::FERRY), WATER);
         assert_eq!(surface(pier, residents::FERRY + Vec2::X * 6.), WATER);
+    }
+
+    #[test]
+    fn reed_channel_pixels_match_collisions_even_under_road_caps() {
+        let scene = Scene::Field(Region::Reed);
+        let mut data = vec![0; WIDTH * HEIGHT * 4];
+        let mut chart = Map::new(&mut data, scene, vec2(-6., 104.));
+        // A deliberately overlong road tests the water mask independently
+        // from the generated chart routes. Do not paint live icons over it.
+        for x in 0..WIDTH {
+            let point = chart.focus + vec2(x as f32 - CENTER.x, 0.) / chart.scale;
+            chart.put(x as i32, CENTER.y as i32, surface(scene, point));
+        }
+        chart.road(vec2(-43., 104.), vec2(31., 104.), 7., ROAD);
+        for x in [-40, -31, -20, 0, 19, 28] {
+            let point = vec2(x as f32, 104.);
+            let open = matches!(x, -31 | 19);
+            assert_eq!(Region::Reed.walkable(point), open);
+            assert_eq!(surface(scene, point), if open { ROAD } else { WATER });
+            let p = chart.point(point).as_uvec2();
+            let pixel = (p.y as usize * WIDTH + p.x as usize) * 4;
+            let expected = if open { ROAD } else { WATER };
+            assert_eq!(
+                &chart.pixels[pixel..pixel + 4],
+                &((expected << 8) | 255).to_be_bytes()
+            );
+        }
     }
 
     fn has_color(pixels: &[u8], color: u32) -> bool {

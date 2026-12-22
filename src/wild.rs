@@ -95,6 +95,9 @@ impl Home {
         if local.y < 18. || local.distance_squared(self.pos) > 18. * 18. {
             return false;
         }
+        if self.region == Region::Reed {
+            return crate::terrain::on_reed_bank(self.pos, local);
+        }
         if self.region != Region::Chama {
             return true;
         }
@@ -228,9 +231,8 @@ impl Arena {
             }
         } else {
             let (min, max, mix, final_kind): (u16, u16, &[Kind], Kind) = match region {
-                Region::Reed => (15, 35, &[Raider, Archer, Wraith], Iron),
                 Region::Gorge => (30, 50, &[Wraith, Armored, Beast], Boss),
-                Region::Chama | Region::Pine => unreachable!(),
+                Region::Chama | Region::Pine | Region::Reed => unreachable!(),
             };
             let centers = [
                 (-6., 38.),

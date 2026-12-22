@@ -248,6 +248,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
             }
         }
         Region::Reed => {
+            reed::shore(s);
             for (bank, z, planks, width) in QUAYS {
                 for i in 0..planks {
                     let pos = at(bank - width * 0.5 + 0.12, z + i as f32 * 0.53);
