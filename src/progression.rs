@@ -1,4 +1,5 @@
 //! Saved investments determine all derived values, including unspent points.
+use crate::character::School;
 use bevy::prelude::Component;
 use serde::{Deserialize, Serialize};
 
@@ -14,27 +15,12 @@ const XP_STEP: u64 = 150;
 const CHAMA_LEVEL: u16 = 15;
 const LATE_XP_STEP: u64 = 100;
 const PRESTIGE_XP: u64 = 30_000;
+const RESPEC_PER_POINT: u64 = 5;
+const GOLD_PER_STEP: u64 = 20;
 const SAND_PER_STEP: [u32; 10] = [1, 2, 3, 5, 8, 12, 16, 22, 30, 40];
 
 // Stable save order: four techniques each for offense, defense, agility and sword.
-pub const QIGONG: [&str; 16] = [
-    "力劈华山",
-    "破甲劲",
-    "凝神诀",
-    "贯虹劲",
-    "培元功",
-    "铁布衫",
-    "回春诀",
-    "长生诀",
-    "踏雪无痕",
-    "移形换影",
-    "燕子三抄水",
-    "流星赶月",
-    "横扫千军",
-    "举重若轻",
-    "剑荡八荒",
-    "万剑归宗",
-];
+pub const QIGONG: [&str; 16] = School::Swordsman.definition().qigong;
 
 #[derive(Component, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
@@ -160,11 +146,11 @@ impl Progress {
     }
 
     pub fn look(&self) -> u16 {
-        self.level / 5
+        self.level / School::Swordsman.definition().growth.look_interval
     }
 
     pub fn glow(&self) -> u8 {
-        self.enhancement / 5
+        self.enhancement / School::Swordsman.definition().growth.glow_interval
     }
 
     fn earned(&self) -> u16 {
@@ -192,7 +178,7 @@ impl Progress {
     }
 
     pub fn respec_cost(&self) -> u64 {
-        u64::from(self.spent()) * 5
+        u64::from(self.spent()) * RESPEC_PER_POINT
     }
 
     pub fn respec(&mut self, gold: &mut u64, life: &mut i32) -> Result<u16, String> {
@@ -213,7 +199,7 @@ impl Progress {
     /// Gold and sand needed for the next single step. None at +100.
     pub fn enhance_cost(&self) -> Option<(u64, u32)> {
         let sand = *SAND_PER_STEP.get(usize::from(self.enhancement / 10))?;
-        Some(((u64::from(self.enhancement) + 1) * 20, sand))
+        Some(((u64::from(self.enhancement) + 1) * GOLD_PER_STEP, sand))
     }
 
     pub fn enhance(&mut self, gold: &mut u64, sand: &mut u32) -> Result<(), String> {
@@ -230,8 +216,17 @@ impl Progress {
         Ok(())
     }
 
+    // Standalone previews and v1 progress fixtures use the original school.
     pub fn stats(&self) -> Stats {
-        let n = i32::from(self.level - 1);
+        School::Swordsman.stats(self)
+    }
+}
+
+impl School {
+    pub fn stats(self, progress: &Progress) -> Stats {
+        let base = &self.definition().growth;
+        let training = &self.definition().training;
+        let n = i32::from(progress.level - 1);
         let [
             power,
             pierce,
@@ -249,25 +244,28 @@ impl Progress {
             haste,
             wave,
             chain,
-        ] = self.qigong;
-        let life = 100 + 12 * n + n * n / 4;
+        ] = progress.qigong;
+        let life = base.life + base.life_per_level * n + n * n / 4;
         Stats {
-            max_life: life * (100 + 2 * i32::from(vitality)) / 100,
-            attack: 20 + 2 * (n + i32::from(power) + i32::from(self.enhancement)),
-            defense: 5 + n + 2 * i32::from(armor),
-            crit: 0.05 + 0.01 * f32::from(focus),
-            crit_damage: 1.5 + 0.05 * f32::from(critical),
-            dodge: 0.03 + 0.01 * f32::from(evasion),
-            speed: crate::movement::SPEED * (1. + 0.008 * f32::from(pace)),
-            regen: (1 + n / 10) * i32::from(recovery),
-            penetration: 0.02 * f32::from(pierce),
-            healing: 1. + 0.02 * f32::from(medicine),
-            air: 1. + 0.005 * f32::from(agility),
-            dash: 1. + 0.01 * f32::from(dash),
-            reach: 1. + 0.01 * f32::from(reach),
-            attack_speed: 1. + 0.01 * f32::from(haste),
-            wave: 1. + 0.01 * f32::from(wave),
-            chain_bonus: 0.001 * f32::from(chain),
+            max_life: life * (100 + training.life_percent * i32::from(vitality)) / 100,
+            attack: base.attack
+                + base.attack_per_level * n
+                + training.attack * i32::from(power)
+                + base.attack_per_enhancement * i32::from(progress.enhancement),
+            defense: base.defense + n + training.defense * i32::from(armor),
+            crit: base.crit + training.crit * f32::from(focus),
+            crit_damage: base.crit_damage + training.crit_damage * f32::from(critical),
+            dodge: base.dodge + training.dodge * f32::from(evasion),
+            speed: base.speed * (1. + training.speed * f32::from(pace)),
+            regen: training.regen * (1 + n / 10) * i32::from(recovery),
+            penetration: training.penetration * f32::from(pierce),
+            healing: 1. + training.healing * f32::from(medicine),
+            air: 1. + training.air * f32::from(agility),
+            dash: 1. + training.dash * f32::from(dash),
+            reach: 1. + training.reach * f32::from(reach),
+            attack_speed: 1. + training.attack_speed * f32::from(haste),
+            wave: 1. + training.wave * f32::from(wave),
+            chain_bonus: training.chain_bonus * f32::from(chain),
         }
     }
 }

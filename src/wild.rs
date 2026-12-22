@@ -55,25 +55,11 @@ impl Kind {
     }
 
     fn delay(self, roll: u32) -> u16 {
-        use EnemyRank::*;
-        let (min, max) = match self.rank() {
-            Normal => (10, 15),
-            Enhanced => (20, 30),
-            Elite => (60, 120),
-            Leader => (180, 300),
-            EnemyRank::Boss => return u16::MAX,
-        };
-        (min + roll % (max - min + 1)) as u16 * 60
+        self.rank().encounter().delay(roll)
     }
 
     fn life(self, level: u16) -> i32 {
-        let base = 25 + 4 * i32::from(level);
-        match self.rank() {
-            EnemyRank::Normal => base,
-            EnemyRank::Enhanced => base * 2,
-            EnemyRank::Elite | EnemyRank::Leader => base * 6,
-            EnemyRank::Boss => base * 16,
-        }
+        self.rank().encounter().life(level)
     }
 }
 

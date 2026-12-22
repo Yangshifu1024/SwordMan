@@ -325,13 +325,13 @@ impl Ledger {
         for m in mobs(app).iter().filter(|m| m.hp == 0 && m.fallen == 20) {
             if self.dead.insert(m.id()) {
                 self.last_credit = tick;
-                match m.kind.rank() {
-                    EnemyRank::Normal => self.combat_xp[0] += 10,
-                    EnemyRank::Enhanced => self.combat_xp[1] += 18,
-                    EnemyRank::Elite => self.combat_xp[2] += 95,
-                    EnemyRank::Leader => self.combat_xp[2] += 180,
-                    EnemyRank::Boss => self.combat_xp[2] += 450,
-                }
+                let rank = m.kind.rank();
+                let bucket = match rank {
+                    EnemyRank::Normal => 0,
+                    EnemyRank::Enhanced => 1,
+                    EnemyRank::Elite | EnemyRank::Leader | EnemyRank::Boss => 2,
+                };
+                self.combat_xp[bucket] += rank.encounter().xp;
             }
         }
     }

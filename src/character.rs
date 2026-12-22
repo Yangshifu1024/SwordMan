@@ -1,6 +1,11 @@
 //! Long-lived identity is separate from the replaceable movement and combat pose.
+mod definition;
+mod swordsman;
+#[cfg(test)]
+mod tests;
 use crate::{combat::Strike, input::InputCursor, movement::Hero, town::Visit};
 use bevy::prelude::*;
+pub(crate) use definition::{Range, Technique};
 use serde::{Deserialize, Serialize};
 
 /// The offline session controls one entity. This marker is never a save key.
@@ -54,7 +59,7 @@ impl Character {
             id,
             name: name.to_owned(),
             school: School::Swordsman,
-            weapon: Weapon::Daybreak(weapon),
+            weapon: School::Swordsman.starter(weapon),
             inn: InnId::RAIN,
         }
     }
@@ -70,8 +75,8 @@ impl Character {
             return (after.prestige > before.prestige)
                 .then(|| format!("巅峰   第 {} 阶", after.prestige));
         }
-        let from = before.stats();
-        let to = after.stats();
+        let from = self.school.stats(before);
+        let to = self.school.stats(after);
         let mut message = format!(
             "升至 Lv.{}    气血上限 +{}    攻击 +{}    气功 +{}",
             after.level,
@@ -89,11 +94,8 @@ impl Character {
     // The input layer knows only the three slots. Combo branches are chosen
     // by combat at execution time, after jumping and checking action windows.
     pub fn slots(&self) -> [Strike; 3] {
-        match (self.school, self.weapon) {
-            (School::Swordsman, Weapon::Daybreak(_)) => {
-                [Strike::Light, Strike::Heavy, Strike::Dash]
-            }
-        }
+        debug_assert!(self.school.accepts(self.weapon));
+        self.school.definition().slots
     }
 }
 

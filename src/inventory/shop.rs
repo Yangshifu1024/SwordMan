@@ -44,20 +44,6 @@ impl Product {
         }
     }
 
-    pub fn price(self) -> u64 {
-        match self {
-            Self::Cake => 4,
-            Self::Jinchuang => 8,
-            Self::SmallPill => 28,
-            Self::LargePill => 96,
-            Self::TravelPack => 80,
-            Self::JourneyPack => 220,
-            Self::Tassel => 300,
-            Self::FishSeal => 150,
-            Self::PineSeal => 450,
-        }
-    }
-
     pub fn contents(self) -> &'static [(Item, u32)] {
         match self {
             Self::Cake => &[(Item::Cake, 1)],

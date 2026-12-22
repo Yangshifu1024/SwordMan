@@ -62,7 +62,7 @@ fn bind_slot(cmd: &mut Commands, entity: Entity, name: &str, layer: Option<&Rend
         "Pelvis" => Waist,
         "Coat" => Coat,
         "ShinL" | "ShinR" => Shin,
-        "Sword" => {
+        joint if joint == crate::character::School::Swordsman.definition().sword => {
             // RenderLayers do not propagate through ChildOf. Preserve the
             // model's layer on each socket for future equipment changes.
             let mut attach = |parent, slot: Slot| {
@@ -80,7 +80,9 @@ fn bind_slot(cmd: &mut Commands, entity: Entity, name: &str, layer: Option<&Rend
             let blade = attach(entity, Blade);
             attach(blade, Ornament);
             attach(blade, Aura);
-            cmd.entity(blade).insert(Name::new("Blade"));
+            cmd.entity(blade).insert(Name::new(
+                crate::character::School::Swordsman.definition().blade,
+            ));
             Sword
         }
         _ => return,

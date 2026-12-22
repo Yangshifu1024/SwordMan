@@ -28,22 +28,24 @@ impl Bag {
     }
 
     fn sand_drop(&mut self, rank: EnemyRank, eligible: bool, roll: u32) -> u32 {
-        use EnemyRank::*;
-        match rank {
-            Normal if !eligible => 0,
-            Normal if roll < 1 || self.pity == 150 => {
-                self.pity = 0;
-                1
+        let (chance, min, max) = rank.encounter().sand;
+        if rank == EnemyRank::Normal {
+            if !eligible {
+                return 0;
             }
-            Normal => {
+            if roll >= chance && self.pity < crate::balance::PITY_LIMIT {
                 self.pity += 1;
-                0
+                return 0;
             }
-            Enhanced if roll < 3 => 1,
-            Elite if roll < 15 => 1 + self.roll(2),
-            Leader if roll < 50 => 1 + self.roll(3),
-            Boss => 3 + self.roll(3),
-            _ => 0,
+            self.pity = 0;
+        } else if roll >= chance {
+            return 0;
+        }
+        // A fixed quantity must not move the saved random cursor.
+        if max == min {
+            min
+        } else {
+            min + self.roll(max - min + 1)
         }
     }
 
@@ -51,13 +53,7 @@ impl Bag {
         let mut drops = self.loot(rank, true);
         for drop in &mut drops {
             if drop.item == Item::Jinchuang {
-                drop.item = match level {
-                    120.. => Item::RevivePill,
-                    80.. => Item::JadePill,
-                    40.. => Item::LargePill,
-                    15.. => Item::SmallPill,
-                    _ => Item::Jinchuang,
-                };
+                drop.item = crate::balance::medicine(level);
             }
         }
         drops
@@ -66,14 +62,13 @@ impl Bag {
     /// Eligibility applies to the ordinary monster's sand roll and pity only.
     /// All non-sand rates are initial Chama estimates, in parts per thousand.
     pub fn loot(&mut self, rank: EnemyRank, eligible: bool) -> Vec<Stack> {
-        use EnemyRank::*;
-        let (gold, medicine, junk, gear) = match rank {
-            Normal => (2, 25, 100, 1),
-            Enhanced => (4, 50, 150, 2),
-            Elite => (12, 150, 300, 10),
-            Leader => (35, 350, 500, 30),
-            Boss => (100, 1000, 1000, 100),
-        };
+        let crate::balance::Encounter {
+            gold,
+            medicine,
+            junk,
+            gear,
+            ..
+        } = rank.encounter();
         let mut drops = vec![Stack::new(Item::Gold, gold)];
         let roll = self.roll(100);
         let sand = self.sand_drop(rank, eligible, roll);

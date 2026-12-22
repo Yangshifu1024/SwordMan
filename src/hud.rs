@@ -2,7 +2,7 @@ mod bar;
 mod icons;
 use crate::{
     character::{Character, LocalPlayer},
-    combat::{COOLDOWN, Strike},
+    combat::Strike,
     inventory::{Bag, Item, MEDICINE_TICKS},
     loot::Journal,
     movement::Hero,
@@ -306,7 +306,8 @@ fn update(
 ) {
     let (actor, h, v, p, bag, log) = player.into_inner();
     let c = &h.combat;
-    let max = p.stats().max_life;
+    let max = actor.school.stats(p).max_life;
+    let techniques = actor.slots();
     let xp = p.current_xp() as f32 / p.needed() as f32;
     let cast = h.recall.ticks.saturating_sub(1) as f32 / TICKS as f32;
     let arena = arenas.get(v.scene);
@@ -354,7 +355,7 @@ fn update(
         let handle = if *i == 4 {
             &medicines.0[&bag.quick]
         } else {
-            &icons.0[p.tier()][if *i < 2 && air { 6 + *i } else { *i }]
+            &icons.0[p.tier()][techniques.get(*i).map_or(*i, |s| s.icon(air))]
         };
         if &img.image != handle {
             img.image = handle.clone();
@@ -381,7 +382,8 @@ fn update(
         let f = match *i {
             5 => cast,
             4 => cooldown(*i) as f32 / MEDICINE_TICKS as f32,
-            _ => cooldown(*i) as f32 / COOLDOWN as f32,
+            0..=2 => cooldown(*i) as f32 / techniques[*i].cooldown() as f32,
+            _ => 0.,
         };
         shade.set_if_neq(mask(f));
     }

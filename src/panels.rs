@@ -15,11 +15,10 @@ use crate::{
     character::{Character, LocalPlayer},
     inventory::{Bag, Product},
     movement::Hero,
-    progression::{Progress, QIGONG},
+    progression::Progress,
     quests::{Npc, Quests},
     save::{Profile, Session},
-    scene::{Region, Scene},
-    services::{Dialogue, Effect},
+    services::{Customer, Dialogue, Effect, Order, snapshot},
     settings::Menu,
     town::Visit,
 };
@@ -122,36 +121,7 @@ fn pointer(
     }
 }
 
-fn snapshot(
-    c: &Character,
-    h: &Hero,
-    v: &Visit,
-    p: &Progress,
-    b: &Bag,
-    q: &Quests,
-    session: Option<&Session>,
-) -> Profile {
-    let mut data = session.map_or_else(Profile::default, Session::snapshot);
-    data.id = c.id;
-    data.name = c.name.clone();
-    data.inn = c.inn;
-    data.school = c.school;
-    data.weapon = c.weapon;
-    data.life = h.combat.life.max(1);
-    data.progress = p.clone();
-    data.bag = b.clone();
-    data.quests = q.clone();
-    if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
-        data.safe = Visit::local(h).to_array();
-    }
-    data.region = if let Scene::Field(r) = v.scene {
-        Some(r)
-    } else {
-        None
-    };
-    data
-}
-type Customer<'a> = (
+type Components<'a> = (
     &'a mut Character,
     &'a mut Hero,
     &'a mut Visit,
@@ -166,7 +136,7 @@ pub fn input(
     settings: Res<crate::settings::Settings>,
     mut session: Option<ResMut<Session>>,
     mut arenas: ResMut<crate::scene::Arenas>,
-    local: Single<Customer, With<LocalPlayer>>,
+    local: Single<Components, With<LocalPlayer>>,
 ) {
     let (mut c, mut h, mut v, mut p, mut b, mut q) = local.into_inner();
     panels.closing = false;
@@ -325,91 +295,52 @@ pub fn input(
         }
         panels.status.clear();
     }
-    let mut staged = snapshot(&c, &h, &v, &p, &b, &q, session.as_deref());
+    let mut customer = Customer {
+        character: &mut c,
+        hero: &mut h,
+        visit: &mut v,
+        progress: &mut p,
+        bag: &mut b,
+        quests: &mut q,
+    };
     let result = if active == Some(Page::Training) {
-        staged
-            .progress
-            .train(panels.selected)
-            .map(|_| Effect::Save(format!("{}   修炼成功", QIGONG[panels.selected])))
+        let ticket = customer.prepare(session.as_deref(), Order::Train(panels.selected));
+        customer.execute(session.as_deref_mut(), &mut arenas, &ticket)
     } else if let Some(d) = &mut panels.dialogue {
-        d.input(keys, &mut staged)
+        let profile = customer.snapshot(session.as_deref());
+        d.dispatch(keys, &profile, |order| {
+            let ticket = customer.prepare(session.as_deref(), order);
+            customer.execute(session.as_deref_mut(), &mut arenas, &ticket)
+        })
     } else {
         return;
     };
     panels.failed = false;
-    let mut destination = None;
-    let reply = match result {
+    match result {
         Err(e) => {
             panels.failed = true;
             panels.status = e;
-            return;
         }
-        Ok(Effect::None) => return,
-        Ok(Effect::Close) => {
-            panels.close();
-            return;
-        }
+        Ok(Effect::None) => {}
+        Ok(Effect::Close) => panels.close(),
         Ok(Effect::Mark(r)) => {
             panels.mark = Some(r);
             panels.close();
             v.map = true;
-            return;
         }
-        Ok(Effect::Skills) => {
-            panels.show_skills(&p);
-            return;
-        }
-        Ok(Effect::Save(msg)) => msg,
-        Ok(effect @ (Effect::Ferry | Effect::SouthGate)) => {
-            if effect == Effect::Ferry && v.in_town() {
-                let pos = vec2(5., 12.7);
-                if !Region::Reed.walkable(pos) {
-                    panels.failed = true;
-                    panels.status = "码头暂不可用".into();
-                    return;
-                }
-                staged.region = Some(Region::Reed);
-                destination = Some((Scene::Field(Region::Reed), Hero::field(Region::Reed, pos)));
-                "抵达白芦渡".into()
-            } else {
-                let pos = if effect == Effect::Ferry {
-                    vec2(48., 39.9)
+        Ok(Effect::Skills) => panels.show_skills(&p),
+        Ok(Effect::Save(msg)) => panels.status = msg,
+        Ok(Effect::Ferry | Effect::SouthGate) => {
+            panels.close();
+            panels.notify(
+                if v.in_town() {
+                    "抵达青墨镇"
                 } else {
-                    Region::Chama.gate()
-                };
-                staged.region = None;
-                staged.safe = pos.to_array();
-                destination = Some((Scene::Town, Hero::in_town(pos)));
-                "抵达青墨镇".into()
-            }
+                    "抵达白芦渡"
+                }
+                .into(),
+            );
         }
-    };
-    // Validate the full transaction, then publish only after its durable revision.
-    if let Some(s) = session.as_deref_mut()
-        && let Err(err) = s.write(staged.clone())
-    {
-        panels.failed = true;
-        panels.status = err;
-        return;
-    }
-    let advanced = c.level_notice(&p, &staged.progress);
-    c.inn = staged.inn;
-    h.combat.life = staged.life;
-    *b = staged.bag;
-    *p = staged.progress;
-    *q = staged.quests;
-    panels.status = reply;
-    if let Some(message) = advanced {
-        panels.status.push('\n');
-        panels.status.push_str(&message);
-    }
-    if let Some((scene, spawn)) = destination {
-        arenas.get_mut(scene);
-        v.scene = scene;
-        h.relocate(spawn);
-        panels.close();
-        let msg = panels.status.clone();
-        panels.notify(msg);
     }
 }
 fn notices(
@@ -581,9 +512,13 @@ fn draw(
             ui.base();
             match page {
                 Page::Character => sheets::character(&mut ui, &sheet.profile),
-                Page::Training => {
-                    sheets::training(&mut ui, p, sheet.selected, &sheet.status, sheet.failed)
-                }
+                Page::Training => sheets::training(
+                    &mut ui,
+                    &sheet.profile,
+                    sheet.selected,
+                    &sheet.status,
+                    sheet.failed,
+                ),
                 Page::Skills => manual::render(&mut ui, c, p, &settings, sheet.form),
                 Page::Tasks => sheets::tasks(&mut ui, &sheet.profile, sheet.inspect),
                 Page::Talk => {

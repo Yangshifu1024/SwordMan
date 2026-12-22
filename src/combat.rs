@@ -1,5 +1,6 @@
 //! Kestrel's 60 Hz move list. All positions and directions use world XZ and feet Y.
 use crate::{
+    character::{School, Technique},
     enemy::{Demon, MobId},
     input::SlotInput,
     movement::{Hero, JUMP_SPEED},
@@ -16,7 +17,6 @@ pub const HANG: u8 = 16;
 pub const LIFE: i32 = 100;
 pub const ARC: f32 = 120.;
 const BUFFER: u8 = 15;
-const AIR: [Strike; 3] = [Strike::Air1, Strike::Air2, Strike::Air3];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Strike {
@@ -39,7 +39,6 @@ pub struct Move {
     pub length: u8,
     pub damage: i32,
     pub reach: f32,
-    pub degrees: f32,
     low: f32,
     high: f32,
 }
@@ -48,16 +47,16 @@ impl Strike {
     pub const ALL: [Self; 9] = [Light, Return, Rising, Air1, Air2, Air3, Heavy, Plunge, Dash];
     pub fn data(self) -> Move {
         // Active frames [start, end), length, damage and reach match the base sword.
-        let (clip, start, end, length, damage, reach, degrees, low, high) = match self {
-            Light => ("Slash01", 7, 11, 24, 10, 2.22, ARC, 0.55, 1.4),
-            Return => ("Slash02", 8, 13, 28, 14, 2.23, ARC, 0.4, 1.5),
-            Rising => ("RisingSlash", 6, 11, 26, 16, 2.22, ARC, 0.1, 1.95),
-            Air1 => ("AirSlash1", 5, 9, 20, 10, 2.22, ARC, 0.12, 1.85),
-            Air2 => ("AirSlash2", 4, 8, 19, 12, 2.24, ARC, 0.1, 2.1),
-            Air3 => ("AirSlash3", 6, 10, 23, 16, 2.35, ARC, 0.05, 1.95),
-            Heavy => ("Heavy", 15, 20, 42, 26, 2.37, 140., 0.1, 1.85),
-            Plunge => ("Plunge", PLUNGE_HIT, 15, 36, 36, RADIUS, 360., 0., 0.),
-            Dash => ("Lunge", 8, 15, 36, 18, 2.42, 86., 0.65, 1.2),
+        let (clip, start, end, length, damage, reach, low, high) = match self {
+            Light => ("Slash01", 7, 11, 24, 10, 2.22, 0.55, 1.4),
+            Return => ("Slash02", 8, 13, 28, 14, 2.23, 0.4, 1.5),
+            Rising => ("RisingSlash", 6, 11, 26, 16, 2.22, 0.1, 1.95),
+            Air1 => ("AirSlash1", 5, 9, 20, 10, 2.22, 0.12, 1.85),
+            Air2 => ("AirSlash2", 4, 8, 19, 12, 2.24, 0.1, 2.1),
+            Air3 => ("AirSlash3", 6, 10, 23, 16, 2.35, 0.05, 1.95),
+            Heavy => ("Heavy", 15, 20, 42, 26, 2.37, 0.1, 1.85),
+            Plunge => ("Plunge", PLUNGE_HIT, 15, 36, 36, RADIUS, 0., 0.),
+            Dash => ("Lunge", 8, 15, 36, 18, 2.42, 0.65, 1.2),
         };
         Move {
             clip,
@@ -66,13 +65,17 @@ impl Strike {
             length,
             damage,
             reach,
-            degrees,
             low,
             high,
         }
     }
     pub fn aerial(self) -> bool {
-        AIR.contains(&self)
+        self.technique()
+            .school()
+            .definition()
+            .combo
+            .air
+            .contains(&self)
     }
     pub fn strong(self) -> bool {
         matches!(self, Heavy | Plunge | Rising | Air3)
@@ -128,7 +131,7 @@ impl Swing {
     fn advance(&mut self) {
         self.frame = self.t;
         self.t += 1;
-        if self.kind.slot() == 0 {
+        if self.kind.technique() == Technique::Chain {
             self.speed_remainder += ((self.stats.attack_speed - 1.) * 100.).round() as u8;
             // Keep the first active frame even at maximum speed.
             if self.speed_remainder >= 100 && self.t != self.kind.data().start {
@@ -185,7 +188,7 @@ pub struct Combat {
     pub chain: u16,
     pub kills: Vec<MobId>,
     chain_time: u8,
-    held: bool,
+    held: Option<Strike>,
     queue: VecDeque<Strike>,
     ttl: u8,
 }
@@ -210,7 +213,7 @@ impl Default for Combat {
             chain: 0,
             kills: Vec::new(),
             chain_time: 0,
-            held: false,
+            held: None,
             queue: VecDeque::new(),
             ttl: 0,
         }
@@ -251,40 +254,44 @@ impl Combat {
         }
     }
     pub fn release(&mut self) {
-        self.held = false;
+        self.held = None;
         self.queue.clear();
     }
     pub fn read(&mut self, inputs: [SlotInput; 3], airborne: bool, slots: [Strike; 3]) {
         let buttons = slots.into_iter().zip(inputs);
-        self.held = buttons.clone().any(|(kind, key)| kind == Light && key.held);
+        self.held = buttons.clone().find_map(|(kind, key)| {
+            (key.held && kind.technique().definition().hold).then_some(kind)
+        });
         if airborne
-            && buttons
+            && let Some((kind, _)) = buttons
                 .clone()
-                .any(|(kind, key)| kind == Heavy && key.pressed)
+                .find(|(kind, key)| key.pressed && kind.technique() == Technique::Cleave)
         {
-            if !self.diving() && self.cooldown[1] <= 6 {
+            if !self.diving() && self.cooldown[kind.slot()] <= 6 {
                 self.queue.clear();
-                self.queue.push_back(Plunge);
+                self.queue.push_back(kind.technique().definition().airborne);
                 self.ttl = BUFFER;
             }
             return;
         }
         for (kind, key) in buttons {
-            if !key.pressed || kind != Light && self.cooldown[kind.slot()] > 6 {
+            let art = kind.technique();
+            if !key.pressed || art != Technique::Chain && self.cooldown[kind.slot()] > 6 {
                 continue;
             }
-            if kind == Light {
+            if art == Technique::Chain {
+                let combo = &art.school().definition().combo;
                 let spent = if airborne {
-                    3 + self.air_count
+                    combo.ground.len() + self.air_count
                 } else {
-                    match self.swing.as_ref().map(|s| s.kind) {
-                        Some(Light) => 1,
-                        Some(Return) => 2,
-                        Some(Rising) => 3,
-                        _ => 0,
-                    }
+                    self.swing
+                        .as_ref()
+                        .and_then(|s| combo.ground.iter().position(|&k| k == s.kind))
+                        .map_or(0, |index| index + 1)
                 };
-                if spent + self.queue.iter().filter(|&&s| s == Light).count() >= 6 {
+                if spent + self.queue.iter().filter(|&&s| s == kind).count()
+                    >= combo.ground.len() + combo.air.len()
+                {
                     continue;
                 }
             }
@@ -307,16 +314,24 @@ impl Combat {
     }
 
     fn continuing(&self, air: bool) -> bool {
-        self.swing.as_ref().is_some_and(|a| a.kind.slot() == 0) || air && self.air_count > 0
+        self.swing
+            .as_ref()
+            .is_some_and(|a| a.kind.technique() == Technique::Chain)
+            || air && self.air_count > 0
     }
 
     pub fn can_chain(&self, air: bool) -> bool {
-        self.continuing(air) && self.allowed(Light, air).is_some()
+        self.continuing(air)
+            && self
+                .allowed(Technique::Chain.definition().ground, air)
+                .is_some()
     }
 
     fn allowed(&self, key: Strike, air: bool) -> Option<Strike> {
+        let art = key.technique();
+        let combo = &art.school().definition().combo;
         if self.diving()
-            || self.cooldown[key.slot()] != 0 && !(key == Light && self.continuing(air))
+            || self.cooldown[key.slot()] != 0 && !(art == Technique::Chain && self.continuing(air))
         {
             return None;
         }
@@ -324,62 +339,58 @@ impl Combat {
             return air.then_some(Plunge);
         }
         if air
-            && key == Heavy
+            && art == Technique::Cleave
             && let Some(a) = &self.swing
             && (a.kind.aerial() || a.kind == Rising)
         {
             return (a.t
                 >= if a.kind == Rising {
-                    13
+                    combo.launch_follow
                 } else {
                     a.kind.data().end
                 })
-            .then_some(Plunge);
+            .then_some(art.definition().airborne);
         }
-        if air && key == Light {
+        if air && art == Technique::Chain {
             let ready = match &self.swing {
                 None => true,
-                Some(a) if a.kind.aerial() => a.t >= 10,
-                Some(a) if a.kind == Rising => a.t >= 13,
+                Some(a) if a.kind.aerial() => a.t >= combo.air_follow,
+                Some(a) if a.kind == Rising => a.t >= combo.launch_follow,
                 Some(a) if matches!(a.kind, Light | Return) => a.t >= a.kind.data().end,
                 _ => false,
             };
             return if ready {
-                AIR.get(self.air_count).copied()
+                combo.air.get(self.air_count).copied()
             } else {
                 None
             };
         }
-        match &self.swing {
-            None => Some(key),
-            Some(a) if key == Dash && a.t >= a.kind.data().end => Some(Dash),
-            Some(Swing {
-                kind: Light,
-                t: 12..=19,
-                hits,
-                ..
-            }) => match key {
-                Light => Some(Return),
-                Heavy if !hits.is_empty() => Some(Heavy),
-                _ => None,
-            },
-            Some(Swing {
-                kind: Return,
-                t: 14..=21,
-                hits,
-                ..
-            }) => match key {
-                Light => Some(Rising),
-                Heavy if !hits.is_empty() => Some(Heavy),
-                _ => None,
-            },
+        let Some(swing) = &self.swing else {
+            return Some(key);
+        };
+        if art == Technique::Rush && swing.t >= swing.kind.data().end {
+            return Some(key);
+        }
+        let step = combo.ground.iter().position(|&k| k == swing.kind)?;
+        let &(start, end) = combo.windows.get(step)?;
+        if !(start..=end).contains(&swing.t) {
+            return None;
+        }
+        match art {
+            Technique::Chain => combo.ground.get(step + 1).copied(),
+            Technique::Cleave if swing.has_hit() => Some(key),
             _ => None,
         }
     }
 
+    #[cfg(test)]
     pub fn begin(&mut self, air: bool, progress: &Progress, field: bool) {
+        self.begin_for(School::Swordsman, air, progress, field)
+    }
+
+    pub fn begin_for(&mut self, school: School, air: bool, progress: &Progress, field: bool) {
         self.tick += 1;
-        self.stats = progress.stats();
+        self.stats = school.stats(progress);
         self.field = field;
         for cd in &mut self.cooldown {
             *cd = cd.saturating_sub(1);
@@ -392,11 +403,12 @@ impl Combat {
         self.wave = self
             .wave
             .and_then(|(pos, t)| (t < 27).then_some((pos, t + 1)));
-        let request = self.queue.front().copied().or(self.held.then_some(Light));
+        let request = self.queue.front().copied().or(self.held);
         let next = request.and_then(|key| self.allowed(key, air));
         if let Some(kind) = next {
-            if kind.slot() != 0 || !self.continuing(air) {
-                self.cooldown[kind.slot()] = COOLDOWN;
+            debug_assert_eq!(kind.technique().school(), school);
+            if kind.technique() != Technique::Chain || !self.continuing(air) {
+                self.cooldown[kind.slot()] = kind.cooldown();
             }
             if kind.aerial() {
                 self.air_count += 1;
@@ -410,7 +422,7 @@ impl Combat {
                 t: 0,
                 started_at: self.tick,
                 hits: HashMap::new(),
-                skill: kind.skill(progress),
+                skill: kind.resolve(progress.tier(), self.stats),
                 stats: self.stats,
                 frame: 0,
                 speed_remainder: 0,
@@ -422,7 +434,7 @@ impl Combat {
         self.ttl = self.ttl.saturating_sub(1);
         if next.is_some()
             || self.ttl == 0
-            || self.queue.front() == Some(&Dash) && self.cooldown[2] > 6
+            || self.queue.front() == Some(&Dash) && self.cooldown[Dash.slot()] > 6
         {
             self.queue.pop_front();
             if let Some(&key) = self.queue.front() {

@@ -38,7 +38,7 @@ impl Default for Profile {
             id: LOCAL,
             name: String::new(),
             school: School::Swordsman,
-            weapon: Weapon::Daybreak(WeaponId(1)),
+            weapon: School::Swordsman.starter(WeaponId(1)),
             inn: InnId::RAIN,
             progress: default(),
             bag: default(),
@@ -59,8 +59,8 @@ impl Profile {
         }
         if self.id != LOCAL
             || self.inn.destination().is_none()
-            || self.weapon == Weapon::Daybreak(WeaponId(0))
-            || !(1..=self.progress.stats().max_life).contains(&self.life)
+            || !self.school.accepts(self.weapon)
+            || !(1..=self.school.stats(&self.progress).max_life).contains(&self.life)
             || !self.safe.iter().all(|v| v.abs() <= 86.)
         {
             return Err("角色位置、装备或气血无效".into());
@@ -81,7 +81,7 @@ pub struct Session {
     active: bool,
 }
 impl Session {
-    fn open(folder: PathBuf) -> Self {
+    pub(crate) fn open(folder: PathBuf) -> Self {
         let mut s = Self {
             store: FileStore::new(folder),
             revision: 0,
@@ -124,6 +124,9 @@ impl Session {
     }
     pub fn snapshot(&self) -> Profile {
         self.data.clone()
+    }
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
     pub fn write(&mut self, next: Profile) -> Result<(), String> {
         next.validate()?;
@@ -269,7 +272,7 @@ fn checkpoint(
     if !matches!(v.scene, crate::scene::Scene::Court(_)) && h.combat.life > 0 {
         next.life = h.combat.life
     }
-    next.life = next.life.min(p.stats().max_life);
+    next.life = next.life.min(next.school.stats(p).max_life);
     if next == session.data {
         return;
     }

@@ -1,5 +1,6 @@
 //! Each swing freezes its form and its caster's stats at the time of activation.
 use crate::{
+    character::{Range, Technique},
     combat::{HANG, Strike, in_sector},
     progression::{Progress, Stats},
 };
@@ -8,7 +9,7 @@ use bevy::prelude::*;
 pub const PATH_HALF_WIDTH: f32 = 0.62;
 pub const DASH_END: u8 = 11;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Skill {
     pub name: &'static str,
     pub effect: &'static str,
@@ -29,86 +30,62 @@ pub struct Control {
     pub slam: bool,
 }
 
-const CHAIN: [(&str, &str, f32, f32); 7] = [
-    ("连斩", "三斩挑飞，空中追斩", 120., 1.),
-    ("拂柳三叠", "第二刀聚拢敌人", 130., 1.05),
-    ("回澜剑", "首刀也能聚拢敌人", 140., 1.10),
-    ("游龙出水", "挑飞高度趋于一致", 150., 1.15),
-    ("风卷流云", "空中第二刀聚拢敌人", 160., 1.20),
-    ("天河倒悬", "空中终斩延长悬停", 170., 1.25),
-    ("万川归海", "空中终斩将敌人聚至脚下", 180., 1.30),
-];
-
-const HEAVY: [(&str, &str, f32, f32, f32); 7] = [
-    ("重劈", "举剑劈下，震地击飞", 140., 2.37, 3.6),
-    ("裂石斩", "剑锋正中与震地内圈增伤", 145., 2.50, 4.0),
-    ("断崖式", "重击与震地外圈使敌人踉跄", 150., 2.65, 4.4),
-    ("撼岳斩", "砸落浮空目标，震地追加坠伤", 155., 2.80, 4.8),
-    ("崩山劲", "重击与震地内圈降低护体", 160., 2.95, 5.2),
-    ("地裂天惊", "裂纹使敌人减速", 170., 3.10, 5.6),
-    ("一剑开山", "命中正中时全范围增伤", 180., 3.30, 6.0),
-];
-
-const DASH: [(&str, &str, f32, f32, f32); 7] = [
-    ("突进", "突进下劈", 86., 2.42, 1.2),
-    ("追风步", "剑锋斩中沿途敌人", 90., 2.50, 1.5),
-    ("穿林斩", "沿途敌人短暂硬直", 96., 2.60, 1.8),
-    ("飞燕掠水", "沿途敌人聚向中线", 102., 2.70, 2.1),
-    ("逐电式", "终点斩打断蓄力", 108., 2.80, 2.4),
-    ("奔雷破阵", "终点斩使正面敌人失衡", 114., 2.90, 2.7),
-    ("长虹贯日", "沿途敌人被带向终点", 120., 3.00, 3.0),
-];
-
 impl Strike {
-    pub fn slot(self) -> usize {
+    pub(crate) fn technique(self) -> Technique {
+        use Strike::*;
         match self {
-            Self::Heavy | Self::Plunge => 1,
-            Self::Dash => 2,
-            _ => 0,
+            Light | Return | Rising | Air1 | Air2 | Air3 => Technique::Chain,
+            Heavy | Plunge => Technique::Cleave,
+            Dash => Technique::Rush,
         }
     }
 
+    pub fn slot(self) -> usize {
+        let art = self.technique();
+        let ground = art.definition().ground;
+        art.school()
+            .definition()
+            .slots
+            .iter()
+            .position(|&s| s == ground)
+            .expect("every technique needs a bound slot in its school")
+    }
+
+    pub fn base_name(self) -> &'static str {
+        self.technique().definition().grades[0].name
+    }
+
+    pub fn icon(self, air: bool) -> usize {
+        self.technique().definition().icons[usize::from(air)]
+    }
+
+    pub fn cooldown(self) -> u8 {
+        self.technique().definition().cooldown
+    }
+
     pub fn skill(self, p: &Progress) -> Skill {
-        let tier = p.tier();
-        let stats = p.stats();
-        let (name, effect, degrees, reach, distance) = match self {
-            Self::Heavy | Self::Plunge => {
-                let (name, effect, angle, radius, wave) = HEAVY[tier];
-                if self == Self::Plunge {
-                    (name, effect, 360., wave * stats.wave, 0.)
-                } else {
-                    (name, effect, angle, radius * stats.reach, 0.)
-                }
+        self.resolve(p.tier(), self.technique().school().stats(p))
+    }
+
+    // Preview and combat agree on the same form. A live swing already has
+    // the caster's immutable stats, including the current qigong investment.
+    pub(crate) fn resolve(self, tier: usize, stats: Stats) -> Skill {
+        let grade = self.technique().definition().grades[tier];
+        let (degrees, reach, distance) = match grade.range {
+            Range::Combo { multiplier } => (
+                grade.degrees,
+                self.data().reach * multiplier * stats.reach,
+                0.,
+            ),
+            Range::Cleave { wave, .. } if self == Self::Plunge => (360., wave * stats.wave, 0.),
+            Range::Cleave { radius, .. } => (grade.degrees, radius * stats.reach, 0.),
+            Range::Rush { radius, distance } => {
+                (grade.degrees, radius * stats.reach, distance * stats.dash)
             }
-            Self::Dash => {
-                let (name, effect, angle, radius, distance) = DASH[tier];
-                (
-                    name,
-                    effect,
-                    angle,
-                    radius * stats.reach,
-                    distance * stats.dash,
-                )
-            }
-            _ => {
-                let (name, effect, angle, scale) = CHAIN[tier];
-                (
-                    name,
-                    effect,
-                    angle,
-                    self.data().reach * scale * stats.reach,
-                    0.,
-                )
-            }
-        };
-        let degrees = if tier == 0 {
-            self.data().degrees
-        } else {
-            degrees
         };
         Skill {
-            name,
-            effect,
+            name: grade.name,
+            effect: grade.effect,
             tier,
             reach,
             degrees,

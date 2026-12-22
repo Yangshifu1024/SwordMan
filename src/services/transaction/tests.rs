@@ -1,0 +1,152 @@
+//! Authoritative service calls without a renderer, a dialogue or a key event.
+use super::*;
+use crate::{
+    character::WeaponId,
+    inventory::{CAPACITY, Stack},
+    quests::Stage,
+    wild::Kind,
+};
+use std::path::Path;
+
+fn scenario(label: &str, run: impl FnOnce(&mut Customer, &mut Session, &mut Arenas, &Path)) {
+    let folder =
+        std::env::temp_dir().join(format!("swordman-order-{label}-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let mut session = Session::open(folder.clone());
+    session.enter("听澜").unwrap();
+    let mut customer = Customer {
+        character: &mut Character::swordsman(CharacterId(1), "听澜", WeaponId(1)),
+        hero: &mut Hero::in_town(Npc::Herbalist.position()),
+        visit: &mut Visit::start(),
+        progress: &mut Progress::default(),
+        bag: &mut Bag::default(),
+        quests: &mut Quests::default(),
+    };
+    run(&mut customer, &mut session, &mut Arenas::default(), &folder);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn exact_order_is_atomic_and_bound_to_customer_merchant_and_save_revision() {
+    scenario("exact", |c, s, arenas, folder| {
+        let price = Product::SmallPill.price();
+        c.bag.gold = price * 5 - 1;
+        let order = c.prepare(Some(s), Order::Buy(Product::SmallPill, 5));
+        let revision = s.revision();
+        assert_eq!(c.execute(Some(s), arenas, &order).unwrap_err(), "金币不足");
+        c.bag.gold += 1;
+        let before = c.bag.clone();
+        c.hero.relocate(Hero::in_town(Npc::Trader.position()));
+        assert!(c.execute(Some(s), arenas, &order).is_err());
+        c.hero.relocate(Hero::in_town(Npc::Herbalist.position()));
+        c.hero.grounded = false;
+        assert!(c.execute(Some(s), arenas, &order).is_err());
+        c.hero.grounded = true;
+        c.character.id = CharacterId(2);
+        assert!(c.execute(Some(s), arenas, &order).is_err());
+        c.character.id = CharacterId(1);
+        c.visit.scene = Scene::Field(Region::Chama);
+        assert!(c.execute(Some(s), arenas, &order).is_err());
+        c.visit.scene = Scene::Town;
+        assert_eq!(*c.bag, before);
+        assert_eq!(s.revision(), revision);
+        c.execute(Some(s), arenas, &order).unwrap();
+        assert_eq!((c.bag.gold, c.bag.count(Item::SmallPill)), (0, 5));
+        assert_eq!(s.revision(), revision + 1);
+        assert_eq!(Session::open(folder.into()).snapshot().bag, *c.bag);
+    });
+}
+
+#[test]
+fn restock_obeys_cap_wallet_and_stack_space_without_selling_or_replaying() {
+    scenario("limits", |c, s, arenas, folder| {
+        let price = Product::Jinchuang.price();
+        c.bag.gold = price * 7;
+        c.bag.quick = Item::Jinchuang;
+        c.bag.medicine_cd = 90;
+        assert!(c.restock(s, Item::JadePill, 2).is_err());
+        assert!(c.restock(s, Item::Jinchuang, 0).is_err());
+        let first = c.restock(s, Item::Jinchuang, 3).unwrap();
+        assert_eq!(first.order, Order::Buy(Product::Jinchuang, 3));
+        c.execute(Some(s), arenas, &first).unwrap();
+        // Funding and capacity still suffice for a duplicate charge.
+        assert!(c.execute(Some(s), arenas, &first).is_err());
+        *s = Session::open(folder.into());
+        assert!(c.execute(Some(s), arenas, &first).is_err());
+        assert_eq!((c.bag.gold, c.bag.count(Item::Jinchuang)), (4 * price, 3));
+        let second = c.restock(s, Item::Jinchuang, 30).unwrap();
+        c.execute(Some(s), arenas, &second).unwrap();
+        assert_eq!((c.bag.gold, c.bag.count(Item::Jinchuang)), (0, 7));
+        assert_eq!(c.restock(s, Item::Jinchuang, 5).unwrap_err(), "金币不足");
+
+        c.bag.gold = 4 * price;
+        c.bag.slots = vec![Stack::new(Item::RareGear, 1); CAPACITY - 1];
+        c.bag.slots.push(Stack::new(Item::Jinchuang, 98));
+        let exact = c.prepare(Some(s), Order::Buy(Product::Jinchuang, 2));
+        assert_eq!(c.execute(Some(s), arenas, &exact).unwrap_err(), "行囊已满");
+        let third = c.restock(s, Item::Jinchuang, 3).unwrap();
+        c.execute(Some(s), arenas, &third).unwrap();
+        assert_eq!((c.bag.gold, c.bag.count(Item::Jinchuang)), (3 * price, 99));
+        assert_eq!(c.bag.medicine_cd, 90);
+        assert_eq!(c.bag.slots.len(), CAPACITY);
+        assert_eq!(c.restock(s, Item::Jinchuang, 2).unwrap_err(), "行囊已满");
+    });
+}
+
+#[test]
+fn competing_write_keeps_merchant_purchase_unpublished_across_retries() {
+    scenario("conflict", |c, s, arenas, folder| {
+        c.bag.gold = 1_000;
+        let order = c.restock(s, Item::LargePill, 5).unwrap();
+        let before = c.snapshot(Some(s));
+        let mut concurrent = Session::open(folder.into());
+        concurrent.enter("归舟").unwrap();
+        for _ in 0..2 {
+            assert!(c.execute(Some(s), arenas, &order).is_err());
+            assert_eq!(c.snapshot(Some(s)), before);
+            assert_eq!(
+                Session::open(folder.into()).snapshot(),
+                concurrent.snapshot()
+            );
+        }
+        *s = concurrent;
+        assert!(c.execute(Some(s), arenas, &order).is_err());
+    });
+}
+
+#[test]
+fn claims_and_training_use_the_same_durable_transaction_as_town_services() {
+    scenario("services", |c, s, arenas, folder| {
+        c.quests.refresh(1);
+        for _ in 0..10 {
+            c.quests.kill(Region::Chama, Kind::Wolf);
+        }
+        let task = c.prepare(Some(s), Order::Claim(Quest::Wolves));
+        assert!(c.execute(Some(s), arenas, &task).is_err());
+        c.hero.relocate(Hero::in_town(Npc::Inn.position()));
+        c.execute(Some(s), arenas, &task).unwrap();
+        assert_eq!(c.quests.stage(Quest::Wolves, c.progress.level), Stage::Done);
+        let duplicate = c.prepare(Some(s), Order::Claim(Quest::Wolves));
+        assert!(c.execute(Some(s), arenas, &duplicate).is_err());
+        c.character.inn = InnId(2);
+        let bind = c.prepare(Some(s), Order::Bind);
+        c.execute(Some(s), arenas, &bind).unwrap();
+        assert_eq!(c.character.inn, InnId::RAIN);
+        let training = c.prepare(Some(s), Order::Train(6));
+        c.execute(Some(s), arenas, &training).unwrap();
+        assert_eq!(c.progress.qigong[6], 1);
+        c.hero.relocate(Hero::in_town(Npc::Coach.position()));
+        let reset = c.prepare(Some(s), Order::Respec);
+        let fee = c.progress.respec_cost();
+        c.execute(Some(s), arenas, &reset).unwrap();
+        assert_eq!(c.progress.spent(), 0);
+        c.hero.relocate(Hero::in_town(Npc::Smith.position()));
+        let (gold, sand) = c.progress.enhance_cost().unwrap();
+        c.bag.grant(0, &[Stack::new(Item::Sand, sand)]).unwrap();
+        let forge = c.prepare(Some(s), Order::Enhance);
+        c.execute(Some(s), arenas, &forge).unwrap();
+        assert_eq!(c.progress.enhancement, 1);
+        assert_eq!(c.bag.gold, Quest::Wolves.details().gold - fee - gold);
+        assert_eq!(Session::open(folder.into()).snapshot(), c.snapshot(Some(s)));
+    });
+}

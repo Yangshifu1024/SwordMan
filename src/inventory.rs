@@ -179,7 +179,9 @@ impl Bag {
         {
             return Err("快捷药品或自动服药设置无效".into());
         }
-        if self.pity > 150 || self.unlocked.iter().any(|product| !product.cosmetic()) {
+        if self.pity > crate::balance::PITY_LIMIT
+            || self.unlocked.iter().any(|product| !product.cosmetic())
+        {
             return Err("掉落保底或装饰记录无效".into());
         }
         Ok(())

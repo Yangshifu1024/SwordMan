@@ -1,10 +1,8 @@
-//! Dialogue stages one operation on a caller-owned profile. The caller checks
-//! reachability, resolves travel destinations and publishes only a saved result.
+//! Dialogue owns menu state and frozen terms. Confirmed orders and headless
+//! requests use the same validation, settlement and persistence path.
 use crate::{
-    character::InnId,
     inventory::{CAPACITY, Item, Product},
     quests::{Npc, Quest},
-    recall,
     save::Profile,
     scene::Region,
     settings::Settings,
@@ -12,8 +10,10 @@ use crate::{
 use bevy::prelude::{ButtonInput, KeyCode};
 
 mod quote;
+mod transaction;
 use quote::Quote;
 pub(crate) use quote::{Controls, Icon, Line, Offer, Screen, Tone};
+pub(crate) use transaction::{Customer, Order, snapshot};
 
 const FARE: u64 = 12;
 
@@ -102,7 +102,6 @@ impl Dialogue {
 
     fn menu(&self, p: &Profile) -> Vec<Action> {
         use Action::*;
-        use Product::*;
         use Region::*;
         if self.returning {
             return vec![Ferry];
@@ -112,7 +111,7 @@ impl Dialogue {
             options.push(Claim(q));
         }
         match self.npc {
-            Npc::Inn => options.extend([Bind, Rest, Buy(Cake)]),
+            Npc::Inn => options.extend([Bind, Rest]),
             Npc::Clerk => {
                 let regions = match p.progress.level {
                     0..=11 => [Chama, Pine],
@@ -125,15 +124,10 @@ impl Dialogue {
             }
             Npc::Keeper | Npc::Granny => {}
             Npc::Coach => options.extend([Skills, Respec]),
-            Npc::Smith => options.extend([Enhance, Preview, Buy(Tassel)]),
-            Npc::Ink => {
-                options.extend([Mark(Pine), Buy(FishSeal)]);
-                if p.quests.pine_unlocked() {
-                    options.push(Buy(PineSeal));
-                }
-            }
-            Npc::Herbalist => options.extend([Buy(Jinchuang), Buy(SmallPill), Buy(LargePill)]),
-            Npc::Trader => options.extend([Sell, Buy(TravelPack), Buy(JourneyPack)]),
+            Npc::Smith => options.extend([Enhance, Preview]),
+            Npc::Ink => options.push(Mark(Pine)),
+            Npc::Herbalist => {}
+            Npc::Trader => options.push(Sell),
             Npc::Boatman => options.push(Ferry),
             Npc::Driver => options.push(if p.quests.rescued() {
                 SouthGate
@@ -141,6 +135,13 @@ impl Dialogue {
                 Rescue
             }),
         }
+        options.extend(
+            transaction::stock(self.npc)
+                .iter()
+                .copied()
+                .filter(|product| *product != Product::PineSeal || p.quests.pine_unlocked())
+                .map(Buy),
+        );
         options.push(Talk);
         options
     }
@@ -201,10 +202,21 @@ impl Dialogue {
         }
     }
 
+    // Isolated dialogue tests and the campaign supply their own profile store.
+    #[cfg(test)]
     pub fn input(
         &mut self,
         keys: &ButtonInput<KeyCode>,
         staged: &mut Profile,
+    ) -> Result<Effect, String> {
+        self.dispatch(keys, &staged.clone(), |order| order.apply(staged))
+    }
+
+    pub(crate) fn dispatch(
+        &mut self,
+        keys: &ButtonInput<KeyCode>,
+        staged: &Profile,
+        confirm_order: impl FnOnce(Order) -> Result<Effect, String>,
     ) -> Result<Effect, String> {
         use Action::*;
         use KeyCode::*;
@@ -256,10 +268,9 @@ impl Dialogue {
         }
         if quick
             && let Buy(product) = action
-            && let &[(item, 1)] = product.contents()
+            && matches!(product.contents(), [(_, 1)])
         {
-            staged.bag.quick = item;
-            return Ok(Effect::Save(format!("快捷药品已设为{}", item.name())));
+            return confirm_order(Order::Quick(product));
         }
         if vertical != 0 || horizontal != 0 {
             match action {
@@ -294,68 +305,24 @@ impl Dialogue {
             self.quote = current;
             return Err("报价已更新，请再次确认".into());
         }
-        let result = match action {
-            Claim(q) => {
-                staged
-                    .quests
-                    .deliver(q, self.npc, &mut staged.progress, &mut staged.bag)?;
-                Effect::Save(format!("{}    {}", q.name(), q.reward()))
+        let order = match action {
+            Claim(q) => Order::Claim(q),
+            Bind => Order::Bind,
+            Rest => Order::Rest,
+            Respec => Order::Respec,
+            Enhance => Order::Enhance,
+            Buy(product) => Order::Buy(product, self.order_size(staged, product)),
+            Sell => Order::Sell(self.selling.clone()),
+            Ferry => Order::Ferry,
+            Rescue => Order::Rescue,
+            SouthGate => Order::SouthGate,
+            Talk | Preview => {
+                self.detail = None;
+                return Ok(Effect::None);
             }
-            Bind => {
-                if staged.inn == InnId::RAIN {
-                    return Err("已在此落脚".into());
-                }
-                recall::bind(&mut staged.inn, InnId::RAIN, true)?;
-                Effect::Save("已登记听雨客栈".into())
-            }
-            Rest => {
-                if staged.life <= 0 {
-                    return Err("败北后无法歇脚".into());
-                }
-                let max = staged.progress.stats().max_life;
-                if staged.life >= max {
-                    return Err("气血已满".into());
-                }
-                staged.life = max;
-                Effect::Save("气血已回满".into())
-            }
-            Respec => {
-                let returned = staged
-                    .progress
-                    .respec(&mut staged.bag.gold, &mut staged.life)?;
-                Effect::Save(format!("已返还 {returned} 点气功"))
-            }
-            Enhance => {
-                staged.bag.enhance(&mut staged.progress)?;
-                Effect::Save(format!("破晓已强化至 +{}", staged.progress.enhancement))
-            }
-            Buy(product) => {
-                let qty = self.order_size(staged, product);
-                staged
-                    .bag
-                    .buy(product, qty, staged.quests.pine_unlocked())?;
-                Effect::Save(format!("购得 {} × {qty}", product.name()))
-            }
-            Sell => {
-                let received = staged.bag.sell(&self.selling)?;
-                Effect::Save(format!("出售杂物得 {received} 金"))
-            }
-            Ferry => {
-                if !staged.quests.ferry_open() {
-                    return Err("渡船尚未复航".into());
-                }
-                staged.bag.spend(FARE, &[])?;
-                Effect::Ferry
-            }
-            Rescue => {
-                staged.quests.rescue()?;
-                staged.quests.refresh(staged.progress.level);
-                Effect::Save("救出马夫    红绳指向白芦渡，马铃沾了松烟岭的烟灰".into())
-            }
-            SouthGate => Effect::SouthGate,
-            Talk | Preview => Effect::None,
             Mark(_) | Skills => unreachable!("immediate actions never open a detail page"),
         };
+        let result = confirm_order(order)?;
         self.detail = None;
         Ok(result)
     }
@@ -372,7 +339,7 @@ fn wrap(value: usize, delta: isize, count: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{inventory::Stack, wild::Kind};
+    use crate::{character::InnId, inventory::Stack, wild::Kind};
     use KeyCode::*;
     use quote::forge;
 

@@ -1,3 +1,4 @@
+mod balance;
 mod character;
 mod chime;
 mod combat;

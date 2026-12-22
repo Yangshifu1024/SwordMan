@@ -124,15 +124,8 @@ pub fn settle(
                 let Some(m) = arena.mobs.iter().find(|m| m.id() == id && m.hp == 0) else {
                     continue;
                 };
-                use crate::inventory::EnemyRank::*;
                 let rank = m.kind.rank();
-                let xp = match rank {
-                    Normal => 10,
-                    Enhanced => 18,
-                    Elite => 95,
-                    Leader => 180,
-                    Boss => 450,
-                };
+                let xp = rank.encounter().xp;
                 q.kill(region, m.kind);
                 let mut stacks = bag.field_loot(rank, m.level);
                 if region == crate::scene::Region::Chama

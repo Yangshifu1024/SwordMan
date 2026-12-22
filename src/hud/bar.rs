@@ -83,7 +83,7 @@ fn air_and_medicine_cues_keep_the_rebound_keys_and_last_cooldown_tick() {
     assert_eq!(caption(1, &settings, &hero, false, 0), "I  震地");
     assert_eq!(caption(4, &settings, &hero, false, 9900), "O  ×9900");
     assert_eq!(countdown(MEDICINE_TICKS), "3.0s");
-    assert_eq!(countdown(COOLDOWN.into()), "0.5s");
+    assert_eq!(countdown(crate::combat::COOLDOWN.into()), "0.5s");
     assert_eq!(countdown(1), "0.1s");
     assert_eq!(countdown(0), "");
 }

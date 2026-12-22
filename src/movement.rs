@@ -248,7 +248,7 @@ fn step(
     let mut players = Vec::new();
     for (character, visit, hero, progress) in &mut actors {
         let h = hero.into_inner();
-        h.stats = progress.stats();
+        h.stats = character.school.stats(progress);
         h.previous = h.center;
         let alive = !input.paused && h.combat.life > 0;
         let moving = alive && h.combat.stop == 0;
@@ -260,7 +260,8 @@ fn step(
             if !h.combat.diving() {
                 h.jump();
             }
-            h.combat.begin(
+            h.combat.begin_for(
+                character.school,
                 !h.grounded,
                 progress,
                 matches!(visit.scene, Scene::Field(_)),

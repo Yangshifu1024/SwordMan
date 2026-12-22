@@ -1,12 +1,11 @@
 //! Character, qigong and quest journal. Values come directly from the
 //! profile, including all derived attributes and the attack's effective range.
-use super::{Profile, QIGONG, SEALS, paper::*};
+use super::{Profile, SEALS, paper::*};
 use crate::{
-    progression::{MAX_RANK, Progress, Stats},
+    progression::{MAX_RANK, Stats},
     quests::{Quest, Stage},
 };
 use bevy::prelude::*;
-const CHAPTERS: [&str; 4] = ["外功", "内功", "身法", "剑意"];
 const TRIM: [Color; 4] = [
     Color::srgb_u8(246, 161, 122),
     JADE,
@@ -16,7 +15,7 @@ const TRIM: [Color; 4] = [
 
 pub fn character(ui: &mut Canvas, p: &Profile) {
     let progress = &p.progress;
-    let s = progress.stats();
+    let s = p.school.stats(progress);
     ui.title("侠 客 录", "");
     ui.text(219., 25., 22., PAPER, &p.name);
     ui.text(
@@ -112,9 +111,9 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         301.,
         21.,
         GOLD,
-        format!("破晓   +{}", progress.enhancement),
+        format!("{}   +{}", p.weapon.name(), progress.enhancement),
     );
-    ui.text(x + 79., 335., 14., MUTED, "双手重剑");
+    ui.text(x + 79., 335., 14., MUTED, p.weapon.kind_name());
     ui.rect(580., 306., 1., 44., LINE);
     ui.text(
         598.,
@@ -127,7 +126,7 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
             progress.glow()
         ),
     );
-    ui.text(x, 391., 16., MUTED, "太玄剑经");
+    ui.text(x, 391., 16., MUTED, p.school.definition().scripture);
     ui.text(
         x + 100.,
         390.,
@@ -142,7 +141,11 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         29.,
         16.,
         PAPER,
-        format!("重剑武诀    第 {} 阶", progress.tier() + 1),
+        format!(
+            "{}    第 {} 阶",
+            p.school.definition().manual,
+            progress.tier() + 1
+        ),
     );
     ui.primary(28., 449., 199., "Enter     查看武功");
     ui.close();
@@ -168,26 +171,16 @@ fn effect(i: usize, s: Stats) -> String {
         _ => format!("{:.1}%", (s.chain_multiplier(10) - 1.) * 100.),
     }
 }
-const TRAITS: [&str; 16] = [
-    "攻击力",
-    "忽视护体",
-    "会心概率",
-    "会心伤害",
-    "气血上限",
-    "护体",
-    "击杀回血",
-    "药品效果",
-    "移动速度",
-    "闪避概率",
-    "二段跳与空中移动",
-    "突进距离与伤害",
-    "剑招攻击范围",
-    "连斩速度",
-    "震地半径与伤害",
-    "十层连击增伤",
-];
-pub fn training(ui: &mut Canvas, p: &Progress, sel: usize, status: &str, failed: bool) {
-    ui.title("太 玄 剑 经", "四篇十六门");
+pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, failed: bool) {
+    let def = profile.school.definition();
+    let p = &profile.progress;
+    let heading = def
+        .scripture
+        .chars()
+        .map(|ch| ch.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    ui.title(&heading, "四篇十六门");
     ui.right(
         405.,
         22.,
@@ -210,7 +203,7 @@ pub fn training(ui: &mut Canvas, p: &Progress, sel: usize, status: &str, failed:
         let y = 88. + j as f32 * 85.;
         ui.rect(28., y, 35., 76., INK);
         ui.frame(28., y, 35., 76., LINE);
-        let mut name = CHAPTERS[j].chars();
+        let mut name = def.chapters[j].chars();
         ui.center(
             28.,
             y,
@@ -221,7 +214,7 @@ pub fn training(ui: &mut Canvas, p: &Progress, sel: usize, status: &str, failed:
             format!("{}\n{}", name.next().unwrap(), name.next().unwrap()),
         );
     }
-    for (i, name) in QIGONG.into_iter().enumerate() {
+    for (i, name) in def.qigong.into_iter().enumerate() {
         let x = 70. + (i % 4) as f32 * 128.;
         let y = 88. + (i / 4) as f32 * 85.;
         let rank = p.qigong[i];
@@ -268,7 +261,7 @@ pub fn training(ui: &mut Canvas, p: &Progress, sel: usize, status: &str, failed:
     ui.gradient(x, 88., 242., 331., PANEL, INK, true);
     ui.frame(x, 88., 242., 331., LINE);
     ui.image(x + 79., 98., 84., 84., ui.glyph(sel));
-    ui.center(x, 184., 242., 32., 23., PAPER, QIGONG[sel]);
+    ui.center(x, 184., 242., 32., 23., PAPER, def.qigong[sel]);
     let rank = p.qigong[sel];
     ui.center(
         x,
@@ -277,7 +270,7 @@ pub fn training(ui: &mut Canvas, p: &Progress, sel: usize, status: &str, failed:
         21.,
         14.,
         TRIM[sel / 4],
-        format!("{}篇    ·    第 {} 重", CHAPTERS[sel / 4], rank),
+        format!("{}篇    ·    第 {} 重", def.chapters[sel / 4], rank),
     );
     for i in 0..MAX_RANK {
         ui.rect(
@@ -288,16 +281,16 @@ pub fn training(ui: &mut Canvas, p: &Progress, sel: usize, status: &str, failed:
             if i < rank { GOLD } else { LINE },
         );
     }
-    ui.center(x, 275., 242., 25., 15., MUTED, TRAITS[sel]);
+    ui.center(x, 275., 242., 25., 15., MUTED, def.traits[sel]);
     let mut next = p.clone();
     let preview = if rank == MAX_RANK {
-        format!("{}    已满", effect(sel, p.stats()))
+        format!("{}    已满", effect(sel, profile.school.stats(p)))
     } else {
         next.qigong[sel] += 1;
         format!(
             "{}    →    {}",
-            effect(sel, p.stats()),
-            effect(sel, next.stats())
+            effect(sel, profile.school.stats(p)),
+            effect(sel, profile.school.stats(&next))
         )
     };
     ui.center(x, 306., 242., 27., 19., JADE, preview);

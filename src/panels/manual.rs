@@ -3,7 +3,7 @@
 use super::paper::*;
 use crate::{
     character::Character,
-    combat::{COOLDOWN, Strike},
+    combat::Strike,
     progression::{Progress, SKILL_LEVELS},
     settings::Settings,
 };
@@ -61,7 +61,7 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
         31.,
         15.,
         JADE,
-        format!("剑客   ·   第 {} 阶", active + 1),
+        format!("{}   ·   第 {} 阶", c.school.definition().name, active + 1),
     );
     ui.text(
         389.,
@@ -77,7 +77,7 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
     ui.right(585., 22., 247., 36., 16., GOLD, next);
     let slots = c.slots();
     ui.center(26., 79., 59., 24., 14., MUTED, "等级");
-    for (slot, name) in ["连斩", "重劈", "突进"].into_iter().enumerate() {
+    for (slot, name) in slots.map(Strike::base_name).into_iter().enumerate() {
         let x = 89. + 147. * slot as f32;
         ui.key(x + 1., 81., 75., &settings.key_label(slot + 5));
         ui.center(x + 77., 79., 61., 24., 16., ACCENTS[slot], name);
@@ -106,7 +106,13 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
             let at = Selection { tier, slot };
             let selected = focus == at;
             ui.rect(x, y, 142., 41., bg);
-            ui.image(x + 4., y + 3., 35., 35., ui.skills.0[tier][slot].clone());
+            ui.image(
+                x + 4.,
+                y + 3.,
+                35.,
+                35.,
+                ui.skills.0[tier][kind.icon(false)].clone(),
+            );
             if !learned && !selected {
                 ui.rect(x + 4., y + 3., 35., 35., Color::srgba_u8(5, 23, 30, 76));
             }
@@ -185,7 +191,13 @@ fn detail(ui: &mut Canvas, kind: Strike, p: &Progress, focus: Selection) {
     ui.gradient(545., 83., 291., 340., PANEL, DARK, true);
     ui.frame(545., 83., 291., 340., LINE);
     ui.rect(545., 83., 291., 2., color);
-    ui.image(562., 100., 80., 80., ui.skills.0[tier][slot].clone());
+    ui.image(
+        562.,
+        100.,
+        80.,
+        80.,
+        ui.skills.0[tier][kind.icon(false)].clone(),
+    );
     ui.text(
         656.,
         99.,
@@ -199,7 +211,7 @@ fn detail(ui: &mut Canvas, kind: Strike, p: &Progress, focus: Selection) {
         155.,
         14.,
         MUTED,
-        format!("冷却    {:.1} 秒", COOLDOWN as f32 / 60.),
+        format!("冷却    {:.1} 秒", kind.cooldown() as f32 / 60.),
     );
     ui.text(563., 193., 16., color, skill.effect);
     ui.text(563., 222., 15., PAPER, range);

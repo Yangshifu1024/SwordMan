@@ -17,7 +17,7 @@ use bevy::{
 };
 use std::{f32::consts::FRAC_PI_2, path::Path};
 
-pub(crate) const MODEL: &str = "embedded://swordman/kestrel.glb";
+pub(crate) const MODEL: &str = crate::character::School::Swordsman.definition().model;
 
 /// Gameplay and startup systems must ignore offscreen views and their lights.
 #[derive(Component)]
@@ -207,7 +207,7 @@ fn bind(
             continue;
         };
         crate::outfit::bind(&mut cmd, id, name.as_str());
-        if name.as_str() == "Grip" {
+        if name.as_str() == crate::character::School::Swordsman.definition().grip {
             cmd.entity(id).insert(crate::feedback::Grip);
         }
         if let Some(joint) = joint {

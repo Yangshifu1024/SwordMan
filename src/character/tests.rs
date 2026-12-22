@@ -1,0 +1,97 @@
+use super::*;
+use crate::{
+    combat::{Combat, Strike::*},
+    input::SlotInput,
+    progression::{Progress, SKILL_LEVELS},
+};
+use std::collections::HashSet;
+
+#[test]
+fn legacy_ids_and_training_order_are_independent_of_presentation() {
+    let school: School = serde_json::from_str(r#""Swordsman""#).unwrap();
+    let weapon: Weapon = serde_json::from_str(r#"{"Daybreak":73}"#).unwrap();
+    assert_eq!(school, School::Swordsman);
+    assert_eq!(school.starter(WeaponId(73)), weapon);
+    assert_eq!(serde_json::to_string(&school).unwrap(), r#""Swordsman""#);
+    assert_eq!(
+        serde_json::to_string(&weapon).unwrap(),
+        r#"{"Daybreak":73}"#
+    );
+    assert!(school.accepts(weapon));
+    assert!(!school.accepts(school.starter(WeaponId(0))));
+    assert!(serde_json::from_str::<School>(r#""Unknown""#).is_err());
+    assert!(serde_json::from_str::<Weapon>(r#"{"Unknown":73}"#).is_err());
+    let def = school.definition();
+    assert_eq!(
+        def.qigong.join(" "),
+        "力劈华山 破甲劲 凝神诀 贯虹劲 培元功 铁布衫 回春诀 长生诀 踏雪无痕 移形换影 燕子三抄水 流星赶月 横扫千军 举重若轻 剑荡八荒 万剑归宗"
+    );
+    assert!(def.traits.iter().all(|t| !t.is_empty()));
+    assert_eq!(def.chapters.len() * 4, def.qigong.len());
+}
+
+#[test]
+fn all_motion_and_icon_references_resolve_to_the_same_three_techniques() {
+    let def = School::Swordsman.definition();
+    assert_eq!(def.slots, [Light, Heavy, Dash]);
+    assert_eq!(def.slots.map(|s| s.icon(false)), [0, 1, 2]);
+    assert_eq!(def.slots.map(|s| s.icon(true)), [6, 7, 2]);
+    let mut clips = HashSet::new();
+    for strike in Strike::ALL {
+        let motion = strike.data();
+        assert!(!motion.clip.is_empty() && clips.insert(motion.clip));
+        assert!(motion.start < motion.end && motion.end <= motion.length);
+        assert!(motion.damage > 0 && motion.reach > 0.);
+        assert_eq!(strike.skill(&Progress::default()).reach, motion.reach);
+        assert_eq!(
+            strike.technique().definition().ground,
+            def.slots[strike.slot()]
+        );
+    }
+    assert_eq!(def.combo.ground[0], def.slots[0]);
+    assert_eq!(
+        def.combo.air[0],
+        def.slots[0].technique().definition().airborne
+    );
+    for (i, (start, end)) in def.combo.windows.into_iter().enumerate() {
+        let motion = def.combo.ground[i].data();
+        assert!(motion.end <= start && start <= end && end < motion.length);
+    }
+}
+
+#[test]
+fn commands_and_preview_agree_for_all_twenty_one_ground_and_air_forms() {
+    let actor = Character::swordsman(CharacterId(9), "听澜", WeaponId(97));
+    let slots = actor.slots();
+    let mut names = HashSet::new();
+    for (tier, level) in SKILL_LEVELS.into_iter().enumerate() {
+        let mut progress = Progress { level, ..default() };
+        if tier > 0 {
+            for index in [11, 12, 14] {
+                progress.train(index).unwrap();
+            }
+        }
+        for (slot, kind) in slots.into_iter().enumerate() {
+            assert_eq!(kind.slot(), slot);
+            assert!(names.insert(kind.skill(&progress).name));
+            for air in [false, true] {
+                let mut input = [SlotInput::default(); 3];
+                input[slot].pressed = true;
+                let mut combat = Combat::default();
+                combat.read(input, air, slots);
+                combat.begin_for(actor.school, air, &progress, true);
+                let swing = combat.swing.as_ref().unwrap();
+                let expected = if air {
+                    [Air1, Plunge, Dash][slot]
+                } else {
+                    kind
+                };
+                assert_eq!(swing.kind, expected);
+                assert_eq!(swing.skill.tier, tier);
+                assert_eq!(swing.skill, expected.skill(&progress));
+                assert_eq!(combat.cooldown[slot], 30);
+            }
+        }
+    }
+    assert_eq!(names.len(), 21);
+}
