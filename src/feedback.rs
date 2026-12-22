@@ -1,10 +1,13 @@
 //! One transparent batch for reach cues, enemy warnings and combat effects.
 //! Every sword trail sample comes from the animated two-handed grip.
 use crate::{
+    character::LocalPlayer,
     combat::{RADIUS, Strike},
     court,
-    enemy::{Arena, THREAT},
+    enemy::THREAT,
     movement::Hero,
+    scene::{Arenas, Scene},
+    town::Visit,
     view::PITCH,
 };
 use bevy::{
@@ -29,7 +32,7 @@ impl Plugin for Feedback {
 pub struct Grip;
 #[derive(Component, Default)]
 struct Trail {
-    kind: Option<Strike>,
+    attack: Option<(Scene, u64, Strike)>,
     face: Vec2,
     samples: Vec<(u64, Vec3, Vec3)>,
 }
@@ -140,18 +143,20 @@ impl Paint {
     fn sword(
         &mut self,
         hero: &Hero,
+        scene: Scene,
         feet: Vec3,
         trail: &mut Trail,
         grip: Option<&GlobalTransform>,
     ) {
         let c = &hero.combat;
-        let kind = c.swing.map(|a| a.kind);
-        if kind != trail.kind || c.face != trail.face || c.tick == 0 {
+        // Travel and repeated cuts can keep both the same clip and facing.
+        let attack = c.swing.as_ref().map(|a| (scene, a.started_at, a.kind));
+        if attack != trail.attack || c.face != trail.face || c.tick == 0 {
             trail.samples.clear();
             trail.face = c.face;
-            trail.kind = kind;
+            trail.attack = attack;
         }
-        let Some(a) = c.swing else {
+        let Some(a) = &c.swing else {
             return;
         };
         let d = a.kind.data();
@@ -241,14 +246,16 @@ impl Paint {
 }
 
 fn draw(
-    hero: Res<Hero>,
-    arena: Res<Arena>,
+    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    arenas: Res<Arenas>,
     time: Res<Time<Fixed>>,
     grips: Query<&GlobalTransform, With<Grip>>,
     batch: Single<(&Mesh3d, &mut Visibility, &mut Trail)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let (mesh, mut vis, mut trail) = batch.into_inner();
+    let (hero, visit) = player.into_inner();
+    let arena = arenas.get(visit.scene);
     let c = &hero.combat;
     let alpha = if c.stop > 0 {
         1.
@@ -299,7 +306,7 @@ fn draw(
             brush.spark(p + Vec3::Y * 0.83, 1. - m.fallen as f32 / 20., RED);
         }
     }
-    brush.sword(&hero, feet, &mut trail, grips.iter().next());
+    brush.sword(hero, visit.scene, feet, &mut trail, grips.iter().next());
     if let Some((origin, age)) = c.wave {
         let t = age as f32 / 28.;
         let p = origin + Vec3::Y * 0.068;

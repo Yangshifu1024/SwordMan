@@ -1,6 +1,8 @@
 use crate::{
+    character::LocalPlayer,
     combat::Strike,
     movement::{Hero, JUMP_SPEED},
+    town::Visit,
 };
 use avian3d::prelude::SpatialQuery;
 use bevy::animation::AnimationTargetId;
@@ -187,7 +189,7 @@ fn bind(
 }
 
 fn pose(
-    hero: Res<Hero>,
+    hero: Single<&Hero, With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
     mut model: Single<&mut Transform, With<Kestrel>>,
@@ -201,7 +203,7 @@ fn pose(
     model.translation = hero.feet(alpha);
     // A slight side-on guard keeps the blade visible when running along the view axis.
     let guard_angle = 0.36 * hero.yaw.sin().powi(6);
-    let attack = hero.combat.swing;
+    let attack = hero.combat.swing.as_ref();
     let dir = hero.combat.face;
     let yaw = if attack.is_some() {
         (-dir.y).atan2(dir.x)
@@ -237,7 +239,7 @@ fn pose(
                         || (hero.grounded
                             && (!hero.running() || a.kind == Strike::Plunge && a.t <= 18)) =>
                 {
-                    if idx == 1 && a.kind == Strike::Rising && a.hits == 0 && a.t > 7 {
+                    if idx == 1 && a.kind == Strike::Rising && !a.has_hit() && a.t > 7 {
                         (0, 0.)
                     } else {
                         (5 + a.kind as usize, a.animation_frame())
@@ -271,26 +273,22 @@ fn pose(
 }
 
 pub(crate) fn follow(
-    mut hero: ResMut<Hero>,
+    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
-    visit: Res<crate::town::Visit>,
-    mut atlas: Local<bool>,
+    mut placement: Local<Option<u64>>,
 ) {
+    let (hero, visit) = player.into_inner();
     if visit.map {
         let angle = crate::town::OVERHEAD;
         camera.rotation = Quat::from_rotation_x(-angle);
         camera.translation =
             crate::town::ORIGIN + vec3(4., 0., 3.) + vec3(0., angle.sin(), angle.cos()) * 180.;
-        *atlas = true;
+        *placement = None;
         return;
     }
-    if *atlas {
-        hero.reset = true;
-        *atlas = false;
-    }
-    let pitch = if visit.town {
+    let pitch = if visit.in_town() {
         crate::town::PITCH
     } else {
         PITCH
@@ -298,7 +296,7 @@ pub(crate) fn follow(
     camera.rotation = Quat::from_rotation_x(-pitch);
     let feet = hero.feet(fixed.overstep_fraction());
     let mut focus = feet;
-    if visit.town {
+    if visit.in_town() {
         // Ease north a little so the three storeys fit above the approaching hero.
         let distance = (feet - crate::town::ORIGIN).xz().distance(vec2(0., -55.));
         let t = ((20. - distance) / 15.).clamp(0., 1.);
@@ -307,9 +305,9 @@ pub(crate) fn follow(
     // Track terrain height, but only partly track the arc to keep the landing in view.
     focus.y = 1.34 + hero.support_y.lerp(feet.y, 0.2);
     let target = focus + Vec3::new(0., pitch.sin(), pitch.cos()) * 25.;
-    if hero.reset {
+    if *placement != Some(hero.placement) {
         camera.translation = target;
-        hero.reset = false;
+        *placement = Some(hero.placement);
     } else {
         let dt = time.delta_secs();
         let next = camera.translation.lerp(target, 1. - (-12. * dt).exp());
@@ -319,7 +317,7 @@ pub(crate) fn follow(
 }
 
 fn markers(
-    hero: Res<Hero>,
+    hero: Single<&Hero, With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     query: SpatialQuery,
     mut marks: Query<(

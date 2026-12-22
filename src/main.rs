@@ -1,3 +1,4 @@
+mod character;
 mod combat;
 mod court;
 mod demo;
@@ -5,10 +6,12 @@ mod demon;
 mod enemy;
 mod feedback;
 mod hud;
+mod input;
 mod loading;
 mod movement;
 mod pacing;
 mod profile;
+mod scene;
 mod settings;
 mod town;
 mod view;
@@ -44,6 +47,7 @@ fn main() {
             }),
         PhysicsPlugins::default(),
         movement::Movement,
+        input::LocalControls,
         view::Presentation,
         hud::Hud,
         demon::Models,
@@ -76,10 +80,11 @@ fn main() {
         );
     }
     if battle_demo || battle {
-        app.insert_resource(enemy::Arena::battle());
+        *app.world_mut()
+            .resource_mut::<scene::Arenas>()
+            .get_mut(default()) = enemy::Arena::battle();
     } else if !demo && !practice {
-        app.insert_resource(town::Visit::start())
-            .insert_resource(movement::Hero::in_town(town::SPAWN));
+        input::start_in_town(&mut app);
     }
     let profile = std::env::args().any(|a| a == "--profile");
     let scripted = demo

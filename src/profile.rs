@@ -1,8 +1,11 @@
 //! Opt-in benchmark. Simulation is repeatable, all durations use the wall clock.
 use crate::{
+    character::LocalPlayer,
     demo,
     enemy::Arena,
-    movement::{Hero, read_keys},
+    input::read_keys,
+    movement::Hero,
+    scene::Arenas,
     town::{SPAWN, Visit},
 };
 use bevy::{
@@ -175,9 +178,8 @@ fn begin(mut run: ResMut<Run>, mut exit: MessageWriter<AppExit>) {
 fn drive(
     run: Res<Run>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut hero: ResMut<Hero>,
-    mut arena: ResMut<Arena>,
-    mut visit: ResMut<Visit>,
+    player: Single<(&mut Hero, &mut Visit), With<LocalPlayer>>,
+    mut arenas: ResMut<Arenas>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
@@ -188,15 +190,16 @@ fn drive(
     let i = run.frame % FRAMES;
     let scene = run.frame / FRAMES;
     if i == 0 {
+        let (mut hero, mut visit) = player.into_inner();
         *visit = Visit::start();
-        *hero = Hero::in_town(SPAWN);
+        hero.reset_to(Hero::in_town(SPAWN));
         match scene {
-            2 => *hero = Hero::in_town(vec2(40., 0.)),
+            2 => hero.reset_to(Hero::in_town(vec2(40., 0.))),
             3 => visit.map = true,
             4 => {
                 *visit = default();
-                *hero = default();
-                *arena = Arena::battle();
+                hero.reset_to(Hero::default());
+                *arenas.get_mut(visit.scene) = Arena::battle();
             }
             _ => {}
         }

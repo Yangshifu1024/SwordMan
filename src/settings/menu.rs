@@ -1,5 +1,5 @@
 use super::*;
-use crate::town::Visit;
+use crate::{character::LocalPlayer, town::Visit};
 use Action::*;
 use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 
@@ -120,7 +120,7 @@ pub(super) fn input(
     mut prefs: ResMut<Settings>,
     path: Res<Store>,
     mut clock: ResMut<Time<Virtual>>,
-    visit: Res<Visit>,
+    visit: Single<&Visit, With<LocalPlayer>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     buttons: Query<(&Action, &RelativeCursorPosition)>,
@@ -799,7 +799,6 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<Visit>()
             .init_resource::<Menu>()
             .init_resource::<Settings>()
             .insert_resource(Store(file.clone()))
@@ -808,10 +807,11 @@ mod tests {
             focused: true,
             ..default()
         });
-        app.world_mut().resource_mut::<Visit>().map = true;
+        let player = app.world_mut().spawn((LocalPlayer, Visit::start())).id();
+        app.world_mut().get_mut::<Visit>(player).unwrap().map = true;
         press(&mut app, Escape);
         assert!(!app.world().resource::<Menu>().open);
-        app.world_mut().resource_mut::<Visit>().map = false;
+        app.world_mut().get_mut::<Visit>(player).unwrap().map = false;
         for key in [Escape, ArrowDown, Enter, Escape] {
             press(&mut app, key);
         }

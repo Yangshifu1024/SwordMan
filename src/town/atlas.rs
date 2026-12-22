@@ -1,21 +1,22 @@
 //! The map uses the same camera, meshes and landmarks as the walkable town.
 use super::*;
+use crate::{character::LocalPlayer, hud::PlayerName};
 use bevy::{camera::ScalingMode, light::CascadeShadowConfig};
 
 pub(super) fn lens(
-    visit: Res<Visit>,
+    visit: Single<&Visit, With<LocalPlayer>>,
     mut camera: Single<&mut Projection, With<Camera3d>>,
     mut shadows: Single<&mut CascadeShadowConfig>,
     mut prior: Local<Option<(bool, bool)>>,
 ) {
-    let mode = (visit.town, visit.map);
+    let mode = (visit.in_town(), visit.map);
     if *prior == Some(mode) {
         return;
     }
     *prior = Some(mode);
     let (min_width, min_height) = if visit.map {
         (188., 144.)
-    } else if visit.town {
+    } else if visit.in_town() {
         (15., 16.2)
     } else {
         (10., 10.3)
@@ -40,11 +41,11 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
             let site = &SITES[n];
             if font.is_some() { site.name } else { site.en }
         } else if font.is_some() {
-            "◆ 隼"
+            ""
         } else {
             "YOU"
         };
-        cmd.spawn((
+        let mut marker = cmd.spawn((
             Key(i),
             Text::new(label),
             TextFont::from_font_size(if bridge {
@@ -71,14 +72,17 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
                 Color::srgb_u8(176, 55, 23)
             }),
         ));
+        if i.is_none() {
+            marker.insert(PlayerName("◆ "));
+        }
     }
 }
 pub(super) fn labels(
-    visit: Res<Visit>,
-    hero: Res<Hero>,
+    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
     camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut query: Query<(&Key, &mut Node)>,
 ) {
+    let (hero, visit) = player.into_inner();
     let (cam, tr) = *camera;
     for (key, mut node) in &mut query {
         if !visit.map {

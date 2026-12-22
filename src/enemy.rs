@@ -1,18 +1,77 @@
 //! Independent foot positions for chasing, platform traversal and knock-up arcs.
 use crate::{
+    character::CharacterId,
     combat::{Combat, HANG, Strike, in_sector},
     court,
     movement::JUMP_SPEED,
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
+/// One life in this simulation, independent of spawn point and storage order.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct MobId(u64);
+
+impl MobId {
+    fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(
+            NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                .expect("mob instance IDs exhausted"),
+        )
+    }
+}
 
 pub const THREAT: f32 = 100.;
 pub const STRIDE_RATE: f32 = 4.7;
 const HALF: f32 = 0.78;
 
-#[derive(Resource)]
+pub struct GuardSpawn {
+    pos: Vec2,
+    hp: i32,
+    delay: u8,
+    pub elite: bool,
+}
+
+// Shared by the encounter and its prewarmed model and damage-number pools.
+pub const GUARDS: [GuardSpawn; 4] = [
+    GuardSpawn {
+        pos: Vec2::new(2.35, -1.45),
+        hp: 96,
+        delay: 0,
+        elite: false,
+    },
+    GuardSpawn {
+        pos: Vec2::new(2.53, 1.36),
+        hp: 132,
+        delay: 10,
+        elite: true,
+    },
+    GuardSpawn {
+        pos: Vec2::new(-5.8, 1.35),
+        hp: 80,
+        delay: 39,
+        elite: false,
+    },
+    GuardSpawn {
+        pos: Vec2::new(0.35, 4.48),
+        hp: 80,
+        delay: 96,
+        elite: false,
+    },
+];
+
+/// Characters in this arena, sampled before movement for the current tick.
+pub struct Target<'a> {
+    pub id: CharacterId,
+    pub pos: Vec3,
+    pub combat: &'a mut Combat,
+}
+
 pub struct Arena {
     pub mobs: Vec<Demon>,
     body: Collider,
@@ -31,12 +90,13 @@ impl Arena {
     pub fn battle() -> Self {
         // Two close targets for the opening sweep. The flankers close in later.
         Self {
-            mobs: vec![
-                Demon::new(2.35, -1.45, 96, 0),
-                Demon::elite_guard(2.53, 1.36, 10),
-                Demon::new(-5.8, 1.35, 80, 39),
-                Demon::new(0.35, 4.48, 80, 96),
-            ],
+            mobs: GUARDS
+                .iter()
+                .map(|spawn| Demon {
+                    elite: spawn.elite,
+                    ..Demon::new(spawn.pos.x, spawn.pos.y, spawn.hp, spawn.delay)
+                })
+                .collect(),
             ..default()
         }
     }
@@ -44,13 +104,7 @@ impl Arena {
         self.mobs.iter().filter(|m| m.hp > 0).count()
     }
 
-    pub fn advance(
-        &mut self,
-        target: Vec3,
-        combat: &mut Combat,
-        slide: &MoveAndSlide,
-        dt: Duration,
-    ) {
+    pub fn advance(&mut self, targets: &mut [Target<'_>], slide: &MoveAndSlide, dt: Duration) {
         for i in 0..self.mobs.len() {
             let mut separation = Vec2::ZERO;
             let m = &self.mobs[i];
@@ -62,7 +116,7 @@ impl Arena {
                 separation += v.normalize_or_zero() * (1.56 - v.length()).max(0.) * 5.;
             }
             let m = &mut self.mobs[i];
-            m.advance(target, separation, combat);
+            m.advance(targets, separation);
             if m.hp == 0 {
                 continue;
             }
@@ -96,6 +150,7 @@ impl Arena {
 }
 
 pub struct Demon {
+    id: MobId,
     pub pos: Vec3,
     pub previous: Vec3,
     pub face: Vec2,
@@ -103,6 +158,7 @@ pub struct Demon {
     pub max: i32,
     elite: bool,
     pub windup: u8,
+    windup_target: Option<CharacterId>,
     pub slash: u8,
     pub flash: u8,
     pub damage: i32,
@@ -121,6 +177,7 @@ impl Demon {
     pub fn new(x: f32, z: f32, hp: i32, delay: u8) -> Self {
         let pos = vec3(x, 0.003, z);
         Self {
+            id: MobId::fresh(),
             pos,
             previous: pos,
             face: (-pos.xz()).normalize_or(Vec2::NEG_X),
@@ -128,6 +185,7 @@ impl Demon {
             max: hp,
             elite: false,
             windup: 0,
+            windup_target: None,
             slash: 0,
             flash: 0,
             damage: 0,
@@ -142,11 +200,8 @@ impl Demon {
             traversing: false,
         }
     }
-    fn elite_guard(x: f32, z: f32, delay: u8) -> Self {
-        Self {
-            elite: true,
-            ..Self::new(x, z, 132, delay)
-        }
+    pub fn id(&self) -> MobId {
+        self.id
     }
     pub fn elite(&self) -> bool {
         self.elite
@@ -161,7 +216,7 @@ impl Demon {
         if self.elite() { 29 } else { 34 }
     }
 
-    fn advance(&mut self, target: Vec3, separation: Vec2, combat: &mut Combat) {
+    fn advance(&mut self, targets: &mut [Target<'_>], separation: Vec2) {
         self.previous = self.pos;
         self.flash = self.flash.saturating_sub(1);
         self.number_time = self.number_time.saturating_sub(1);
@@ -170,9 +225,6 @@ impl Demon {
             self.fallen = self.fallen.saturating_sub(1);
             return;
         }
-        let diff = target - self.pos;
-        let to = diff.xz().normalize_or(self.face);
-        let distance = diff.xz().length();
         if self.hang > 0 {
             self.hang -= 1;
             self.vel = Vec3::Y * ((self.hang_y - self.pos.y) * 60.).clamp(0., 10.2);
@@ -181,44 +233,81 @@ impl Demon {
         if self.grounded {
             self.vel = Vec3::ZERO;
             if self.windup > 0 {
-                self.windup -= 1;
-                if self.windup == 0 {
-                    self.slash = 10;
-                    self.rest = 46;
-                    if diff.y > -1.1
-                        && diff.y < 0.90 * self.scale()
-                        && in_sector(diff.xz(), self.face, self.reach(), THREAT)
-                    {
-                        combat.hurt(if self.elite() { 15 } else { 10 });
-                    }
-                }
+                self.advance_windup(targets);
             } else if self.rest > 0 {
                 self.rest -= 1;
             } else {
-                self.face = to;
-                if distance < self.reach() - 0.23 && diff.y.abs() < 0.86 {
-                    self.windup = self.charge();
-                } else {
-                    // Vault a raised slab in the chase path. A player's jump alone
-                    // never triggers this, only a change in the terrain does.
-                    let ahead = self.pos.xz() + to * distance.min(1.05);
-                    if court::height(ahead) > self.pos.y + 0.3 {
-                        self.traversing = true;
-                        self.vel.y = 12.6;
-                    }
-                    let speed = if self.elite() { 2.08 } else { 2.38 };
-                    let v = to * ((distance - 1.02) * 5.).clamp(-speed, speed) + separation;
-                    self.vel.x = v.x;
-                    self.vel.z = v.y;
-                }
+                self.pursue(targets, separation);
             }
+        } else if self.traversing {
+            self.pursue(targets, separation);
+        }
+        self.vel.y = (self.vel.y - 0.5).max(-20.);
+    }
+
+    fn pursue(&mut self, targets: &[Target<'_>], separation: Vec2) {
+        let distance_sq = |pos: Vec3| self.pos.xz().distance_squared(pos.xz());
+        let Some(target) = targets.iter().filter(|t| t.combat.life > 0).min_by(|a, b| {
+            distance_sq(a.pos)
+                .total_cmp(&distance_sq(b.pos))
+                .then(a.id.cmp(&b.id))
+        }) else {
+            return;
+        };
+        let diff = target.pos - self.pos;
+        let to = diff.xz().normalize_or(self.face);
+        let distance = diff.xz().length();
+        if self.grounded {
+            self.face = to;
+            if distance < self.reach() - 0.23 && diff.y.abs() < 0.86 {
+                self.windup = self.charge();
+                self.windup_target = Some(target.id);
+                return;
+            }
+            // Vault a raised slab in the chase path. A player's jump alone
+            // never triggers this, only a change in the terrain does.
+            let ahead = self.pos.xz() + to * distance.min(1.05);
+            if court::height(ahead) > self.pos.y + 0.3 {
+                self.traversing = true;
+                self.vel.y = 12.6;
+            }
+            let speed = if self.elite() { 2.08 } else { 2.38 };
+            let v = to * ((distance - 1.02) * 5.).clamp(-speed, speed) + separation;
+            self.vel.x = v.x;
+            self.vel.z = v.y;
         }
         if self.traversing {
             let v = to * (distance * 4.).min(2.85);
             self.vel.x = v.x;
             self.vel.z = v.y;
         }
-        self.vel.y = (self.vel.y - 0.5).max(-20.);
+    }
+
+    fn advance_windup(&mut self, targets: &mut [Target<'_>]) {
+        // A telegraphed swing keeps its facing and victim, even if a closer
+        // character arrives. Losing that victim makes this swing miss.
+        let target = targets
+            .iter_mut()
+            .find(|t| Some(t.id) == self.windup_target && t.combat.life > 0);
+        if target.is_none() {
+            self.windup_target = None;
+        }
+        self.windup -= 1;
+        if self.windup != 0 {
+            return;
+        }
+        self.windup_target = None;
+        self.slash = 10;
+        self.rest = 46;
+        if let Some(t) = target {
+            let diff = t.pos - self.pos;
+            if diff.y > -1.1
+                && diff.y < 0.90 * self.scale()
+                && in_sector(diff.xz(), self.face, self.reach(), THREAT)
+            {
+                t.combat.hurt(if self.elite() { 15 } else { 10 });
+            }
+        }
     }
 
     pub fn hit(&mut self, kind: Strike, origin: Vec3, facing: Vec2) {
@@ -230,6 +319,7 @@ impl Demon {
         let away = delta.normalize_or(facing);
         if self.hp == 0 {
             self.windup = 0;
+            self.windup_target = None;
             self.slash = 0;
             self.fallen = 20;
             return;
@@ -238,6 +328,7 @@ impl Demon {
             return;
         }
         self.windup = 0;
+        self.windup_target = None;
         self.slash = 0;
         self.traversing = false;
         self.hang = 0;
@@ -267,5 +358,75 @@ impl Demon {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(id: u64, x: f32, combat: &mut Combat) -> Target<'_> {
+        Target {
+            id: CharacterId(id),
+            pos: Vec3::X * x,
+            combat,
+        }
+    }
+
+    #[test]
+    fn chase_uses_distance_then_character_id_until_windup_locks_the_victim() {
+        let mut guard = Demon::new(0., 0., 96, 0);
+        let (mut a, mut b) = (Combat::default(), Combat::default());
+        let mut targets = [target(2, -3., &mut b), target(1, 3., &mut a)];
+        guard.advance(&mut targets, Vec2::ZERO);
+        assert_eq!(guard.face, Vec2::X);
+        targets.swap(0, 1);
+        guard.advance(&mut targets, Vec2::ZERO);
+        assert_eq!(guard.face, Vec2::X);
+
+        targets[1].pos = Vec3::NEG_X;
+        guard.advance(&mut targets, Vec2::ZERO);
+        assert_eq!(guard.face, Vec2::NEG_X);
+        assert_eq!(guard.windup, guard.charge());
+        targets.swap(0, 1);
+        targets[1].pos = Vec3::NEG_X * 0.5;
+        for _ in 0..guard.charge() {
+            guard.advance(&mut targets, Vec2::ZERO);
+        }
+        assert_eq!((a.life, b.life), (100, 90));
+    }
+
+    #[test]
+    fn losing_a_target_does_not_transfer_the_telegraphed_attack() {
+        let mut guard = Demon::new(0., 0., 96, 0);
+        let (mut a, mut b) = (Combat::default(), Combat::default());
+        let mut targets = [target(1, 1., &mut a), target(2, 1.2, &mut b)];
+        guard.advance(&mut targets, Vec2::ZERO);
+        for _ in 0..guard.charge() {
+            guard.advance(&mut targets[1..], Vec2::ZERO);
+        }
+        assert_eq!(guard.slash, 10);
+        assert_eq!(targets[1].combat.life, 100);
+        for _ in 0..=guard.rest {
+            guard.advance(&mut targets[1..], Vec2::ZERO);
+        }
+        assert_eq!(guard.windup_target, Some(CharacterId(2)));
+    }
+
+    #[test]
+    fn two_guards_finishing_on_the_same_tick_do_not_retarget_after_a_kill() {
+        let mut guards = [Demon::new(0., 0., 96, 0), Demon::new(0., 0., 96, 0)];
+        let (mut a, mut b) = (Combat::default(), Combat::default());
+        a.life = 10;
+        let mut targets = [target(1, 1., &mut a), target(2, 1.2, &mut b)];
+        for _ in 0..=guards[0].charge() {
+            for guard in &mut guards {
+                guard.advance(&mut targets, Vec2::ZERO);
+            }
+        }
+        assert_eq!((targets[0].combat.life, targets[1].combat.life), (0, 100));
+        let mut fresh = Demon::new(0., 0., 96, 0);
+        fresh.advance(&mut targets, Vec2::ZERO);
+        assert_eq!(fresh.windup_target, Some(CharacterId(2)));
     }
 }

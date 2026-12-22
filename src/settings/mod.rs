@@ -1,5 +1,6 @@
 //! Active settings are separate from the menu draft. Only Apply writes to disk.
 mod menu;
+use crate::{character::LocalPlayer, movement::Hero, scene::Arenas, town::Visit};
 use bevy::{
     anti_alias::fxaa::Fxaa,
     light::{DirectionalLightShadowMap, ShadowFilteringMethod},
@@ -307,12 +308,14 @@ fn preview_inputs(
     pending: Query<(), With<bevy::render::view::screenshot::Screenshot>>,
     mut exit: MessageWriter<AppExit>,
     active: Res<Settings>,
-    hero: Res<crate::movement::Hero>,
-    arena: Res<crate::enemy::Arena>,
+    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    arenas: Res<Arenas>,
     mut frozen: Local<Option<(Vec3, Vec<Vec3>)>>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     use menu::Action::*;
+    let (hero, visit) = player.into_inner();
+    let arena = arenas.get(visit.scene);
     let i = *frame;
     *frame += 1;
     *keys = default();

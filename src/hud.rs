@@ -1,7 +1,9 @@
 use crate::{
+    character::{Character, LocalPlayer},
     combat::{LIFE, Strike::*},
-    enemy::Arena,
+    enemy::GUARDS,
     movement::Hero,
+    scene::Arenas,
     town::{self, Visit},
 };
 use bevy::prelude::*;
@@ -13,6 +15,7 @@ impl Plugin for Hud {
             Update,
             (
                 update,
+                sync_player_name,
                 numbers,
                 frame_rate
                     .run_if(|settings: Res<crate::settings::Settings>| settings.show_fps)
@@ -45,6 +48,24 @@ struct Pip(u8);
 struct LifeBar;
 #[derive(Resource)]
 struct Language(bool);
+
+#[derive(Component)]
+pub(crate) struct PlayerName(pub &'static str);
+
+fn sync_player_name(
+    character: Single<&Character, With<LocalPlayer>>,
+    lang: Res<Language>,
+    mut labels: Query<(&PlayerName, &mut Text)>,
+) {
+    if !lang.0 {
+        return;
+    }
+    for (prefix, mut text) in &mut labels {
+        if text.0.strip_prefix(prefix.0) != Some(character.name.as_str()) {
+            text.0 = format!("{}{}", prefix.0, character.name);
+        }
+    }
+}
 
 #[derive(Component)]
 struct Damage(usize);
@@ -109,7 +130,7 @@ fn setup(
     mut cmd: Commands,
     mut fonts: ResMut<Assets<Font>>,
     mut images: ResMut<Assets<Image>>,
-    visit: Res<Visit>,
+    visit: Single<&Visit, With<LocalPlayer>>,
     boot: Option<Res<crate::loading::Loading>>,
 ) {
     let font = [
@@ -130,7 +151,7 @@ fn setup(
         )
     };
     if boot.is_some() {
-        crate::loading::spawn(&mut cmd, &mut images, font.clone(), visit.town);
+        crate::loading::spawn(&mut cmd, &mut images, font.clone(), visit.in_town());
     }
     town::atlas::setup(&mut cmd, font.clone());
     crate::settings::spawn(&mut cmd, font.clone());
@@ -146,7 +167,7 @@ fn setup(
         BackgroundColor(INK),
         label("-- FPS", "-- FPS", 14., JADE),
     ));
-    for i in 0..Arena::battle().mobs.len() {
+    for i in 0..GUARDS.len() {
         cmd.spawn((
             Damage(i),
             Node {
@@ -186,7 +207,7 @@ fn setup(
             BackgroundColor(INK),
         ))
         .with_children(|ui| {
-            ui.spawn(label("隼", "HP", 18., GOLD));
+            ui.spawn((PlayerName(""), label("", "HP", 18., GOLD)));
             ui.spawn((
                 Node {
                     width: px(104),
@@ -289,11 +310,10 @@ fn setup(
 }
 
 fn update(
-    hero: Res<Hero>,
-    arena: Res<Arena>,
+    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    arenas: Res<Arenas>,
     lang: Res<Language>,
     settings: Res<crate::settings::Settings>,
-    visit: Res<Visit>,
     mut controls: Single<
         &mut Node,
         (
@@ -312,11 +332,13 @@ fn update(
         (Without<LifeBar>, Without<Pip>),
     >,
 ) {
+    let (hero, visit) = player.into_inner();
+    let arena = arenas.get(visit.scene);
     let tr = |zh, en| if lang.0 { zh } else { en };
     let c = &hero.combat;
-    let p = Visit::local(&hero);
+    let p = Visit::local(hero);
     let site = town::nearest(p);
-    controls.display = if visit.town {
+    controls.display = if visit.in_town() {
         Display::None
     } else {
         Display::Flex
@@ -337,7 +359,7 @@ fn update(
     for (field, mut text, mut node, mut color) in &mut fields {
         let value = match field {
             Field::Guide => {
-                node.display = if visit.town {
+                node.display = if visit.in_town() {
                     Display::Flex
                 } else {
                     Display::None
@@ -365,7 +387,7 @@ fn update(
             }
             Field::Life => format!("{} / {LIFE}", c.life),
             Field::Enemies => {
-                if visit.town {
+                if visit.in_town() {
                     tr("安全区", "Safe").to_owned()
                 } else if arena.mobs.is_empty() {
                     tr("练习", "Free").to_owned()
@@ -388,12 +410,12 @@ fn update(
                     format!("{:.1} s", (c.cooldown as f32 / 6.).ceil() / 10.)
                 }
             }
-            Field::Action if visit.town => format!(
+            Field::Action if visit.in_town() => format!(
                 "{}   ·   {}",
                 tr("青墨镇", "Qingmo"),
                 if lang.0 { site.name } else { site.en }
             ),
-            Field::Action => match c.swing.map(|a| a.kind) {
+            Field::Action => match c.swing.as_ref().map(|a| a.kind) {
                 Some(Light) => tr("连斩 1/3", "Cut 1/3"),
                 Some(Return) => tr("连斩 2/3", "Cut 2/3"),
                 Some(Rising) => tr("挑飞 3/3", "Lift 3/3"),
@@ -429,10 +451,12 @@ fn update(
 }
 
 fn numbers(
-    arena: Res<Arena>,
+    visit: Single<&Visit, With<LocalPlayer>>,
+    arenas: Res<Arenas>,
     camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut values: Query<(&Damage, &mut Text, &mut TextColor, &mut Node)>,
 ) {
+    let arena = arenas.get(visit.scene);
     let (camera, transform) = *camera;
     for (Damage(index), mut text, mut color, mut node) in &mut values {
         let Some(m) = arena.mobs.get(*index) else {

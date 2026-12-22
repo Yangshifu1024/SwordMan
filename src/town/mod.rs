@@ -9,9 +9,11 @@ mod props;
 mod streets;
 
 use crate::{
+    character::{Character, InnId, LocalPlayer},
     court::geometry::{Stonework, polar},
-    enemy::Arena,
+    input::{Actions, Travel},
     movement::Hero,
+    scene::{Arenas, Scene},
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -23,18 +25,21 @@ pub const COURT: Vec2 = Vec2::new(-46., -26.);
 pub const PITCH: f32 = 47_f32.to_radians();
 pub const OVERHEAD: f32 = 64_f32.to_radians();
 
-#[derive(Resource, Default)]
+#[derive(Component, Default)]
 pub struct Visit {
-    pub town: bool,
+    pub scene: Scene,
     pub map: bool,
     pub reading: bool,
 }
 impl Visit {
     pub fn start() -> Self {
         Self {
-            town: true,
+            scene: Scene::Town,
             ..default()
         }
+    }
+    pub fn in_town(&self) -> bool {
+        self.scene == Scene::Town
     }
     pub fn local(hero: &Hero) -> Vec2 {
         (hero.feet(1.) - ORIGIN).xz()
@@ -42,50 +47,47 @@ impl Visit {
     pub fn entrance(p: Vec2) -> bool {
         (p - COURT).abs().cmple(vec2(6., 4.)).all()
     }
-    // Process travel before combat input, including when a challenge has ended.
+    // Travel is resolved before combat input, including after a defeat.
     pub fn travel(
         &mut self,
-        keys: &ButtonInput<KeyCode>,
-        actions: &[KeyCode; 8],
+        input: &Actions,
+        character: &Character,
         hero: &mut Hero,
-        arena: &mut Arena,
+        arenas: &mut Arenas,
     ) {
-        use KeyCode::*;
-        if self.town {
-            if keys.just_pressed(KeyM) || self.map && keys.just_pressed(Escape) {
-                self.map = !self.map;
+        use Travel::*;
+        match (self.in_town(), input.travel) {
+            (true, Some(Interact | Practice)) if Self::entrance(Self::local(hero)) => {
+                self.scene = arenas.enter(input.travel == Some(Interact));
                 self.reading = false;
-                return;
+                hero.relocate(Hero::default());
             }
-            if self.map {
-                return;
+            (true, Some(ReturnToInn)) if character.inn == InnId::RAIN => {
+                hero.relocate(Hero::in_town(SPAWN));
+                self.reading = false;
             }
-            let p = Self::local(hero);
-            if Self::entrance(p) && (keys.just_pressed(KeyE) || keys.just_pressed(KeyF)) {
-                *self = Self::default();
-                *hero = Hero::default();
-                *arena = if keys.just_pressed(KeyE) {
-                    Arena::battle()
+            (true, Some(Interact)) => self.reading = !self.reading,
+            (true, _)
+                if input.direction != Vec2::ZERO
+                    || input.jump
+                    || input.slots.iter().any(|s| s.held) =>
+            {
+                self.reading = false;
+            }
+            (false, Some(ReturnToTown)) => {
+                *self = Self::start();
+                // Leaving after defeat must still allow movement in the town.
+                if hero.combat.life == 0 {
+                    hero.reset_to(Hero::in_town(COURT));
                 } else {
-                    Arena::default()
-                };
-            } else if keys.just_pressed(KeyR) {
-                *hero = Hero::in_town(SPAWN);
-                self.reading = false;
-            } else if keys.just_pressed(KeyE) {
-                self.reading = !self.reading;
-            } else if actions.iter().any(|&k| keys.pressed(k)) {
-                self.reading = false;
+                    hero.relocate(Hero::in_town(COURT));
+                }
             }
-        } else if keys.just_pressed(Tab) {
-            *self = Self::start();
-            *hero = Hero::in_town(COURT);
-            *arena = Arena::default();
-        } else if keys.just_pressed(KeyR) {
-            *hero = Hero::default();
-            if !arena.mobs.is_empty() {
-                *arena = Arena::battle();
+            (false, Some(Restart)) => {
+                hero.reset_to(Hero::default());
+                self.scene = arenas.restart(self.scene);
             }
+            _ => {}
         }
     }
 }
@@ -371,8 +373,12 @@ fn spawn_blocks(cmd: &mut Commands, t: &Town) {
         ));
     }
 }
-fn animate(time: Res<Time>, visit: Res<Visit>, mut q: Query<(&Moving, &mut Transform)>) {
-    if !visit.town {
+fn animate(
+    time: Res<Time>,
+    visit: Single<&Visit, With<LocalPlayer>>,
+    mut q: Query<(&Moving, &mut Transform)>,
+) {
+    if !visit.in_town() {
         return;
     }
     let t = time.elapsed_secs();
@@ -407,13 +413,13 @@ fn animate(time: Res<Time>, visit: Res<Visit>, mut q: Query<(&Moving, &mut Trans
 }
 // Project the player's head and feet towards the camera through the building bounds.
 fn reveal(
-    hero: Res<Hero>,
-    visit: Res<Visit>,
+    hero: Single<&Hero, With<LocalPlayer>>,
+    visit: Single<&Visit, With<LocalPlayer>>,
     paint: Res<Finishes>,
     mut cmd: Commands,
     mut q: Query<(Entity, &Cover, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    if !visit.town {
+    if !visit.in_town() {
         return;
     }
     let p = hero.feet(1.) - ORIGIN;

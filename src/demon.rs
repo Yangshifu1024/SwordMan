@@ -1,5 +1,8 @@
 //! Faceted lacquered armour, horned helmets and articulated cleavers.
-use crate::{court::geometry::Stonework, enemy::Arena};
+use crate::{
+    character::LocalPlayer, court::geometry::Stonework, enemy::GUARDS, movement::Hero,
+    scene::Arenas, town::Visit,
+};
 use bevy::prelude::*;
 
 pub struct Models;
@@ -21,7 +24,9 @@ enum Part {
     Boot(f32),
 }
 #[derive(Component)]
-struct Guard(usize);
+struct Guard {
+    elite: bool,
+}
 #[derive(Component)]
 struct Armour(Handle<StandardMaterial>);
 
@@ -141,19 +146,19 @@ fn spawn(
         Part::Boot(-1.),
     ];
     let models = [false, true].map(|elite| pieces.map(|part| meshes.add(mesh(part, elite))));
-    for (i, m) in Arena::battle().mobs.iter().enumerate() {
+    for guard in &GUARDS {
         let mat = mats.add(StandardMaterial {
             perceptual_roughness: 0.8,
             ..default()
         });
         cmd.spawn((
-            Guard(i),
+            Guard { elite: guard.elite },
             Armour(mat.clone()),
             Transform::default(),
             Visibility::default(),
         ))
         .with_children(|root| {
-            for (part, mesh) in pieces.into_iter().zip(&models[m.elite() as usize]) {
+            for (part, mesh) in pieces.into_iter().zip(&models[guard.elite as usize]) {
                 root.spawn((
                     part,
                     Mesh3d(mesh.clone()),
@@ -166,15 +171,25 @@ fn spawn(
 }
 
 fn animate(
-    arena: Res<Arena>,
-    hero: Res<crate::movement::Hero>,
+    arenas: Res<Arenas>,
+    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut roots: Query<(&Guard, &Armour, &Children, &mut Transform, &mut Visibility), Without<Part>>,
     mut parts: Query<(&Part, &mut Transform)>,
 ) {
-    for (Guard(i), mat, children, mut root, mut vis) in &mut roots {
-        let Some(m) = arena.mobs.get(*i) else {
+    let (hero, visit) = player.into_inner();
+    let arena = arenas.get(visit.scene);
+    // The simulation can reorder guards without changing their armour.
+    let mut regulars = arena.mobs.iter().filter(|m| !m.elite());
+    let mut elites = arena.mobs.iter().filter(|m| m.elite());
+    for (guard, mat, children, mut root, mut vis) in &mut roots {
+        let mob = if guard.elite {
+            elites.next()
+        } else {
+            regulars.next()
+        };
+        let Some(m) = mob else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };

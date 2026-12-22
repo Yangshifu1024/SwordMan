@@ -1,11 +1,15 @@
 //! World units are metres. Only Avian's static scenery participates in queries.
 //! The controller sweeps its capsule at a fixed 60 Hz and renders between ticks.
 use crate::{
+    character::{Character, CharacterId},
     combat::{Combat, Strike},
-    enemy::Arena,
+    enemy::{Demon, Target},
+    input::{Actions, InputQueue, consume},
+    scene::{Arenas, Scene},
+    town::Visit,
 };
 use avian3d::prelude::*;
-use bevy::{app::RunFixedMainLoopSystems, prelude::*};
+use bevy::prelude::*;
 
 pub const HALF_HEIGHT: f32 = 0.9;
 pub const JUMP_SPEED: f32 = 9.25;
@@ -18,20 +22,13 @@ pub struct Movement;
 impl Plugin for Movement {
     fn build(&self, app: &mut App) {
         app.insert_resource(Time::<Fixed>::from_hz(60.))
-            .init_resource::<Hero>()
-            .init_resource::<crate::settings::Settings>()
-            .init_resource::<crate::settings::Menu>()
-            .init_resource::<crate::town::Visit>()
-            .init_resource::<Arena>()
-            .add_systems(
-                RunFixedMainLoop,
-                read_keys.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
-            )
-            .add_systems(FixedUpdate, step);
+            .init_resource::<InputQueue>()
+            .init_resource::<Arenas>()
+            .add_systems(FixedUpdate, (consume, step).chain());
     }
 }
 
-#[derive(Resource)]
+#[derive(Component)]
 pub struct Hero {
     shape: Collider,
     center: Vec3,
@@ -42,13 +39,12 @@ pub struct Hero {
     grace: u8,
     air_jump: bool,
     buffered: u8,
-    paused: bool,
     pub grounded: bool,
     pub yaw: f32,
     stride: f32,
     pub landing: u8,
     pub support_y: f32,
-    pub reset: bool,
+    pub placement: u64,
     pub double_origin: Option<(Vec3, u8)>,
 }
 
@@ -65,13 +61,12 @@ impl Default for Hero {
             grace: GRACE,
             air_jump: true,
             buffered: 0,
-            paused: false,
             grounded: true,
             yaw: -0.18,
             stride: 0.,
             landing: 0,
             support_y: 0.,
-            reset: true,
+            placement: 0,
             double_origin: None,
         }
     }
@@ -119,7 +114,7 @@ impl Hero {
         self.velocity.y = speed;
     }
 
-    fn steer(&mut self, dt: f32, arena: &Arena) {
+    fn steer(&mut self, dt: f32, mobs: &[Demon]) {
         // Letting go in midair retains momentum. An explicit reversal has more authority.
         let acceleration = match (self.grounded, self.aim == Vec2::ZERO) {
             (true, false) => 48.,
@@ -127,12 +122,12 @@ impl Hero {
             (false, false) => 25.,
             (false, true) => 3.2,
         };
-        let speed = match self.combat.swing.map(|a| a.kind) {
+        let speed = match self.combat.swing.as_ref().map(|a| a.kind) {
             _ if self.combat.hang > 0 || self.combat.lifted() => 1.35,
             _ if !self.grounded => SPEED,
             Some(Strike::Heavy | Strike::Plunge) => 3.,
             Some(Strike::Light | Strike::Return | Strike::Rising)
-                if arena.mobs.iter().any(|m| {
+                if mobs.iter().any(|m| {
                     let delta = m.pos - self.feet(1.);
                     m.hp > 0
                         && delta.y.abs() < 1.
@@ -181,99 +176,131 @@ impl Hero {
         self.landing = 0;
         self.grounded = false;
     }
-}
 
-pub fn read_keys(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut hero: ResMut<Hero>,
-    settings: Res<crate::settings::Settings>,
-    menu: Res<crate::settings::Menu>,
-    loading: Option<Res<crate::loading::Loading>>,
-    mut arena: ResMut<Arena>,
-    windows: Query<&Window>,
-    mut visit: ResMut<crate::town::Visit>,
-    recording: Option<Res<crate::demo::Recording>>,
-) {
-    let [up, left, down, right, jump, chain, heavy, dash] = settings.keys;
-    if loading.is_some() || menu.blocks_game() {
-        hero.paused = true;
-        hero.aim = Vec2::ZERO;
-        hero.buffered = 0;
-        hero.combat.release();
-        return;
+    pub fn release_input(&mut self) {
+        self.aim = Vec2::ZERO;
+        self.buffered = 0;
+        self.combat.release();
     }
-    let unfocused = recording.is_none() && windows.iter().any(|w| !w.focused);
-    if !unfocused {
-        visit.travel(&keys, &settings.keys, &mut hero, &mut arena);
-    }
-    hero.paused = visit.map || unfocused;
-    if hero.paused {
-        hero.aim = Vec2::ZERO;
-        hero.buffered = 0;
-        hero.combat.release();
-        return;
-    }
-    if hero.combat.life == 0 {
-        return;
-    }
-    let axis =
-        |positive, negative, prior: f32| match (keys.pressed(positive), keys.pressed(negative)) {
-            (true, true) if keys.just_pressed(positive) != keys.just_pressed(negative) => {
-                if keys.just_pressed(positive) { 1. } else { -1. }
+
+    pub fn apply_input(&mut self, actions: &Actions, slots: [Strike; 3]) {
+        self.aim = actions.direction.normalize_or_zero();
+        if self.aim != Vec2::ZERO {
+            self.combat.face = self.aim;
+            if self.combat.swing.is_some() {
+                self.yaw = (-self.aim.y).atan2(self.aim.x);
             }
-            (true, true) if prior == 0. => 0.,
-            (true, true) => prior.signum(),
-            (p, n) => (p as i8 - n as i8) as f32,
-        };
-    hero.aim =
-        Vec2::new(axis(right, left, hero.aim.x), axis(down, up, hero.aim.y)).normalize_or_zero();
-    if hero.aim != Vec2::ZERO {
-        hero.combat.face = hero.aim;
-        if hero.combat.swing.is_some() {
-            hero.yaw = (-hero.aim.y).atan2(hero.aim.x);
+        }
+        self.combat.read(actions.slots, !self.grounded, slots);
+        if actions.jump && !self.combat.diving() {
+            self.buffered = BUFFER;
         }
     }
-    let air = !hero.grounded;
-    hero.combat.read(&keys, air, [chain, heavy, dash]);
-    if keys.just_pressed(jump) && !hero.combat.diving() {
-        hero.buffered = BUFFER;
+
+    // Ordinary travel cancels motion and transient effects but cannot heal
+    // the character or make a cooling skill available.
+    pub fn relocate(&mut self, mut destination: Self) {
+        destination.combat.life = self.combat.life;
+        destination.combat.cooldown = self.combat.cooldown;
+        destination.combat.tick = self.combat.tick;
+        self.reset_to(destination);
     }
+
+    // Renderers observe this change without writing into simulation state.
+    pub fn reset_to(&mut self, mut destination: Self) {
+        destination.placement = self.placement + 1;
+        *self = destination;
+    }
+}
+
+struct Participant<'a> {
+    scene: Scene,
+    id: CharacterId,
+    advancing: bool,
+    hero: &'a mut Hero,
 }
 
 fn step(
-    mut hero: ResMut<Hero>,
-    mut arena: ResMut<Arena>,
-    visit: Res<crate::town::Visit>,
+    mut actors: Query<(&Character, &Visit, &mut Hero)>,
+    mut arenas: ResMut<Arenas>,
+    input: Res<InputQueue>,
     slide: MoveAndSlide,
     time: Res<Time<Fixed>>,
 ) {
+    // Keep stopped players targetable while a teammate is still moving.
+    // If everyone in a court is stopped, freeze that court's guards too.
+    let mut players = Vec::new();
+    for (character, visit, hero) in &mut actors {
+        let h = hero.into_inner();
+        h.previous = h.center;
+        let alive = !input.paused && h.combat.life > 0;
+        let moving = alive && h.combat.stop == 0;
+        if moving {
+            h.landing = h.landing.saturating_sub(1);
+            h.double_origin = h
+                .double_origin
+                .and_then(|(pos, age)| (age < 16).then_some((pos, age + 1)));
+            if !h.combat.diving() {
+                h.jump();
+            }
+            h.combat.begin(!h.grounded);
+        } else if alive {
+            h.combat.stop -= 1;
+        }
+        players.push(Participant {
+            scene: visit.scene,
+            id: character.id,
+            advancing: moving,
+            hero: h,
+        });
+    }
+
+    // One simulation per occupied scene. Resolve simultaneous attacks in
+    // stable character order, independent of the ECS storage layout.
+    players.sort_unstable_by_key(|p| (p.scene, p.id));
+    arenas.retain_occupied(|scene| players.binary_search_by_key(&scene, |p| p.scene).is_ok());
+    for group in players.chunk_by_mut(|a, b| a.scene == b.scene) {
+        let scene = group[0].scene;
+        let arena = arenas.get_mut(scene);
+        if !group.iter().any(|p| p.advancing) {
+            for m in &mut arena.mobs {
+                m.previous = m.pos;
+            }
+            continue;
+        }
+        if !arena.mobs.is_empty() {
+            let mut targets: Vec<_> = group
+                .iter_mut()
+                .filter(|p| p.hero.combat.life > 0)
+                .map(|p| Target {
+                    id: p.id,
+                    pos: p.hero.feet(1.),
+                    combat: &mut p.hero.combat,
+                })
+                .collect();
+            arena.advance(&mut targets, &slide, time.delta());
+        }
+        for player in group {
+            let h = &mut *player.hero;
+            if !player.advancing || h.combat.life == 0 {
+                continue;
+            }
+            integrate(h, &mut arena.mobs, &slide, &time);
+            if h.center.y < -5. {
+                h.relocate(if scene == Scene::Town {
+                    Hero::in_town(crate::town::SPAWN)
+                } else {
+                    Hero::default()
+                });
+            }
+        }
+    }
+}
+
+fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
     let dt = time.delta_secs();
-    let h = &mut *hero;
-    h.previous = h.center;
-    if h.combat.life == 0 || h.paused || h.combat.stop > 0 {
-        for m in &mut arena.mobs {
-            m.previous = m.pos;
-        }
-        if h.paused || h.combat.life == 0 {
-            return;
-        }
-        h.combat.stop -= 1;
-        return;
-    }
-    h.landing = h.landing.saturating_sub(1);
-    h.double_origin = h
-        .double_origin
-        .and_then(|(pos, age)| (age < 16).then_some((pos, age + 1)));
-    if !h.combat.diving() {
-        h.jump();
-    }
-    h.combat.begin(!h.grounded);
-    arena.advance(h.feet(1.), &mut h.combat, &slide, time.delta());
-    if h.combat.life == 0 {
-        return;
-    }
-    h.steer(dt, &arena);
-    h.velocity.y = match h.combat.swing {
+    h.steer(dt, mobs);
+    h.velocity.y = match &h.combat.swing {
         Some(a) if a.diving() && a.t < 8 => (h.velocity.y - 0.5).clamp(0.35, 3.),
         Some(a) if a.diving() => -20.,
         _ if h.combat.hang > 0 => {
@@ -286,6 +313,7 @@ fn step(
     let dash = h
         .combat
         .swing
+        .as_ref()
         .is_some_and(|a| a.kind == Strike::Dash && (4..=11).contains(&a.t));
     if dash {
         sweep.x = h.combat.face.x * 9.;
@@ -333,12 +361,5 @@ fn step(
     } else {
         h.velocity.y.min((h.center.y - h.previous.y) / dt)
     };
-    h.resolve(&mut arena);
-    if h.center.y < -5. {
-        *h = if visit.town {
-            Hero::in_town(crate::town::SPAWN)
-        } else {
-            Hero::default()
-        };
-    }
+    h.resolve(mobs);
 }

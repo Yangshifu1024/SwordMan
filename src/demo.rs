@@ -1,5 +1,5 @@
 //! Feed key edges into the same input path the interactive build uses.
-use crate::movement::read_keys;
+use crate::{character::LocalPlayer, input::read_keys, movement::Hero};
 use bevy::{
     app::RunFixedMainLoopSystems,
     prelude::*,
@@ -122,7 +122,7 @@ pub fn town_preview(
     mut cmd: Commands,
     mut frame: Local<usize>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut hero: ResMut<crate::movement::Hero>,
+    mut hero: Single<&mut Hero, With<LocalPlayer>>,
     pending: Query<(), With<Screenshot>>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -161,7 +161,7 @@ pub fn town_preview(
     *keys = ButtonInput::default();
     if n % 16 == 0 {
         if let Some(p) = pos {
-            *hero = crate::movement::Hero::in_town(p);
+            hero.reset_to(Hero::in_town(p));
         }
         if let Some(k) = key {
             keys.press(k);

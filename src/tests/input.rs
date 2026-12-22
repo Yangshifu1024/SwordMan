@@ -1,0 +1,217 @@
+use super::*;
+use crate::{
+    character::{Character, CharacterId, InnId, WeaponId},
+    input::{Actions, InputQueue, PlayerCommand, SlotInput},
+};
+
+fn render_at(app: &mut App, hz: usize) {
+    // Round up so a group of render frames never falls just short of a fixed tick.
+    let tick = app.world().resource::<Time<Fixed>>().timestep();
+    let nanos = (tick.as_nanos() * 60).div_ceil(hz as u128);
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
+        nanos as u64,
+    )));
+}
+
+#[test]
+fn a_single_frame_tap_survives_zero_ticks_and_is_not_repeated_on_catch_up() {
+    for hz in [30, 60, 90, 120] {
+        let mut app = world();
+        render_at(&mut app, hz);
+        advance(&mut app, 1, &[Space, KeyJ]);
+        advance(&mut app, hz / 5 - 1, &[]);
+        let h = hero(&app);
+        assert_eq!(h.jumps(), 1, "{hz} Hz");
+        let swing = h.combat.swing.as_ref().unwrap();
+        assert_eq!((swing.kind, swing.t), (Strike::Air1, 12), "{hz} Hz");
+    }
+}
+
+#[test]
+fn held_movement_and_chain_advance_at_the_same_rate_across_render_rates() {
+    let mut reference = None;
+    for hz in [60, 30, 90, 120] {
+        let mut app = world();
+        render_at(&mut app, hz);
+        advance(&mut app, 3 * hz / 10, &[KeyD, KeyJ]);
+        let swing = hero(&app).combat.swing.as_ref().unwrap();
+        assert_eq!((swing.kind, swing.t), (Strike::Return, 6), "{hz} Hz");
+        let pos = feet(&app);
+        assert!(pos.x > 0.9, "{hz} Hz: {pos:?}");
+        assert!(
+            pos.abs_diff_eq(*reference.get_or_insert(pos), 0.001),
+            "{hz} Hz"
+        );
+    }
+}
+
+#[test]
+fn map_and_focus_loss_clear_pending_input_before_the_next_tick() {
+    for map in [true, false] {
+        let mut app = game(true);
+        let window = app.world_mut().spawn(Window::default()).id();
+        render_at(&mut app, 120);
+        let start = feet(&app);
+        let tick = hero(&app).combat.tick;
+        // This press precedes the pause, but no simulation step has consumed it.
+        advance(&mut app, 1, &[KeyJ, Space]);
+        assert_eq!(hero(&app).combat.tick, tick);
+        if map {
+            advance(&mut app, 1, &[KeyM]);
+            assert!(visit(&app).map);
+        } else {
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+            advance(&mut app, 1, &[]);
+        }
+        advance(&mut app, 6, &[KeyD, KeyK]);
+        assert_eq!(hero(&app).combat.tick, tick);
+        if map {
+            advance(&mut app, 1, &[Escape]);
+        } else {
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        }
+        advance(&mut app, 6, &[]);
+        let h = hero(&app);
+        assert!(h.combat.tick > tick);
+        assert!(h.grounded && h.combat.swing.is_none());
+        assert!(feet(&app).abs_diff_eq(start, 0.001));
+    }
+}
+
+#[test]
+fn court_entry_and_exit_are_resolved_in_order_within_one_tick() {
+    let mut app = game(true);
+    stand(&mut app, town::COURT);
+    // Step off the exact return point so dropping both commands would also fail.
+    advance(&mut app, 3, &[KeyD]);
+    assert!(town_pos(&app).distance(town::COURT) > 0.02);
+    render_at(&mut app, 120);
+    let tick = hero(&app).combat.tick;
+    advance(&mut app, 1, &[KeyE]);
+    assert_eq!(hero(&app).combat.tick, tick);
+    advance(&mut app, 1, &[Tab]);
+    assert_eq!(hero(&app).combat.tick, tick + 1);
+    assert!(visit(&app).in_town());
+    assert!(town_pos(&app).distance(town::COURT) < 0.02);
+}
+
+#[test]
+fn only_a_new_command_for_the_right_character_spends_the_air_jump() {
+    let mut app = world();
+    let actor = CharacterId(2);
+    let second = app
+        .world_mut()
+        .spawn(Character::swordsman(actor, "听澜", WeaponId(2)))
+        .id();
+    let jump = Actions {
+        jump: true,
+        ..default()
+    };
+    for (recipient, sequence, remaining) in [
+        (actor, 2, 1),
+        (actor, 2, 1),
+        (actor, 1, 1),
+        (CharacterId(3), 3, 1),
+        (actor, 3, 0),
+    ] {
+        app.world_mut()
+            .resource_mut::<InputQueue>()
+            .submit(PlayerCommand {
+                actor: recipient,
+                sequence,
+                actions: jump,
+            });
+        app.update();
+        assert_eq!(
+            app.world().get::<Hero>(second).unwrap().jumps(),
+            remaining,
+            "{recipient:?} sequence {sequence}"
+        );
+        assert_eq!(hero(&app).jumps(), 2);
+    }
+}
+
+fn hold_left_and_chain(app: &mut App, actor: CharacterId) {
+    let held = SlotInput {
+        pressed: true,
+        held: true,
+    };
+    app.world_mut()
+        .resource_mut::<InputQueue>()
+        .submit(PlayerCommand {
+            actor,
+            sequence: 1,
+            actions: Actions {
+                direction: Vec2::NEG_X,
+                slots: [held, default(), default()],
+                ..default()
+            },
+        });
+}
+
+#[test]
+fn focus_loss_releases_held_input_for_the_second_character_too() {
+    let mut app = world();
+    let window = app.world_mut().spawn(Window::default()).id();
+    let actor = CharacterId(2);
+    let second = app
+        .world_mut()
+        .spawn(Character::swordsman(actor, "听澜", WeaponId(2)))
+        .id();
+    hold_left_and_chain(&mut app, actor);
+    advance(&mut app, 6, &[]);
+    let h = app.world().get::<Hero>(second).unwrap();
+    assert!(h.running());
+    assert_eq!(h.combat.swing.as_ref().unwrap().kind, Strike::Light);
+    let tick = h.combat.tick;
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+    advance(&mut app, 4, &[]);
+    let h = app.world().get::<Hero>(second).unwrap();
+    assert_eq!(h.combat.tick, tick);
+    assert_eq!(h.combat.swing.as_ref().unwrap().t, 6);
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+    // Let the original slash finish without sending any release command.
+    advance(&mut app, Strike::Light.data().length.into(), &[]);
+    let h = app.world().get::<Hero>(second).unwrap();
+    assert!(!h.running());
+    assert!(h.combat.swing.is_none());
+}
+
+#[test]
+fn local_keyboard_and_queued_commands_control_independent_characters() {
+    let mut app = world();
+    let local = local_entity(&app);
+    let actor = CharacterId(2);
+    let second = app
+        .world_mut()
+        .spawn(Character::swordsman(actor, "听澜", WeaponId(22)))
+        .id();
+    app.world_mut().get_mut::<Character>(second).unwrap().inn = InnId(2);
+    app.world_mut()
+        .get_mut::<Hero>(second)
+        .unwrap()
+        .combat
+        .hurt(13);
+    hold_left_and_chain(&mut app, actor);
+    // A single command holds the second character's chain across the first cancel window.
+    advance(&mut app, 13, &[KeyD, KeyL]);
+    let world = app.world();
+    assert_eq!(
+        world.get::<Character>(local).unwrap(),
+        &Character::swordsman(CharacterId(1), "隼", WeaponId(1))
+    );
+    assert_eq!(
+        world.get::<Character>(second).unwrap(),
+        &Character {
+            inn: InnId(2),
+            ..Character::swordsman(actor, "听澜", WeaponId(22))
+        }
+    );
+    let a = hero(&app);
+    let b = world.get::<Hero>(second).unwrap();
+    assert!(a.feet(1.).x > 1. && b.feet(1.).x < -0.6);
+    assert_eq!(a.combat.swing.as_ref().unwrap().kind, Strike::Dash);
+    assert_eq!(b.combat.swing.as_ref().unwrap().kind, Strike::Return);
+    assert_eq!((a.combat.life, b.combat.life), (100, 87));
+    assert_eq!((a.combat.cooldown, b.combat.cooldown), (108, 0));
+}

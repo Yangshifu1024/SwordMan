@@ -1,10 +1,11 @@
 //! Kestrel's 60 Hz move list. All positions and directions use world XZ and feet Y.
 use crate::{
-    enemy::{Arena, Demon},
+    enemy::{Demon, MobId},
+    input::SlotInput,
     movement::{Hero, JUMP_SPEED},
 };
 use bevy::prelude::*;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 pub const PLUNGE_HIT: u8 = 14;
 pub const RADIUS: f32 = 3.6;
@@ -75,11 +76,14 @@ impl Strike {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+/// A new swing owns one damage window, including all its active frames.
+/// Chaining, cancelling or finishing the strike drops its target history.
+#[derive(Debug)]
 pub struct Swing {
     pub kind: Strike,
+    pub started_at: u64,
     pub t: u8,
-    pub hits: u32,
+    hits: HashSet<MobId>,
 }
 
 pub fn in_sector(delta: Vec2, face: Vec2, reach: f32, degrees: f32) -> bool {
@@ -88,11 +92,15 @@ pub fn in_sector(delta: Vec2, face: Vec2, reach: f32, degrees: f32) -> bool {
 }
 
 impl Swing {
-    pub fn diving(self) -> bool {
+    pub fn has_hit(&self) -> bool {
+        !self.hits.is_empty()
+    }
+
+    pub fn diving(&self) -> bool {
         self.kind == Plunge && self.t < PLUNGE_HIT
     }
 
-    pub fn animation_frame(self) -> f32 {
+    pub fn animation_frame(&self) -> f32 {
         let f = self.t.saturating_sub(1);
         if self.kind != Plunge || f <= PLUNGE_HIT {
             return f as f32;
@@ -105,7 +113,7 @@ impl Swing {
         }
     }
 
-    fn connects(self, delta: Vec3, facing: Vec2, m: &Demon) -> bool {
+    fn connects(&self, delta: Vec3, facing: Vec2, m: &Demon) -> bool {
         let d = self.kind.data();
         if self.kind == Plunge {
             return delta.length_squared() <= RADIUS * RADIUS;
@@ -163,10 +171,12 @@ impl Default for Combat {
 
 impl Combat {
     pub fn diving(&self) -> bool {
-        self.swing.is_some_and(Swing::diving)
+        self.swing.as_ref().is_some_and(Swing::diving)
     }
     pub fn lifted(&self) -> bool {
-        self.swing.is_some_and(|a| a.kind == Rising && a.hits != 0)
+        self.swing
+            .as_ref()
+            .is_some_and(|a| a.kind == Rising && a.has_hit())
     }
     pub fn hurt(&mut self, damage: i32) {
         if self.invulnerable != 0 {
@@ -183,14 +193,14 @@ impl Combat {
         self.held = false;
         self.queue.clear();
     }
-    pub fn read(
-        &mut self,
-        keys: &ButtonInput<KeyCode>,
-        airborne: bool,
-        [chain, heavy, dash]: [KeyCode; 3],
-    ) {
-        self.held = keys.pressed(chain);
-        if airborne && keys.just_pressed(heavy) {
+    pub fn read(&mut self, inputs: [SlotInput; 3], airborne: bool, slots: [Strike; 3]) {
+        let buttons = slots.into_iter().zip(inputs);
+        self.held = buttons.clone().any(|(kind, key)| kind == Light && key.held);
+        if airborne
+            && buttons
+                .clone()
+                .any(|(kind, key)| kind == Heavy && key.pressed)
+        {
             if !self.diving() {
                 self.queue.clear();
                 self.queue.push_back(Plunge);
@@ -198,15 +208,15 @@ impl Combat {
             }
             return;
         }
-        for (key, kind) in [(chain, Light), (heavy, Heavy), (dash, Dash)] {
-            if !keys.just_pressed(key) || kind == Dash && self.cooldown > 6 {
+        for (kind, key) in buttons {
+            if !key.pressed || kind == Dash && self.cooldown > 6 {
                 continue;
             }
             if kind == Light {
                 let spent = if airborne {
                     3 + self.air_count
                 } else {
-                    match self.swing.map(|s| s.kind) {
+                    match self.swing.as_ref().map(|s| s.kind) {
                         Some(Light) => 1,
                         Some(Return) => 2,
                         Some(Rising) => 3,
@@ -228,7 +238,7 @@ impl Combat {
     }
     fn buffer(&self, kind: Strike) -> u8 {
         if kind == Dash
-            && let Some(a) = self.swing
+            && let Some(a) = &self.swing
         {
             return BUFFER.max(a.kind.data().end.saturating_sub(a.t) + 1);
         }
@@ -244,7 +254,7 @@ impl Combat {
         }
         if air
             && key == Heavy
-            && let Some(a) = self.swing
+            && let Some(a) = &self.swing
             && (a.kind.aerial() || a.kind == Rising)
         {
             return (a.t
@@ -256,7 +266,7 @@ impl Combat {
             .then_some(Plunge);
         }
         if air && key == Light {
-            let ready = match self.swing {
+            let ready = match &self.swing {
                 None => true,
                 Some(a) if a.kind.aerial() => a.t >= 10,
                 Some(a) if a.kind == Rising => a.t >= 13,
@@ -272,25 +282,27 @@ impl Combat {
         if key == Dash && self.cooldown != 0 {
             return None;
         }
-        match self.swing {
+        match &self.swing {
             None => Some(key),
             Some(a) if key == Dash && a.t >= a.kind.data().end => Some(Dash),
             Some(Swing {
                 kind: Light,
                 t: 12..=19,
                 hits,
+                ..
             }) => match key {
                 Light => Some(Return),
-                Heavy if hits != 0 => Some(Heavy),
+                Heavy if !hits.is_empty() => Some(Heavy),
                 _ => None,
             },
             Some(Swing {
                 kind: Return,
                 t: 14..=21,
                 hits,
+                ..
             }) => match key {
                 Light => Some(Rising),
-                Heavy if hits != 0 => Some(Heavy),
+                Heavy if !hits.is_empty() => Some(Heavy),
                 _ => None,
             },
             _ => None,
@@ -322,7 +334,8 @@ impl Combat {
             self.swing = Some(Swing {
                 kind,
                 t: 0,
-                hits: 0,
+                started_at: self.tick,
+                hits: HashSet::new(),
             });
         }
         self.ttl = self.ttl.saturating_sub(1);
@@ -338,15 +351,15 @@ impl Combat {
     pub fn landed(&mut self) {
         self.air_count = 0;
         self.hang = 0;
-        if self.swing.is_some_and(|a| a.kind.aerial()) {
+        if self.swing.as_ref().is_some_and(|a| a.kind.aerial()) {
             self.swing = None;
         }
     }
 }
 
 impl Hero {
-    pub fn resolve(&mut self, arena: &mut Arena) {
-        let Some(mut a) = self.combat.swing else {
+    pub fn resolve(&mut self, mobs: &mut [Demon]) {
+        let Some(mut a) = self.combat.swing.take() else {
             return;
         };
         let origin = self.feet(1.);
@@ -361,13 +374,12 @@ impl Hero {
         }
         let d = a.kind.data();
         if (d.start..d.end).contains(&a.t) {
-            for (i, m) in arena.mobs.iter_mut().enumerate() {
-                let bit = 1u32 << i;
+            for m in mobs {
                 let delta = m.pos - origin;
-                if m.hp == 0 || a.hits & bit != 0 || !a.connects(delta, self.combat.face, m) {
+                if m.hp == 0 || !a.connects(delta, self.combat.face, m) || !a.hits.insert(m.id()) {
                     continue;
                 }
-                if a.hits == 0 {
+                if a.hits.len() == 1 {
                     if a.kind == Rising && self.grounded {
                         self.launch(JUMP_SPEED);
                     } else if a.kind.aerial() {
@@ -382,9 +394,8 @@ impl Hero {
                         _ => 3,
                     };
                 }
-                a.hits |= bit;
                 m.hit(a.kind, origin, self.combat.face);
-                self.combat.chain += 1;
+                self.combat.chain = self.combat.chain.saturating_add(1);
                 self.combat.chain_time = 66;
             }
         }
