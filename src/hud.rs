@@ -1,12 +1,18 @@
 use crate::{
     character::{Character, LocalPlayer},
-    combat::Strike::*,
-    enemy::GUARDS,
+    inventory::Bag,
+    loot::Journal,
     movement::Hero,
+    progression::Progress,
+    recall::TICKS,
     scene::Arenas,
+    settings::Settings,
     town::{self, Visit},
 };
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    ui::{AngularColorStop, ConicGradient},
+};
 
 pub struct Hud;
 impl Plugin for Hud {
@@ -36,16 +42,21 @@ const RED: Color = Color::srgb_u8(255, 97, 85);
 enum Field {
     Guide,
     Life,
-    Enemies,
-    Dash,
     Action,
-    Combo,
     Result,
+    Skill(usize),
+    Xp,
+    History,
+    Recall,
 }
 #[derive(Component)]
-struct Pip(u8);
+struct Slot(usize);
 #[derive(Component)]
-struct LifeBar;
+enum Meter {
+    Life,
+    Xp,
+    Recall,
+}
 #[derive(Resource)]
 struct Language(bool);
 
@@ -69,11 +80,6 @@ fn sync_player_name(
 
 #[derive(Component)]
 struct Damage(usize);
-#[derive(Component)]
-struct Controls;
-#[derive(Component)]
-struct Hint(usize);
-
 #[derive(Component)]
 struct Fps;
 
@@ -153,6 +159,7 @@ fn setup(
     if boot.is_some() {
         crate::loading::spawn(&mut cmd, &mut images, font.clone(), visit.in_town());
     }
+    crate::satchel::setup(&mut cmd, font.clone().unwrap_or_default());
     crate::panels::setup(&mut cmd, font.clone().unwrap_or_default());
     town::atlas::setup(&mut cmd, font.clone());
     crate::settings::spawn(&mut cmd, font.clone());
@@ -160,15 +167,15 @@ fn setup(
         Fps,
         Node {
             position_type: PositionType::Absolute,
-            right: px(14),
-            top: px(62),
+            left: px(14),
+            top: px(73),
             padding: UiRect::axes(px(10), px(5)),
             ..default()
         },
         BackgroundColor(INK),
         label("-- FPS", "-- FPS", 14., JADE),
     ));
-    for i in 0..GUARDS.len() {
+    for i in 0..93 {
         cmd.spawn((
             Damage(i),
             Node {
@@ -183,275 +190,340 @@ fn setup(
             },
         ));
     }
-    let row = || Node {
-        padding: UiRect::axes(px(13), px(9)),
-        align_items: AlignItems::Center,
-        column_gap: px(9),
+    let absolute = || Node {
+        position_type: PositionType::Absolute,
         ..default()
     };
-    let band = |y: f32| Node {
-        position_type: PositionType::Absolute,
-        top: px(y),
-        width: percent(100),
-        padding: UiRect::horizontal(px(14)),
-        justify_content: JustifyContent::SpaceBetween,
-        align_items: AlignItems::Start,
-        ..default()
-    };
-    cmd.spawn(band(14.)).with_children(|ui| {
-        ui.spawn((
-            Node {
-                border: UiRect::left(px(3)),
-                ..row()
-            },
-            BorderColor::all(GOLD),
-            BackgroundColor(INK),
-        ))
-        .with_children(|ui| {
-            ui.spawn((PlayerName(""), label("", "HP", 18., GOLD)));
-            ui.spawn((
-                Node {
-                    width: px(104),
-                    height: px(8),
-                    ..default()
-                },
-                BackgroundColor(EMPTY),
-            ))
-            .with_children(|ui| {
-                ui.spawn((
-                    LifeBar,
-                    Node {
-                        width: percent(100),
-                        height: percent(100),
-                        ..default()
-                    },
-                    BackgroundColor(JADE),
-                ));
-            });
-            ui.spawn((Field::Life, label("", "", 14., PAPER)));
-        });
-        ui.spawn((row(), BackgroundColor(INK))).with_children(|ui| {
-            ui.spawn((Field::Action, label("", "", 16., GOLD)));
-            ui.spawn((Field::Combo, label("", "", 15., JADE)));
-        });
-        ui.spawn((row(), BackgroundColor(INK))).with_children(|ui| {
-            ui.spawn((Field::Enemies, label("", "", 15., GOLD)));
-            ui.spawn(label("跳跃", "Jump", 14., PAPER));
-            for n in 1..=2 {
-                ui.spawn((
-                    Pip(n),
-                    Node {
-                        width: px(14),
-                        height: px(7),
-                        ..default()
-                    },
-                    BackgroundColor(JADE),
-                ));
-            }
-        });
-    });
-    cmd.spawn(Node {
-        position_type: PositionType::Absolute,
-        bottom: px(14),
+    let band = |bottom: f32| Node {
+        bottom: px(bottom),
         width: percent(100),
         justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        column_gap: px(4),
+        ..absolute()
+    };
+    let card = || Node {
+        padding: UiRect::axes(px(11), px(5)),
         ..default()
+    };
+    let meter = |ui: &mut ChildSpawnerCommands, role: Meter, height: f32, color: Color| {
+        ui.spawn((
+            Node {
+                width: percent(100),
+                height: px(height),
+                ..default()
+            },
+            BackgroundColor(EMPTY),
+        ))
+        .with_children(|ui| {
+            ui.spawn((
+                role,
+                Node {
+                    width: percent(0),
+                    height: percent(100),
+                    ..default()
+                },
+                BackgroundColor(color),
+            ));
+        });
+    };
+    cmd.spawn((
+        Node {
+            left: px(14),
+            top: px(12),
+            flex_direction: FlexDirection::Column,
+            border: UiRect::left(px(3)),
+            row_gap: px(6),
+            padding: card().padding,
+            ..absolute()
+        },
+        BorderColor::all(GOLD),
+        BackgroundColor(INK),
+    ))
+    .with_children(|ui| {
+        ui.spawn((Field::Life, label("", "", 16., PAPER)));
+        meter(ui, Meter::Life, 6., JADE);
+    });
+    cmd.spawn(Node {
+        top: px(12),
+        bottom: Val::Auto,
+        ..band(0.)
     })
     .with_children(|ui| {
         ui.spawn((
-            Field::Guide,
-            row(),
+            Field::Action,
+            card(),
             BackgroundColor(INK),
-            label("", "", 15., GOLD),
+            label("", "", 16., GOLD),
         ));
-        ui.spawn((Controls, row(), BackgroundColor(INK)))
-            .with_children(|ui| {
-                for (index, (key, zh, en)) in [
-                    ("WASD", "移动", "Move"),
-                    ("SPACE", "二段跳", "Jump ×2"),
-                    ("J", "连斩", "Chain"),
-                    ("K", "重劈 / 震地", "Heavy / Dive"),
-                    ("L", "", ""),
-                    ("R", "重开", "Retry"),
-                    ("Tab", "回镇", "Town"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let mut hint = ui.spawn(label(key, key, 14., GOLD));
-                    if index < 5 {
-                        hint.insert(Hint(index));
-                    }
-                    let mut value = ui.spawn(label(zh, en, 14., PAPER));
-                    if key == "L" {
-                        value.insert(Field::Dash);
-                    }
-                }
-            });
     });
     cmd.spawn(Node {
-        position_type: PositionType::Absolute,
         top: percent(23),
-        width: percent(100),
-        justify_content: JustifyContent::Center,
-        ..default()
+        bottom: Val::Auto,
+        ..band(0.)
     })
     .with_children(|ui| {
         ui.spawn((
             Field::Result,
-            Node {
-                padding: UiRect::axes(px(22), px(12)),
-                display: Display::None,
-                ..default()
-            },
+            card(),
             BackgroundColor(INK),
-            label("", "", 21., GOLD),
+            label("", "", 19., GOLD),
         ));
     });
+    cmd.spawn((
+        Field::History,
+        Node {
+            left: px(14),
+            bottom: px(100),
+            padding: card().padding,
+            ..absolute()
+        },
+        BackgroundColor(INK),
+        label("", "", 13., JADE),
+    ));
+    cmd.spawn(band(70.)).with_children(|ui| {
+        ui.spawn((
+            Field::Guide,
+            card(),
+            BackgroundColor(INK),
+            label("", "", 14., GOLD),
+        ));
+    });
+    cmd.spawn(band(103.)).with_children(|ui| {
+        ui.spawn((Node {
+            width: px(270),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            ..default()
+        },))
+            .with_children(|ui| {
+                ui.spawn((
+                    Field::Recall,
+                    card(),
+                    BackgroundColor(INK),
+                    label("", "", 16., JADE),
+                ));
+                ui.spawn((
+                    Meter::Recall,
+                    Node {
+                        height: px(4),
+                        ..default()
+                    },
+                    BackgroundColor(GOLD),
+                ));
+            });
+    });
+    cmd.spawn(band(13.)).with_children(|ui| {
+        for i in 0..6 {
+            ui.spawn((
+                Slot(i),
+                Node {
+                    width: px(94),
+                    height: px(52),
+                    border: UiRect::all(px(1)),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                BorderColor::all(EMPTY),
+                BackgroundColor(INK),
+                mask(0.),
+            ))
+            .with_children(|ui| {
+                ui.spawn((Field::Skill(i), label("", "", 14., JADE)))
+                    .insert(TextLayout::no_wrap().with_justify(Justify::Center));
+            });
+        }
+    });
+    cmd.spawn((
+        Field::Xp,
+        Node {
+            right: px(12),
+            bottom: px(13),
+            padding: card().padding,
+            ..absolute()
+        },
+        BackgroundColor(INK),
+        label("", "", 13., GOLD),
+    ));
+    cmd.spawn(band(0.))
+        .with_children(|ui| meter(ui, Meter::Xp, 5., GOLD));
+}
+
+fn mask(fraction: f32) -> BackgroundGradient {
+    let angle = fraction * std::f32::consts::TAU;
+    let dark = Color::srgba_u8(2, 9, 21, 235);
+    ConicGradient::new(
+        default(),
+        vec![
+            AngularColorStop::new(dark, 0.),
+            AngularColorStop::new(dark, angle),
+            AngularColorStop::new(Color::NONE, angle),
+            AngularColorStop::new(Color::NONE, std::f32::consts::TAU),
+        ],
+    )
+    .into()
 }
 
 fn update(
-    player: Single<(&Hero, &Visit, &crate::progression::Progress), With<LocalPlayer>>,
+    player: Single<(&Character, &Hero, &Visit, &Progress, &Bag, &Journal), With<LocalPlayer>>,
     arenas: Res<Arenas>,
-    lang: Res<Language>,
-    settings: Res<crate::settings::Settings>,
-    mut controls: Single<
-        &mut Node,
-        (
-            With<Controls>,
-            Without<Field>,
-            Without<LifeBar>,
-            Without<Pip>,
-        ),
-    >,
-    mut meters: Query<
-        (&mut BackgroundColor, Option<&Pip>, Option<&mut Node>),
-        Or<(With<LifeBar>, With<Pip>)>,
-    >,
-    mut fields: Query<
-        (&Field, &mut Text, &mut Node, &mut TextColor),
-        (Without<LifeBar>, Without<Pip>),
-    >,
+    settings: Res<Settings>,
+    mut slots: Query<(&Slot, &mut BorderColor, &mut BackgroundGradient)>,
+    mut meters: Query<(&Meter, &mut Node), Without<Field>>,
+    mut fields: Query<(&Field, &mut Text, &mut Node, &mut TextColor)>,
 ) {
-    let (hero, visit, progress) = player.into_inner();
-    let max_life = progress.stats().max_life;
-    let arena = arenas.get(visit.scene);
-    let tr = |zh, en| if lang.0 { zh } else { en };
-    let c = &hero.combat;
-    let p = Visit::local(hero);
-    let site = town::nearest(p);
-    controls.display = if visit.in_town() {
-        Display::None
-    } else {
-        Display::Flex
-    };
+    let (actor, h, v, p, bag, log) = player.into_inner();
+    let c = &h.combat;
+    let max = p.stats().max_life;
+    let xp = p.current_xp() as f32 / p.needed() as f32;
+    let cast = h.recall.ticks.saturating_sub(1) as f32 / TICKS as f32;
+    let arena = arenas.get(v.scene);
     let count = arena.remaining();
-    for (mut bg, pip, node) in &mut meters {
-        if let Some(p) = pip {
-            bg.0 = if hero.jumps() >= p.0 { JADE } else { EMPTY };
-        } else if let Some(mut bar) = node {
-            bar.width = percent(c.life as f32 * 100. / max_life as f32);
-            bg.0 = if c.invulnerable > 36 || c.life <= 25 {
-                RED
-            } else {
-                JADE
-            };
+    let air = !h.grounded;
+    let chain = c.can_chain(air);
+    let site = town::nearest(Visit::local(h));
+    let key = |i: usize| settings.key_label(i);
+    let cooldown = |i: usize| match i {
+        0..=2 => u16::from(c.cooldown[i]),
+        4 => bag.medicine_cd,
+        _ => 0,
+    };
+    let disabled = |i: usize| {
+        c.life == 0
+            || match i {
+                3 => h.jumps() == 0,
+                4 => bag.count(bag.quick) == 0 || c.life >= max,
+                5 => h.recall.ticks == 0 && crate::recall::unavailable(h, v, actor.inn).is_some(),
+                _ => false,
+            }
+    };
+    for (role, mut node) in &mut meters {
+        let f = match role {
+            Meter::Xp => xp,
+            Meter::Life => c.life as f32 / max as f32,
+            Meter::Recall => cast,
+        };
+        if node.width != percent(100. * f) {
+            node.width = percent(100. * f);
         }
     }
-    for (field, mut text, mut node, mut color) in &mut fields {
-        let value = match field {
-            Field::Guide => {
-                node.display = if visit.in_town() {
-                    Display::Flex
+    for (Slot(i), mut border, mut shade) in &mut slots {
+        let cd = cooldown(*i);
+        let f = if *i == 5 {
+            cast
+        } else {
+            cd as f32 / if *i == 4 { 180. } else { 30. }
+        };
+        border.set_if_neq(BorderColor::all(if *i == 0 && chain {
+            GOLD
+        } else if disabled(*i) {
+            EMPTY
+        } else {
+            JADE
+        }));
+        shade.set_if_neq(mask(f));
+    }
+    for (field, mut text, mut node, mut tint) in &mut fields {
+        let value = match *field {
+            Field::Life => format!(
+                "{}   Lv.{}   巅峰 {}      {} / {}",
+                actor.name, p.level, p.prestige, c.life, max
+            ),
+            Field::Xp => format!(
+                "{}  {:.2}%",
+                if p.level == 200 { "巅峰" } else { "经验" },
+                xp * 100.
+            ),
+            Field::Action if v.in_town() => format!("青墨镇   ·   {}", site.name),
+            Field::Action => format!(
+                "青岚庭   ·   {}     {} 连击",
+                if arena.mobs.is_empty() {
+                    "演练".into()
                 } else {
-                    Display::None
+                    format!("守卫 {count}")
+                },
+                c.chain
+            ),
+            Field::Guide if v.map => format!("{}   收起地图", key(17)),
+            Field::Guide if v.in_town() && Visit::entrance(Visit::local(h)) => format!(
+                "{}  挑战守卫       {}  自由练习       {}  离场回镇",
+                key(10),
+                key(11),
+                key(12)
+            ),
+            Field::Guide if v.reading => site.note.into(),
+            Field::Guide if v.in_town() => format!(
+                "{}  见闻    {}  角色    {}  行囊    {}  地图    Esc  设置",
+                key(10),
+                key(14),
+                key(13),
+                key(17)
+            ),
+            Field::Guide => format!("{}  回镇       Esc  重新演武与设置", key(12)),
+            Field::Result if c.life == 0 => "败北    Esc  重新演武".into(),
+            Field::Result if !arena.mobs.is_empty() && count == 0 => "清场    Esc  重新演武".into(),
+            Field::History => log.lines.iter().cloned().collect::<Vec<_>>().join("\n"),
+            Field::Recall if h.recall.ticks > 0 => format!(
+                "归燕诀    ·    {}     {:.1} 秒",
+                actor.inn.destination().unwrap_or_default().0,
+                5. * (1. - cast)
+            ),
+            Field::Skill(i) => {
+                let cd = cooldown(i);
+                let color = if i == 0 && chain {
+                    GOLD
+                } else if disabled(i) {
+                    Color::srgb_u8(157, 174, 179)
+                } else if cd > 0 {
+                    PAPER
+                } else {
+                    JADE
                 };
-                let guide=if visit.map {
-                    tr("青墨镇全景     ◆ 当前位置      M  收起地图", "Qingmo    M  Close map")
-                } else if Visit::entrance(p) {
-                    tr("青岚庭     E  挑战四名守卫       F  自由练习       Tab  离场回镇",
-                       "Mist Court    E  Challenge     F  Practice    Tab  Return")
-                } else if visit.reading {
-                    tr(site.note, site.en)
-                } else {
-                    tr("移动     {jump}  二段跳     E  见闻     M  地图     R  回客栈     Esc  设置     西北  ·  青岚庭",
-                       "Move    {jump}  Jump    E  Inspect    M  Map    R  Inn    Esc  Settings    NW  Mist Court")
-                }.to_owned();
-                if guide.contains("{jump}") {
-                    format!(
-                        "{}  {}",
-                        settings.move_label(),
-                        guide.replace("{jump}", &settings.key_label(4))
-                    )
-                } else {
-                    guide
+                if tint.0 != color {
+                    tint.0 = color;
                 }
-            }
-            Field::Life => format!("{} / {max_life}", c.life),
-            Field::Enemies => {
-                if visit.in_town() {
-                    tr("安全区", "Safe").to_owned()
-                } else if arena.mobs.is_empty() {
-                    tr("练习", "Free").to_owned()
-                } else {
-                    format!("{}  {count}", tr("守卫", "Foes"))
-                }
-            }
-            Field::Combo => {
-                if c.chain > 0 {
-                    format!("{} {}", c.chain, tr("连击", "HIT"))
+                let title = match i {
+                    0..=2 => {
+                        let skill = actor.slots()[i].skill(p);
+                        let icon = match (i, air) {
+                            (0, false) => "刃",
+                            (0, true) => "飞",
+                            (1, false) => "劈",
+                            (1, true) => "震",
+                            _ => "疾",
+                        };
+                        format!("{icon} · {}", skill.name)
+                    }
+                    3 => format!("跳跃  {} / 2", h.jumps()),
+                    4 => format!("{} ×{}", bag.quick.name(), bag.count(bag.quick)),
+                    _ => "归燕诀".into(),
+                };
+                let label = key([5, 6, 7, 4, 8, 9][i]);
+                let extra = if i == 0 && chain {
+                    "  续".into()
+                } else if cd > 0 {
+                    format!("  {:.1}s", (cd as f32 / 6.).ceil() / 10.)
                 } else {
                     String::new()
-                }
-            }
-            Field::Dash => {
-                color.0 = if c.cooldown > 0 { GOLD } else { PAPER };
-                if c.cooldown == 0 {
-                    tr("突进", "Dash").to_owned()
-                } else {
-                    format!("{:.1} s", (c.cooldown as f32 / 6.).ceil() / 10.)
-                }
-            }
-            Field::Action if visit.in_town() => format!(
-                "{}   ·   {}",
-                tr("青墨镇", "Qingmo"),
-                if lang.0 { site.name } else { site.en }
-            ),
-            Field::Action => match c.swing.as_ref().map(|a| a.kind) {
-                Some(Light) => tr("连斩 1/3", "Cut 1/3"),
-                Some(Return) => tr("连斩 2/3", "Cut 2/3"),
-                Some(Rising) => tr("挑飞 3/3", "Lift 3/3"),
-                Some(Air1) => tr("空斩 1/3", "Air 1/3"),
-                Some(Air2) => tr("空斩 2/3", "Air 2/3"),
-                Some(Air3) => tr("空斩 3/3", "Air 3/3"),
-                Some(Heavy) => tr("重劈", "Heavy"),
-                Some(Plunge) => tr("震地", "Plunge"),
-                Some(Dash) => tr("突进", "Lunge"),
-                None => tr("青岚庭", "Mist Court"),
-            }
-            .to_owned(),
-            Field::Result => {
-                let dead = c.life == 0;
-                let clear = !arena.mobs.is_empty() && count == 0;
-                node.display = if dead || clear {
-                    Display::Flex
-                } else {
-                    Display::None
                 };
-                if dead {
-                    tr("败北    R 重新挑战", "DEFEAT    R  Retry")
-                } else {
-                    tr("清场    R 再战一轮", "CLEAR    R  Play again")
-                }
-                .to_owned()
+                format!("{label}{extra}\n{title}")
             }
+            _ => String::new(),
         };
+        let display = if value.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != display {
+            node.display = display;
+        }
         if text.0 != value {
-            text.0 = value;
+            text.0 = value
         }
     }
 }
-
 fn numbers(
     visit: Single<&Visit, With<LocalPlayer>>,
     arenas: Res<Arenas>,
@@ -485,21 +557,10 @@ fn numbers(
     }
 }
 
-fn sync_settings(
-    settings: Res<crate::settings::Settings>,
-    mut fps: Single<&mut Node, With<Fps>>,
-    mut hints: Query<(&Hint, &mut Text)>,
-) {
+fn sync_settings(settings: Res<crate::settings::Settings>, mut fps: Single<&mut Node, With<Fps>>) {
     fps.display = if settings.show_fps {
         Display::Flex
     } else {
         Display::None
     };
-    for (Hint(i), mut text) in &mut hints {
-        text.0 = if *i == 0 {
-            settings.move_label()
-        } else {
-            settings.key_label(*i + 3)
-        };
-    }
 }

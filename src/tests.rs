@@ -14,7 +14,7 @@ use std::time::Duration;
 fn world() -> App {
     game(false)
 }
-fn simulation() -> App {
+pub(crate) fn simulation() -> App {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -46,6 +46,28 @@ fn game(in_town: bool) -> App {
         app.update();
     }
     app
+}
+
+fn restart(app: &mut App) {
+    use crate::input::{Actions, InputCursor, InputQueue, PlayerCommand, Travel};
+    let actor = local_entity(app);
+    let id = app
+        .world()
+        .get::<crate::character::Character>(actor)
+        .unwrap()
+        .id;
+    let sequence = app.world().get::<InputCursor>(actor).unwrap().0 + 1;
+    app.world_mut()
+        .resource_mut::<InputQueue>()
+        .submit(PlayerCommand {
+            actor: id,
+            sequence,
+            actions: Actions {
+                travel: Some(Travel::Restart),
+                ..default()
+            },
+        });
+    advance(app, 1, &[]);
 }
 
 fn advance(app: &mut App, frames: usize, input: &[KeyCode]) {
@@ -101,7 +123,7 @@ fn equal_speed_in_all_screen_directions() {
         (&[KeyS, KeyA], -1., 1.),
         (&[KeyS, KeyD], 1., 1.),
     ] {
-        advance(&mut app, 1, &[KeyR]);
+        restart(&mut app);
         advance(&mut app, 12, keys);
         let a = feet(&app);
         advance(&mut app, 30, keys);
@@ -145,7 +167,7 @@ fn air_momentum_camera_and_reset() {
     assert!((feet(&app) - takeoff).xz().length() > 1.25);
     let travel = camera(&mut app) - start;
     assert!(travel.x < -2. && travel.z > 2. && travel.y < 0.5);
-    advance(&mut app, 1, &[KeyR]);
+    restart(&mut app);
     assert!(feet(&app).length() < 0.02 && camera(&mut app).abs_diff_eq(start, 0.02));
 }
 
@@ -565,7 +587,7 @@ fn defeat_and_restart() {
     assert_eq!(hero(&app).combat.life, 0);
     advance(&mut app, 10, &[KeyJ]);
     assert!(hero(&app).combat.swing.is_none());
-    advance(&mut app, 1, &[KeyR]);
+    restart(&mut app);
     assert_eq!(hero(&app).combat.life, 100);
     assert_eq!(mobs(&app).len(), 4);
     assert_eq!(hero(&app).combat.chain, 0);
@@ -584,7 +606,7 @@ fn eight_way_wasd_attacks_use_the_last_direction() {
         (&[KeyS, KeyA], -1., 1.),
         (&[KeyS, KeyD], 1., 1.),
     ] {
-        advance(&mut app, 1, &[KeyR]);
+        restart(&mut app);
         let dir = Vec2::new(x, z).normalize();
         let p = dir * 1.7;
         guards(&mut app, &[(p.x, p.y), (-p.x, -p.y)]);
@@ -694,6 +716,7 @@ fn inn_to_plaza_and_court_on_foot() {
         advance(&mut app, 4, &[]);
     }
     advance(&mut app, 1, &[KeyR]);
+    advance(&mut app, 299, &[]);
     assert!(town_pos(&app).distance(town::SPAWN) < 0.02);
 }
 

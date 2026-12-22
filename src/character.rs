@@ -31,7 +31,14 @@ pub enum Weapon {
 }
 
 #[derive(Component, Debug, PartialEq, Eq)]
-#[require(Hero, Visit, InputCursor, crate::progression::Progress)]
+#[require(
+    Hero,
+    Visit,
+    InputCursor,
+    crate::progression::Progress,
+    crate::inventory::Bag,
+    crate::loot::Journal
+)]
 pub struct Character {
     pub id: CharacterId,
     pub name: String,

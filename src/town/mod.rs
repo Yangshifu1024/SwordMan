@@ -9,7 +9,7 @@ mod props;
 mod streets;
 
 use crate::{
-    character::{Character, InnId, LocalPlayer},
+    character::{Character, LocalPlayer},
     court::geometry::{Stonework, polar},
     input::{Actions, Travel},
     movement::Hero,
@@ -51,7 +51,7 @@ impl Visit {
     pub fn travel(
         &mut self,
         input: &Actions,
-        character: &Character,
+        _character: &Character,
         hero: &mut Hero,
         arenas: &mut Arenas,
     ) {
@@ -61,10 +61,6 @@ impl Visit {
                 self.scene = arenas.enter(input.travel == Some(Interact));
                 self.reading = false;
                 hero.relocate(Hero::default());
-            }
-            (true, Some(ReturnToInn)) if character.inn == InnId::RAIN => {
-                hero.relocate(Hero::in_town(SPAWN));
-                self.reading = false;
             }
             (true, Some(Interact)) => self.reading = !self.reading,
             (true, _)

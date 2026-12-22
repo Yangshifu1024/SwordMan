@@ -2,7 +2,7 @@
 //! Every sword trail sample comes from the animated two-handed grip.
 use crate::{
     character::LocalPlayer,
-    combat::{RADIUS, Strike},
+    combat::Strike,
     court,
     enemy::THREAT,
     movement::Hero,
@@ -89,6 +89,45 @@ struct Paint {
     colors: Vec<Tint>,
 }
 impl Paint {
+    // Two separate folded feathers rise from the flanks and meet above the hat.
+    fn swallow(&mut self, feet: Vec3, ticks: u16, landing: u8, detail: bool) {
+        let t = ticks.saturating_sub(1) as f32;
+        let arrival = landing as f32 / 42.;
+        let k = if landing > 0 {
+            1.
+        } else {
+            (t / 244.).clamp(0., 1.)
+        };
+        let lift = k * k * (3. - 2. * k);
+        let size = if landing > 0 {
+            arrival
+        } else {
+            (t / 22.).min(1.)
+        };
+        let wing = (t / 10.).sin();
+        let p =
+            feet + Vec3::Y * (0.28 + 2.38 * lift + 0.07 * wing) + Vec3::Z * (0.13 - 0.52 * lift);
+        let y = up() * size;
+        let jade = [0.07, 0.88, 0.71, 0.97];
+        for side in [-1., 1.] {
+            let x = Vec3::X * side * size;
+            let root =
+                p + Vec3::X * side * ((1. - lift) * 0.78 + (1. - lift) * (t / 34.).sin() * 0.24);
+            let middle = root + x * 0.26 + y * 0.08;
+            let tip = root + x * (0.39 + lift * 0.27) + y * (0.39 - 0.24 * lift + wing * 0.19);
+            let tail = root + x * 0.19 - y * 0.38;
+            self.tri([root, middle, tip], jade);
+            self.tri([root - y * 0.12, root, tip], fade(CYAN, 0.73));
+            self.tri([root - y * 0.12, root, tail], jade);
+            self.tri([root, root + y * 0.21, root + x * 0.082], WHITE);
+            if t >= 252. && detail {
+                self.tri(
+                    [tail, tail + x * 0.04, tail - y * ((t - 252.) / 80.)],
+                    fade(GOLD, 0.78),
+                );
+            }
+        }
+    }
     fn tri(&mut self, p: [Vec3; 3], tint: Tint) {
         self.positions.extend(p);
         self.colors.extend([tint; 3]);
@@ -160,10 +199,10 @@ impl Paint {
             return;
         };
         let d = a.kind.data();
-        let f = a.t.saturating_sub(1);
+        let f = a.frame();
         let tint = if a.kind.strong() { GOLD } else { CYAN };
         if a.kind != Strike::Plunge && f < d.end + 4 {
-            let reach = d.reach;
+            let reach = a.skill.reach;
             let live = (d.start..d.end).contains(&f);
             let intensity = if f < d.start {
                 0.34
@@ -176,7 +215,7 @@ impl Paint {
             self.arc(
                 p,
                 c.face,
-                d.degrees,
+                a.skill.degrees,
                 reach,
                 0.,
                 fade(tint, 0.13 * intensity),
@@ -184,7 +223,7 @@ impl Paint {
             self.arc(
                 p,
                 c.face,
-                d.degrees,
+                a.skill.degrees,
                 reach,
                 reach - if live { 0.079 } else { 0.034 },
                 fade(tint, intensity),
@@ -193,7 +232,7 @@ impl Paint {
                 self.arc(
                     p + Vec3::Y * 0.04,
                     c.face,
-                    d.degrees - 8.,
+                    a.skill.degrees - 8.,
                     reach - 0.12,
                     reach - 0.155,
                     fade(WHITE, 0.92),
@@ -246,7 +285,8 @@ impl Paint {
 }
 
 fn draw(
-    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    player: Single<(&Hero, &Visit, &crate::loot::Journal), With<LocalPlayer>>,
+    prefs: Res<crate::settings::Settings>,
     arenas: Res<Arenas>,
     time: Res<Time<Fixed>>,
     grips: Query<&GlobalTransform, With<Grip>>,
@@ -254,7 +294,7 @@ fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let (mesh, mut vis, mut trail) = batch.into_inner();
-    let (hero, visit) = player.into_inner();
+    let (hero, visit, journal) = player.into_inner();
     let arena = arenas.get(visit.scene);
     let c = &hero.combat;
     let alpha = if c.stop > 0 {
@@ -306,13 +346,65 @@ fn draw(
             brush.spark(p + Vec3::Y * 0.83, 1. - m.fallen as f32 / 20., RED);
         }
     }
+    if hero.recall.ticks > 0 || hero.recall.landing > 0 {
+        brush.swallow(
+            feet,
+            hero.recall.ticks,
+            hero.recall.landing,
+            prefs.quality.shadows != crate::settings::Shadows::Off,
+        );
+    }
+    for drop in journal
+        .drops
+        .iter()
+        .filter(|d| d.scene == visit.scene && d.position.distance_squared(feet) < 225.)
+    {
+        let p = drop.position + Vec3::Y * 0.19;
+        let sand = drop.stack.item == crate::inventory::Item::Sand;
+        let color = if sand {
+            CYAN
+        } else if drop.stack.item == crate::inventory::Item::Gold {
+            GOLD
+        } else {
+            WHITE
+        };
+        let x = Vec3::X * 0.115;
+        let y = up() * 0.14;
+        brush.tri([p + y, p - x, p - y], color);
+        brush.tri([p + y, p - y, p + x], fade(color, 0.62));
+        if sand {
+            brush.quad(
+                [
+                    p - x,
+                    p + x,
+                    p + Vec3::Y * 1.7 + x * 0.35,
+                    p + Vec3::Y * 1.7 - x * 0.35,
+                ],
+                fade(CYAN, 0.48),
+            );
+        }
+    }
     brush.sword(hero, visit.scene, feet, &mut trail, grips.iter().next());
     if let Some((origin, age)) = c.wave {
         let t = age as f32 / 28.;
         let p = origin + Vec3::Y * 0.068;
-        let r = RADIUS * (1. - (1. - t).powi(5)).max(0.2);
-        brush.arc(p, Vec2::X, 360., RADIUS, 0., fade(GOLD, 0.16 * (1. - t)));
-        brush.arc(p, Vec2::X, 360., RADIUS, RADIUS - 0.048, fade(GOLD, 1. - t));
+        let r = c.wave_radius * (1. - (1. - t).powi(5)).max(0.2);
+        brush.arc(
+            p,
+            Vec2::X,
+            360.,
+            c.wave_radius,
+            0.,
+            fade(GOLD, 0.16 * (1. - t)),
+        );
+        brush.arc(
+            p,
+            Vec2::X,
+            360.,
+            c.wave_radius,
+            c.wave_radius - 0.048,
+            fade(GOLD, 1. - t),
+        );
         brush.arc(p, Vec2::X, 360., r, r - 0.16, fade(WHITE, 1. - t));
         brush.arc(
             p,

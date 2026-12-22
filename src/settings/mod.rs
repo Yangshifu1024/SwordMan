@@ -58,6 +58,8 @@ impl Quality {
 pub struct Settings {
     /// Up, left, down, right, jump, chain, heavy, dash.
     pub keys: [KeyCode; 8],
+    /// Medicine, recall, interact, secondary, leave, bag, stats, training, quests, map.
+    pub extra: [KeyCode; 10],
     pub fps_limit: u16,
     pub show_fps: bool,
     pub vsync: bool,
@@ -69,6 +71,7 @@ impl Default for Settings {
         use KeyCode::*;
         Self {
             keys: [KeyW, KeyA, KeyS, KeyD, Space, KeyJ, KeyK, KeyL],
+            extra: [KeyQ, KeyR, KeyE, KeyF, Tab, KeyB, KeyC, KeyG, KeyT, KeyM],
             fps_limit: 90,
             show_fps: true,
             vsync: true,
@@ -79,20 +82,28 @@ impl Default for Settings {
 
 fn reserved(key: KeyCode) -> bool {
     use KeyCode::*;
-    matches!(
-        key,
-        Escape | KeyE | KeyF | KeyR | KeyM | Tab | Unidentified(_) | SuperLeft | SuperRight
-    )
+    matches!(key, Escape | Unidentified(_) | SuperLeft | SuperRight)
 }
 
 impl Settings {
+    pub fn bindings(&self) -> impl Iterator<Item = KeyCode> + '_ {
+        self.keys.iter().chain(&self.extra).copied()
+    }
+
+    fn binding_mut(&mut self, index: usize) -> &mut KeyCode {
+        if index < self.keys.len() {
+            &mut self.keys[index]
+        } else {
+            &mut self.extra[index - self.keys.len()]
+        }
+    }
+
     fn validate(self) -> io::Result<Self> {
         if !matches!(self.fps_limit, 60 | 90 | 120)
             || self
-                .keys
-                .iter()
+                .bindings()
                 .enumerate()
-                .any(|(i, k)| reserved(*k) || self.keys[..i].contains(k))
+                .any(|(i, k)| reserved(k) || self.bindings().take(i).any(|other| other == k))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -103,20 +114,19 @@ impl Settings {
     }
 
     fn rebind(&mut self, index: usize, key: KeyCode) -> Result<bool, ()> {
-        if reserved(key) {
+        if reserved(key) || index >= self.keys.len() + self.extra.len() {
             return Err(());
         }
-        if let Some(other) = self.keys.iter().position(|&bound| bound == key) {
-            self.keys.swap(index, other);
-            Ok(index != other)
-        } else {
-            self.keys[index] = key;
-            Ok(false)
+        let other = self.bindings().position(|bound| bound == key);
+        let previous = std::mem::replace(self.binding_mut(index), key);
+        if let Some(i) = other {
+            *self.binding_mut(i) = previous;
         }
+        Ok(other.is_some_and(|i| i != index))
     }
 
     pub fn key_label(&self, index: usize) -> String {
-        let name = format!("{:?}", self.keys[index]);
+        let name = format!("{:?}", self.bindings().nth(index).unwrap());
         let label = name
             .strip_prefix("Key")
             .or_else(|| name.strip_prefix("Digit"))
@@ -163,7 +173,24 @@ impl Settings {
     }
 
     fn load(path: &Path) -> io::Result<Self> {
-        let settings: Self = serde_json::from_slice(&fs::read(path)?)?;
+        let raw: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+        let legacy = raw.get("extra").is_none();
+        let mut settings: Self = serde_json::from_value(raw)?;
+        if legacy {
+            // An old custom binding may already use Q, B, C, G or T.
+            // Give the new action a displaced default, preserving all eight originals.
+            let mut free = Self::default()
+                .keys
+                .into_iter()
+                .filter(|k| !settings.keys.contains(k));
+            for key in &mut settings.extra {
+                if settings.keys.contains(key) {
+                    *key = free
+                        .next()
+                        .expect("every collision displaces one original key");
+                }
+            }
+        }
         settings.validate()
     }
 
@@ -285,7 +312,7 @@ mod tests {
         let mut prefs = Settings::default();
         assert_eq!(prefs.rebind(0, KeyCode::KeyJ), Ok(true));
         assert_eq!(prefs.keys[5], KeyCode::KeyW);
-        assert_eq!(prefs.rebind(1, KeyCode::KeyM), Err(()));
+        assert_eq!(prefs.rebind(1, KeyCode::Escape), Err(()));
         prefs.rebind(1, KeyCode::ArrowLeft).unwrap();
         prefs.save(&path).unwrap();
         prefs.quality = Quality::MEDIUM;
@@ -298,6 +325,38 @@ mod tests {
         assert!(prefs.save(&path).is_err());
         fs::write(&path, b"{").unwrap();
         assert!(Settings::load(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn legacy_bindings_win_conflicts_and_survive_repeated_loads() {
+        use KeyCode::*;
+        let path = env::temp_dir().join(format!("swordman-legacy-{}.json", std::process::id()));
+        let mut custom = Settings::default();
+        custom.keys[0] = KeyQ;
+        custom.keys[7] = KeyB;
+        let mut old = serde_json::to_value(custom).unwrap();
+        old.as_object_mut().unwrap().remove("extra");
+        fs::write(&path, old.to_string()).unwrap();
+        let mut prefs = Settings::load(&path).unwrap();
+        assert_eq!(prefs.keys, custom.keys);
+        assert_eq!(
+            prefs.extra,
+            [KeyW, KeyR, KeyE, KeyF, Tab, KeyL, KeyC, KeyG, KeyT, KeyM]
+        );
+        assert_eq!(prefs.rebind(9, KeyJ), Ok(true));
+        assert_eq!(
+            (prefs.key_label(9), prefs.key_label(5)),
+            ("J".into(), "R".into())
+        );
+        assert_eq!(prefs.rebind(17, KeyE), Ok(true));
+        assert_eq!((prefs.extra[9], prefs.extra[2]), (KeyE, KeyM));
+        assert_eq!(prefs.rebind(8, SuperLeft), Err(()));
+        prefs.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), prefs);
+        prefs.extra[0] = prefs.keys[0];
+        assert!(prefs.save(&path).is_err());
+        assert_eq!(Settings::load(&path).unwrap().extra[0], KeyW);
         fs::remove_file(path).unwrap();
     }
 }
@@ -328,6 +387,7 @@ fn preview_inputs(
     let key = match i {
         45 | 165 => Some(KeyCode::Escape),
         57 => Some(KeyCode::KeyU),
+        60 => Some(KeyCode::KeyY),
         61 => Some(KeyCode::Tab),
         _ => None,
     };
@@ -336,6 +396,7 @@ fn preview_inputs(
     }
     let click = match i {
         54 => Some(Bind(5)),
+        58 => Some(Bind(9)),
         68 => Some(Sync(false)),
         70 => Some(Rate(60)),
         72 => Some(Show(false)),
@@ -366,6 +427,7 @@ fn preview_inputs(
         assert_eq!(*mobs, arena.mobs.iter().map(|m| m.pos).collect::<Vec<_>>());
         eprintln!("Applied {i}: {active:?}");
         assert_eq!(active.keys[5], KeyCode::KeyU);
+        assert_eq!(active.extra[1], KeyCode::KeyY);
         assert_eq!(
             active.fps_limit,
             match i {

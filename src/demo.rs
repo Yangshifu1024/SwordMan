@@ -56,7 +56,6 @@ pub fn battle_keys(i: usize) -> ButtonInput<KeyCode> {
     use KeyCode::*;
     let mut keys = ButtonInput::default();
     let input: &[KeyCode] = match i {
-        0 => &[KeyR],
         16..58 => &[KeyJ],
         58 => &[KeyK],
         85 => &[KeyS, KeyD, KeyL],
@@ -185,4 +184,78 @@ pub fn tour(app: &mut App) {
             .before(read_keys)
             .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
     );
+}
+
+/// Isolated UI and recall regression, two simulation ticks per sample.
+pub fn journey(app: &mut App) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(interval()))
+        .init_resource::<Recording>()
+        .add_systems(
+            PreUpdate,
+            journey_step
+                .after(bevy::input::InputSystems)
+                .before(crate::panels::input)
+                .run_if(not(resource_exists::<crate::loading::Loading>)),
+        );
+}
+fn journey_step(
+    mut frame: Local<usize>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut cmd: Commands,
+    local: Single<(&mut Hero, &mut crate::inventory::Bag), With<LocalPlayer>>,
+    pending: Query<(), With<Screenshot>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use crate::inventory::{Item::*, Stack};
+    use KeyCode::*;
+    *frame += 1;
+    let n = *frame;
+    keys.clear();
+    let (mut h, mut bag) = local.into_inner();
+    if n == 1 {
+        h.combat.life = 31;
+        bag.grant(
+            874,
+            &[
+                Stack::new(Jinchuang, 40),
+                Stack::new(Sand, 12),
+                Stack::new(SmallPill, 3),
+                Stack::new(RareGear, 1),
+                Stack::new(Fang, 7),
+            ],
+        )
+        .unwrap();
+    }
+    let key = match n {
+        3 => Some(KeyB),
+        10 => Some(Tab),
+        16 | 26 => Some(Escape),
+        19 => Some(KeyC),
+        22 => Some(Enter),
+        29 => Some(KeyQ),
+        32..=55 => Some(KeyW),
+        68 => Some(KeyR),
+        _ => None,
+    };
+    keys.reset_all();
+    if let Some(key) = key {
+        keys.press(key);
+    }
+    if matches!(n, 7 | 14 | 25 | 40 | 98 | 201 | 225) {
+        cmd.spawn(Screenshot::primary_window())
+            .observe(save_to_disk(format!("target/journey-{n}.png")));
+    }
+    if n == 201 {
+        assert!(
+            (240..300).contains(&h.recall.ticks),
+            "cast={}",
+            h.recall.ticks
+        );
+    }
+    if n > 232 && pending.is_empty() {
+        assert!(crate::town::Visit::local(&h).distance(crate::town::SPAWN) < 0.1);
+        assert_eq!(h.combat.life, 81);
+        assert_eq!(bag.count(Jinchuang), 39);
+        exit.write(AppExit::Success);
+    }
 }

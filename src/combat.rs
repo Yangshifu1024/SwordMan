@@ -3,10 +3,13 @@ use crate::{
     enemy::{Demon, MobId},
     input::SlotInput,
     movement::{Hero, JUMP_SPEED},
+    progression::{Progress, Stats},
+    skills::{Control, DASH_END, PATH_HALF_WIDTH, Skill, in_line},
 };
 use bevy::prelude::*;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
+pub const COOLDOWN: u8 = 30;
 pub const PLUNGE_HIT: u8 = 14;
 pub const RADIUS: f32 = 3.6;
 pub const HANG: u8 = 16;
@@ -76,6 +79,12 @@ impl Strike {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Contact {
+    Path,
+    Strike,
+}
+
 /// A new swing owns one damage window, including all its active frames.
 /// Chaining, cancelling or finishing the strike drops its target history.
 #[derive(Debug)]
@@ -83,7 +92,14 @@ pub struct Swing {
     pub kind: Strike,
     pub started_at: u64,
     pub t: u8,
-    hits: HashSet<MobId>,
+    pub skill: Skill,
+    stats: Stats,
+    hits: HashMap<MobId, Contact>,
+    frame: u8,
+    speed_remainder: u8,
+    crit: bool,
+    chain: u16,
+    center_bonus: bool,
 }
 
 pub fn in_sector(delta: Vec2, face: Vec2, reach: f32, degrees: f32) -> bool {
@@ -100,8 +116,30 @@ impl Swing {
         self.kind == Plunge && self.t < PLUNGE_HIT
     }
 
+    pub fn dash_speed(&self) -> f32 {
+        self.skill.distance * (60. / 8.)
+    }
+
+    // Sample exactly the pose used by the most recent simulation tick.
+    pub fn frame(&self) -> u8 {
+        self.frame
+    }
+
+    fn advance(&mut self) {
+        self.frame = self.t;
+        self.t += 1;
+        if self.kind.slot() == 0 {
+            self.speed_remainder += ((self.stats.attack_speed - 1.) * 100.).round() as u8;
+            // Keep the first active frame even at maximum speed.
+            if self.speed_remainder >= 100 && self.t != self.kind.data().start {
+                self.speed_remainder -= 100;
+                self.t += 1;
+            }
+        }
+    }
+
     pub fn animation_frame(&self) -> f32 {
-        let f = self.t.saturating_sub(1);
+        let f = self.frame;
         if self.kind != Plunge || f <= PLUNGE_HIT {
             return f as f32;
         }
@@ -116,7 +154,7 @@ impl Swing {
     fn connects(&self, delta: Vec3, facing: Vec2, m: &Demon) -> bool {
         let d = self.kind.data();
         if self.kind == Plunge {
-            return delta.length_squared() <= RADIUS * RADIUS;
+            return delta.length_squared() <= self.skill.reach * self.skill.reach;
         }
         let low = if self.t == d.start && matches!(self.kind, Air1 | Air3) {
             1.
@@ -125,7 +163,7 @@ impl Swing {
         };
         delta.y + 1.75 * m.scale() > low
             && delta.y + 0.05 < d.high
-            && in_sector(delta.xz(), facing, d.reach, d.degrees)
+            && in_sector(delta.xz(), facing, self.skill.reach, self.skill.degrees)
     }
 }
 
@@ -135,12 +173,17 @@ pub struct Combat {
     pub air_count: usize,
     pub stop: u8,
     pub hang: u8,
-    pub cooldown: u8,
+    pub cooldown: [u8; 3],
+    pub wave_radius: f32,
+    stats: Stats,
+    rolls: u32,
+    field: bool,
     pub life: i32,
     pub invulnerable: u8,
     pub wave: Option<(Vec3, u8)>,
     pub tick: u64,
     pub chain: u16,
+    pub kills: Vec<MobId>,
     chain_time: u8,
     held: bool,
     queue: VecDeque<Strike>,
@@ -155,12 +198,17 @@ impl Default for Combat {
             air_count: 0,
             stop: 0,
             hang: 0,
-            cooldown: 0,
+            cooldown: [0; 3],
+            wave_radius: RADIUS,
+            stats: Stats::default(),
+            rolls: 0x8a31_d62f,
+            field: false,
             life: LIFE,
             invulnerable: 0,
             wave: None,
             tick: 0,
             chain: 0,
+            kills: Vec::new(),
             chain_time: 0,
             held: false,
             queue: VecDeque::new(),
@@ -178,11 +226,24 @@ impl Combat {
             .as_ref()
             .is_some_and(|a| a.kind == Rising && a.has_hit())
     }
+    // Per-combat simulation stream. Drawing extra frames consumes no rolls.
+    fn roll(&mut self, probability: f32) -> bool {
+        self.rolls ^= self.rolls << 13;
+        self.rolls ^= self.rolls >> 17;
+        self.rolls ^= self.rolls << 5;
+        (self.rolls as f32) < probability * u32::MAX as f32
+    }
+
     pub fn hurt(&mut self, damage: i32) {
-        if self.invulnerable != 0 {
+        if self.invulnerable != 0 || self.life == 0 || damage <= 0 {
             return;
         }
-        self.life = (self.life - damage).max(0);
+        if (self.field || self.stats.dodge > 0.03) && self.roll(self.stats.dodge) {
+            return;
+        }
+        // Guard damage already includes a level-one swordsman's 5 defense.
+        let damage = (damage as f32 * 105. / (100. + self.stats.defense as f32)).round() as i32;
+        self.life = (self.life - damage.max(1)).max(0);
         self.invulnerable = 48;
         if self.life == 0 {
             self.swing = None;
@@ -201,7 +262,7 @@ impl Combat {
                 .clone()
                 .any(|(kind, key)| kind == Heavy && key.pressed)
         {
-            if !self.diving() {
+            if !self.diving() && self.cooldown[1] <= 6 {
                 self.queue.clear();
                 self.queue.push_back(Plunge);
                 self.ttl = BUFFER;
@@ -209,7 +270,7 @@ impl Combat {
             return;
         }
         for (kind, key) in buttons {
-            if !key.pressed || kind == Dash && self.cooldown > 6 {
+            if !key.pressed || kind != Light && self.cooldown[kind.slot()] > 6 {
                 continue;
             }
             if kind == Light {
@@ -245,8 +306,18 @@ impl Combat {
         BUFFER
     }
 
+    fn continuing(&self, air: bool) -> bool {
+        self.swing.as_ref().is_some_and(|a| a.kind.slot() == 0) || air && self.air_count > 0
+    }
+
+    pub fn can_chain(&self, air: bool) -> bool {
+        self.continuing(air) && self.allowed(Light, air).is_some()
+    }
+
     fn allowed(&self, key: Strike, air: bool) -> Option<Strike> {
-        if self.diving() {
+        if self.diving()
+            || self.cooldown[key.slot()] != 0 && !(key == Light && self.continuing(air))
+        {
             return None;
         }
         if key == Plunge {
@@ -279,9 +350,6 @@ impl Combat {
                 None
             };
         }
-        if key == Dash && self.cooldown != 0 {
-            return None;
-        }
         match &self.swing {
             None => Some(key),
             Some(a) if key == Dash && a.t >= a.kind.data().end => Some(Dash),
@@ -309,9 +377,13 @@ impl Combat {
         }
     }
 
-    pub fn begin(&mut self, air: bool) {
+    pub fn begin(&mut self, air: bool, progress: &Progress, field: bool) {
         self.tick += 1;
-        self.cooldown = self.cooldown.saturating_sub(1);
+        self.stats = progress.stats();
+        self.field = field;
+        for cd in &mut self.cooldown {
+            *cd = cd.saturating_sub(1);
+        }
         self.invulnerable = self.invulnerable.saturating_sub(1);
         self.chain_time = self.chain_time.saturating_sub(1);
         if self.chain_time == 0 {
@@ -323,23 +395,34 @@ impl Combat {
         let request = self.queue.front().copied().or(self.held.then_some(Light));
         let next = request.and_then(|key| self.allowed(key, air));
         if let Some(kind) = next {
+            if kind.slot() != 0 || !self.continuing(air) {
+                self.cooldown[kind.slot()] = COOLDOWN;
+            }
             if kind.aerial() {
                 self.air_count += 1;
             } else {
                 self.hang = 0;
             }
-            if kind == Dash {
-                self.cooldown = 120;
-            }
+            // One roll per attack avoids making damage depend on mob ordering.
+            let crit = (field || self.stats.crit > 0.05) && self.roll(self.stats.crit);
             self.swing = Some(Swing {
                 kind,
                 t: 0,
                 started_at: self.tick,
-                hits: HashSet::new(),
+                hits: HashMap::new(),
+                skill: kind.skill(progress),
+                stats: self.stats,
+                frame: 0,
+                speed_remainder: 0,
+                crit,
+                chain: self.chain,
+                center_bonus: false,
             });
         }
         self.ttl = self.ttl.saturating_sub(1);
-        if next.is_some() || self.ttl == 0 || self.queue.front() == Some(&Dash) && self.cooldown > 6
+        if next.is_some()
+            || self.ttl == 0
+            || self.queue.front() == Some(&Dash) && self.cooldown[2] > 6
         {
             self.queue.pop_front();
             if let Some(&key) = self.queue.front() {
@@ -365,41 +448,115 @@ impl Hero {
         let origin = self.feet(1.);
         if a.diving() {
             if !self.grounded {
+                a.frame = a.t;
                 a.t = (a.t + 1).min(PLUNGE_HIT - 1);
                 self.combat.swing = Some(a);
                 return;
             }
             a.t = PLUNGE_HIT;
             self.combat.wave = Some((origin, 0));
+            self.combat.wave_radius = a.skill.reach;
         }
+
         let d = a.kind.data();
-        if (d.start..d.end).contains(&a.t) {
-            for m in mobs {
+        let face = self.combat.face;
+        let swept = a.kind == Dash && a.skill.tier >= 1;
+        let active = (d.start..d.end).contains(&a.t) && (!swept || a.t >= DASH_END);
+        if active && a.skill.tier >= 6 && matches!(a.kind, Heavy | Plunge) {
+            // Resolve the bonus before iterating so the first mob also benefits.
+            a.center_bonus |= mobs.iter().any(|m| {
                 let delta = m.pos - origin;
-                if m.hp == 0 || !a.connects(delta, self.combat.face, m) || !a.hits.insert(m.id()) {
-                    continue;
-                }
-                if a.hits.len() == 1 {
-                    if a.kind == Rising && self.grounded {
-                        self.launch(JUMP_SPEED);
-                    } else if a.kind.aerial() {
-                        self.combat.hang = HANG;
-                        self.velocity *= 0.35;
-                        self.velocity.y = 0.;
+                m.hp > 0 && a.connects(delta, face, m) && a.skill.center(a.kind, delta.xz(), face)
+            });
+        }
+        if swept && (4..=DASH_END).contains(&a.t) {
+            let from = self.feet(0.).xz();
+            for m in mobs.iter_mut().filter(|m| m.hp > 0 && !m.elite()) {
+                let dy = m.pos.y - origin.y;
+                if !a.hits.contains_key(&m.id())
+                    && dy + 1.75 > d.low
+                    && dy + 0.05 < d.high
+                    && in_line(m.pos.xz() - from, origin.xz() - from, PATH_HALF_WIDTH)
+                {
+                    self.damage(&mut a, m, origin, Contact::Path);
+                    if a.skill.tier >= 2 {
+                        m.control(Control {
+                            stagger: 14,
+                            ..default()
+                        });
                     }
-                    self.combat.stop = match a.kind {
-                        Heavy | Plunge => 5,
-                        Rising => 4,
-                        k if k.aerial() => 2,
-                        _ => 3,
-                    };
                 }
-                m.hit(a.kind, origin, self.combat.face);
-                self.combat.chain = self.combat.chain.saturating_add(1);
-                self.combat.chain_time = 66;
+                if a.t == DASH_END && a.skill.tier >= 3 && a.hits.contains_key(&m.id()) {
+                    m.control(a.skill.path_finish((m.pos - origin).xz(), face));
+                }
             }
         }
-        a.t += 1;
+        if active {
+            for m in mobs {
+                let delta = m.pos - origin;
+                let previous = a.hits.get(&m.id()).copied();
+                if m.hp == 0 || previous == Some(Contact::Strike) || !a.connects(delta, face, m) {
+                    continue;
+                }
+                let airborne = !m.grounded;
+                if previous == Some(Contact::Path) {
+                    // Endpoint control may still apply, damage was already dealt.
+                    a.hits.insert(m.id(), Contact::Strike);
+                } else {
+                    self.damage(&mut a, m, origin, Contact::Strike);
+                }
+                if m.hp > 0 && !m.elite() {
+                    if a.kind == Rising && a.skill.tier >= 3 {
+                        // Align heights over the first quarter second without teleporting.
+                        m.vel.y = (JUMP_SPEED - delta.y * 4.).clamp(3., 13.);
+                    }
+                    m.control(a.skill.control(a.kind, delta.xz(), face, airborne));
+                }
+            }
+        }
+        a.advance();
         self.combat.swing = (a.t < d.length).then_some(a);
+    }
+
+    fn damage(&mut self, a: &mut Swing, m: &mut Demon, origin: Vec3, contact: Contact) {
+        if a.hits.is_empty() {
+            if a.kind == Rising && self.grounded {
+                self.launch(JUMP_SPEED);
+            } else if a.kind.aerial() {
+                self.combat.hang = if a.kind == Air3 && a.skill.tier >= 5 {
+                    HANG + 10
+                } else {
+                    HANG
+                };
+                self.velocity *= 0.35;
+                self.velocity.y = 0.;
+            }
+            self.combat.stop = match a.kind {
+                Heavy | Plunge => 5,
+                Rising => 4,
+                k if k.aerial() => 2,
+                _ => 3,
+            };
+        }
+        a.hits.insert(m.id(), contact);
+        let central = a.center_bonus
+            || a.skill
+                .center(a.kind, (m.pos - origin).xz(), self.combat.face);
+        let bonus = a.skill.bonus(a.kind, central, !m.grounded);
+        let amount = a.stats.damage(a.kind, m.defense(), a.chain, bonus, a.crit);
+        m.critical = a.crit;
+        m.hit(
+            a.kind,
+            origin,
+            self.combat.face,
+            amount,
+            contact == Contact::Path,
+        );
+        self.combat.chain = self.combat.chain.saturating_add(1);
+        self.combat.chain_time = 66;
+        if m.hp == 0 && self.combat.field {
+            self.combat.kills.push(m.id());
+            self.combat.life = (self.combat.life + a.stats.regen).min(a.stats.max_life);
+        }
     }
 }

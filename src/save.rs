@@ -26,6 +26,7 @@ pub struct Profile {
     pub inn: InnId,
     pub progress: Progress,
     pub life: i32,
+    pub bag: crate::inventory::Bag,
     /// Last safe, grounded town coordinates, independent of the bound inn.
     pub safe: [f32; 2],
 }
@@ -38,6 +39,7 @@ impl Default for Profile {
             weapon: Weapon::Daybreak(WeaponId(1)),
             inn: InnId::RAIN,
             progress: default(),
+            bag: default(),
             life: crate::combat::LIFE,
             safe: SPAWN.to_array(),
         }
@@ -46,11 +48,12 @@ impl Default for Profile {
 impl Profile {
     fn validate(&self) -> Result<(), String> {
         self.progress.validate()?;
+        self.bag.validate()?;
         if !self.name.is_empty() && validate_name(&self.name)? != self.name {
             return Err("名号含多余空格".into());
         }
         if self.id != LOCAL
-            || self.inn != InnId::RAIN
+            || self.inn.destination().is_none()
             || self.weapon == Weapon::Daybreak(WeaponId(0))
             || !(1..=self.progress.stats().max_life).contains(&self.life)
             || !self.safe.iter().all(|v| v.abs() <= 80.)
@@ -91,7 +94,10 @@ impl Session {
         self.revision = 0;
         self.data = default();
         match self.store.load(LOCAL) {
-            Ok(Some(r)) => {
+            Ok(Some(mut r)) => {
+                if r.data.inn.destination().is_none() {
+                    r.data.inn = InnId::RAIN;
+                }
                 if let Err(err) = r.data.validate() {
                     self.error = Some(err);
                     return;
@@ -155,12 +161,21 @@ pub fn install(app: &mut App) {
 fn restore(
     mut session: ResMut<Session>,
     mut panels: ResMut<Panels>,
-    actor: Single<(&mut Character, &mut Hero, &mut Visit, &mut Progress), With<LocalPlayer>>,
+    actor: Single<
+        (
+            &mut Character,
+            &mut Hero,
+            &mut Visit,
+            &mut Progress,
+            &mut crate::inventory::Bag,
+        ),
+        With<LocalPlayer>,
+    >,
 ) {
     if session.active || session.name.is_none() {
         return;
     }
-    let (mut c, mut h, mut v, mut p) = actor.into_inner();
+    let (mut c, mut h, mut v, mut p, mut bag) = actor.into_inner();
     let data = &session.data;
     *c = Character {
         id: data.id,
@@ -170,6 +185,7 @@ fn restore(
         inn: data.inn,
     };
     *p = data.progress.clone();
+    *bag = data.bag.clone();
     *v = Visit::start();
     h.reset_to(Hero::in_town(data.safe.into()));
     h.combat.life = data.life;
@@ -185,7 +201,10 @@ fn restore(
 fn checkpoint(
     mut session: ResMut<Session>,
     mut panels: ResMut<Panels>,
-    actor: Single<(&Character, &Hero, &Visit, &Progress), With<LocalPlayer>>,
+    actor: Single<
+        (&Character, &Hero, &Visit, &Progress, &crate::inventory::Bag),
+        With<LocalPlayer>,
+    >,
     time: Res<Time<Real>>,
     mut last: Local<f64>,
     mut exit: MessageReader<AppExit>,
@@ -193,11 +212,15 @@ fn checkpoint(
     if !session.active {
         return;
     }
-    let (c, h, v, p) = actor.into_inner();
+    let (c, h, v, p, bag) = actor.into_inner();
     let now = time.elapsed_secs_f64();
     let due = now - *last >= 3. || !exit.is_empty();
     if !due
-        && (session.error.is_some() || (c.inn == session.data.inn && p == &session.data.progress))
+        && (session.error.is_some()
+            || (c.inn == session.data.inn
+                && p == &session.data.progress
+                && bag.gold == session.data.bag.gold
+                && bag.slots == session.data.bag.slots))
     {
         return;
     }
@@ -205,6 +228,7 @@ fn checkpoint(
     let mut next = session.data.clone();
     next.inn = c.inn;
     next.progress = p.clone();
+    next.bag = bag.clone();
     if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
         next.safe = Visit::local(h).to_array();
     }

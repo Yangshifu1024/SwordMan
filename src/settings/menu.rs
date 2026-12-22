@@ -1,5 +1,5 @@
 use super::*;
-use crate::{character::LocalPlayer, town::Visit};
+use crate::{character::LocalPlayer, scene::Scene, town::Visit};
 use Action::*;
 use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 
@@ -15,6 +15,7 @@ pub(super) enum Action {
     Resume,
     Keyboard,
     Graphics,
+    Restart,
     Quit,
     Bind(usize),
     Rate(u16),
@@ -48,6 +49,8 @@ pub struct Menu {
     capture: Option<usize>,
     focus: Action,
     notice: Notice,
+    in_court: bool,
+    restart: bool,
 }
 
 impl Default for Menu {
@@ -60,6 +63,8 @@ impl Default for Menu {
             capture: None,
             focus: Keyboard,
             notice: default(),
+            in_court: false,
+            restart: false,
         }
     }
 }
@@ -67,6 +72,11 @@ impl Default for Menu {
 impl Menu {
     pub fn blocks_game(&self) -> bool {
         self.open || self.closing
+    }
+    // Wait until the menu has finished closing. The input system discards
+    // every gameplay command on the closing frame to prevent key leakage.
+    pub fn take_restart(&mut self) -> bool {
+        !self.blocks_game() && std::mem::take(&mut self.restart)
     }
     fn active(&self, a: Action) -> bool {
         let v = self.draft;
@@ -85,10 +95,15 @@ impl Menu {
     }
 
     fn navigate(&mut self, dx: i32, dy: i32) {
-        let mut rows = vec![vec![Resume, Keyboard, Graphics, Quit]];
+        let mut nav = vec![Resume, Keyboard, Graphics];
+        if self.in_court {
+            nav.push(Restart);
+        }
+        nav.push(Quit);
+        let mut rows = vec![nav];
         if self.page == Page::Keys {
-            for i in 0..4 {
-                rows.push(vec![Bind(i), Bind(i + 4)]);
+            for indices in KEY_ROWS {
+                rows.push(indices.map(Bind).to_vec());
             }
         } else {
             for (_, _, choices) in video_rows() {
@@ -138,6 +153,7 @@ pub(super) fn input(
     if !menu.open {
         if esc && !visit.map {
             menu.open = true;
+            menu.in_court = matches!(visit.scene, Scene::Court(_));
             menu.draft = *prefs;
             menu.notice = Notice::Hint;
             menu.focus = if menu.page == Page::Keys {
@@ -210,6 +226,12 @@ pub(super) fn input(
     menu.notice = Notice::Changed;
     match action {
         Action::Resume => menu.close(&mut clock),
+        Restart => {
+            if matches!(visit.scene, Scene::Court(_)) {
+                menu.restart = true;
+                menu.close(&mut clock);
+            }
+        }
         Keyboard | Graphics => {
             menu.page = if action == Keyboard {
                 Page::Keys
@@ -240,9 +262,11 @@ pub(super) fn input(
             let defaults = Settings::default();
             if menu.page == Page::Keys {
                 menu.draft.keys = defaults.keys;
+                menu.draft.extra = defaults.extra;
             } else {
                 menu.draft = Settings {
                     keys: menu.draft.keys,
+                    extra: menu.draft.extra,
                     ..defaults
                 };
             }
@@ -276,6 +300,7 @@ pub(super) enum Pane {
     Root,
     Keys,
     Video,
+    CourtOnly,
 }
 #[derive(Component)]
 pub(super) struct Panel;
@@ -291,6 +316,36 @@ pub(super) enum Caption {
 pub(super) struct CopyText(bool);
 
 type Choice = (Action, &'static str, &'static str);
+// The keyboard navigator follows the same row order as the rendered grid.
+const KEY_ROWS: [[usize; 3]; 6] = [
+    [0, 4, 12],
+    [1, 5, 13],
+    [2, 6, 14],
+    [3, 7, 15],
+    [10, 8, 16],
+    [11, 9, 17],
+];
+
+const KEY_NAMES: [(&str, &str); 18] = [
+    ("向上", "Move up"),
+    ("向左", "Move left"),
+    ("向下", "Move down"),
+    ("向右", "Move right"),
+    ("跳跃", "Jump"),
+    ("连斩", "Chain"),
+    ("重劈", "Heavy"),
+    ("突进", "Dash"),
+    ("服药", "Medicine"),
+    ("归燕诀", "Recall"),
+    ("交互", "Interact"),
+    ("拾取 / 练习", "Loot/Drill"),
+    ("离开演武", "Leave"),
+    ("行囊", "Bag"),
+    ("属性", "Stats"),
+    ("气功", "Training"),
+    ("任务", "Quests"),
+    ("大地图", "Map"),
+];
 type VideoRow = (&'static str, &'static str, &'static [Choice]);
 fn video_rows() -> [VideoRow; 6] {
     [
@@ -380,7 +435,10 @@ impl Style {
             let mut t = b.spawn(self.text(
                 zh,
                 en,
-                if matches!(action, Resume | Keyboard | Graphics | Quit | Apply) {
+                if matches!(
+                    action,
+                    Resume | Keyboard | Graphics | Restart | Quit | Apply
+                ) {
                     16.
                 } else {
                     15.
@@ -516,7 +574,12 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                         c.spawn(s.text("S W O R D M A N", "S W O R D M A N", 11., MUTED));
                     });
                     line(nav, 146.);
-                    nav.spawn(column(158., 149.)).with_children(|c| {
+                    nav.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(9),
+                        ..default()
+                    })
+                    .with_children(|c| {
                         for entry in [
                             (Resume, "继续游戏", "Resume"),
                             (Keyboard, "键位设置", "Controls"),
@@ -524,6 +587,10 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                         ] {
                             s.button(c, entry, 158., 43.);
                         }
+                        c.spawn((Pane::CourtOnly, row(158., 43.)))
+                            .with_children(|r| {
+                                s.button(r, (Restart, "重新演武", "Restart court"), 158., 43.);
+                            });
                     });
                     line(nav, 146.);
                     s.button(nav, (Quit, "退出游戏", "Quit game"), 158., 40.);
@@ -547,29 +614,27 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     body.spawn((Pane::Keys, column(564., 272.)))
                         .with_children(|ui| {
                             ui.spawn(row(564., 26.)).with_children(|head| {
-                                for (zh, en) in [("行走方位", "MOVEMENT"), ("身法与武功", "COMBAT")]
-                                {
-                                    head.spawn(row(268., 26.)).with_children(|part| {
+                                for (zh, en) in [
+                                    ("行走与交互", "EXPLORATION"),
+                                    ("身法与武功", "COMBAT"),
+                                    ("界面与离场", "INTERFACE"),
+                                ] {
+                                    head.spawn(row(174., 26.)).with_children(|part| {
                                         part.spawn(s.text(zh, en, 15., GOLD));
                                     });
                                 }
                             });
-                            let names = [
-                                ("向上", "Move up"),
-                                ("向左", "Move left"),
-                                ("向下", "Move down"),
-                                ("向右", "Move right"),
-                                ("跳跃 / 二段跳", "Jump / Double"),
-                                ("连斩", "Chain"),
-                                ("重劈 / 震地", "Heavy / Dive"),
-                                ("突进", "Dash"),
-                            ];
-                            for i in 0..4 {
-                                ui.spawn(row(564., 48.)).with_children(|r| {
-                                    for j in [i, i + 4] {
-                                        r.spawn(row(268., 48.)).with_children(|c| {
-                                            c.spawn(s.text(names[j].0, names[j].1, 16., PAPER));
-                                            s.button(c, (Bind(j), "", ""), 136., 40.);
+                            for indices in KEY_ROWS {
+                                ui.spawn(row(564., 36.)).with_children(|r| {
+                                    for j in indices {
+                                        r.spawn(row(174., 36.)).with_children(|c| {
+                                            c.spawn(s.text(
+                                                KEY_NAMES[j].0,
+                                                KEY_NAMES[j].1,
+                                                14.,
+                                                PAPER,
+                                            ));
+                                            s.button(c, (Bind(j), "", ""), 86., 34.);
                                         });
                                     }
                                 });
@@ -632,6 +697,7 @@ pub(super) fn draw(
             Pane::Root => menu.open,
             Pane::Keys => menu.page == Page::Keys,
             Pane::Video => menu.page == Page::Video,
+            Pane::CourtOnly => menu.in_court,
         };
         let target = if visible {
             Display::Flex
@@ -707,7 +773,7 @@ pub(super) fn draw(
                 } else {
                     menu.draft.key_label(i)
                 };
-                let size = (198. / name.chars().count().max(1) as f32).clamp(10., 16.);
+                let size = (126. / name.chars().count().max(1) as f32).clamp(8., 16.);
                 if font.font_size != bevy::text::FontSize::Px(size) {
                     font.font_size = bevy::text::FontSize::Px(size);
                 }
@@ -747,7 +813,7 @@ pub(super) fn draw(
                     Notice::Reserved => {
                         tint = RED;
                         tr(
-                            "该键为系统或交互保留，请换一个键。Esc 取消。",
+                            "该键为系统保留，请换一个键。Esc 取消。",
                             "Reserved key. Try another or press Esc to cancel.",
                         )
                     }
@@ -790,6 +856,40 @@ mod tests {
         *input = default();
         input.press(key);
         app.update();
+    }
+
+    #[test]
+    fn restart_is_only_offered_in_the_court_and_consumed_once_after_closing() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Menu>()
+            .init_resource::<Settings>()
+            .insert_resource(Store(PathBuf::new()))
+            .add_systems(PreUpdate, input);
+        app.world_mut().spawn(Window::default());
+        let player = app.world_mut().spawn((LocalPlayer, Visit::start())).id();
+        for key in [Escape, KeyCode::ArrowRight, KeyCode::ArrowRight] {
+            press(&mut app, key);
+        }
+        assert_eq!(app.world().resource::<Menu>().focus, Quit);
+        press(&mut app, Escape);
+        app.world_mut().get_mut::<Visit>(player).unwrap().scene = Scene::Court(10);
+        for key in [Escape, KeyCode::ArrowRight, KeyCode::ArrowRight] {
+            press(&mut app, key);
+        }
+        assert_eq!(app.world().resource::<Menu>().focus, Restart);
+        press(&mut app, Enter);
+        assert!(!app.world_mut().resource_mut::<Menu>().take_restart());
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        app.update();
+        let mut menu = app.world_mut().resource_mut::<Menu>();
+        assert!(!menu.blocks_game());
+        assert!(menu.take_restart());
+        assert!(!menu.take_restart());
     }
 
     #[test]

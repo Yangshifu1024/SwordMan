@@ -213,5 +213,5 @@ fn local_keyboard_and_queued_commands_control_independent_characters() {
     assert_eq!(a.combat.swing.as_ref().unwrap().kind, Strike::Dash);
     assert_eq!(b.combat.swing.as_ref().unwrap().kind, Strike::Return);
     assert_eq!((a.combat.life, b.combat.life), (100, 87));
-    assert_eq!((a.combat.cooldown, b.combat.cooldown), (108, 0));
+    assert_eq!((a.combat.cooldown[2], b.combat.cooldown[2]), (18, 0));
 }

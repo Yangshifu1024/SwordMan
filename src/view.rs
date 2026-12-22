@@ -215,7 +215,16 @@ fn pose(
         model.rotation *= Quat::from_rotation_z(-1.32);
     }
 
-    let (clip, frame) = if !hero.grounded {
+    let (clip, frame) = if hero.recall.ticks > 0 {
+        // Retain the two-handed guard from the rising sword's preparation.
+        // Ease into the pose, breathe, then raise the head on the final beat.
+        let t = (hero.recall.ticks - 1) as f32;
+        (
+            5 + Strike::Heavy as usize,
+            (t / 36.).clamp(0., 1.)
+                * (3.35 + 0.33 * (t / 20.).sin() + 1.4 * ((t - 252.) / 48.).max(0.)),
+        )
+    } else if !hero.grounded {
         let index = if hero.jumps() == 0 { 3 } else { 2 };
         (
             index,

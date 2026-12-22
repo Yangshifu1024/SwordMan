@@ -24,7 +24,7 @@ impl Plugin for Movement {
         app.insert_resource(Time::<Fixed>::from_hz(60.))
             .init_resource::<InputQueue>()
             .init_resource::<Arenas>()
-            .add_systems(FixedUpdate, (consume, step).chain());
+            .add_systems(FixedUpdate, (consume, step, crate::loot::settle).chain());
     }
 }
 
@@ -35,6 +35,10 @@ pub struct Hero {
     previous: Vec3,
     pub(crate) velocity: Vec3,
     pub combat: Combat,
+    pub recall: crate::recall::Recall,
+    pub medicine: bool,
+    pub pickup: bool,
+    stats: crate::progression::Stats,
     aim: Vec2,
     grace: u8,
     air_jump: bool,
@@ -57,6 +61,10 @@ impl Default for Hero {
             previous: center,
             velocity: Vec3::ZERO,
             combat: Combat::default(),
+            recall: default(),
+            medicine: false,
+            pickup: false,
+            stats: default(),
             aim: Vec2::ZERO,
             grace: GRACE,
             air_jump: true,
@@ -124,7 +132,7 @@ impl Hero {
         };
         let speed = match self.combat.swing.as_ref().map(|a| a.kind) {
             _ if self.combat.hang > 0 || self.combat.lifted() => 1.35,
-            _ if !self.grounded => SPEED,
+            _ if !self.grounded => self.stats.speed * self.stats.air,
             Some(Strike::Heavy | Strike::Plunge) => 3.,
             Some(Strike::Light | Strike::Return | Strike::Rising)
                 if mobs.iter().any(|m| {
@@ -138,7 +146,7 @@ impl Hero {
                 0.65
             }
             Some(_) => 4.,
-            None => SPEED,
+            None => self.stats.speed,
         };
         let flat = self
             .velocity
@@ -172,7 +180,7 @@ impl Hero {
         }
         self.buffered = 0;
         self.combat.hang = 0;
-        self.velocity.y = JUMP_SPEED;
+        self.velocity.y = JUMP_SPEED * if self.air_jump { 1. } else { self.stats.air };
         self.landing = 0;
         self.grounded = false;
     }
@@ -221,7 +229,7 @@ struct Participant<'a> {
 }
 
 fn step(
-    mut actors: Query<(&Character, &Visit, &mut Hero)>,
+    mut actors: Query<(&Character, &Visit, &mut Hero, &crate::progression::Progress)>,
     mut arenas: ResMut<Arenas>,
     input: Res<InputQueue>,
     slide: MoveAndSlide,
@@ -230,8 +238,9 @@ fn step(
     // Keep stopped players targetable while a teammate is still moving.
     // If everyone in a court is stopped, freeze that court's guards too.
     let mut players = Vec::new();
-    for (character, visit, hero) in &mut actors {
+    for (character, visit, hero, progress) in &mut actors {
         let h = hero.into_inner();
+        h.stats = progress.stats();
         h.previous = h.center;
         let alive = !input.paused && h.combat.life > 0;
         let moving = alive && h.combat.stop == 0;
@@ -243,7 +252,7 @@ fn step(
             if !h.combat.diving() {
                 h.jump();
             }
-            h.combat.begin(!h.grounded);
+            h.combat.begin(!h.grounded, progress, false);
         } else if alive {
             h.combat.stop -= 1;
         }
@@ -316,13 +325,22 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
         .as_ref()
         .is_some_and(|a| a.kind == Strike::Dash && (4..=11).contains(&a.t));
     if dash {
-        sweep.x = h.combat.face.x * 9.;
-        sweep.z = h.combat.face.y * 9.;
+        let speed = h.combat.swing.as_ref().unwrap().dash_speed();
+        sweep.x = h.combat.face.x * speed;
+        sweep.z = h.combat.face.y * speed;
     }
+    // A grazing capsule-floor contact can consume an entire fast sweep.
+    // Start just clear and include that clearance in the downward travel.
+    let lift = if dash && h.grounded && sweep.y <= 0. {
+        SKIN * 2.
+    } else {
+        0.
+    };
+    sweep.y -= lift / dt;
     let mut supported = false;
     let out = slide.move_and_slide(
         &h.shape,
-        h.center,
+        h.center + Vec3::Y * lift,
         Quat::IDENTITY,
         sweep,
         time.delta(),

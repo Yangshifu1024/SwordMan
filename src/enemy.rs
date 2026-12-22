@@ -4,6 +4,7 @@ use crate::{
     combat::{Combat, HANG, Strike, in_sector},
     court,
     movement::JUMP_SPEED,
+    skills::Control,
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -120,7 +121,11 @@ impl Arena {
             if m.hp == 0 {
                 continue;
             }
-            let vel = m.vel;
+            // Pull is an additive displacement constrained by the same world
+            // sweep as ordinary movement, including during an aerial hold.
+            let pull = m.pull.clamp_length_max(0.14);
+            m.pull -= pull;
+            let vel = m.vel + vec3(pull.x, 0., pull.y) * 60.;
             let mut landed = false;
             let result = slide.move_and_slide(
                 &self.body,
@@ -162,6 +167,12 @@ pub struct Demon {
     pub slash: u8,
     pub flash: u8,
     pub damage: i32,
+    pub critical: bool,
+    pub armor: i32,
+    pub slow: u8,
+    pub stagger: u8,
+    pub weaken: u8,
+    pull: Vec2,
     pub number_time: u8,
     pub stride: f32,
     pub grounded: bool,
@@ -189,6 +200,12 @@ impl Demon {
             slash: 0,
             flash: 0,
             damage: 0,
+            critical: false,
+            armor: 0,
+            slow: 0,
+            stagger: 0,
+            weaken: 0,
+            pull: Vec2::ZERO,
             number_time: 0,
             stride: 0.,
             grounded: true,
@@ -209,6 +226,13 @@ impl Demon {
     pub fn scale(&self) -> f32 {
         if self.elite() { 1.18 } else { 1. }
     }
+    pub fn defense(&self) -> i32 {
+        if self.weaken > 0 {
+            self.armor / 2
+        } else {
+            self.armor
+        }
+    }
     pub fn reach(&self) -> f32 {
         1.62 * self.scale()
     }
@@ -219,6 +243,10 @@ impl Demon {
     fn advance(&mut self, targets: &mut [Target<'_>], separation: Vec2) {
         self.previous = self.pos;
         self.flash = self.flash.saturating_sub(1);
+        self.weaken = self.weaken.saturating_sub(1);
+        if self.grounded {
+            self.slow = self.slow.saturating_sub(1);
+        }
         self.number_time = self.number_time.saturating_sub(1);
         self.slash = self.slash.saturating_sub(1);
         if self.hp == 0 {
@@ -232,7 +260,10 @@ impl Demon {
         }
         if self.grounded {
             self.vel = Vec3::ZERO;
-            if self.windup > 0 {
+            if self.stagger > 0 {
+                self.stagger -= 1;
+                self.rest = self.rest.saturating_sub(1);
+            } else if self.windup > 0 {
                 self.advance_windup(targets);
             } else if self.rest > 0 {
                 self.rest -= 1;
@@ -272,6 +303,7 @@ impl Demon {
                 self.vel.y = 12.6;
             }
             let speed = if self.elite() { 2.08 } else { 2.38 };
+            let speed = if self.slow > 0 { speed * 0.5 } else { speed };
             let v = to * ((distance - 1.02) * 5.).clamp(-speed, speed) + separation;
             self.vel.x = v.x;
             self.vel.z = v.y;
@@ -310,8 +342,28 @@ impl Demon {
         }
     }
 
-    pub fn hit(&mut self, kind: Strike, origin: Vec3, facing: Vec2) {
-        self.damage = self.hp.min(kind.data().damage);
+    pub fn control(&mut self, c: Control) {
+        if self.hp == 0 || self.elite() {
+            return;
+        }
+        self.pull += c.pull;
+        self.stagger = self.stagger.max(c.stagger);
+        self.slow = self.slow.max(c.slow);
+        self.weaken = self.weaken.max(c.weaken);
+        self.hang = self.hang.max(c.hang);
+        if c.interrupt {
+            self.windup = 0;
+            self.windup_target = None;
+            self.rest = self.rest.max(20);
+        }
+        if c.slam {
+            self.hang = 0;
+            self.vel.y = -15.;
+        }
+    }
+
+    pub fn hit(&mut self, kind: Strike, origin: Vec3, facing: Vec2, amount: i32, path: bool) {
+        self.damage = self.hp.min(amount);
         self.hp -= self.damage;
         self.number_time = 20;
         self.flash = 10;
@@ -324,7 +376,7 @@ impl Demon {
             self.fallen = 20;
             return;
         }
-        if self.elite() && matches!(kind, Strike::Light | Strike::Return | Strike::Dash) {
+        if path || self.elite() && matches!(kind, Strike::Light | Strike::Return | Strike::Dash) {
             return;
         }
         self.windup = 0;

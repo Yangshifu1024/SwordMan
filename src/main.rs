@@ -7,16 +7,21 @@ mod enemy;
 mod feedback;
 mod hud;
 mod input;
+mod inventory;
 mod loading;
 mod login;
+mod loot;
 mod movement;
 mod pacing;
 mod panels;
 mod profile;
 mod progression;
+mod recall;
+mod satchel;
 mod save;
 mod scene;
 mod settings;
+mod skills;
 mod storage;
 mod town;
 mod view;
@@ -92,12 +97,14 @@ fn main() {
         input::start_in_town(&mut app);
     }
     let profile = std::env::args().any(|a| a == "--profile");
-    let scripted = demo
+    let journey = std::env::args().any(|a| a == "--journey-preview");
+    let scripted = journey
+        || demo
         || battle_demo
         || profile
         || std::env::args().any(|a| matches!(a.as_str(), "--town-preview" | "--preview"));
     settings::install(&mut app, scripted);
-    if !scripted || profile {
+    if !scripted || profile || journey {
         loading::install(&mut app, launched);
     }
     if !demo && !battle_demo && !std::env::args().any(|a| a == "--continuous") {
@@ -112,8 +119,11 @@ fn main() {
         save::install(&mut app);
         login::install(&mut app);
     }
+    satchel::install(&mut app);
     panels::install(&mut app);
-    if profile {
+    if journey {
+        demo::journey(&mut app);
+    } else if profile {
         profile::install(&mut app, launched);
     } else if demo || battle_demo {
         demo::install(&mut app, battle_demo);

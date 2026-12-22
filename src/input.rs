@@ -53,6 +53,7 @@ pub enum Travel {
 pub struct Actions {
     pub direction: Vec2,
     pub jump: bool,
+    pub medicine: bool,
     pub slots: [SlotInput; 3],
     pub travel: Option<Travel>,
 }
@@ -66,7 +67,7 @@ pub struct PlayerCommand {
 
 /// Per-character watermark survives respawns, retries and transitions.
 #[derive(Component, Default)]
-pub struct InputCursor(u64);
+pub struct InputCursor(pub(crate) u64);
 
 #[derive(Resource, Default)]
 pub struct InputQueue {
@@ -88,8 +89,8 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    fn sample(&mut self, keys: &ButtonInput<KeyCode>, settings: &Settings, town: bool) -> Actions {
-        use KeyCode::*;
+    fn sample(&mut self, keys: &ButtonInput<KeyCode>, settings: &Settings) -> Actions {
+        let [medicine, recall, interact, special, leave, ..] = settings.extra;
         let [up, left, down, right, jump, first, second, third] = settings.keys;
         let axis =
             |positive, negative, prior: f32| match (keys.pressed(positive), keys.pressed(negative))
@@ -109,23 +110,20 @@ impl Keyboard {
             axis(right, left, self.direction.x),
             axis(down, up, self.direction.y),
         );
-        let travel = if keys.just_pressed(KeyE) {
+        let travel = if keys.just_pressed(interact) {
             Some(Travel::Interact)
-        } else if keys.just_pressed(KeyF) {
+        } else if keys.just_pressed(special) {
             Some(Travel::Practice)
-        } else if keys.just_pressed(Tab) {
+        } else if keys.just_pressed(leave) {
             Some(Travel::ReturnToTown)
-        } else if keys.just_pressed(KeyR) {
-            Some(if town {
-                Travel::ReturnToInn
-            } else {
-                Travel::Restart
-            })
+        } else if keys.just_pressed(recall) {
+            Some(Travel::ReturnToInn)
         } else {
             None
         };
         Actions {
             direction: self.direction,
+            medicine: keys.just_pressed(medicine),
             jump: keys.just_pressed(jump),
             slots: [first, second, third].map(|key| SlotInput {
                 pressed: keys.just_pressed(key),
@@ -138,7 +136,7 @@ impl Keyboard {
 
 #[derive(SystemParam)]
 pub struct ClientState<'w, 's> {
-    menu: Res<'w, Menu>,
+    menu: ResMut<'w, Menu>,
     login: Option<Res<'w, crate::login::Login>>,
     panels: Option<Res<'w, crate::panels::Panels>>,
     loading: Option<Res<'w, Loading>>,
@@ -149,7 +147,7 @@ pub struct ClientState<'w, 's> {
 pub fn read_keys(
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<Settings>,
-    client: ClientState,
+    mut client: ClientState,
     local: Single<(&Character, &InputCursor, &mut Visit), With<LocalPlayer>>,
     mut heroes: Query<&mut Hero>,
     mut keyboard: Local<Keyboard>,
@@ -159,7 +157,7 @@ pub fn read_keys(
     if client.login.is_some() || client.panels.as_ref().is_some_and(|p| p.blocks()) {
         keyboard.wait_release = true;
     }
-    if keyboard.wait_release && !keys.any_pressed(settings.keys) {
+    if keyboard.wait_release && !keys.any_pressed(settings.bindings()) {
         keyboard.wait_release = false;
     }
     let blocked = client.loading.is_some()
@@ -171,7 +169,7 @@ pub fn read_keys(
     // Map and menu are local UI. They must respond even on a frame with no tick.
     if !blocked
         && visit.in_town()
-        && (keys.just_pressed(KeyCode::KeyM) || visit.map && keys.just_pressed(KeyCode::Escape))
+        && (keys.just_pressed(settings.extra[9]) || visit.map && keys.just_pressed(KeyCode::Escape))
     {
         visit.map = !visit.map;
         visit.reading = false;
@@ -185,7 +183,10 @@ pub fn read_keys(
         }
         return;
     }
-    let actions = keyboard.sample(&keys, &settings, visit.in_town());
+    let mut actions = keyboard.sample(&keys, &settings);
+    if client.menu.take_restart() {
+        actions.travel = Some(Travel::Restart);
+    }
     keyboard.sequence = keyboard.sequence.max(cursor.0) + 1;
     queue.submit(PlayerCommand {
         actor: character.id,
@@ -215,6 +216,9 @@ pub fn consume(
             continue;
         }
         cursor.0 = cmd.sequence;
+        crate::recall::command(&mut hero, &visit, character.inn, &cmd.actions);
+        hero.medicine |= cmd.actions.medicine;
+        hero.pickup |= cmd.actions.travel == Some(Travel::Practice) && !visit.in_town();
         visit.travel(&cmd.actions, character, &mut hero, &mut arenas);
         if hero.combat.life > 0 {
             hero.apply_input(&cmd.actions, character.slots());

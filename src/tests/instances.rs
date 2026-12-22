@@ -35,7 +35,11 @@ fn restarting_or_reentering_the_court_keeps_the_other_players_fight_separate() {
     for key in [KeyR, Tab] {
         let (mut app, second) = shared_court();
         let original = mobs(&app)[0].id();
-        advance(&mut app, 1, &[key]);
+        if key == KeyR {
+            restart(&mut app);
+        } else {
+            advance(&mut app, 1, &[key]);
+        }
         let guard = &arena_for(&app, second).mobs[0];
         assert_eq!((guard.id(), guard.windup), (original, 34));
         if key == Tab {
@@ -117,13 +121,14 @@ fn travel_keeps_the_same_character_life_and_remaining_cooldown() {
         .combat
         .hurt(17);
     advance(&mut app, 1, &[KeyL]);
-    for (key, cooldown) in [(KeyE, 119), (Tab, 118), (KeyR, 117)] {
+    for (key, cooldown) in [(KeyE, 29), (Tab, 28), (KeyR, 27)] {
         advance(&mut app, 1, &[key]);
         let c = &hero(&app).combat;
-        assert_eq!((c.life, c.cooldown), (83, cooldown));
+        assert_eq!((c.life, c.cooldown[2]), (83, cooldown));
         assert!(c.swing.is_none());
         assert_eq!(app.world().get::<Character>(local).unwrap().name, "听澜");
     }
+    advance(&mut app, 299, &[]);
     assert!(town_pos(&app).distance(town::SPAWN) < 0.02);
 }
 
