@@ -78,7 +78,11 @@ pub fn install(app: &mut App) {
         .init_resource::<spin::Spin>()
         .add_systems(
             PreUpdate,
-            (pointer, input, spin::drag)
+            (
+                pointer,
+                input,
+                spin::drag.run_if(crate::settings::menu_closed),
+            )
                 .chain()
                 .after(bevy::ui::UiSystems::Focus)
                 .after(bevy::input::InputSystems)

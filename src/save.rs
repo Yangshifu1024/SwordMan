@@ -151,8 +151,12 @@ impl Session {
 
 pub fn install(app: &mut App) {
     let folder = if std::env::args().any(|s| s == "--login-preview") {
-        app.init_resource::<crate::demo::Recording>()
-            .add_systems(PreUpdate, preview.after(bevy::input::InputSystems));
+        app.init_resource::<crate::demo::Recording>().add_systems(
+            PreUpdate,
+            preview
+                .after(bevy::input::InputSystems)
+                .before(crate::settings::MenuInput),
+        );
         PathBuf::from(format!("target/login-preview/{}", std::process::id()))
     } else {
         crate::settings::settings_path()
@@ -286,24 +290,44 @@ fn preview(
     session: Res<Session>,
     mut cmd: Commands,
     pending: Query<(), With<Screenshot>>,
-    mut exit: MessageWriter<AppExit>,
+    mut quitting: Local<bool>,
+    mut window: Single<&mut Window>,
 ) {
+    use KeyCode::*;
     if boot.is_some() {
         return;
     }
     *frame += 1;
+    window.focused = true;
     keys.reset_all();
+    assert!(
+        !*quitting,
+        "the keyboard exit confirmation did not end the app"
+    );
     match *frame {
-        5 | 30 | 52 => {
+        5 | 9 | 30 | 52 | 66 => {
             cmd.spawn(Screenshot::primary_window())
                 .observe(save_to_disk(format!("target/login-{}.png", *frame)));
         }
-        9 => keys.press(KeyCode::Tab),
-        12 | 17 => keys.press(KeyCode::Enter),
-        42 => keys.press(KeyCode::KeyC),
-        n if n > 65 && pending.is_empty() => {
+        6 | 55 | 57 => keys.press(Escape),
+        11 if std::env::args().any(|s| s == "--quit-at-login") => {
+            if !pending.is_empty() {
+                *frame -= 1;
+                return;
+            }
+            assert!(login.is_some() && !session.active && session.revision == 0);
+            keys.press(NumpadEnter);
+            *quitting = true;
+        }
+        11 => keys.press(Escape),
+        13 => keys.press(Tab),
+        16 | 21 | 63 => keys.press(Enter),
+        42 => keys.press(KeyC),
+        59 => keys.press(ArrowUp),
+        n if n > 72 && pending.is_empty() => {
             assert!(login.is_none() && session.active && session.revision > 0);
-            exit.write(AppExit::Success);
+            keys.press(Enter);
+            *quitting = true;
         }
         _ => {}
     }

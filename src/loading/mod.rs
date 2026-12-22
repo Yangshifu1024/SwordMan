@@ -98,6 +98,7 @@ fn advance(
     mut bar: Single<&mut Node, With<Fill>>,
     mut label: Single<(&mut Text, &Status)>,
     keys: Res<ButtonInput<KeyCode>>,
+    login: Option<Res<crate::login::Login>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let (world, visible) = &mut *world;
@@ -134,7 +135,7 @@ fn advance(
             "Loading timed out   /   Esc to quit",
             40.,
         );
-        if keys.just_pressed(KeyCode::Escape) || boot.preview {
+        if (login.is_none() && keys.just_pressed(KeyCode::Escape)) || boot.preview {
             exit.write(AppExit::error());
         }
         return;

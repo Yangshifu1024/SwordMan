@@ -17,6 +17,8 @@ pub(super) enum Action {
     Graphics,
     Restart,
     Quit,
+    CancelQuit,
+    ConfirmExit,
     Bind(usize),
     Rate(u16),
     Show(bool),
@@ -37,7 +39,12 @@ enum Notice {
     Reserved,
     Saved,
     Error,
-    ConfirmQuit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum QuitOrigin {
+    Game,
+    Menu,
 }
 
 #[derive(Resource)]
@@ -47,6 +54,8 @@ pub struct Menu {
     page: Page,
     draft: Settings,
     capture: Option<usize>,
+    pending_modifier: Option<KeyCode>,
+    quit_from: Option<QuitOrigin>,
     focus: Action,
     notice: Notice,
     in_court: bool,
@@ -61,7 +70,9 @@ impl Default for Menu {
             page: Page::Keys,
             draft: default(),
             capture: None,
-            focus: Keyboard,
+            pending_modifier: None,
+            quit_from: None,
+            focus: Resume,
             notice: default(),
             in_court: false,
             restart: false,
@@ -95,12 +106,30 @@ impl Menu {
     }
 
     fn navigate(&mut self, dx: i32, dy: i32) {
-        let mut nav = vec![Resume, Keyboard, Graphics];
-        if self.in_court {
-            nav.push(Restart);
+        let sidebar: &[Action] = if self.in_court {
+            &[Resume, Keyboard, Graphics, Restart, Quit]
+        } else {
+            &[Resume, Keyboard, Graphics, Quit]
+        };
+        if let Some(index) = sidebar.iter().position(|a| *a == self.focus) {
+            if dy != 0 {
+                let index = (index as i32 + dy).rem_euclid(sidebar.len() as i32) as usize;
+                self.focus = sidebar[index];
+                match self.focus {
+                    Keyboard => self.page = Page::Keys,
+                    Graphics => self.page = Page::Video,
+                    _ => {}
+                }
+            }
+            if dx > 0 {
+                self.focus = match self.page {
+                    Page::Keys => Bind(KEY_ROWS[0][0]),
+                    Page::Video => video_rows()[0].2[0].0,
+                };
+            }
+            return;
         }
-        nav.push(Quit);
-        let mut rows = vec![nav];
+        let mut rows: Vec<Vec<Action>> = Vec::new();
         if self.page == Page::Keys {
             for indices in KEY_ROWS {
                 rows.push(indices.map(Bind).to_vec());
@@ -116,16 +145,29 @@ impl Menu {
             .enumerate()
             .find_map(|(y, row)| row.iter().position(|a| *a == self.focus).map(|x| (y, x)))
             .unwrap_or((0, 0));
+        if x == 0 && dx < 0 {
+            self.focus = match self.page {
+                Page::Keys => Keyboard,
+                Page::Video => Graphics,
+            };
+            return;
+        }
         let new_y = (y as i32 + dy).rem_euclid(rows.len() as i32) as usize;
         let row = &rows[new_y];
-        let new_x = (x.min(row.len() - 1) as i32 + dx).rem_euclid(row.len() as i32) as usize;
-        self.focus = row[new_x];
+        self.focus = row[(x as i32 + dx).clamp(0, row.len() as i32 - 1) as usize];
+    }
+
+    fn cancel_quit(&mut self, time: &mut Time<Virtual>) {
+        if self.quit_from.take() == Some(QuitOrigin::Game) {
+            self.close(time);
+        }
     }
 
     fn close(&mut self, time: &mut Time<Virtual>) {
         self.open = false;
         self.closing = true;
         self.capture = None;
+        self.pending_modifier = None;
         time.unpause();
     }
 }
@@ -147,29 +189,57 @@ pub(super) fn input(
         menu.closing = false;
     }
     if !window.focused {
+        if menu.quit_from.is_some() {
+            menu.cancel_quit(&mut clock);
+        }
+        if menu.pending_modifier.is_some() {
+            menu.pending_modifier = None;
+        }
         return;
     }
     let esc = keys.just_pressed(Escape);
+    let shortcut = quit_shortcut(&keys);
     if !menu.open {
-        if esc && !visit.map {
+        if shortcut || (esc && !visit.map) {
             menu.open = true;
             menu.in_court = matches!(visit.scene, Scene::Court(_));
             menu.draft = *prefs;
             menu.notice = Notice::Hint;
-            menu.focus = if menu.page == Page::Keys {
-                Keyboard
-            } else {
-                Graphics
-            };
+            menu.focus = Action::Resume;
+            menu.quit_from = shortcut.then_some(QuitOrigin::Game);
             clock.pause();
         }
+        return;
+    }
+    if shortcut && menu.quit_from.is_none() {
+        if menu.capture.is_some() {
+            menu.notice = Notice::Hint;
+        }
+        menu.capture = None;
+        menu.pending_modifier = None;
+        menu.quit_from = Some(QuitOrigin::Menu);
         return;
     }
     if let Some(i) = menu.capture {
         if esc {
             menu.capture = None;
+            menu.pending_modifier = None;
             menu.notice = Notice::Hint;
-        } else if let Some(key) = keys.get_just_pressed().copied().next() {
+            return;
+        }
+        // Ctrl and Alt may start a shortcut. Accept them as standalone
+        // bindings only on release, after ruling out the rest of the chord.
+        let mut binding = None;
+        for &key in keys.get_just_pressed() {
+            if matches!(key, ControlLeft | ControlRight | AltLeft | AltRight) {
+                menu.pending_modifier = Some(key);
+            } else {
+                binding = Some(key);
+                break;
+            }
+        }
+        if let Some(key) = binding.or(menu.pending_modifier.filter(|k| keys.just_released(*k))) {
+            menu.pending_modifier = None;
             match menu.draft.rebind(i, key) {
                 Err(()) => menu.notice = Notice::Reserved,
                 Ok(swap) => {
@@ -186,44 +256,62 @@ pub(super) fn input(
             return;
         }
         menu.capture = None;
+        menu.pending_modifier = None;
     }
-    if esc {
-        if menu.notice == Notice::ConfirmQuit {
-            menu.notice = Notice::Hint;
-        } else {
-            menu.close(&mut clock);
-        }
-        return;
-    }
+    let confirming = menu.quit_from.is_some();
     let clicked = if mouse.just_pressed(MouseButton::Left) {
         buttons
             .iter()
-            .find(|(_, cursor)| cursor.cursor_over)
+            .find(|(a, cursor)| {
+                cursor.cursor_over && matches!(a, ConfirmExit | CancelQuit) == confirming
+            })
             .map(|(action, _)| *action)
     } else {
         None
     };
     let dx = keys.just_pressed(ArrowRight) as i32 - keys.just_pressed(ArrowLeft) as i32;
     let dy = keys.just_pressed(ArrowDown) as i32 - keys.just_pressed(ArrowUp) as i32;
-    if dx != 0 || dy != 0 {
-        menu.navigate(dx, dy);
+    let moved = dx != 0 || dy != 0;
+    let tab = keys.just_pressed(Tab);
+    let enter = keys.just_pressed(Enter) || keys.just_pressed(NumpadEnter);
+    if confirming {
+        if esc || clicked == Some(CancelQuit) || moved || tab {
+            menu.cancel_quit(&mut clock);
+            if !menu.open || esc || clicked == Some(CancelQuit) {
+                return;
+            }
+        } else {
+            if enter || clicked == Some(ConfirmExit) {
+                exit.write(AppExit::Success);
+            }
+            return;
+        }
     }
-    let action = if keys.just_pressed(Tab) {
+    if esc {
+        menu.close(&mut clock);
+        return;
+    }
+    if moved {
+        menu.navigate(dx, dy);
+        return;
+    }
+    let action = if tab {
         if menu.page == Page::Keys {
             Graphics
         } else {
             Keyboard
         }
-    } else if keys.just_pressed(Enter) || keys.just_pressed(NumpadEnter) {
+    } else if enter {
         menu.focus
     } else if let Some(a) = clicked {
         a
     } else {
         return;
     };
-    let confirmed = menu.notice == Notice::ConfirmQuit;
     menu.focus = action;
-    menu.notice = Notice::Changed;
+    if action != Quit {
+        menu.notice = Notice::Changed;
+    }
     match action {
         Action::Resume => menu.close(&mut clock),
         Restart => {
@@ -244,10 +332,11 @@ pub(super) fn input(
                 Notice::Changed
             };
         }
-        Quit if confirmed => {
-            exit.write(AppExit::Success);
+        Quit => {
+            menu.quit_from = Some(QuitOrigin::Menu);
+            return;
         }
-        Quit => menu.notice = Notice::ConfirmQuit,
+        ConfirmExit | CancelQuit => return,
         Bind(i) => {
             menu.capture = Some(i);
             menu.notice = Notice::Hint;
@@ -298,6 +387,8 @@ const RED: Color = Color::srgb_u8(251, 144, 116);
 #[derive(Component)]
 pub(super) enum Pane {
     Root,
+    Options,
+    Confirmation,
     Keys,
     Video,
     CourtOnly,
@@ -309,7 +400,6 @@ pub(super) enum Caption {
     Title,
     Status,
     Key(usize),
-    Exit,
     Quality,
 }
 #[derive(Component)]
@@ -412,7 +502,7 @@ impl Style {
     }
     fn button(&self, ui: &mut ChildSpawnerCommands, (action, zh, en): Choice, w: f32, h: f32) {
         let color = match action {
-            Apply => INK,
+            Apply | ConfirmExit => INK,
             Quit => RED,
             _ => PAPER,
         };
@@ -445,14 +535,8 @@ impl Style {
                 },
                 color,
             ));
-            match action {
-                Bind(i) => {
-                    t.insert((Caption::Key(i), CopyText(self.0.is_some())));
-                }
-                Quit => {
-                    t.insert((Caption::Exit, CopyText(self.0.is_some())));
-                }
-                _ => {}
+            if let Bind(i) = action {
+                t.insert((Caption::Key(i), CopyText(self.0.is_some())));
             }
         });
     }
@@ -549,6 +633,44 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
     ))
     .with_children(|root| {
         root.spawn((
+            Pane::Confirmation,
+            Panel,
+            Node {
+                display: Display::None,
+                padding: UiRect::all(px(28)),
+                border: UiRect::all(px(1)),
+                flex_shrink: 0.,
+                ..column(446., 208.)
+            },
+            BorderColor::all(GOLD),
+            BackgroundColor(INK),
+        ))
+        .with_children(|dialog| {
+            dialog.spawn(s.text("确认退出游戏？", "Quit game?", 24., GOLD));
+            dialog.spawn(s.text(
+                "尚未应用的设置将会丢失。",
+                "Unapplied settings will be lost.",
+                16.,
+                PAPER,
+            ));
+            line(dialog, 388.);
+            dialog.spawn(row(388., 44.)).with_children(|buttons| {
+                s.button(
+                    buttons,
+                    (CancelQuit, "Esc   取消", "Esc   Cancel"),
+                    164.,
+                    42.,
+                );
+                s.button(
+                    buttons,
+                    (ConfirmExit, "Enter   确认退出", "Enter   Quit"),
+                    196.,
+                    42.,
+                );
+            });
+        });
+        root.spawn((
+            Pane::Options,
             Panel,
             Node {
                 border: UiRect::all(px(1)),
@@ -604,8 +726,8 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     body.spawn(row(564., 34.)).with_children(|bar| {
                         s.caption(bar, Caption::Title, 25., PAPER);
                         bar.spawn(s.text(
-                            "Tab   切换页面      Esc   返回",
-                            "Tab   Switch      Esc   Back",
+                            "↑↓ 选择    → 进入    ← 返回    Tab 切页    Enter 确认    Esc 继续",
+                            "Arrows move    Tab switch    Enter select    Esc resume",
                             13.,
                             MUTED,
                         ));
@@ -676,7 +798,7 @@ pub(super) fn needs_draw(menu: Res<Menu>) -> bool {
 pub(super) fn draw(
     menu: Res<Menu>,
     window: Single<&Window>,
-    mut panel: Single<&mut UiTransform, With<Panel>>,
+    mut panels: Query<&mut UiTransform, With<Panel>>,
     mut panes: Query<(&Pane, &mut Node)>,
     mut buttons: Query<(
         &Action,
@@ -695,6 +817,8 @@ pub(super) fn draw(
     for (pane, mut node) in &mut panes {
         let visible = match pane {
             Pane::Root => menu.open,
+            Pane::Options => menu.quit_from.is_none(),
+            Pane::Confirmation => menu.quit_from.is_some(),
             Pane::Keys => menu.page == Page::Keys,
             Pane::Video => menu.page == Page::Video,
             Pane::CourtOnly => menu.in_court,
@@ -712,14 +836,18 @@ pub(super) fn draw(
         return;
     }
     let scale = (window.width() / 870.).min(window.height() / 538.).min(1.2);
-    if panel.scale.x != scale {
-        panel.scale = Vec2::splat(scale);
+    for mut panel in &mut panels {
+        if panel.scale.x != scale {
+            panel.scale = Vec2::splat(scale);
+        }
     }
     for (&a, cursor, mut bg, mut border) in &mut buttons {
         let active = menu.active(a);
         let hover = cursor.cursor_over;
         let focus = menu.focus == a;
-        let color = if a == Apply {
+        let color = if a == ConfirmExit {
+            if hover { PAPER } else { RED }
+        } else if a == Apply {
             if hover { PAPER } else { GOLD }
         } else if active {
             MOSS
@@ -748,15 +876,6 @@ pub(super) fn draw(
                 tr("画面设置", "Graphics")
             }
             .to_owned(),
-            Caption::Exit => {
-                tint = RED;
-                if menu.notice == Notice::ConfirmQuit {
-                    tr("确认退出", "Confirm quit")
-                } else {
-                    tr("退出游戏", "Quit game")
-                }
-                .to_owned()
-            }
             Caption::Quality => {
                 tint = GOLD;
                 if [Quality::LOW, Quality::MEDIUM, Quality::HIGH].contains(&menu.draft.quality) {
@@ -782,13 +901,6 @@ pub(super) fn draw(
             Caption::Status => {
                 tint = MUTED;
                 match menu.notice {
-                    Notice::ConfirmQuit => {
-                        tint = RED;
-                        tr(
-                            "再次选择退出游戏将关闭游戏，未应用的设置会丢失。",
-                            "Select Quit again to exit and discard unapplied changes.",
-                        )
-                    }
                     Notice::Error => {
                         tint = RED;
                         tr(
@@ -828,6 +940,14 @@ pub(super) fn draw(
                         "按下新键。已占用的按键会互换，Esc 取消。",
                         "Press a new key. Conflicts swap bindings. Esc cancels.",
                     ),
+                    Notice::Hint
+                        if matches!(menu.focus, Resume | Keyboard | Graphics | Restart | Quit) =>
+                    {
+                        tr(
+                            "上下键选择左侧菜单。选中「退出游戏」按 Enter，确认后退出。",
+                            "Use Up/Down in the sidebar. Select Quit game, then press Enter twice.",
+                        )
+                    }
                     Notice::Hint if menu.page == Page::Keys => tr(
                         "选择键位后按下新键。方向键选择，回车确认。",
                         "Select a binding and press a key. Arrows navigate, Enter selects.",
@@ -850,16 +970,24 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use KeyCode::{ArrowDown, ArrowLeft, ArrowUp, Enter, Escape, KeyU, Tab};
+    use KeyCode::{
+        AltLeft, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ControlLeft, ControlRight, Enter,
+        Escape, F4, KeyB, KeyQ, KeyU, NumpadEnter, SuperLeft, Tab,
+    };
     fn press(app: &mut App, key: KeyCode) {
+        chord(app, &[key]);
+    }
+
+    fn chord(app: &mut App, keys: &[KeyCode]) {
         let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         *input = default();
-        input.press(key);
+        for &key in keys {
+            input.press(key);
+        }
         app.update();
     }
 
-    #[test]
-    fn restart_is_only_offered_in_the_court_and_consumed_once_after_closing() {
+    fn menu_app() -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<ButtonInput<KeyCode>>()
@@ -867,16 +995,122 @@ mod tests {
             .init_resource::<Menu>()
             .init_resource::<Settings>()
             .insert_resource(Store(PathBuf::new()))
-            .add_systems(PreUpdate, input);
-        app.world_mut().spawn(Window::default());
+            .add_systems(
+                PreUpdate,
+                input
+                    .in_set(MenuInput)
+                    .run_if(crate::panels::closed.or_else(handling_quit)),
+            );
+        app.world_mut().spawn(Window {
+            focused: true,
+            ..default()
+        });
         let player = app.world_mut().spawn((LocalPlayer, Visit::start())).id();
-        for key in [Escape, KeyCode::ArrowRight, KeyCode::ArrowRight] {
+        (app, player)
+    }
+
+    #[test]
+    fn sidebar_follows_visible_pages_and_skips_hidden_restart() {
+        let (mut app, _) = menu_app();
+        for (key, focus, page) in [
+            (Escape, Resume, Page::Keys),
+            (ArrowDown, Keyboard, Page::Keys),
+            (ArrowRight, Bind(0), Page::Keys),
+            (ArrowLeft, Keyboard, Page::Keys),
+            (ArrowDown, Graphics, Page::Video),
+            (ArrowRight, Rate(60), Page::Video),
+            (ArrowLeft, Graphics, Page::Video),
+            (ArrowDown, Quit, Page::Video),
+            (ArrowDown, Resume, Page::Video),
+            (ArrowUp, Quit, Page::Video),
+        ] {
             press(&mut app, key);
+            let menu = app.world().resource::<Menu>();
+            assert_eq!((menu.focus, menu.page), (focus, page));
         }
-        assert_eq!(app.world().resource::<Menu>().focus, Quit);
+    }
+
+    #[test]
+    fn quit_requires_two_presses_and_never_survives_a_focus_change() {
+        for enter in [Enter, NumpadEnter] {
+            let (mut app, _) = menu_app();
+            for key in [
+                Escape, ArrowUp, enter, Escape, enter, ArrowDown, ArrowUp, enter,
+            ] {
+                press(&mut app, key);
+                assert!(app.should_exit().is_none());
+            }
+            assert_eq!(
+                app.world().resource::<Menu>().quit_from,
+                Some(QuitOrigin::Menu)
+            );
+            assert!(app.world().resource::<Time<Virtual>>().is_paused());
+            let mut windows = app.world_mut().query::<&mut Window>();
+            windows.single_mut(app.world_mut()).unwrap().focused = false;
+            press(&mut app, enter);
+            assert!(app.world().resource::<Menu>().quit_from.is_none());
+            windows.single_mut(app.world_mut()).unwrap().focused = true;
+            press(&mut app, enter);
+            assert!(app.should_exit().is_none());
+            press(&mut app, enter);
+            assert_eq!(app.should_exit(), Some(AppExit::Success));
+        }
+    }
+
+    #[test]
+    fn quit_shortcuts_interrupt_capture_without_rebinding() {
+        for pair in [[SuperLeft, KeyQ], [ControlRight, KeyQ], [AltLeft, F4]] {
+            let (mut app, _) = menu_app();
+            for key in [Escape, ArrowRight, Enter, pair[0]] {
+                press(&mut app, key);
+            }
+            assert_eq!(app.world().resource::<Menu>().capture, Some(0));
+            chord(&mut app, &pair);
+            let menu = app.world().resource::<Menu>();
+            assert_eq!(menu.quit_from, Some(QuitOrigin::Menu));
+            assert_eq!(menu.capture, None);
+            assert_eq!(menu.draft, Settings::default());
+            press(&mut app, Escape);
+            assert!(app.world().resource::<Menu>().open);
+            assert!(app.should_exit().is_none());
+        }
+    }
+
+    #[test]
+    fn canceling_a_shortcut_keeps_the_underlying_panel_open() {
+        use crate::{
+            character::{Character, CharacterId, WeaponId},
+            panels::Panels,
+        };
+        let (mut app, player) = menu_app();
+        app.init_resource::<Panels>()
+            .init_resource::<Arenas>()
+            .add_systems(PreUpdate, crate::panels::input.after(MenuInput));
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Character::swordsman(CharacterId(1), "隼", WeaponId(1)));
+        press(&mut app, KeyB);
+        assert!(app.world().resource::<Panels>().bag_open());
+        chord(&mut app, &[ControlLeft, KeyQ]);
+        assert_eq!(
+            app.world().resource::<Menu>().quit_from,
+            Some(QuitOrigin::Game)
+        );
         press(&mut app, Escape);
+        assert!(app.world().resource::<Menu>().blocks_game());
+        chord(&mut app, &[]);
+        assert!(!app.world().resource::<Menu>().blocks_game());
+        assert!(app.world().resource::<Panels>().bag_open());
+        press(&mut app, Escape);
+        assert!(!app.world().resource::<Panels>().bag_open());
+        assert!(app.should_exit().is_none());
+    }
+
+    #[test]
+    fn restart_is_only_offered_in_the_court_and_consumed_once_after_closing() {
+        let (mut app, player) = menu_app();
         app.world_mut().get_mut::<Visit>(player).unwrap().scene = Scene::Court(10);
-        for key in [Escape, KeyCode::ArrowRight, KeyCode::ArrowRight] {
+        for key in [Escape, ArrowDown, ArrowDown, ArrowDown] {
             press(&mut app, key);
         }
         assert_eq!(app.world().resource::<Menu>().focus, Restart);
@@ -895,24 +1129,13 @@ mod tests {
     #[test]
     fn menu_discard_apply_and_resume() {
         let file = std::env::temp_dir().join(format!("swordman-menu-{}.json", std::process::id()));
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<Menu>()
-            .init_resource::<Settings>()
-            .insert_resource(Store(file.clone()))
-            .add_systems(PreUpdate, input);
-        app.world_mut().spawn(Window {
-            focused: true,
-            ..default()
-        });
-        let player = app.world_mut().spawn((LocalPlayer, Visit::start())).id();
+        let (mut app, player) = menu_app();
+        app.insert_resource(Store(file.clone()));
         app.world_mut().get_mut::<Visit>(player).unwrap().map = true;
         press(&mut app, Escape);
         assert!(!app.world().resource::<Menu>().open);
         app.world_mut().get_mut::<Visit>(player).unwrap().map = false;
-        for key in [Escape, ArrowDown, Enter, Escape] {
+        for key in [Escape, ArrowRight, Enter, Escape] {
             press(&mut app, key);
         }
         assert!(app.world().resource::<Time<Virtual>>().is_paused());
@@ -922,7 +1145,7 @@ mod tests {
         }
         assert!(!app.world().resource::<Time<Virtual>>().is_paused());
         assert_eq!(*app.world().resource::<Settings>(), Settings::default());
-        for key in [Escape, Tab, ArrowDown, ArrowLeft, Enter] {
+        for key in [Escape, Tab, ArrowRight, ArrowRight, Enter] {
             press(&mut app, key);
         }
         assert_eq!(app.world().resource::<Menu>().draft.fps_limit, 90);
@@ -931,7 +1154,7 @@ mod tests {
         }
         assert_eq!(app.world().resource::<Menu>().draft.fps_limit, 60);
         assert_eq!(app.world().resource::<Settings>().fps_limit, 90);
-        for key in [ArrowUp, ArrowUp, ArrowLeft, Enter] {
+        for key in [ArrowUp, ArrowRight, Enter] {
             press(&mut app, key);
         }
         assert_eq!(app.world().resource::<Settings>().fps_limit, 60);

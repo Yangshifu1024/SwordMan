@@ -154,7 +154,10 @@ pub fn read_keys(
     mut queue: ResMut<InputQueue>,
 ) {
     let (character, cursor, mut visit) = local.into_inner();
-    if client.login.is_some() || client.panels.as_ref().is_some_and(|p| p.blocks()) {
+    if client.login.is_some()
+        || client.menu.blocks_game()
+        || client.panels.as_ref().is_some_and(|p| p.blocks())
+    {
         keyboard.wait_release = true;
     }
     if keyboard.wait_release && !keys.any_pressed(settings.bindings()) {

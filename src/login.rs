@@ -99,6 +99,7 @@ enum Control {
     Secondary,
     Submit,
     Cancel,
+    Exit,
 }
 
 #[derive(Resource, Default)]
@@ -107,6 +108,8 @@ pub struct Login {
     focus: Control,
     error: Option<String>,
     draft: String,
+    /// Restore the same control and keep the untouched draft on cancellation.
+    quit_from: Option<Control>,
 }
 
 impl Login {
@@ -123,8 +126,16 @@ impl Login {
         self.draft.clear();
     }
 
+    fn controls(&self) -> &'static [Control] {
+        if self.quit_from.is_some() {
+            &[Control::Submit, Control::Cancel]
+        } else {
+            self.mode.controls()
+        }
+    }
+
     fn tab(&mut self, back: bool) {
-        let order = self.mode.controls();
+        let order = self.controls();
         let index = order
             .iter()
             .position(|control| self.focus == *control)
@@ -132,22 +143,52 @@ impl Login {
         self.focus = order[(index + if back { order.len() - 1 } else { 1 }) % order.len()];
     }
 
-    fn shortcut(&self, keys: &ButtonInput<KeyCode>, composing: bool) -> Option<Control> {
+    fn action(
+        &mut self,
+        keys: &ButtonInput<KeyCode>,
+        composing: bool,
+        clicked: Option<Control>,
+    ) -> Option<Control> {
         use KeyCode::*;
         if composing {
             return None;
         }
-        if keys.just_pressed(Escape) && self.mode == Mode::Rename {
+        let escape = keys.just_pressed(Escape);
+        if escape && self.mode == Mode::Rename && self.quit_from.is_none() {
             return Some(Control::Cancel);
         }
-        if keys.just_pressed(Enter) || keys.just_pressed(NumpadEnter) {
-            return Some(if self.focus == Control::Field {
+        if self.quit_from.is_none() && (escape || crate::settings::quit_shortcut(keys)) {
+            self.quit_from = Some(self.focus);
+            self.focus = Control::Submit;
+            return None;
+        }
+        let selected = if escape {
+            Control::Cancel
+        } else if keys.just_pressed(Tab) {
+            self.tab(keys.pressed(ShiftLeft) || keys.pressed(ShiftRight));
+            return None;
+        } else if let Some(control) = clicked {
+            control
+        } else if keys.just_pressed(Enter) || keys.just_pressed(NumpadEnter) {
+            if self.focus == Control::Field {
                 Control::Submit
             } else {
                 self.focus
-            });
+            }
+        } else {
+            return None;
+        };
+        if let Some(original) = self.quit_from {
+            if selected == Control::Submit {
+                return Some(Control::Exit);
+            }
+            if selected == Control::Cancel {
+                self.quit_from = None;
+                self.focus = original;
+            }
+            return None;
         }
-        None
+        Some(selected)
     }
 }
 
@@ -168,6 +209,7 @@ fn interact(
     window: Single<&Window>,
     recording: Option<Res<crate::demo::Recording>>,
     time: Res<Time<Real>>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let (entity, mut text) = field.into_inner();
     // The commit and the Enter used to choose a candidate can arrive in
@@ -179,7 +221,7 @@ fn interact(
     if !window.focused && recording.is_none() {
         return;
     }
-    if state.mode.editing() {
+    if state.mode.editing() && state.quit_from.is_none() {
         let value = text.value().to_string();
         if value != state.draft {
             state.draft = value;
@@ -187,21 +229,20 @@ fn interact(
         }
     }
 
-    let action = if composing {
-        None
-    } else if keys.just_pressed(KeyCode::Tab) {
-        state.tab(keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight));
-        None
-    } else if mouse.just_pressed(MouseButton::Left) {
+    let clicked = if mouse.just_pressed(MouseButton::Left) {
         controls
             .iter()
-            .find(|(c, pos)| pos.cursor_over && state.mode.controls().contains(c))
+            .find(|(c, pos)| pos.cursor_over && state.controls().contains(c))
             .map(|(c, _)| *c)
     } else {
-        state.shortcut(&keys, composing)
+        None
     };
     use Control::*;
-    match action {
+    match state.action(&keys, composing, clicked) {
+        Some(Exit) => {
+            exit.write(AppExit::Success);
+            return;
+        }
         Some(Field) => state.focus = Field,
         Some(Cancel) => {
             text.clear();
@@ -297,7 +338,7 @@ mod tests {
 
     #[test]
     fn ime_selection_cannot_submit_or_cancel_an_edit() {
-        let state = Login {
+        let mut state = Login {
             mode: Mode::Rename,
             ..default()
         };
@@ -308,8 +349,71 @@ mod tests {
         ] {
             let mut keys = ButtonInput::default();
             keys.press(key);
-            assert_eq!(state.shortcut(&keys, true), None);
-            assert_eq!(state.shortcut(&keys, false), Some(control));
+            assert_eq!(state.action(&keys, true, None), None);
+            assert_eq!(state.action(&keys, false, None), Some(control));
+        }
+    }
+
+    fn keys(pressed: &[KeyCode]) -> ButtonInput<KeyCode> {
+        let mut keys = ButtonInput::default();
+        for &key in pressed {
+            keys.press(key);
+        }
+        keys
+    }
+
+    #[test]
+    fn quit_requires_a_second_key_and_never_submits_the_login_form() {
+        use KeyCode::*;
+        for mode in [Mode::First, Mode::Returning, Mode::Recovery] {
+            for enter in [Enter, NumpadEnter] {
+                let mut state = Login {
+                    mode,
+                    focus: mode.controls()[0],
+                    draft: "听澜".into(),
+                    ..default()
+                };
+                let escape = keys(&[Escape]);
+                assert_eq!(state.action(&escape, true, None), None);
+                assert_eq!(state.quit_from, None);
+                assert_eq!(state.action(&keys(&[Escape, enter]), false, None), None);
+                assert_eq!(state.quit_from, Some(mode.controls()[0]));
+                assert_eq!(state.action(&escape, false, None), None);
+                assert_eq!(state.focus, mode.controls()[0]);
+                assert_eq!(state.quit_from, None);
+                assert_eq!(state.draft, "听澜");
+                assert_eq!(state.action(&escape, false, None), None);
+                assert_eq!(state.action(&keys(&[enter]), true, None), None);
+                assert_eq!(
+                    state.action(&keys(&[enter]), false, None),
+                    Some(Control::Exit)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn quit_shortcuts_preserve_a_rename_and_allow_returning_to_the_field() {
+        use KeyCode::*;
+        for pair in [[SuperLeft, KeyQ], [ControlRight, KeyQ], [AltLeft, F4]] {
+            let mut state = Login {
+                mode: Mode::Rename,
+                draft: "叶知秋".into(),
+                ..default()
+            };
+            assert_eq!(state.action(&keys(&pair), true, None), None);
+            assert_eq!(state.quit_from, None);
+            assert_eq!(state.action(&keys(&pair), false, None), None);
+            assert_eq!(state.controls(), &[Control::Submit, Control::Cancel]);
+            assert_eq!(state.action(&keys(&[Tab]), false, None), None);
+            assert_eq!(state.action(&keys(&[Enter]), false, None), None);
+            assert_eq!(state.focus, Control::Field);
+            assert_eq!(state.quit_from, None);
+            assert_eq!(state.draft, "叶知秋");
+            assert_eq!(
+                state.action(&keys(&[Escape]), false, None),
+                Some(Control::Cancel)
+            );
         }
     }
 }

@@ -31,6 +31,7 @@ pub(super) enum Caption {
 
 #[derive(Component)]
 pub(super) enum Region {
+    FieldTitle,
     Input,
     Placeholder,
     Identity,
@@ -239,12 +240,9 @@ pub(super) fn spawn(
         })
         .with_children(|panel| {
             header(panel, &serif, &brand);
-            panel.spawn(at(0., 213., 200., 38.)).with_child(label(
-                "江 湖 名 号",
-                &serif,
-                20.,
-                PAPER,
-            ));
+            panel
+                .spawn((Region::FieldTitle, at(0., 213., 200., 38.)))
+                .with_child(label("江 湖 名 号", &serif, 20., PAPER));
             panel
                 .spawn((
                     Region::Option,
@@ -365,7 +363,7 @@ pub(super) fn spawn(
                     RelativeCursorPosition::default(),
                     Node {
                         justify_content: JustifyContent::Center,
-                        ..at(100., 461., 196., 36.)
+                        ..at(0., 461., 396., 36.)
                     },
                 ))
                 .with_child((Caption::Note, label("", &body, 14., MUTED)));
@@ -409,9 +407,10 @@ pub(super) fn draw(
     }
 
     let mode = login.mode;
+    let quitting = login.quit_from.is_some();
     let mut hovered = None;
     for (&control, cursor, image) in &mut controls {
-        if cursor.cursor_over && mode.controls().contains(&control) {
+        if cursor.cursor_over && login.controls().contains(&control) {
             hovered = Some(control);
         }
         if let Some(mut face) = image {
@@ -447,6 +446,7 @@ pub(super) fn draw(
 
     for (region, mut node, border) in &mut sections {
         let show = match region {
+            Region::FieldTitle => !quitting,
             Region::Input => {
                 let edge = if error.is_some() {
                     ALERT
@@ -454,11 +454,11 @@ pub(super) fn draw(
                     active(Control::Field)
                 };
                 border.unwrap().set_if_neq(BorderColor::all(edge));
-                mode.editing()
+                mode.editing() && !quitting
             }
-            Region::Identity => !mode.editing(),
+            Region::Identity => quitting || !mode.editing(),
             Region::Placeholder => input.is_empty() && !field.is_composing(),
-            Region::Option => mode != Mode::Recovery,
+            Region::Option => !quitting && mode != Mode::Recovery,
         };
         let display = if show { Display::Flex } else { Display::None };
         if node.display != display {
@@ -469,6 +469,26 @@ pub(super) fn draw(
     use Mode::{First, Recovery, Rename, Returning};
     for (label, mut text, mut color) in &mut labels {
         let (value, tint) = match label {
+            Caption::Title if quitting => ("暂别江湖", PAPER),
+            Caption::Name if quitting => ("确定退出游戏？", GOLD),
+            Caption::Hint if quitting => {
+                if mode.editing() && !login.draft.trim().is_empty() {
+                    ("未保存的名号将被舍弃。", ALERT)
+                } else if mode == First {
+                    ("下次进入时可重新取名。", MUTED)
+                } else {
+                    ("本机存档将保留。", MUTED)
+                }
+            }
+            Caption::Submit if quitting => (
+                if login.focus == Control::Submit {
+                    "Enter    确认退出"
+                } else {
+                    "确认退出"
+                },
+                INK,
+            ),
+            Caption::Note if quitting => ("Esc    返回登录", active(Control::Cancel)),
             Caption::Title => (
                 match mode {
                     First => "初入江湖",
@@ -512,10 +532,10 @@ pub(super) fn draw(
                 }
             }
             Caption::Note => match mode {
-                First => ("名号仅保存在本机", MUTED),
-                Rename => ("取消修改", active(Control::Cancel)),
-                Returning => ("本机存档", MUTED),
-                Recovery => ("保留原存档，修复后可重试", MUTED),
+                First => ("名号仅保存在本机    ·    Esc 退出游戏", MUTED),
+                Rename => ("Esc    取消修改", active(Control::Cancel)),
+                Returning => ("本机存档    ·    Esc 退出游戏", MUTED),
+                Recovery => ("保留原存档，修复后可重试    ·    Esc 退出游戏", MUTED),
             },
         };
         if text.0 != value {

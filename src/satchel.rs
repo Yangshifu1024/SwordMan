@@ -18,6 +18,7 @@ pub fn install(app: &mut App) {
             PreUpdate,
             input
                 .after(crate::panels::input)
+                .run_if(crate::settings::menu_closed)
                 .after(bevy::ui::UiSystems::Focus),
         );
     ui::install(app);

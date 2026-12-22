@@ -86,6 +86,23 @@ impl Default for Settings {
     }
 }
 
+pub(crate) fn quit_shortcut(keys: &ButtonInput<KeyCode>) -> bool {
+    use KeyCode::*;
+    (keys.just_pressed(KeyQ)
+        && keys.any_pressed([SuperLeft, SuperRight, ControlLeft, ControlRight]))
+        || (keys.just_pressed(F4) && keys.any_pressed([AltLeft, AltRight]))
+}
+
+pub(crate) fn menu_closed(menu: Option<Res<Menu>>) -> bool {
+    menu.is_none_or(|menu| !menu.blocks_game())
+}
+
+fn handling_quit(menu: Res<Menu>, keys: Res<ButtonInput<KeyCode>>) -> bool {
+    // A shortcut may interrupt a panel. Keep consuming input through the
+    // closing frame so Escape doesn't dismiss the panel underneath as well.
+    menu.blocks_game() || quit_shortcut(&keys)
+}
+
 fn reserved(key: KeyCode) -> bool {
     use KeyCode::*;
     matches!(key, Escape | Unidentified(_) | SuperLeft | SuperRight)
@@ -232,6 +249,8 @@ pub fn install(app: &mut App, scripted: bool) {
     let preview = std::env::args().any(|a| a == "--settings-preview");
     let path = if preview {
         PathBuf::from("target/settings-preview/settings-v1.json")
+    } else if std::env::args().any(|a| a == "--login-preview") {
+        PathBuf::from("target/login-preview/settings-v1.json")
     } else {
         settings_path()
     };
@@ -257,7 +276,7 @@ pub fn install(app: &mut App, scripted: bool) {
             menu::input
                 .in_set(MenuInput)
                 .run_if(not(resource_exists::<crate::login::Login>))
-                .run_if(crate::panels::closed)
+                .run_if(crate::panels::closed.or_else(handling_quit))
                 .after(bevy::ui::UiSystems::Focus)
                 .run_if(not(resource_exists::<crate::loading::Loading>)),
         );
@@ -391,10 +410,14 @@ fn preview_inputs(
     *keys = default();
     *mouse = default();
     let key = match i {
-        45 | 165 => Some(KeyCode::Escape),
+        45 | 149 | 165 => Some(KeyCode::Escape),
         57 => Some(KeyCode::KeyU),
         60 => Some(KeyCode::KeyY),
         61 => Some(KeyCode::Tab),
+        140 => {
+            keys.press(KeyCode::ControlLeft);
+            Some(KeyCode::KeyQ)
+        }
         _ => None,
     };
     if let Some(k) = key {
@@ -466,6 +489,7 @@ fn preview_inputs(
         66 => "graphics",
         94 => "medium",
         122 => "low",
+        144 => "quit",
         159 => "custom",
         180 => "resume",
         _ => {
