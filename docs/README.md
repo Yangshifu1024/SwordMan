@@ -2,6 +2,7 @@
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
+| 接手项目，确认当前进度和下一项改动 | [开发交接 · v1.3 设计基线](handoff.md) |
 | 确认游戏玩法、成长与经济规则 | [游戏设计文档 v1.3](game-design.md) · [武功进阶](game-design.md#skill-progression) · [分阶段验收案例](game-design.md#delivery) |
 | 查询 NPC、商品价格与回城规则 | [青墨镇人物](world/qingmo-services.md#people) · [商品与费用](world/qingmo-services.md#goods) · [R 归燕诀](world/qingmo-services.md#recall) |
 | 扩展武器、门派和联网能力 | [门派配置](gameplay-architecture.md#schools) · [单机与联机架构](gameplay-architecture.md#authority) · [代码迁移与验收](gameplay-architecture.md#migration) |
