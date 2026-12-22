@@ -47,6 +47,7 @@ pub struct Panels {
     status: String,
     dialogue: Option<Dialogue>,
     message: String,
+    headline: Option<&'static str>,
     remaining: f32,
 }
 impl Panels {
@@ -69,6 +70,7 @@ impl Panels {
     }
     pub fn notify(&mut self, message: String) {
         self.message = message;
+        self.headline = None;
         self.remaining = 5.;
     }
 }
@@ -351,22 +353,35 @@ fn notices(
     if let Some(text) = h.recall.notice.take() {
         panels.notify(text.into());
     }
-    let mut message = journal.milestone.take().unwrap_or_default();
-    if let Some(rare) = journal.rare.take() {
+    let milestone = journal.milestone.take();
+    let rare = journal.rare.take();
+    if milestone.is_none() && rare.is_none() {
+        return;
+    }
+    let title = match &milestone {
+        Some(message) if message.contains('\n') => "武功进阶",
+        Some(_) => "修为精进",
+        None => "珍品入囊",
+    };
+    let mut message = milestone.unwrap_or_default();
+    if let Some(rare) = rare {
         if !message.is_empty() {
             message.push('\n');
         }
         message += &format!("拾获珍品   ·   {}", rare.name());
     }
-    if !message.is_empty() {
-        panels.notify(message);
-    }
+    panels.notify(message);
+    panels.headline = Some(title);
 }
 
 const SEALS: [Product; 2] = [Product::FishSeal, Product::PineSeal];
 
 #[derive(Component)]
 struct Notice;
+#[derive(Component)]
+struct NoticeHeading;
+#[derive(Component)]
+struct NoticeBody;
 #[derive(Component)]
 struct Overlay;
 
@@ -396,39 +411,87 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
             justify_content: JustifyContent::Center,
             ..default()
         },
+        Pickable::IGNORE,
     ))
-    .with_child((
-        Node {
-            padding: UiRect::axes(px(23), px(11)),
-            border: UiRect::horizontal(px(2.)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba_u8(8, 34, 41, 240)),
-        BorderColor::all(paper::GOLD),
-        Text::default(),
-        TextFont::from_font_size(16.).with_font(font),
-        TextColor(paper::PAPER),
-        TextLayout::no_wrap().with_justify(Justify::Center),
-    ));
+    .with_children(|root| {
+        root.spawn((
+            NoticeHeading,
+            Node {
+                padding: UiRect::axes(px(12), px(8)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(paper::GOLD),
+            Text::default(),
+            TextFont::from_font_size(16.).with_font(font.clone()),
+            TextColor(paper::INK),
+            TextLayout::no_wrap(),
+            Pickable::IGNORE,
+        ));
+        root.spawn((
+            NoticeBody,
+            Node {
+                max_width: percent(76),
+                padding: UiRect::axes(px(18), px(9)),
+                border: UiRect::horizontal(px(2.)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba_u8(8, 34, 41, 240)),
+            BorderColor::all(paper::GOLD),
+            Text::default(),
+            TextFont::from_font_size(16.).with_font(font),
+            TextColor(paper::PAPER),
+            TextLayout::default().with_justify(Justify::Center),
+            Pickable::IGNORE,
+        ));
+    });
 }
 
 fn toast(
     mut panels: ResMut<Panels>,
     time: Res<Time>,
-    notice: Single<(&mut Node, &Children), With<Notice>>,
-    mut texts: Query<&mut Text>,
+    menu: Res<Menu>,
+    local: Single<&Visit, With<LocalPlayer>>,
+    root: Single<&mut Node, (With<Notice>, Without<NoticeHeading>)>,
+    heading: Single<(&mut Node, &mut Text), With<NoticeHeading>>,
+    body: Single<(&mut Text, &mut TextColor), (With<NoticeBody>, Without<NoticeHeading>)>,
 ) {
-    let (mut node, children) = notice.into_inner();
-    panels.remaining = (panels.remaining - time.delta_secs()).max(0.);
-    let show = panels.remaining > 0. && panels.page.is_none();
+    // Reading a panel or the map should not consume a level-up notification.
+    let hidden = panels.page.is_some() || menu.blocks_game() || local.map;
+    if !hidden && panels.remaining > 0. {
+        panels.remaining = (panels.remaining - time.delta_secs()).max(0.);
+    }
+    let show = !hidden && panels.remaining > 0.;
+    let mut root = root.into_inner();
     let display = if show { Display::Flex } else { Display::None };
+    if root.display != display {
+        root.display = display;
+    }
+    if !show {
+        return;
+    }
+    let (mut node, mut title) = heading.into_inner();
+    let (mut text, mut color) = body.into_inner();
+    let display = if panels.headline.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
     if node.display != display {
         node.display = display;
     }
-    if show
-        && let Ok(mut text) = texts.get_mut(children[0])
-        && text.0 != panels.message
+    if let Some(s) = panels.headline
+        && title.0 != s
     {
+        title.0 = s.into();
+    }
+    color.set_if_neq(TextColor(if panels.headline.is_some() {
+        paper::JADE
+    } else {
+        paper::PAPER
+    }));
+    if text.0 != panels.message {
         text.0.clone_from(&panels.message);
     }
 }

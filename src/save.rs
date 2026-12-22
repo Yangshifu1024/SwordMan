@@ -422,13 +422,16 @@ fn service_keys(
     let key = match n {
         6 | 49 | 81 => Some(KeyE),
         11 | 16 | 28 | 54 | 59 | 105 => Some(Enter),
-        22 | 32 | 41 | 68 | 91 => Some(Escape),
+        22 | 32 | 41 | 68 | 91 | 136 | 154 => Some(Escape),
         25 => Some(KeyG),
         35 => Some(KeyT),
         99 => Some(KeyC),
         110 | 112 => Some(ArrowUp),
         114 | 119 => Some(ArrowRight),
         124 | 130 => Some(KeyP),
+        141 => Some(KeyB),
+        148 => Some(Tab),
+        158 | 165 => Some(KeyM),
         _ => None,
     };
     if let Some(k) = key {
@@ -436,12 +439,29 @@ fn service_keys(
     }
     if matches!(
         n,
-        4 | 9 | 14 | 19 | 30 | 38 | 56 | 62 | 86 | 96 | 102 | 108 | 117 | 122 | 127 | 133
+        4 | 9
+            | 14
+            | 19
+            | 30
+            | 38
+            | 56
+            | 62
+            | 86
+            | 96
+            | 102
+            | 108
+            | 117
+            | 122
+            | 127
+            | 133
+            | 145
+            | 151
+            | 162
     ) {
         cmd.spawn(Screenshot::primary_window())
             .observe(save_to_disk(format!("target/service-{n}.png")));
     }
-    if n > 138 && pending.is_empty() {
+    if n > 170 && pending.is_empty() {
         let saved = session.store.load(LOCAL).unwrap().unwrap().data;
         assert_eq!(
             (p.enhancement, p.qigong[0], b.count(Item::Jinchuang)),

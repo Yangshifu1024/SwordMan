@@ -84,10 +84,11 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
     let caption = match d.screen(p) {
         Screen::Options { rows, selected } => {
             ui.text(LEFT + 2., 86., 19., PAPER, d.greeting(p));
+            ui.gradient(LEFT, 117., W, 1., GOLD, LINE, false);
             let step = match rows.len() {
                 0..=4 => 59.,
-                5 => 49.,
-                _ => 41.,
+                5 => 48.,
+                _ => 40.,
             };
             for (i, line) in rows.iter().enumerate() {
                 let y = 130. + step * i as f32;
@@ -117,7 +118,7 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
                 W - 16.,
                 step,
                 14.,
-                color,
+                if i == 0 || failed { color } else { GOLD },
                 label,
             );
         }
@@ -189,6 +190,14 @@ fn row(ui: &mut Canvas, line: &Line, y: f32, h: f32, selected: Option<bool>) {
         x += 35.;
     }
     let font = if active { 18. } else { 16. };
+    // A single quote can contain the full u64 balance or a compound reward.
+    let span = (LEFT + W - x - 36. - line.label.chars().count() as f32 * font).max(1.);
+    let units: f32 = line
+        .value
+        .chars()
+        .map(|c| if c.is_ascii() { 0.62 } else { 1. })
+        .sum();
+    let value_size = (span / units.max(1.)).clamp(13., 16.);
     ui.text(
         x,
         mid - font * 0.62,
@@ -201,7 +210,7 @@ fn row(ui: &mut Canvas, line: &Line, y: f32, h: f32, selected: Option<bool>) {
         y,
         W - 78.,
         h,
-        16.,
+        value_size,
         color(line.tone),
         &line.value,
     );
@@ -270,7 +279,10 @@ fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
             "确认购买"
         }
     };
-    let step = if y > 132. { 38. } else { 45. };
+    // The last 50 units below y=374 are reserved for a persistent error or
+    // level-up notice. A stale quote still needs to display its revised terms.
+    let note_room = if quote.note.is_empty() { 0. } else { 30. };
+    let step = ((370. - y - note_room) / quote.rows.len().max(1) as f32).min(45.);
     for (i, line) in quote.rows.iter().enumerate() {
         let select = selling.filter(|_| i < Item::JUNK.len()).map(|r| r == i);
         row(ui, line, y, step - 3., select);
@@ -281,16 +293,24 @@ fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
     }
     if !quote.note.is_empty() {
         let talk = quote.rows.is_empty();
-        y += if talk { 27. } else { 13. };
-        for line in quote.note.lines() {
-            ui.text(
-                LEFT + 14.,
-                y,
-                if talk { 18. } else { 15. },
-                if talk { PAPER } else { MUTED },
-                line,
+        if talk {
+            ui.rect(
+                LEFT + 1.,
+                y + 22.,
+                2.,
+                35. * quote.note.lines().count() as f32,
+                GOLD,
             );
-            y += if talk { 35. } else { 22. };
+            for line in quote.note.lines() {
+                ui.text(LEFT + 16., y + 27., 18., PAPER, line);
+                y += 35.;
+            }
+        } else {
+            let alert = quote.rows.iter().any(|line| line.tone == Tone::Alert);
+            let color = if alert { RED } else { JADE };
+            ui.gradient(LEFT, y + 3., W, 27., color.with_alpha(0.12), INK, false);
+            ui.diamond(LEFT + 15., y + 16., 6., color);
+            ui.text(LEFT + 30., y + 7., 15., PAPER, &quote.note);
         }
     }
     caption

@@ -200,6 +200,7 @@ pub(super) fn spawn(cmd: &mut Commands, ink: &Ink, icons: &Emblems) {
 }
 fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems) {
     crate::compass::setup(ui, ink.body.clone());
+    super::duel::spawn(ui, ink);
     let label = |size: f32, color: Color| {
         (
             Text::default(),

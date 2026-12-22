@@ -62,7 +62,15 @@ fn main() {
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "SwordMan   /   第一章 · 青墨镇".into(),
-                    resolution: if demo || battle_demo {
+                    resolution: if std::env::args().any(|a| a == "--service-preview")
+                        && std::env::args().any(|a| a == "--narrow")
+                    {
+                        (800, 600)
+                    } else if std::env::args().any(|a| a == "--service-preview")
+                        && std::env::args().any(|a| a == "--wide")
+                    {
+                        (1512, 648)
+                    } else if demo || battle_demo {
                         (800, 450)
                     } else {
                         (1152, 648)

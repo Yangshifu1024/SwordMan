@@ -1,5 +1,10 @@
 use super::*;
-use crate::{inventory::CAPACITY, progression::Progress};
+use crate::{
+    inventory::{CAPACITY, MEDICINE_TICKS},
+    movement::Hero,
+    progression::{Progress, Stats},
+    quests::{Quest, Quests, Stage},
+};
 use bevy::ui::FocusPolicy;
 
 const INK: Color = Color::srgb_u8(10, 30, 40);
@@ -17,7 +22,13 @@ struct Sheet;
 #[derive(Component)]
 struct Page(bool);
 #[derive(Component)]
-struct Icon(Option<usize>);
+struct Book;
+#[derive(Component)]
+enum Icon {
+    Cell(usize),
+    Selected,
+    Fixed(Item),
+}
 #[derive(Component)]
 enum Caption {
     Balance,
@@ -27,24 +38,30 @@ enum Caption {
     Quantity,
     Note,
     Lock,
+    Equip,
+    Sort,
+    Reset,
     Dose,
-    Effect,
+    Auto,
+    Timing,
+    Stock(Item),
     Count(usize),
     Focus,
     Keys,
 }
 
-// Logical positions use the same 1152 × 648 reference as the game window.
-fn u(v: f32) -> Val {
-    vmin(v / 6.48)
+// A single transform keeps both pointer targets and text inside the logical
+// window. Using the shorter axis alone clips the right page in portrait mode.
+fn book_scale(size: Vec2) -> f32 {
+    (size.x / 1056.).min(size.y / 642.).min(1.5)
 }
 fn at([x, y, w, h]: [f32; 4]) -> Node {
     Node {
         position_type: PositionType::Absolute,
-        left: u(x),
-        top: u(y),
-        width: u(w),
-        height: u(h),
+        left: px(x),
+        top: px(y),
+        width: px(w),
+        height: px(h),
         align_items: AlignItems::Center,
         ..default()
     }
@@ -54,7 +71,7 @@ fn label(font: &Handle<Font>, value: &str, size: f32, color: Color) -> impl Bund
         Text::new(value),
         TextFont {
             font: FontSource::Handle(font.clone()),
-            font_size: FontSize::VMin(size / 6.48),
+            font_size: FontSize::Px(size),
             ..default()
         },
         TextColor(color),
@@ -86,7 +103,7 @@ fn button(
         RelativeCursorPosition::default(),
         Node {
             justify_content: JustifyContent::Center,
-            border: UiRect::all(u(1.)),
+            border: UiRect::all(px(1.)),
             ..at(rect)
         },
         BorderColor::all(EDGE),
@@ -95,7 +112,7 @@ fn button(
     .with_children(|tile| {
         if let Action::Cell(i) = action {
             tile.spawn((
-                Icon(Some(i)),
+                Icon::Cell(i),
                 at([0., 0., 39., 39.]),
                 ImageNode::default(),
                 FocusPolicy::Pass,
@@ -113,6 +130,24 @@ fn button(
                     offset: vec2(1., 1.),
                 },
             ));
+        } else if let Action::Quick(item) = action {
+            tile.spawn((
+                Icon::Fixed(item),
+                at([3., 0., 33., 33.]),
+                ImageNode::default(),
+                FocusPolicy::Pass,
+                Pickable::IGNORE,
+            ));
+            tile.spawn(Node {
+                justify_content: JustifyContent::End,
+                ..at([30., 4., 39., 26.])
+            })
+            .with_child((Caption::Stock(item), label(font, "", 14., PAPER)));
+            tile.spawn(Node {
+                justify_content: JustifyContent::Center,
+                ..at([0., 32., 73., 21.])
+            })
+            .with_child(label(font, item.name(), 13.5, PAPER));
         } else {
             let mut name = tile.spawn(label(
                 font,
@@ -130,6 +165,15 @@ fn button(
                 }
                 Action::Cycle => {
                     name.insert(Caption::Dose);
+                }
+                Action::Equip => {
+                    name.insert(Caption::Equip);
+                }
+                Action::Sort => {
+                    name.insert(Caption::Sort);
+                }
+                Action::Reset => {
+                    name.insert(Caption::Reset);
                 }
                 _ => {}
             }
@@ -156,11 +200,12 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
     ))
     .with_children(|root| {
         root.spawn((
+            Book,
             Node {
-                width: u(1024.),
-                height: u(610.),
+                width: px(1024.),
+                height: px(610.),
                 flex_shrink: 0.,
-                border: UiRect::all(u(1.5)),
+                border: UiRect::all(px(1.5)),
                 ..default()
             },
             BorderColor::all(GOLD),
@@ -184,8 +229,13 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
             ui.spawn(at([70., 1., 107., 60.]))
                 .with_child(label(f, "行  囊", 28., PAPER));
             caption(ui, f, [193., 0., 165., 62.], Caption::Usage, 18., MUTED);
-            caption(ui, f, [368., 0., 310., 62.], Caption::Balance, 19., GOLD);
-            button(ui, f, [711., 13., 146., 36.], Action::Sort, "Z   一键整理");
+            ui.spawn((
+                Icon::Fixed(Item::Gold),
+                at([369., 16., 29., 29.]),
+                ImageNode::default(),
+            ));
+            caption(ui, f, [404., 0., 302., 62.], Caption::Balance, 19., GOLD);
+            button(ui, f, [711., 13., 146., 36.], Action::Sort, "");
             ui.spawn(at([897., 0., 115., 62.]))
                 .with_child(label(f, "Esc  合卷", 17., MUTED));
             ui.spawn((at([0., 62., 1020., 1.]), BackgroundColor(EDGE)));
@@ -240,41 +290,52 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
 }
 
 fn details(ui: &mut ChildSpawnerCommands, f: &Handle<Font>) {
-    ui.spawn((at([0., 0., 476., 149.]), BackgroundColor(TILE)));
     ui.spawn((
         Node {
-            border: UiRect::all(u(1.)),
-            ..at([16., 16., 88., 88.])
+            border: UiRect::all(px(1.)),
+            ..at([0., 0., 476., 145.])
         },
         BorderColor::all(EDGE),
+        BackgroundGradient(vec![Gradient::Linear(LinearGradient::to_right(vec![
+            Color::srgb_u8(33, 82, 85).into(),
+            TILE.into(),
+        ]))]),
+    ));
+    ui.spawn((
+        Node {
+            border: UiRect::all(px(1.5)),
+            ..at([14., 12., 85., 85.])
+        },
+        BorderColor::all(GOLD),
         BackgroundColor(INK),
     ));
-    ui.spawn((Icon(None), at([19., 19., 82., 82.]), ImageNode::default()));
-    caption(ui, f, [125., 11., 320., 35.], Caption::Title, 24., GOLD);
-    caption(ui, f, [125., 48., 320., 27.], Caption::Type, 17., JADE);
-    caption(ui, f, [125., 76., 320., 26.], Caption::Quantity, 17., PAPER);
-    caption(ui, f, [18., 110., 440., 29.], Caption::Note, 17., PAPER);
-    button(
-        ui,
-        f,
-        [0., 162., 234., 40.],
-        Action::Equip,
-        "Enter   设为快捷药品",
-    );
-    button(ui, f, [242., 162., 234., 40.], Action::Lock, "");
-    ui.spawn((at([0., 224., 476., 1.]), BackgroundColor(EDGE)));
-    ui.spawn(at([0., 236., 230., 34.]))
-        .with_child(label(f, "随 身 药 品", 20., GOLD));
-    ui.spawn(at([313., 236., 162., 34.]))
-        .with_child(label(f, "共用 3 秒冷却", 17., MUTED));
-    button(ui, f, [0., 279., 476., 42.], Action::Cycle, "");
-    caption(ui, f, [0., 329., 476., 30.], Caption::Effect, 17., JADE);
-    ui.spawn(at([0., 363., 476., 30.])).with_child(label(
-        f,
-        "气血低于选定比例时自动服药",
-        17.,
-        MUTED,
+    ui.spawn((
+        Icon::Selected,
+        at([18., 16., 77., 77.]),
+        ImageNode::default(),
     ));
+    caption(ui, f, [116., 8., 348., 35.], Caption::Title, 24., GOLD);
+    caption(ui, f, [116., 43., 348., 27.], Caption::Type, 16., JADE);
+    caption(ui, f, [116., 71., 348., 26.], Caption::Quantity, 16., PAPER);
+    ui.spawn((at([15., 104., 446., 1.]), BackgroundColor(EDGE)));
+    caption(ui, f, [15., 108., 447., 31.], Caption::Note, 16., PAPER);
+    button(ui, f, [0., 153., 234., 38.], Action::Equip, "");
+    button(ui, f, [242., 153., 234., 38.], Action::Lock, "");
+    ui.spawn((at([0., 204., 476., 1.]), BackgroundColor(EDGE)));
+    ui.spawn(at([0., 209., 195., 34.]))
+        .with_child(label(f, "随 身 药 品", 20., GOLD));
+    caption(ui, f, [223., 209., 253., 34.], Caption::Timing, 16., MUTED);
+    for (i, item) in Item::MEDICINES.into_iter().enumerate() {
+        button(
+            ui,
+            f,
+            [80. * i as f32, 246., 75., 56.],
+            Action::Quick(item),
+            "",
+        );
+    }
+    button(ui, f, [0., 310., 476., 38.], Action::Cycle, "");
+    caption(ui, f, [0., 355., 476., 35.], Caption::Auto, 16., JADE);
     for (i, threshold) in THRESHOLDS.into_iter().enumerate() {
         let text = if threshold == 0 {
             "关闭".to_owned()
@@ -336,33 +397,119 @@ fn filters(ui: &mut ChildSpawnerCommands, f: &Handle<Font>) {
         16.,
         MUTED,
     ));
-    button(ui, f, [0., 401., 475., 42.], Action::Reset, "R   全部开启");
+    button(ui, f, [0., 401., 475., 42.], Action::Reset, "");
 }
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(Update, draw);
 }
 
-fn description(item: Item, stats: &crate::progression::Stats) -> String {
+fn description(
+    item: Item,
+    bag: &Bag,
+    progress: &Progress,
+    quests: &Quests,
+    life: i32,
+    stats: &Stats,
+) -> String {
+    let owned = bag.count(item);
     if let Some(price) = item.sell_price() {
-        return format!("普通杂物    行商收购价  {price} 金币 / 件");
+        let state = if bag.locked.contains(&item) {
+            "已锁定，出售时跳过"
+        } else {
+            "行商收购"
+        };
+        return format!(
+            "{state}    每件 {price} 金    共 {} 金",
+            price * u64::from(owned)
+        );
     }
     match item {
-        Item::Sand => "鸣铁铺强化破晓所需的矿砂，无法在店里购买。".to_owned(),
-        Item::RareGear => "稀有护具，每件单独占用一格。".to_owned(),
-        Item::Quest => "随商队货物留下的凭证，无法出售。".to_owned(),
-        _ => format!(
-            "恢复 {} 点气血    与其他气血道具共用冷却",
-            item.recovery(stats.max_life, stats.healing)
-        ),
+        Item::Sand => match progress.enhance_cost() {
+            Some((fee, cost)) => {
+                let target = progress.enhancement + 1;
+                let status = if cost <= owned {
+                    "已备齐".into()
+                } else {
+                    format!("还缺 {} 份", cost - owned)
+                };
+                format!("鸣铁铺  +{target}    {fee} 金    需 {cost} 份    {status}")
+            }
+            None => "破晓已达 +100，淬锋砂仍可收进行囊。".into(),
+        },
+        Item::RareGear => "稀有护具，单件占一格。行商不收购此物。".into(),
+        Item::Quest => {
+            let q = Quest::Cargo;
+            let details = q.details();
+            match quests.stage(q, progress.level) {
+                Stage::Done => format!("{}已交付，余下的货签留作纪念。", details.name),
+                Stage::Deliver => format!(
+                    "{}  ·  前往{}交给{}",
+                    details.name,
+                    details.npc.site(),
+                    details.npc.name()
+                ),
+                Stage::Active(n) => format!(
+                    "{}  ·  云脚茶田    已收集 {n} / {} 张",
+                    details.name, details.target
+                ),
+                _ => format!("{}的交付凭证，需达到 Lv.{}。", details.name, details.level),
+            }
+        }
+        _ => {
+            let full = item.recovery(stats.max_life, stats.healing);
+            let gain = if life <= 0 {
+                0
+            } else {
+                full.min((stats.max_life - life).max(0))
+            };
+            if life <= 0 {
+                return "败北时无法服药，复活后可用。".into();
+            }
+            format!("每份恢复 {full}    当前可回 {gain}    溢出 {}", full - gain)
+        }
     }
+}
+
+fn threshold(max: i32, auto: u8) -> i64 {
+    // Automatic use is strictly below the selected percentage, including
+    // when the exact threshold is a whole point of health.
+    (i64::from(max) * i64::from(auto) - 1) / 100
+}
+
+fn filter_hint(bag: &Bag, index: usize) -> String {
+    if index < 7 {
+        let allowed = ITEMS.iter().filter(|&&i| bag.filter.allows(i)).count();
+        return format!(
+            "自动拾取    {allowed} / {} 种    ·    已过滤 {} 种",
+            ITEMS.len(),
+            ITEMS.len() - allowed
+        );
+    }
+    let item = ITEMS[index - 7];
+    let filter = &bag.filter;
+    if filter.allows(item) {
+        return format!("{}    ·    允许自动拾取", item.name());
+    }
+    let blocked = [
+        (filter.blocked_categories.contains(&item.category()), "类别"),
+        (filter.blocked_qualities.contains(&item.quality()), "品质"),
+        (filter.blocked_items.contains(&item), "物品"),
+    ]
+    .into_iter()
+    .filter_map(|(blocked, name)| blocked.then_some(name))
+    .collect::<Vec<_>>()
+    .join("、");
+    format!("{}    ·    被{blocked}规则过滤", item.name())
 }
 
 fn draw(
     settings: Res<crate::settings::Settings>,
     panels: Res<Panels>,
     state: Res<Selection>,
-    local: Single<(&Bag, &Progress), With<LocalPlayer>>,
+    local: Single<(&Bag, &Progress, &Hero, &Quests), With<LocalPlayer>>,
+    window: Single<&Window>,
+    mut book: Single<&mut UiTransform, With<Book>>,
     art: Res<icons::Icons>,
     mut sheet: Single<&mut Node, With<Sheet>>,
     mut pages: Query<(&Page, &mut Node), Without<Sheet>>,
@@ -372,7 +519,7 @@ fn draw(
         &mut BackgroundColor,
         &mut BorderColor,
     )>,
-    mut captions: Query<(&Caption, &mut Text)>,
+    mut captions: Query<(&Caption, &mut Text, &mut TextColor)>,
     mut icons: Query<(&Icon, &mut ImageNode)>,
 ) {
     let opened = panels.bag_open();
@@ -383,13 +530,21 @@ fn draw(
     if !opened {
         return;
     }
+    let scale = book_scale(window.resolution.size());
+    if book.scale.x != scale {
+        book.scale = Vec2::splat(scale);
+    }
     for (page, mut node) in &mut pages {
         let display = visible(page.0 == state.filtering);
         if node.display != display {
             node.display = display;
         }
     }
-    let (bag, progress) = *local;
+    let (bag, progress, hero, quests) = *local;
+    let life = hero.combat.life;
+    let shortcuts = Shortcuts::new(&settings);
+    let hotkey = |key, label| shortcuts.local(key, label).1;
+    let stock = bag.count(bag.quick);
     let stats = progress.stats();
     let mut occupied = state.visible(bag);
     let slots: [Option<Stack>; CAPACITY] = std::array::from_fn(|_| occupied.next());
@@ -403,6 +558,7 @@ fn draw(
             Action::Filters(active) => (state.filtering == active, false, false),
             Action::Cell(i) => (false, state.cell == i && !state.filtering, false),
             Action::Auto(t) => (bag.auto == t, false, false),
+            Action::Quick(m) => (bag.quick == m, bag.quick == m, false),
             Action::Toggle(i) => (rule_enabled(bag, i), state.rule == i, false),
             Action::Equip => (item == Some(bag.quick), false, !medicine),
             Action::Lock => (locked, false, item.is_none()),
@@ -435,14 +591,15 @@ fn draw(
         surface.set_if_neq(BackgroundColor(color));
     }
     for (icon, mut image) in &mut icons {
-        let entry = match icon.0 {
-            Some(i) => slots[i].map(|s| s.item),
-            None => item,
+        let entry = match *icon {
+            Icon::Cell(i) => slots[i].map(|s| s.item),
+            Icon::Selected => item,
+            Icon::Fixed(i) => Some(i),
         };
-        let tint = if entry.is_none() && icon.0.is_some() {
-            Color::NONE
-        } else {
-            Color::WHITE
+        let tint = match *icon {
+            Icon::Cell(_) if entry.is_none() => Color::NONE,
+            Icon::Fixed(m) if m != Item::Gold && bag.count(m) == 0 => Color::srgba(1., 1., 1., 0.5),
+            _ => Color::WHITE,
         };
         if image.color != tint {
             image.color = tint;
@@ -451,13 +608,24 @@ fn draw(
             image.image = art.0[&entry].clone();
         }
     }
-    for (caption, mut text) in &mut captions {
+    for (caption, mut text, mut color) in &mut captions {
+        use KeyCode::*;
+        let mut tint = color.0;
         let value = match *caption {
-            Caption::Usage => format!("已用   {} / {CAPACITY} 格", bag.slots.len()),
-            Caption::Balance => format!("金币    {}", bag.gold),
+            Caption::Usage => {
+                tint = if bag.slots.len() == CAPACITY {
+                    GOLD
+                } else {
+                    MUTED
+                };
+                format!("已用   {} / {CAPACITY} 格", bag.slots.len())
+            }
+            Caption::Balance => format!("{}  金", bag.gold),
+            Caption::Sort => format!("{}   一键整理", hotkey(KeyZ, "Z")),
+            Caption::Reset => format!("{}   全部开启", hotkey(KeyR, "R")),
             Caption::Title => item.map_or("空格位", Item::name).to_owned(),
             Caption::Type => item.map_or_else(
-                || "行囊尚有余地".to_owned(),
+                || "各分类共用格位".to_owned(),
                 |i| {
                     let kind = TYPES[CATEGORIES.iter().position(|&c| c == i.category()).unwrap()];
                     let quality = if i.quality() == Quality::Rare {
@@ -470,7 +638,8 @@ fn draw(
                     } else {
                         "手动拾取"
                     };
-                    format!("{kind}   ·   {quality}   ·   {filter}")
+                    let tag = if locked { "   ·   已锁" } else { "" };
+                    format!("{kind}   ·   {quality}   ·   {filter}{tag}")
                 },
             ),
             Caption::Quantity => selected.map_or_else(
@@ -486,57 +655,146 @@ fn draw(
             ),
             Caption::Note => item.map_or_else(
                 || "选择左侧物品查看详情，或切换到自动拾取。".to_owned(),
-                |i| description(i, &stats),
+                |i| description(i, bag, progress, quests, life, &stats),
             ),
-            Caption::Lock => if locked {
-                "L   解锁同类物品"
-            } else {
-                "L   锁定同类物品"
+            Caption::Lock => {
+                tint = if item.is_none() { MUTED } else { PAPER };
+                let action = if locked { "解锁" } else { "锁定" };
+                format!("{}   {action}同类物品", hotkey(KeyL, "L"))
             }
-            .to_owned(),
-            Caption::Dose => format!(
-                "{}   切换        {}   ×  {}",
-                settings.key_label(8),
-                bag.quick.name(),
-                bag.count(bag.quick)
-            ),
-            Caption::Effect => {
-                let status = if bag.count(bag.quick) == 0 {
-                    "缺药"
-                } else if bag.medicine_cd > 0 {
-                    "冷却中"
+            Caption::Equip => {
+                tint = if medicine { PAPER } else { MUTED };
+                if item == Some(bag.quick) {
+                    "当前快捷药品".into()
                 } else {
-                    "可用"
-                };
-                format!(
-                    "恢复 {} 点气血     ·     {status}",
-                    bag.quick.recovery(stats.max_life, stats.healing)
-                )
-            }
-            Caption::Count(i) => slots[i].map_or_else(String::new, |s| s.count.to_string()),
-            Caption::Focus => {
-                if state.rule >= 7 {
-                    let i = ITEMS[state.rule - 7];
-                    let behavior = if bag.filter.allows(i) {
-                        "自动拾取"
-                    } else {
-                        "留在地上"
-                    };
-                    format!("{}    ·    {behavior}", i.name())
-                } else {
-                    let allowed = ITEMS.iter().filter(|&&i| bag.filter.allows(i)).count();
-                    format!("已开启自动拾取的物品    {allowed} / {}", ITEMS.len())
+                    format!("{}   设为快捷药品", hotkey(Enter, "Enter"))
                 }
             }
-            Caption::Keys => if state.filtering {
-                "方向键  选择规则        Enter  开关        Tab  返回物品与用药"
-            } else {
-                "1–5  分类        方向键  选格        Tab  自动拾取        A  调整自动服药比例"
+            Caption::Stock(m) => {
+                let n = bag.count(m);
+                tint = if n == 0 { MUTED } else { PAPER };
+                n.to_string()
             }
-            .to_owned(),
+            Caption::Dose => {
+                let heal = bag.quick.recovery(stats.max_life, stats.healing);
+                let label = settings.key_label(8);
+                format!(
+                    "{label} 切换   ·   {}   ×{stock}    恢复 {heal}",
+                    bag.quick.name()
+                )
+            }
+            Caption::Timing => {
+                tint = if stock == 0 {
+                    Color::srgb_u8(255, 163, 134)
+                } else {
+                    MUTED
+                };
+                if stock == 0 {
+                    "快捷药品已用尽，选药可切换".into()
+                } else if bag.medicine_cd > 0 {
+                    format!("共用冷却还剩 {:.1} 秒", f32::from(bag.medicine_cd) / 60.)
+                } else {
+                    format!("手动与自动共用 {} 秒冷却", MEDICINE_TICKS / 60)
+                }
+            }
+            Caption::Auto => {
+                let key = hotkey(KeyA, "A");
+                if bag.auto == 0 {
+                    format!("{key}  自动服药已关闭     气血 {life} / {}", stats.max_life)
+                } else {
+                    format!(
+                        "{key}  低于 {}% 自动服药    气血不高于 {} 时触发",
+                        bag.auto,
+                        threshold(stats.max_life, bag.auto)
+                    )
+                }
+            }
+            Caption::Count(i) => slots[i].map_or_else(String::new, |s| s.count.to_string()),
+            Caption::Focus => filter_hint(bag, state.rule),
+            Caption::Keys => {
+                let tab = hotkey(Tab, "Tab");
+                let note = shortcuts.help(&settings);
+                if state.filtering {
+                    let check = hotkey(Enter, "Enter");
+                    format!("方向键 选择规则     {check} 开关     {tab} 返回物品与用药{note}")
+                } else {
+                    format!(
+                        "1–5 分类     方向键 选格     {tab} 自动拾取     点选药品设为快捷药{note}"
+                    )
+                }
+            }
         };
+        if color.0 != tint {
+            color.0 = tint;
+        }
         if text.0 != value {
             text.0 = value;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn book_and_last_row_fit_narrow_and_wide_logical_viewports() {
+        for size in [
+            vec2(640., 480.),
+            vec2(768., 1024.),
+            vec2(1152., 648.),
+            vec2(2560., 1080.),
+        ] {
+            let scale = book_scale(size);
+            let extent = vec2(1024., 610.) * scale;
+            let origin = (size - extent) * 0.5;
+            assert!(origin.cmpgt(Vec2::ZERO).all());
+            let bottom = origin + vec2(26. + 9. * 45. + 42., 122. + 9. * 45. + 42.) * scale;
+            assert!(bottom.cmplt(size).all());
+        }
+    }
+
+    #[test]
+    fn displayed_auto_boundary_matches_the_actual_drink_tick() {
+        for max in [100, 101, 127, 833, 12388] {
+            for percent in [20, 30, 40, 50] {
+                let last = threshold(max, percent) as i32;
+                let mut bag = Bag {
+                    auto: percent,
+                    ..default()
+                };
+                bag.grant(0, &[Stack::new(bag.quick, 1)]).unwrap();
+                let mut life = last + 1;
+                assert_eq!(bag.tick_medicine(false, &mut life, max, 1.), 0);
+                life -= 1;
+                assert!(bag.tick_medicine(false, &mut life, max, 1.) > 0);
+                assert_eq!(bag.count(bag.quick), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn detail_explains_overheal_lock_and_combined_filters_without_consuming() {
+        let p = Progress::default();
+        let stats = p.stats();
+        let q = Quests::default();
+        let mut bag = Bag::default();
+        bag.grant(
+            0,
+            &[Stack::new(Item::Fang, 4), Stack::new(Item::Jinchuang, 1)],
+        )
+        .unwrap();
+        bag.locked.insert(Item::Fang);
+        assert!(description(Item::Fang, &bag, &p, &q, 80, &stats).contains("已锁定"));
+        let heal = description(Item::Jinchuang, &bag, &p, &q, stats.max_life - 7, &stats);
+        assert!(heal.contains("当前可回 7"));
+        assert!(heal.contains("溢出 43"));
+        let i = ITEMS.iter().position(|&item| item == Item::Sand).unwrap() + 7;
+        bag.filter.blocked_items.insert(Item::Sand);
+        bag.filter.blocked_categories.insert(Category::Material);
+        bag.filter.blocked_qualities.insert(Quality::Rare);
+        assert!(filter_hint(&bag, i).contains("类别、品质、物品"));
+        assert_eq!(bag.count(Item::Fang), 4);
+        assert_eq!(bag.count(Item::Jinchuang), 1);
     }
 }

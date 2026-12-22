@@ -1,4 +1,5 @@
 mod bar;
+mod duel;
 mod icons;
 use crate::{
     character::{Character, LocalPlayer},
@@ -35,6 +36,7 @@ impl Plugin for Hud {
             (
                 update,
                 bar::fit,
+                duel::sync,
                 sync_player_name,
                 numbers,
                 frame_rate
@@ -408,6 +410,19 @@ fn update(
                 if p.level == 200 { "巅峰" } else { "经验" },
                 xp * 100.
             ),
+            Field::Action
+                if v.map
+                    && let Some(r) = region =>
+            {
+                let (min, max) = r.levels();
+                let local = (h.feet(1.) - r.origin()).xz();
+                format!(
+                    "{}   ·   Lv.{min}～{max}       坐标  {:.0}，{:.0}",
+                    r.name(),
+                    local.x,
+                    local.y
+                )
+            }
             Field::Action if let Some(r) = region => {
                 if c.chain > 0 {
                     format!("{}    ·    {} 连击", r.name(), c.chain)
@@ -425,7 +440,10 @@ fn update(
                 },
                 c.chain
             ),
-            Field::Guide if v.map => format!("{}   收起地图", key(17)),
+            Field::Guide if v.map => {
+                format!("↑ 北    ·    朱红为当前位置       [ {} ] 收起地图", key(17))
+            }
+            Field::Guide if c.life == 0 && region.is_some() => String::new(),
             Field::Guide if v.in_town() && Visit::entrance(Visit::local(h)) => format!(
                 "{}  挑战守卫       {}  自由练习       {}  离场回镇",
                 key(10),
@@ -442,18 +460,11 @@ fn update(
                         && m.hp > 0
                         && m.pos.distance_squared(h.feet(1.)) < 144.
                 }) {
-                    let cue = if boss.windup > 0 {
-                        boss.sequence.pattern.cue()
+                    if boss.windup > 0 || boss.slash > 0 {
+                        boss.sequence.pattern.cue().into()
                     } else {
-                        "沉砚妖王"
-                    };
-                    format!(
-                        "第 {} 式    {}     {} / {}",
-                        boss.boss_phase(),
-                        cue,
-                        boss.hp,
-                        boss.max
-                    )
+                        "留意红色预警    ·    避开后反击".into()
+                    }
                 } else if pos.y < 8. && pos.x.abs() < 6. {
                     format!("{}   原路返回青墨镇", key(10))
                 } else if r == crate::scene::Region::Gorge
@@ -505,9 +516,6 @@ fn update(
                 key(16)
             ),
             Field::Guide => format!("{}  回镇       Esc  重新演武与设置", key(12)),
-            Field::Result if region.is_some() && c.life == 0 => {
-                format!("败北    {}    回客栈休整", key(10))
-            }
             Field::Result if region.is_some() => String::new(),
             Field::Result if c.life == 0 => "败北    Esc  重新演武".into(),
             Field::Result if !arena.mobs.is_empty() && count == 0 => "清场    Esc  重新演武".into(),

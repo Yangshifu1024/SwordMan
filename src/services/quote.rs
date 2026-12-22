@@ -50,7 +50,11 @@ impl Line {
     fn balance(current: u64, price: u64) -> Self {
         match current.checked_sub(price) {
             Some(left) => Self::new("预计余额", format!("{left} 金"), Tone::Jade),
-            None => Self::new("预计余额", "金币不足", Tone::Alert),
+            None => Self::new(
+                "金币不足",
+                format!("还差 {} 金", price - current),
+                Tone::Alert,
+            ),
         }
     }
 }
@@ -162,7 +166,7 @@ impl Dialogue {
             ),
             Enhance => Line::new(
                 "强化武器",
-                format!("破晓  +{}", p.progress.enhancement),
+                format!("{}  +{}", p.weapon.name(), p.progress.enhancement),
                 Gold,
             ),
             Preview => Line::new("预览下一档剑光与用料", "免费", Jade),
@@ -213,6 +217,10 @@ impl Dialogue {
         let bag = &p.bag;
         let qty = self.order_size(p, product);
         let price = product.price() * u64::from(qty);
+        let maximum = bag.max_buy(product, p.quests.pine_unlocked());
+        // "Maximum" can be zero. Explain the *first* pack's shortfall
+        // instead of suggesting a zero-cost order that cannot succeed.
+        let required = qty.max(1);
         let mut rows = Vec::new();
         if product.cosmetic() {
             rows.push(Line::new("永久装饰", "不占行囊，不影响属性", Tone::Paper).product(product));
@@ -228,7 +236,7 @@ impl Dialogue {
                 );
             }
             if let &[(item, 1)] = product.contents() {
-                let stats = p.progress.stats();
+                let stats = p.school.stats(&p.progress);
                 let full = item.recovery(stats.max_life, stats.healing);
                 let actual = full.min((stats.max_life - p.life).max(0));
                 rows.push(Line::new(
@@ -237,11 +245,18 @@ impl Dialogue {
                     Tone::Jade,
                 ));
             }
-            let needed = bag.needed_slots(product, qty);
+            let needed = bag.needed_slots(product, required);
             let free = CAPACITY - bag.slots.len();
             rows.push(Line::new(
                 "行囊空格",
-                format!("需要 {needed} 格     剩余 {free} 格"),
+                if needed > free as u64 {
+                    format!(
+                        "需 {needed} 格     现有 {free} 格     缺 {} 格",
+                        needed - free as u64
+                    )
+                } else {
+                    format!("需 {needed} 格     购后剩余 {} 格", free as u64 - needed)
+                },
                 if needed > free as u64 {
                     Tone::Alert
                 } else {
@@ -249,11 +264,28 @@ impl Dialogue {
                 },
             ));
         }
-        rows.push(Line::new("总额", format!("{price} 金"), Tone::Gold));
-        rows.push(Line::balance(bag.gold, price));
+        let note = if qty == 0 {
+            rows.push(Line::new(
+                "一份需",
+                format!("{} 金", product.price()),
+                Tone::Gold,
+            ));
+            rows.push(Line::balance(bag.gold, product.price()));
+            "当前可购 0 份，以上按一份核算缺额。".into()
+        } else {
+            rows.push(Line::new("总额", format!("{price} 金"), Tone::Gold));
+            rows.push(Line::balance(bag.gold, price));
+            if qty > maximum {
+                format!("整单不足，当前最多可购 {maximum} 份。")
+            } else if product.cosmetic() {
+                "永久解锁，确认后立即生效。".into()
+            } else {
+                format!("整单可购    本次 {qty} 份    当前最多 {maximum} 份")
+            }
+        };
         Quote {
             rows,
-            note: String::new(),
+            note,
             quantity: qty,
         }
     }
@@ -297,6 +329,36 @@ impl Dialogue {
                     rows.push(Line::new("交付物品", "商队货签 × 3", Gold).item(Item::Quest));
                 }
                 rows.push(Line::new("酬谢", q.reward(), Jade));
+                let mut next = p.progress.clone();
+                if next.gain(q.details().xp) > 0 {
+                    rows.push(Line::new(
+                        "交付后",
+                        format!(
+                            "Lv.{}  →  Lv.{}     气功 +{}",
+                            p.progress.level,
+                            next.level,
+                            next.points() - p.progress.points()
+                        ),
+                        Gold,
+                    ));
+                    if next.tier() != p.progress.tier() {
+                        rows.push(Line::new(
+                            "武功进阶",
+                            p.school
+                                .definition()
+                                .slots
+                                .map(|s| s.skill(&next).name)
+                                .join(" · "),
+                            Jade,
+                        ));
+                    }
+                } else if next.prestige > p.progress.prestige {
+                    rows.push(Line::new(
+                        "交付后",
+                        format!("巅峰第 {} 阶", next.prestige),
+                        Gold,
+                    ));
+                }
                 Quote::new(rows, p.quests.reply(q))
             }
             Bind => Quote::new(
@@ -398,68 +460,164 @@ pub(super) fn forge(p: &Profile, preview: bool) -> Quote {
         "金白神焰",
         "太玄神光",
     ];
-    let mut next = p.progress.clone();
-    let Some((fee, sand)) = next.enhance_cost() else {
-        return Quote::note("破晓已达 +100，太玄神光已现。");
-    };
-    let (goal, coins, grains, change) = if preview {
-        let tier = usize::from(next.glow());
-        let goal = (next.glow() + 1) * 5;
-        let mut total = (0, 0);
-        while next.enhancement < goal {
-            let (coins, grains) = next.enhance_cost().unwrap();
-            total.0 += coins;
-            total.1 += grains;
-            next.enhancement += 1;
-        }
-        (
-            goal,
-            total.0,
-            total.1,
-            Line::new("剑光", GLOW[tier], Tone::Jade),
-        )
+    use crate::progression::MAX_ENHANCEMENT;
+    let current = &p.progress;
+    let mut next = current.clone();
+    let weapon = p.weapon.name();
+    if current.enhance_cost().is_none() {
+        return Quote::note(format!("{weapon}已达 +{MAX_ENHANCEMENT}，太玄神光已现。"));
+    }
+    let interval = p.school.definition().growth.glow_interval;
+    let tier = current.enhancement / interval;
+    let milestone = ((tier + 1) * interval).min(MAX_ENHANCEMENT);
+    let goal = if preview {
+        milestone
     } else {
-        next.enhancement += 1;
-        (
-            next.enhancement,
-            fee,
-            sand,
-            Line::new(
-                "攻击",
-                format!("{}  →  {}", p.progress.stats().attack, next.stats().attack),
-                Tone::Jade,
-            ),
-        )
+        current.enhancement + 1
     };
+    let (mut coins, mut grains) = (0, 0);
+    while next.enhancement < goal {
+        let (fee, materials) = next.enhance_cost().expect("goal within enhancement table");
+        coins += fee;
+        grains += materials;
+        next.enhancement += 1;
+    }
+    let from = p.school.stats(current).attack;
+    let to = p.school.stats(&next).attack;
     let owned = p.bag.count(Item::Sand);
+    let sand = match owned.checked_sub(grains) {
+        Some(left) => Line::new(
+            "淬锋砂",
+            format!("持有 {owned}    消耗 {grains}    剩余 {left}"),
+            Tone::Paper,
+        ),
+        None => Line::new(
+            "淬锋砂",
+            format!("持有 {owned}    需要 {grains}    缺 {}", grains - owned),
+            Tone::Alert,
+        ),
+    };
+    let light = GLOW[usize::from(tier)];
+    let appearance = if goal == milestone {
+        "点亮剑光"
+    } else {
+        "下档剑光"
+    };
     Quote::new(
         vec![
             Line::new(
-                "破晓",
-                format!("+{}  →  +{goal}", p.progress.enhancement),
+                weapon,
+                format!("+{}  →  +{goal}", current.enhancement),
                 Tone::Gold,
             ),
-            change,
             Line::new(
-                "淬锋砂",
-                format!("需要 {grains} 份     持有 {owned} 份"),
-                if owned < grains {
-                    Tone::Alert
-                } else {
-                    Tone::Paper
-                },
-            )
-            .item(Item::Sand),
+                "攻击",
+                format!("{from}  →  {to}     +{}", to - from),
+                Tone::Jade,
+            ),
+            Line::new(appearance, format!("+{milestone}    {light}"), Tone::Jade),
+            sand.item(Item::Sand),
             Line::new(
                 if preview { "累计需" } else { "所需金币" },
                 format!("{coins} 金"),
                 Tone::Gold,
             ),
+            Line::balance(p.bag.gold, coins),
         ],
         if preview {
-            "下一档剑光所需的总用料，仅供预览。"
+            "预览至下档的累计消耗，不扣除材料。"
         } else {
             "每次提升一级，必定成功。"
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{inventory::Stack, progression::MAX_ENHANCEMENT};
+
+    #[test]
+    fn both_forge_previews_match_every_actual_upgrade_and_preserve_profile() {
+        let mut p = Profile::default();
+        p.bag.gold = 200_000;
+        p.bag.grant(0, &[Stack::new(Item::Sand, 400)]).unwrap();
+        p.progress.level = 40;
+        p.progress.train(0).unwrap();
+        for n in 0..MAX_ENHANCEMENT {
+            p.progress.enhancement = n;
+            let before = p.clone();
+            for preview in [false, true] {
+                let quote = forge(&p, preview);
+                let mut actual = p.clone();
+                let glow = actual.progress.glow();
+                loop {
+                    actual.bag.enhance(&mut actual.progress).unwrap();
+                    if !preview || actual.progress.glow() > glow {
+                        break;
+                    }
+                }
+                let lookup = |key: &str| &quote.rows.iter().find(|r| r.label == key).unwrap().value;
+                assert!(lookup("攻击").contains(&format!(
+                    "→  {}",
+                    actual.school.stats(&actual.progress).attack
+                )));
+                assert!(
+                    lookup("淬锋砂").contains(&format!("剩余 {}", actual.bag.count(Item::Sand)))
+                );
+                assert_eq!(lookup("预计余额"), &format!("{} 金", actual.bag.gold));
+                let unlocked = actual.progress.glow() > glow;
+                let label = if unlocked {
+                    "点亮剑光"
+                } else {
+                    "下档剑光"
+                };
+                assert!(lookup(label).contains(&format!("+{}", (glow + 1) * 5)));
+                assert_eq!(p, before);
+            }
+        }
+    }
+
+    #[test]
+    fn pack_quotes_show_both_shortfalls_and_reuse_existing_stacks() {
+        let mut p = Profile::default();
+        let mut shop = Dialogue::new(Npc::Trader);
+        p.bag.slots = vec![Stack::new(Item::RareGear, 1); CAPACITY - 1];
+        p.bag.gold = 1;
+        let product = Product::JourneyPack;
+        let quote = shop.purchase(&p, product);
+        assert!(quote.rows.iter().any(|line| line.value.contains("缺 1 格")));
+        assert!(quote.rows.iter().any(|line| {
+            line.value
+                .contains(&format!("还差 {} 金", product.price() - 1))
+        }));
+        shop.quantity = 2;
+        let quote = shop.purchase(&p, product);
+        assert_eq!(quote.quantity, 0);
+        assert!(quote.note.contains("可购 0 份"));
+        p.bag.gold = 2 * product.price();
+        p.bag.slots[0] = Stack::new(Item::SmallPill, Item::SmallPill.limit() - 5);
+        let quote = shop.purchase(&p, product);
+        assert_eq!(quote.quantity, 1);
+        assert!(quote.note.contains("整单可购"));
+        let mut bag = p.bag.clone();
+        assert!(bag.buy(product, quote.quantity + 1, false).is_err());
+        bag.buy(product, quote.quantity, false).unwrap();
+        assert_eq!(bag.slots.len(), CAPACITY);
+    }
+
+    #[test]
+    fn handin_displays_the_next_technique_only_if_xp_reaches_it() {
+        let mut p = Profile::default();
+        p.progress.level = 29;
+        let d = Dialogue::new(Npc::Ink);
+        let action = Action::Claim(Quest::Pine);
+        let ready = |terms: Quote| terms.rows.iter().any(|line| line.label == "武功进阶");
+        p.progress.xp = p.progress.needed() - Quest::Pine.details().xp - 1;
+        assert!(!ready(d.terms(action, &p)));
+        p.progress.xp += 1;
+        let before = p.clone();
+        assert!(ready(d.terms(action, &p)));
+        assert_eq!(p, before);
+    }
 }

@@ -60,6 +60,7 @@ enum Action {
     Sort,
     Lock,
     Equip,
+    Quick(Item),
     Cycle,
     Auto(u8),
 }
@@ -89,6 +90,66 @@ fn rule_enabled(bag: &Bag, index: usize) -> bool {
 fn next<T: Copy + Eq>(options: &[T], current: T) -> T {
     let at = options.iter().position(|v| *v == current).unwrap_or(0);
     options[(at + 1) % options.len()]
+}
+
+// Preserve the user's bag and medicine bindings inside the overlay. When one
+// occupies a navigation or edit key, advertise a spare key for that action.
+// Escape is owned by Panels, as are the opening and closing frames.
+struct Shortcuts {
+    close: KeyCode,
+    dose: KeyCode,
+    spare: [(KeyCode, &'static str); 2],
+}
+
+impl Shortcuts {
+    fn new(prefs: &crate::settings::Settings) -> Self {
+        use KeyCode::*;
+        let [close, dose] = [prefs.extra[5], prefs.extra[0]];
+        let mut spare = [(KeyX, "X"), (KeyV, "V"), (KeyH, "H"), (KeyY, "Y")]
+            .into_iter()
+            .filter(|(k, _)| *k != close && *k != dose);
+        Self {
+            close,
+            dose,
+            spare: std::array::from_fn(|_| spare.next().unwrap()),
+        }
+    }
+
+    fn local(&self, key: KeyCode, label: &'static str) -> (KeyCode, &'static str) {
+        if self.close == key {
+            self.spare[0]
+        } else if self.dose == key {
+            self.spare[1]
+        } else {
+            (key, label)
+        }
+    }
+
+    fn help(&self, prefs: &crate::settings::Settings) -> String {
+        use KeyCode::*;
+        let mut hint = String::new();
+        for (key, binding) in [(self.close, 13), (self.dose, 8)] {
+            if matches!(
+                key,
+                Digit1
+                    | Digit2
+                    | Digit3
+                    | Digit4
+                    | Digit5
+                    | ArrowUp
+                    | ArrowDown
+                    | ArrowLeft
+                    | ArrowRight
+            ) {
+                hint.push_str(&format!(
+                    "     {} 代替 {}",
+                    self.local(key, "").1,
+                    prefs.key_label(binding)
+                ));
+            }
+        }
+        hint
+    }
 }
 
 impl Selection {
@@ -126,37 +187,38 @@ impl Selection {
         &mut self,
         keys: &ButtonInput<KeyCode>,
         bag: &Bag,
-        dose: KeyCode,
+        shortcuts: &Shortcuts,
     ) -> Option<Action> {
         use KeyCode::*;
+        let pressed = |key| keys.just_pressed(shortcuts.local(key, "").0);
         if let Some(i) = [Digit1, Digit2, Digit3, Digit4, Digit5]
             .iter()
-            .position(|&k| keys.just_pressed(k))
+            .position(|&k| pressed(k))
         {
             return Some(Action::Category(i));
         }
-        let dx = keys.just_pressed(ArrowRight) as i32 - keys.just_pressed(ArrowLeft) as i32;
-        let dy = keys.just_pressed(ArrowDown) as i32 - keys.just_pressed(ArrowUp) as i32;
+        let dx = pressed(ArrowRight) as i32 - pressed(ArrowLeft) as i32;
+        let dy = pressed(ArrowDown) as i32 - pressed(ArrowUp) as i32;
         if dx != 0 || dy != 0 {
             self.navigate(dx, dy);
         }
-        if keys.just_pressed(Tab) {
+        if pressed(Tab) {
             Some(Action::Filters(!self.filtering))
-        } else if keys.just_pressed(KeyZ) {
+        } else if pressed(KeyZ) {
             Some(Action::Sort)
-        } else if keys.just_pressed(Enter) || keys.just_pressed(NumpadEnter) {
+        } else if pressed(Enter) || pressed(NumpadEnter) {
             Some(if self.filtering {
                 Action::Toggle(self.rule)
             } else {
                 Action::Equip
             })
         } else if self.filtering {
-            keys.just_pressed(KeyR).then_some(Action::Reset)
-        } else if keys.just_pressed(KeyL) {
+            pressed(KeyR).then_some(Action::Reset)
+        } else if pressed(KeyL) {
             Some(Action::Lock)
-        } else if keys.just_pressed(dose) {
+        } else if keys.just_pressed(shortcuts.dose) {
             Some(Action::Cycle)
-        } else if keys.just_pressed(KeyA) {
+        } else if pressed(KeyA) {
             Some(Action::Auto(next(&THRESHOLDS, bag.auto)))
         } else {
             None
@@ -202,6 +264,7 @@ impl Selection {
                     bag.quick = item;
                 }
             }
+            Action::Quick(item) => bag.quick = item,
             Action::Cycle => bag.quick = next(&Item::MEDICINES, bag.quick),
             Action::Auto(value) => bag.auto = value,
         }
@@ -231,7 +294,7 @@ fn input(
             .find(|(_, pos)| pos.cursor_over)
             .map(|(a, _)| *a)
     } else {
-        selection.shortcuts(&keys, &bag, settings.extra[0])
+        selection.shortcuts(&keys, &bag, &Shortcuts::new(&settings))
     };
     if let Some(action) = action {
         selection.apply(action, &mut bag);
@@ -267,6 +330,43 @@ mod tests {
         assert_eq!(state.visible(&bag).next().unwrap().item, Item::Fang);
         state.apply(Action::Equip, &mut bag);
         assert_eq!(bag.quick, Item::SmallPill);
+    }
+
+    #[test]
+    fn custom_keys_can_cycle_medicine_and_still_reach_the_local_action() {
+        use KeyCode::*;
+        let mut settings = crate::settings::Settings::default();
+        let mut state = Selection::default();
+        let mut bag = Bag::default();
+        for dose in [KeyA, KeyL, Tab, ArrowLeft, Digit3, Enter, KeyX] {
+            settings.extra[0] = dose;
+            settings.extra[5] = KeyZ;
+            let layout = Shortcuts::new(&settings);
+            let mut keys = ButtonInput::default();
+            keys.press(dose);
+            assert_eq!(state.shortcuts(&keys, &bag, &layout), Some(Action::Cycle));
+            keys.reset_all();
+            keys.press(layout.local(KeyZ, "Z").0);
+            assert_eq!(state.shortcuts(&keys, &bag, &layout), Some(Action::Sort));
+            keys.reset_all();
+            keys.press(layout.local(Tab, "Tab").0);
+            assert_eq!(
+                state.shortcuts(&keys, &bag, &layout),
+                Some(Action::Filters(true))
+            );
+            keys.reset_all();
+            keys.press(layout.local(KeyA, "A").0);
+            assert_eq!(
+                state.shortcuts(&keys, &bag, &layout),
+                Some(Action::Auto(20))
+            );
+        }
+        for item in Item::MEDICINES {
+            state.apply(Action::Quick(item), &mut bag);
+            assert_eq!(bag.quick, item);
+            assert_eq!(bag.count(item), 0);
+            assert_eq!(bag.medicine_cd, 0);
+        }
     }
 
     #[test]

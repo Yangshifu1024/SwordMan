@@ -48,6 +48,13 @@ fn advance(
 ) {
     if take.cut == 6 {
         take.tail += 1;
+        if take.tail == 1 {
+            local.into_inner().0.combat.life = 0;
+        }
+        if take.tail == 4 {
+            cmd.spawn(Screenshot::primary_window())
+                .observe(save_to_disk("target/king-defeat.png"));
+        }
         if take.tail > 10 && pending.is_empty() {
             exit.write(AppExit::Success);
         }

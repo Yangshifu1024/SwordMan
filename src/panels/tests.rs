@@ -356,3 +356,64 @@ fn manual_respects_custom_bindings_and_max_tier() {
     ui.key(KeyU);
     assert!(ui.panels().page.is_none());
 }
+
+#[test]
+fn milestone_and_rare_share_a_notice_and_the_map_keeps_it_available() {
+    let mut ui = Ui::new();
+    let before = Progress {
+        level: 29,
+        ..default()
+    };
+    let next = Progress {
+        level: 30,
+        ..default()
+    };
+    let message = ui.get::<Character>().level_notice(&before, &next).unwrap();
+    let w = ui.app.world_mut();
+    let mut journal = w.get_mut::<crate::loot::Journal>(ui.actor).unwrap();
+    journal.milestone = Some(message.clone());
+    journal.rare = Some(Item::RareGear);
+    w.get_mut::<Visit>(ui.actor).unwrap().map = true;
+    w.resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_secs(6));
+    ui.frame();
+    assert_eq!(ui.panels().remaining, 5.);
+    let w = ui.app.world_mut();
+    w.resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+    w.get_mut::<Visit>(ui.actor).unwrap().map = false;
+    ui.frame();
+    let w = ui.app.world_mut();
+    let text = w
+        .query_filtered::<&Text, With<NoticeBody>>()
+        .single(w)
+        .unwrap();
+    assert!(text.0.contains(&message) && text.0.contains(Item::RareGear.name()));
+    let heading = w
+        .query_filtered::<&Text, With<NoticeHeading>>()
+        .single(w)
+        .unwrap();
+    assert_eq!(heading.0, "武功进阶");
+}
+
+#[test]
+fn a_full_bag_is_reported_in_the_journal_without_claiming_the_reward() {
+    let mut ui = Ui::new();
+    let w = ui.app.world_mut();
+    let mut tasks = w.get_mut::<Quests>(ui.actor).unwrap();
+    tasks.refresh(1);
+    for _ in 0..Quest::Wolves.details().target {
+        tasks.kill(crate::scene::Region::Chama, crate::wild::Kind::Wolf);
+    }
+    ui.bag().slots =
+        vec![crate::inventory::Stack::new(Item::RareGear, 1); crate::inventory::CAPACITY];
+    ui.key(KeyT);
+    let w = ui.app.world_mut();
+    assert!(w.query::<&Text>().iter(w).any(|s| s.0.contains("行囊已满")));
+    ui.bag().slots.pop();
+    ui.frame();
+    let w = ui.app.world_mut();
+    assert!(w.query::<&Text>().iter(w).any(|s| s.0.contains("预计升至")));
+    assert_eq!(ui.get::<Quests>().ready(Npc::Inn), Some(Quest::Wolves));
+    assert_eq!((ui.get::<Progress>().level, ui.bag().gold), (1, 0));
+}

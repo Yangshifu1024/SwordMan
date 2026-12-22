@@ -335,9 +335,10 @@ fn stage_tag(stage: Stage) -> (&'static str, Color) {
 pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
     let q = &p.quests;
     let level = p.progress.level;
+    let tracked = q.current();
     let selected = inspect
-        .map(|i| Quest::ALL[i])
-        .or(q.current())
+        .and_then(|i| Quest::ALL.get(i).copied())
+        .or(tracked)
         .unwrap_or(Quest::Wolves);
     let done = Quest::ALL
         .into_iter()
@@ -351,18 +352,40 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         32.,
         16.,
         GOLD,
-        format!("{}      Lv.{}        已交付   {} / 6", p.name, level, done),
+        format!(
+            "{}      Lv.{}        已交付   {} / {}",
+            p.name,
+            level,
+            done,
+            Quest::ALL.len()
+        ),
+    );
+    ui.bar(
+        698.,
+        60.,
+        131.,
+        3.,
+        done as f32 / Quest::ALL.len() as f32,
+        JADE,
     );
     for (i, quest) in Quest::ALL.into_iter().enumerate() {
         let y = 88. + i as f32 * 56.;
         let focused = quest == selected;
-        let tracking = q.current() == Some(quest);
+        let tracking = tracked == Some(quest);
         let d = quest.details();
-        let (tag, color) = stage_tag(q.stage(quest, level));
+        let stage = q.stage(quest, level);
+        let (tag, color) = stage_tag(stage);
         ui.rect(28., y, 298., 49., if focused { ACTIVE } else { PANEL });
         if focused {
             ui.frame(28., y, 298., 49., JADE);
             ui.rect(28., y, 3., 49., GOLD);
+        }
+        if let Stage::Active(n) = stage {
+            ui.bar(68., y + 43., 170., 2., n as f32 / d.target as f32, JADE);
+        }
+        if stage == Stage::Deliver {
+            ui.rect(245., y + 10., 72., 29., JADE.with_alpha(0.12));
+            ui.frame(245., y + 10., 72., 29., JADE.with_alpha(0.38));
         }
         ui.diamond(49., y + 24., 9., if tracking { GOLD } else { LINE });
         if !tracking {
@@ -394,16 +417,17 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         false,
     );
     ui.text(368., 100., 25., PAPER, d.name);
-    let tag = if q.current() == Some(selected) {
-        "正在追踪"
-    } else {
-        stage_tag(stage).0
-    };
+    let (tag, color) = stage_tag(stage);
+    if tracked == Some(selected) {
+        ui.rect(711., 104., 102., 27., INK.with_alpha(0.84));
+        ui.frame(711., 104., 102., 27., GOLD);
+        ui.center(711., 104., 102., 27., 14., GOLD, "正在追踪");
+    }
     ui.text(
         369.,
         139.,
         14.,
-        GOLD,
+        color,
         format!("Lv.{}     ·     {}", d.level, tag),
     );
     ui.text(369., 192., 14., MUTED, "委托目标");
@@ -441,6 +465,28 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         detail,
     );
     ui.rect(369., 321., 444., 1., LINE);
+    if stage == Stage::Deliver {
+        // Preview the actual hand-in on copies. Cargo consumes the three tags
+        // first and can free the slot needed by its own reward.
+        let mut preview = p.progress.clone();
+        let (line, color) =
+            match q
+                .clone()
+                .deliver(selected, d.npc, &mut preview, &mut p.bag.clone())
+            {
+                Err(reason) => (format!("{reason}，可稍后交付"), RED),
+                Ok(()) if preview.level > level => (
+                    format!(
+                        "预计升至 Lv.{}    气功 +{}",
+                        preview.level,
+                        preview.points() - p.progress.points()
+                    ),
+                    GOLD,
+                ),
+                Ok(()) => ("可领取全部酬谢".into(), JADE),
+            };
+        ui.right(508., 331., 304., 26., 14., color, line);
+    }
     ui.text(
         369.,
         336.,
@@ -470,7 +516,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
     let caption = match inspect {
         None => "Enter    切换追踪",
         Some(_) if matches!(stage, Stage::Done | Stage::Locked) => "",
-        Some(_) if q.current() == Some(selected) => "Enter    取消追踪",
+        Some(_) if tracked == Some(selected) => "Enter    取消追踪",
         _ => "Enter    追踪此项",
     };
     if !caption.is_empty() {
