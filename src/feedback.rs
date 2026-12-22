@@ -88,6 +88,53 @@ struct Paint {
     colors: Vec<Tint>,
 }
 impl Paint {
+    fn lane(
+        &mut self,
+        center: Vec3,
+        m: &crate::enemy::Demon,
+        width: f32,
+        terrain: Option<crate::scene::Region>,
+    ) {
+        let tangent = flat(m.face.perp()) * width;
+        let line = flat(m.face) * m.reach();
+        let progress = 1. - m.windup as f32 / m.charge() as f32;
+        let col = if m.slash > 0 { ORANGE } else { RED };
+        let floor = |d: f32, side: f32| {
+            let p = center + line * d + tangent * side;
+            terrain.map_or(p, |r| {
+                p.with_y(crate::terrain::height(r, (p - r.origin()).xz()) + 0.04)
+            })
+        };
+        let steps = if terrain.is_some() { 32 } else { 1 };
+        for i in 0..steps {
+            let start = i as f32 / steps as f32;
+            let end = (i + 1) as f32 / steps as f32;
+            let edge = |side: f32| [floor(start, side), floor(end, side)];
+            let [a, d] = edge(-1.);
+            let [b, c] = edge(1.);
+            self.quad([a, b, c, d], fade(col, 0.22));
+            if progress > start {
+                let t = progress.min(end);
+                self.quad([a, b, floor(t, 1.), floor(t, -1.)], fade(col, 0.56));
+            }
+            for (x, y, side) in [(a, d, -1.), (b, c, 1.)] {
+                let [p, q] = edge(side * 0.91);
+                self.quad([x, y, q, p], ORANGE);
+            }
+        }
+        if m.slash > 0 {
+            let bolt = floor(1. - m.slash as f32 / 10., 0.) + Vec3::Y * 0.9;
+            self.tri(
+                [
+                    bolt,
+                    bolt - flat(m.face) * 0.62 - tangent * 0.16,
+                    bolt - flat(m.face) * 0.62 + tangent * 0.16,
+                ],
+                GOLD,
+            );
+        }
+    }
+
     // The guard turns slightly sideways on the camera axis. Bank away from
     // that shoulder so even the longest blade leaves both wings visible.
     fn swallow(&mut self, feet: Vec3, face: Vec2, ticks: u16, landing: u8) {
@@ -242,7 +289,7 @@ fn draw(
                 0.,
                 [0.02, 0.01, 0.06, 0.44],
             );
-            if m.kind == crate::wild::Kind::Boss {
+            if m.kind.is_boss() {
                 let tone = match m.boss_phase() {
                     1 => GOLD,
                     2 => CYAN,
@@ -295,35 +342,13 @@ fn draw(
                         );
                     }
                 } else if let Some(width) = m.line_width() {
-                    let tangent = flat(m.face.perp()) * width;
-                    let line = flat(m.face) * r;
-                    let a = center - tangent;
-                    let b = center + tangent;
-                    brush.quad([a, b, b + line, a + line], fade(col, 0.22));
-                    brush.quad([a, b, b + line * t, a + line * t], fade(col, 0.56));
-                    for side in [-1., 1.] {
-                        let c = center + tangent * side;
-                        brush.quad(
-                            [
-                                c,
-                                c + line,
-                                c + line - tangent * (0.09 * side),
-                                c - tangent * (0.09 * side),
-                            ],
-                            ORANGE,
-                        );
-                    }
-                    if m.slash > 0 {
-                        let bolt = center + line * (1. - m.slash as f32 / 10.) + Vec3::Y * 0.9;
-                        brush.tri(
-                            [
-                                bolt,
-                                bolt - flat(m.face) * 0.62 - tangent * 0.16,
-                                bolt - flat(m.face) * 0.62 + tangent * 0.16,
-                            ],
-                            GOLD,
-                        );
-                    }
+                    let terrain = match visit.scene {
+                        Scene::Field(region) if m.kind == crate::wild::Kind::CliffDart => {
+                            Some(region)
+                        }
+                        _ => None,
+                    };
+                    brush.lane(center, m, width, terrain);
                 } else {
                     brush.arc(center, m.face, m.threat(), r, 0., fade(col, 0.2));
                     brush.arc(center, m.face, m.threat(), r * t, 0., fade(col, 0.36));

@@ -22,8 +22,8 @@ use std::{collections::BTreeMap, vec::IntoIter};
 
 // The inn spawn is 8 m from the south gate. Start on approach, before the
 // 4.5 m interaction radius, without scheduling work for a stationary login.
-fn nearby(pos: Vec2, north_open: bool) -> Option<Region> {
-    Scene::Town
+fn nearby(scene: Scene, pos: Vec2, north_open: bool) -> Option<Region> {
+    scene
         .gates()
         .find(|&r| (r != Region::Gorge || north_open) && pos.distance_squared(r.gate()) < 7.5 * 7.5)
 }
@@ -190,12 +190,8 @@ pub(super) fn build(
     let (hero, visit, quests) = local.into_inner();
     let target = match visit.scene {
         Scene::Field(region) => Some(region),
-        Scene::Chixia if loading.is_none() && login.is_none() => visit
-            .scene
-            .gates()
-            .find(|r| visit.position(hero).distance_squared(r.gate()) < 7.5 * 7.5),
-        Scene::Town if loading.is_none() && login.is_none() => {
-            nearby(Visit::local(hero), quests.north_open())
+        scene if scene.is_city() && loading.is_none() && login.is_none() => {
+            nearby(scene, visit.position(hero), quests.north_open())
         }
         _ => None,
     };
@@ -218,13 +214,16 @@ mod tests {
 
     #[test]
     fn prefetch_starts_outside_the_interaction_radius_only_at_an_open_gate() {
-        assert_eq!(nearby(crate::town::SPAWN, true), None);
-        assert_eq!(nearby(Vec2::ZERO, true), None);
+        assert_eq!(nearby(Scene::Town, crate::town::SPAWN, true), None);
+        assert_eq!(nearby(Scene::Town, Vec2::ZERO, true), None);
         for r in Region::ALL {
             let approach = r.gate() - r.gate().normalize() * 6.;
-            assert_eq!(Region::near_gate(approach), None);
-            assert_eq!(nearby(approach, true), Some(r));
-            assert_eq!(nearby(approach, false), (r != Region::Gorge).then_some(r));
+            assert_eq!(r.city().gate_at(approach), None);
+            assert_eq!(nearby(r.city(), approach, true), Some(r));
+            assert_eq!(
+                nearby(r.city(), approach, false),
+                (r != Region::Gorge).then_some(r)
+            );
         }
     }
 

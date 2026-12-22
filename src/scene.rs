@@ -31,6 +31,7 @@ pub enum Region {
     Pine,
     Reed,
     Gorge,
+    Canyon,
 }
 /// Persistent home of a safe point, independent of both the temporary
 /// instance a player is visiting and the inn bound to their recall.
@@ -101,16 +102,25 @@ impl Scene {
 }
 impl Region {
     pub fn city(self) -> Scene {
-        Scene::Town
+        match self {
+            Self::Chama | Self::Pine | Self::Reed | Self::Gorge => Scene::Town,
+            _ => Scene::Chixia,
+        }
     }
-
-    pub const ALL: [Self; 4] = [Self::Chama, Self::Pine, Self::Reed, Self::Gorge];
+    pub const ALL: [Self; 5] = [
+        Self::Chama,
+        Self::Pine,
+        Self::Reed,
+        Self::Gorge,
+        Self::Canyon,
+    ];
     pub fn origin(self) -> Vec3 {
         match self {
             Self::Chama => vec3(0., 0., 96.),
             Self::Pine => vec3(-256., 0., -118.),
             Self::Reed => vec3(256., 0., 110.),
             Self::Gorge => vec3(0., 0., -350.),
+            Self::Canyon => vec3(512., 0., -135.),
         }
     }
     pub fn entry(self) -> Vec2 {
@@ -122,6 +132,7 @@ impl Region {
             Self::Pine => "松烟岭",
             Self::Reed => "白芦渡",
             Self::Gorge => "沉砚峡",
+            Self::Canyon => "赤岩峡道",
         }
     }
     pub fn levels(self) -> (u16, u16) {
@@ -130,6 +141,7 @@ impl Region {
             Self::Pine => (12, 30),
             Self::Reed => (15, 35),
             Self::Gorge => (30, 50),
+            Self::Canyon => (51, 70),
         }
     }
     pub fn gate(self) -> Vec2 {
@@ -138,6 +150,7 @@ impl Region {
             Self::Pine => vec2(-69., 0.),
             Self::Reed => vec2(77., 0.),
             Self::Gorge => vec2(0., -46.),
+            Self::Canyon => vec2(-69., 0.),
         }
     }
     #[cfg(test)]

@@ -21,6 +21,7 @@ const GROUPS: &[(&str, [Kind; 3], u16)] = &[
     ("reed", [Hook, ReedBow, Claw], 35),
     ("warden", [Stele, Warden, InkHound], 40),
     ("gorge", [InkHound, Stele, InkSpirit], 50),
+    ("canyon", [CliffBlade, CliffDart, CliffChief], 70),
 ];
 
 pub fn install(app: &mut App) {

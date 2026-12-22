@@ -1,5 +1,6 @@
-//! Chapter one. Coordinates are local metres east and south of each trailhead.
+//! Field regions. Coordinates are local metres east and south of each trailhead.
 //! The collision plan is shared by Avian, spawn validation and ranged sight lines.
+mod canyon;
 mod gorge;
 mod ground;
 mod pine;
@@ -120,6 +121,7 @@ fn plan(region: Region) -> Option<&'static Plan> {
         Region::Pine => Some(&pine::PLAN),
         Region::Reed => Some(&reed::PLAN),
         Region::Gorge => Some(&gorge::PLAN),
+        Region::Canyon => Some(&canyon::PLAN),
         Region::Chama => None,
     }
 }
@@ -192,6 +194,7 @@ enum Kind {
     Deck,
     RampDown,
     Railing,
+    WaterJar,
 }
 use Kind::*;
 
@@ -284,6 +287,19 @@ pub(crate) fn on_reed_bank(home: Vec2, local: Vec2) -> bool {
         || (home.y > river.south && local.y > river.south + 1.)
 }
 
+pub(crate) fn perch(region: Region, local: Vec2) -> bool {
+    region == Region::Canyon && canyon::perch(local)
+}
+
+// Leave the boss courts and the two sentry sight lines unobstructed.
+fn clearing(region: Region, p: Vec2) -> bool {
+    match region {
+        Region::Gorge => gorge::clearing(p),
+        Region::Canyon => canyon::firing_lane(p),
+        _ => false,
+    }
+}
+
 fn landmarks(region: Region) -> Vec<Lot> {
     let mut lots = Vec::new();
     let mut add = |kind, x, z, w, d, height| {
@@ -359,8 +375,9 @@ fn landmarks(region: Region) -> Vec<Lot> {
         Region::Pine => pine::landmarks(&mut add),
         Region::Reed => reed::landmarks(&mut add),
         Region::Gorge => gorge::landmarks(&mut add),
+        Region::Canyon => canyon::landmarks(&mut add),
     }
-    // A reproducible woodland layout shared by graphics and headless worlds.
+    // A reproducible field layout shared by graphics and headless worlds.
     // Keep adjoining clearings and the forks themselves open for combat.
     let mut seed = 19421_u32;
     let mut rand = || {
@@ -375,7 +392,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
             );
             if road_distance(region, center) < 3.6
                 || lots.iter().any(|p| p.contains(center, 3.5))
-                || region == Region::Gorge && gorge::clearing(center)
+                || clearing(region, center)
                 || region == Region::Chama
                     && ((center.y - 150.).abs() < 10.
                         || (center - vec2(5., 201.)).abs().cmplt(vec2(21., 26.)).all())
@@ -387,6 +404,8 @@ fn landmarks(region: Region) -> Vec<Lot> {
                 Region::Pine if r < 0.82 => (Pine, 0.65, 4. + rand() * 3.),
                 Region::Reed if r < 0.55 => (Reeds, 1.7, 0.85),
                 Region::Gorge if r < 0.64 => (Rock, 3.4, 4. + rand() * 4.),
+                Region::Canyon if r < 0.79 => (Cliff, 3.1, 2.3 + rand() * 4.8),
+                Region::Canyon => (Gold, 0.59, 3.9 + rand()),
                 _ if r < 0.4 => (Rock, 2.8, 1.1 + rand() * 2.),
                 _ if r > 0.88 => (Gold, 0.52, 4.2 + rand()),
                 _ => (Pine, 0.62, 3.8 + rand() * 2.3),
@@ -469,13 +488,19 @@ impl Region {
         self.open(local, false)
     }
 
-    // Enemies spawn at ground level. Never spawn inside a raised bridge.
+    // The sentries stand on level stone. No spawns on inclines or bridges.
     pub(crate) fn spawnable(self, local: Vec2) -> bool {
-        self.open(local, true)
+        self.open(local, !perch(self, local))
     }
 
     pub fn clear_line(self, from: Vec2, to: Vec2) -> bool {
-        !self.lots().iter().any(|p| p.blocks_shot(from, to))
+        // Ignore the shooter's own platform. A player on level ground cannot
+        // shoot through a platform, or through the canyon walls on either side.
+        let raised = perch(self, from) || perch(self, to);
+        !self
+            .lots()
+            .iter()
+            .any(|p| !(raised && p.raised_path()) && p.blocks_shot(from, to))
     }
 }
 
@@ -577,6 +602,34 @@ mod tests {
         assert!(bridge.z > 155. && ford.z > 155., "{bridge:?} {ford:?}");
         assert!((144.5..145.).contains(&channel.z), "{channel:?}");
         assert!(steps.z > 68.5 && (steps.y - 2.1).abs() < 0.03, "{steps:?}");
+    }
+
+    #[test]
+    fn western_roads_connect_every_camp_and_have_accessible_landmarks() {
+        for r in [Region::Canyon] {
+            let plan = plan(r).unwrap();
+            let main = plan.roads[0].0;
+            for &(branch, _) in &plan.roads[1..] {
+                assert!(
+                    main.contains(branch.first().unwrap()) && main.contains(branch.last().unwrap())
+                );
+            }
+            for &(name, p) in plan.stops {
+                assert!(r.walkable(p), "{r:?} {name} at {p}");
+            }
+            let (min, max) = r.levels();
+            assert_eq!(plan.camps.first().unwrap().level, min);
+            assert_eq!(plan.camps.last().unwrap().level, max);
+            for camp in plan.camps {
+                assert!(r.spawnable(camp.center), "{r:?} at {}", camp.center);
+                assert!((min..=max).contains(&camp.level));
+                assert!(
+                    plan.roads
+                        .iter()
+                        .any(|(road, _)| road.contains(&camp.center))
+                );
+            }
+        }
     }
 
     #[test]

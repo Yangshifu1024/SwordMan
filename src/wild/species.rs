@@ -47,14 +47,18 @@ impl Attack {
 impl Kind {
     // The render cache follows the enum's order. All non-court entries need
     // five rigid meshes, including those first encountered after travelling.
-    pub const FIELD: [Kind; 22] = [
+    pub const FIELD: [Kind; 25] = [
         Wolf, Fox, Bandit, Archer, Raider, Armored, WolfKing, Chief, Iron, Beast, Wraith, Boss,
         Tusk, Charcoal, AxeChief, Hook, ReedBow, Claw, InkHound, Stele, InkSpirit, Warden,
+        CliffBlade, CliffDart, CliffChief,
     ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Guard => "演武守卫",
+            CliffBlade => "赤岩双刃客",
+            CliffDart => "崖哨掷矛手",
+            CliffChief => "断辕寨主",
             Wolf => "灰脊狼",
             Fox => "赤尾狐",
             Bandit => "环刀匪",
@@ -80,10 +84,14 @@ impl Kind {
         }
     }
 
+    pub(crate) const fn is_boss(self) -> bool {
+        matches!(self.rank(), EnemyRank::Boss)
+    }
+
     pub const fn rank(self) -> EnemyRank {
         match self {
             Armored | Beast | Tusk | Stele => EnemyRank::Enhanced,
-            WolfKing | Chief | Iron | AxeChief | Claw | Warden => EnemyRank::Elite,
+            WolfKing | Chief | Iron | AxeChief | Claw | Warden | CliffChief => EnemyRank::Elite,
             Boss => EnemyRank::Boss,
             _ => EnemyRank::Normal,
         }
@@ -101,6 +109,9 @@ impl Demon {
             Stele => 2.24,
             Warden => 2.56,
             Boss => 2.52,
+            CliffBlade => 1.94,
+            CliffDart => 2.12,
+            CliffChief => 2.41,
             _ => 1.86,
         };
         h * self.scale()
@@ -110,6 +121,19 @@ impl Demon {
         use Area::*;
         let scale = self.scale();
         match self.kind {
+            CliffBlade => Attack::new(Sector(126.), 1.94, 23, 39),
+            CliffDart => Attack::new(Lane(0.39), 8.8, 47, 55).projectile(),
+            CliffChief => Attack::new(
+                if self.overhead {
+                    Lane(0.81)
+                } else {
+                    Sector(164.)
+                },
+                3.23,
+                43,
+                54,
+            )
+            .braced(),
             Wolf | WolfKing => Attack::new(Lane(0.54 * scale), 2.4 * scale, 22, 46),
             Fox => Attack::new(Sector(75.), 1.62 * scale, 18, 46),
             Archer => Attack::new(Lane(0.35), 7.6, 44, 46).projectile(),
@@ -208,7 +232,10 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
             d.overhead = overhead;
             let spec = d.attack();
             assert!(spec.reach > 0. && spec.charge > 0 && spec.recovery > 0);
-            assert_eq!(spec.projectile, matches!(k, Archer | ReedBow | InkSpirit));
+            assert_eq!(
+                spec.projectile,
+                matches!(k, Archer | ReedBow | InkSpirit | CliffDart)
+            );
             match spec.area {
                 Area::Ring(inner) => assert!(inner > 0. && inner < spec.reach),
                 Area::Sector(a) => {
@@ -226,6 +253,7 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
         (Region::Pine, [Tusk, Charcoal, AxeChief]),
         (Region::Reed, [Hook, ReedBow, Claw]),
         (Region::Gorge, [InkHound, Stele, InkSpirit]),
+        (Region::Canyon, [CliffBlade, CliffDart, CliffChief]),
     ] {
         let a = Arena::wild(r);
         for k in required {

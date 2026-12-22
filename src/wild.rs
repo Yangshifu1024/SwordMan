@@ -32,6 +32,9 @@ pub enum Kind {
     Stele,
     InkSpirit,
     Warden,
+    CliffBlade,
+    CliffDart,
+    CliffChief,
 }
 pub(crate) mod species;
 use Kind::*;
@@ -74,6 +77,10 @@ impl Home {
         self.region.origin().xz() + self.pos
     }
 
+    pub(crate) fn perched(self) -> bool {
+        self.region == Region::Canyon && crate::terrain::perch(self.region, self.pos)
+    }
+
     fn in_bounds(self, local: Vec2) -> bool {
         if local.y < 18. || local.distance_squared(self.pos) > 18. * 18. {
             return false;
@@ -112,6 +119,10 @@ impl Home {
         let p = self.region.origin().xz() + pos;
         let mut m = Demon::new(p.x, p.y, kind.life(level), delay);
         m.face = (self.region.entry() - pos).normalize_or(Vec2::NEG_Y);
+        if self.perched() {
+            m.pos.y += crate::terrain::height(self.region, pos);
+            m.previous = m.pos;
+        }
         m.kind = kind;
         m.level = level;
         m.armor = i32::from(level)
@@ -127,6 +138,8 @@ impl Home {
     fn valid(self, point: Vec2, actors: &[Target<'_>], mobs: &[Demon]) -> bool {
         self.in_bounds(point)
             && self.region.spawnable(point)
+            && (self.region != Region::Canyon
+                || self.perched() == crate::terrain::perch(self.region, point))
             && actors
                 .iter()
                 .all(|a| self.local(a.pos).distance_squared(point) >= 16.)
@@ -244,11 +257,11 @@ pub const BOSS_HOME: Vec2 = Vec2::new(6., 222.);
 
 impl Arena {
     pub fn reset_boss(&mut self) -> bool {
-        let Some(boss) = self.mobs.iter_mut().find(|m| m.kind == Boss && m.hp == 0) else {
+        let Some(boss) = self.mobs.iter_mut().find(|m| m.kind.is_boss() && m.hp == 0) else {
             return false;
         };
         let Some(home) = boss.home else { return false };
-        *boss = home.spawn(home.pos, Boss, boss.level, 45);
+        *boss = home.spawn(home.pos, boss.kind, boss.level, 45);
         true
     }
 
@@ -268,7 +281,7 @@ impl Population {
     fn respawn(&mut self, mobs: &mut [Demon], targets: &[Target<'_>]) {
         for i in 0..mobs.len() {
             let m = &mobs[i];
-            if m.hp > 0 || m.kind == Boss {
+            if m.hp > 0 || m.kind.is_boss() {
                 continue;
             }
             let Some(mut home) = m.home else { continue };
@@ -303,7 +316,7 @@ impl Population {
             }
             let radius = match m.kind {
                 Archer | InkSpirit => 8.,
-                ReedBow => 9.,
+                ReedBow | CliffDart => 9.,
                 _ => 5.8,
             };
             self.alerts[home.pack] |= targets.iter().any(|a| {
@@ -351,6 +364,18 @@ impl Demon {
         self.home.is_none_or(|h| h.accepts(pos))
     }
 
+    // High sentries aim at the ground under the target. A jumping player
+    // crosses the same evasion threshold on the deck, slope and valley floor.
+    pub(crate) fn attack_height(&self, pos: Vec3) -> f32 {
+        if self.kind == CliffDart
+            && let Some(h) = self.home
+            && h.perched()
+        {
+            return pos.y - crate::terrain::height(h.region, h.local(pos));
+        }
+        pos.y - self.pos.y
+    }
+
     pub(crate) fn clear_shot(&self, pos: Vec3) -> bool {
         !self.attack().projectile || self.home.is_some_and(|h| h.clear(self.pos, pos))
     }
@@ -371,8 +396,8 @@ impl Demon {
         match self.kind {
             Guard if self.elite() => 15,
             Guard => 10,
-            Boss => 40 + 3 * i32::from(self.level),
-            WolfKing | Chief | Iron | AxeChief | Claw | Warden => 12 + 2 * i32::from(self.level),
+            _ if self.kind.is_boss() => 40 + 3 * i32::from(self.level),
+            _ if self.elite() => 12 + 2 * i32::from(self.level),
             _ => 5 + i32::from(self.level),
         }
     }
@@ -428,6 +453,7 @@ mod tests {
             (Region::Pine, 12, 30),
             (Region::Reed, 15, 35),
             (Region::Gorge, 30, 50),
+            (Region::Canyon, 51, 70),
         ] {
             let arena = Arena::wild(region);
             assert_eq!(arena.mobs.first().unwrap().level, low);

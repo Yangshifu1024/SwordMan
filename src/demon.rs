@@ -255,6 +255,10 @@ fn animate(
             if model.0 != *handle {
                 model.0 = handle.clone();
             }
+            if let Some(pose) = field::frontier::pose(m, *part, walk, bob, lift, strike, flash) {
+                *t = pose;
+                continue;
+            }
             if m.kind == Boss {
                 use crate::enemy::boss::Pattern;
                 let tide = m.sequence.pattern == Pattern::Tide;

@@ -184,6 +184,7 @@ impl Dialogue {
                     Region::Pine => "西门",
                     Region::Reed => "东门",
                     Region::Gorge => "北闸",
+                    Region::Canyon => "西门",
                 };
                 let (low, high) = region.levels();
                 let mut levels = format!("Lv.{low}～{high}");

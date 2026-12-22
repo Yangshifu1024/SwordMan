@@ -489,9 +489,11 @@ pub(super) fn draw(s: &mut Stonework, lot: Lot, region: Region) {
         Region::Pine => 0xd47731,
         Region::Reed => 0x256589,
         Region::Gorge => 0x663451,
+        Region::Canyon => 0x214f86,
     };
     match lot.kind {
         Water => river(s, p, w, d),
+        WaterJar => canyon::vessel(s, p, h),
         Pine | Gold => tree(s, p, h, lot.kind == Gold),
         Rock | Crystal | Stone => outcrop(s, p, w, h, gorge, lot.kind == Crystal),
         Tablet => super::gorge::tablet(s, p, w, d, h),
@@ -558,8 +560,9 @@ pub(super) fn draw(s: &mut Stonework, lot: Lot, region: Region) {
         Horse => horse(s, p),
         Pillar => pillar(s, p, w, h, gorge),
         Ferry => ferry(s, p),
-        Cliff => structures::cliff(s, p, w, d, h, gorge),
+        Cliff => structures::cliff(s, p, w, d, h, region),
         Timber => structures::timber(s, p, w, d, h),
+        RampUp | RampDown | Deck if region == Region::Canyon => canyon::platform(s, p, lot),
         RampUp | RampDown | Deck => structures::walkway(s, p, lot),
         Railing => structures::rail(s, p, d, h),
         Reeds => reeds(s, p),

@@ -1,5 +1,6 @@
 //! Five rigid parts per creature. Backs and muzzle point along local X.
 //! Silhouettes carry species and attack role even with nameplates hidden.
+pub(super) mod frontier;
 mod king;
 mod regional;
 
@@ -16,7 +17,7 @@ pub fn make(k: Kind, part: Part) -> Mesh {
         king::draw(&mut s, part);
         return s.finish();
     }
-    if regional::draw(&mut s, k, part) {
+    if regional::draw(&mut s, k, part) || frontier::draw(&mut s, k, part) {
         return s.finish();
     }
     if beast(k) {

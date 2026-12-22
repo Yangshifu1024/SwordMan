@@ -195,7 +195,7 @@ fn label_count() -> usize {
 fn stop(r: Region, i: usize) -> Option<(&'static str, Vec2)> {
     match r {
         Region::Chama => CHAMA.get(i).copied(),
-        Region::Pine | Region::Reed | Region::Gorge => crate::terrain::stops(r).get(i).copied(),
+        _ => crate::terrain::stops(r).get(i).copied(),
     }
 }
 
@@ -300,6 +300,7 @@ pub(super) fn landscape(
                     Region::Pine => "◆ 松烟岭",
                     Region::Reed => "◆ 白芦渡",
                     Region::Gorge => "◆ 沉砚峡",
+                    Region::Canyon => "◆ 赤岩峡道",
                 }
             } else {
                 r.name()

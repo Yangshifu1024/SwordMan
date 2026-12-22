@@ -176,6 +176,7 @@ impl Patrol {
             Region::Pine => level >= 22 && q.ready(Npc::Ink).is_some(),
             Region::Reed => level >= 30 && q.ready(Npc::Boatman).is_some(),
             Region::Gorge => q.ready(Npc::Keeper).is_some(),
+            _ => unreachable!("first chapter patrol"),
         };
         if returning {
             return Actions {

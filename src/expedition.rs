@@ -38,6 +38,7 @@ const FIELD: Tour = Tour {
         // See the same tea shed between the camera and the hero, then behind them.
         (180, Chama, 22., 89., 10),
         (192, Chama, 22., 95., 10),
+        (212, Canyon, -6., 38., 51),
     ],
     buttons: &[
         (7, 20, KeyCode::KeyJ),
@@ -59,6 +60,7 @@ const FIELD: Tour = Tour {
         (172, "field-172"),
         (187, "field-187"),
         (199, "field-199"),
+        (220, "field-canyon"),
     ],
 };
 
@@ -109,7 +111,7 @@ const MARSH: Tour = Tour {
     ],
 };
 
-const CANYON: Tour = Tour {
+const INK_GORGE: Tour = Tour {
     cuts: &[
         (1, Gorge, -6., 38., 30),
         (30, Gorge, -63., 63., 33),
@@ -134,12 +136,44 @@ const CANYON: Tour = Tour {
     ],
 };
 
+const SENTRY_FRAME: u32 = 207;
+const RED_CANYON: Tour = Tour {
+    cuts: &[
+        (1, Canyon, 0., 5., 51),
+        (31, Canyon, -8., 37., 51),
+        (48, Canyon, -64., 63., 54),
+        (64, Canyon, 41., 63., 55),
+        (82, Canyon, -24., 88., 56),
+        (109, Canyon, 6., 219., 70),
+        (132, Canyon, -34., 74., 56),
+    ],
+    buttons: &[
+        (12, 12, KeyCode::KeyM),
+        (24, 24, KeyCode::KeyM),
+        (39, 44, KeyCode::KeyJ),
+        (141, SENTRY_FRAME, KeyCode::KeyS),
+    ],
+    shots: &[
+        (8, "canyon-entry"),
+        (18, "canyon-map"),
+        (37, "canyon-wreck"),
+        (55, "canyon-supplies"),
+        (71, "canyon-channel"),
+        (99, "canyon-sentries"),
+        (121, "canyon-chief"),
+        (139, "canyon-foot"),
+        (166, "canyon-ramp"),
+        (SENTRY_FRAME, "canyon-deck"),
+    ],
+};
+
 fn route(flag: &str) -> Option<Tour> {
     match flag {
         "--field-preview" => Some(FIELD),
         "--pine-preview" => Some(RIDGE),
         "--reed-preview" => Some(MARSH),
-        "--gorge-preview" => Some(CANYON),
+        "--gorge-preview" => Some(INK_GORGE),
+        "--canyon-preview" => Some(RED_CANYON),
         _ => None,
     }
 }
@@ -213,6 +247,30 @@ fn advance(
                 "failed to climb the timber walk, feet at {feet:?}"
             );
         }
+        if name.ends_with("-map") {
+            assert!(v.map, "failed to open the map for {name}");
+        }
+        if name.ends_with("-entry") {
+            let Scene::Field(r) = v.scene else {
+                panic!("missing field entrance")
+            };
+            assert!((h.feet(1.) - r.origin()).xz().distance(r.entry()) < 0.5);
+            assert!(
+                arenas
+                    .get(v.scene)
+                    .mobs
+                    .iter()
+                    .all(|m| (m.pos - r.origin()).z >= 18.)
+            );
+        }
+        if n == SENTRY_FRAME && v.scene == Scene::Field(Canyon) {
+            let feet = h.feet(1.) - Canyon.origin();
+            let height = crate::terrain::height(Canyon, feet.xz());
+            assert!(
+                crate::terrain::perch(Canyon, feet.xz()) && (feet.y - height).abs() < 0.15,
+                "failed to climb the sentry ramp, feet at {feet:?}"
+            );
+        }
         cmd.spawn(Screenshot::primary_window())
             .observe(save_to_disk(format!("target/{name}.png")));
     }
@@ -247,7 +305,7 @@ fn advance(
 
 #[test]
 fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
-    for tour in [RIDGE, MARSH, CANYON] {
+    for tour in [RIDGE, MARSH, INK_GORGE, RED_CANYON] {
         assert_eq!(tour.cuts.first().unwrap().0, 1);
         for &(_, r, x, z, level) in tour.cuts {
             // A zero-height footbridge is walkable, but deliberately not

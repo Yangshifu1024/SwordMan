@@ -102,7 +102,7 @@ impl Patrol {
         } else if visit(app).in_town() {
             self.next = 1;
             self.back = false;
-            let pos = Visit::local(h);
+            let pos = visit(app).position(h);
             let gate = self.region.gate();
             if gate.distance(pos) < 3. {
                 a.travel = Some(Travel::Interact);
@@ -220,7 +220,7 @@ fn forge(stock: &Bag, actor: &Progress) -> (u8, u64, u32) {
 
 fn setup(region: Region, p: Progress, bag: Bag) -> (App, Entity) {
     let level = p.level;
-    let mut h = Hero::in_town(region.gate());
+    let mut h = Hero::in_city(region.city(), region.gate());
     h.combat.life = p.stats().max_life;
     let mut app = simulation();
     app.edit_schedule(FixedUpdate, |schedule| {
@@ -232,7 +232,7 @@ fn setup(region: Region, p: Progress, bag: Bag) -> (App, Entity) {
         .spawn((
             LocalPlayer,
             Character::swordsman(ACTOR, "听澜", WeaponId(1)),
-            Visit::start(),
+            Visit::in_city(region.city().home()),
             access(region, level),
             h,
             p,
@@ -265,7 +265,7 @@ fn step(app: &mut App, actions: Actions, tick: u32) {
 
 #[test]
 fn town_gate_main_road_and_side_routes_are_walkable_in_both_directions() {
-    for region in [Region::Pine, Region::Reed, Region::Gorge] {
+    for region in Region::ALL.into_iter().filter(|r| *r != Region::Chama) {
         let camps = crate::terrain::camps(region).expect("missing region plan");
         let roads = crate::terrain::routes(region);
         let (low, high) = region.levels();
@@ -323,8 +323,8 @@ fn town_gate_main_road_and_side_routes_are_walkable_in_both_directions() {
             },
             tick + 1,
         );
-        assert!(visit(&app).in_town());
-        assert!(Visit::local(hero(&app)).distance(region.gate()) < 0.1);
+        assert_eq!(visit(&app).scene, region.city());
+        assert!(visit(&app).position(hero(&app)).distance(region.gate()) < 0.1);
     }
 }
 

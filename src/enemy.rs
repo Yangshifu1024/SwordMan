@@ -242,20 +242,11 @@ impl Demon {
         self.id
     }
     pub fn elite(&self) -> bool {
-        self.elite
-            || matches!(
-                self.kind,
-                Kind::WolfKing
-                    | Kind::Chief
-                    | Kind::Iron
-                    | Kind::AxeChief
-                    | Kind::Claw
-                    | Kind::Warden
-                    | Kind::Boss
-            )
+        use crate::inventory::EnemyRank;
+        self.elite || matches!(self.kind.rank(), EnemyRank::Elite | EnemyRank::Boss)
     }
     pub fn scale(&self) -> f32 {
-        if self.kind == Kind::Boss {
+        if self.kind.is_boss() {
             1.36
         } else if self.elite() {
             1.18
@@ -327,18 +318,23 @@ impl Demon {
         let distance = diff.xz().length();
         if self.grounded {
             self.face = to;
-            if self.kind == Kind::Boss {
+            if self.kind.is_boss() {
                 self.plan_boss();
             }
-            if distance < self.reach() - 0.23 && diff.y.abs() < 0.86 && self.clear_shot(target.pos)
+            if distance < self.reach() - 0.23
+                && self.attack_height(target.pos).abs() < 0.86
+                && self.clear_shot(target.pos)
             {
-                if self.kind == Kind::Boss {
+                if self.kind.is_boss() {
                     self.commit_boss();
                 } else {
                     self.overhead = !self.overhead;
                 }
                 self.windup = self.charge();
                 self.windup_target = Some(target.id);
+                return;
+            }
+            if self.kind == Kind::CliffDart && self.home.is_some_and(Home::perched) {
                 return;
             }
             // Vault a raised slab in the chase path. A player's jump alone
@@ -386,7 +382,8 @@ impl Demon {
             } else {
                 in_sector(diff.xz(), self.face, self.reach(), self.threat())
             };
-            if diff.y > -1.1 && diff.y < 0.90 * self.scale() && inside && self.clear_shot(t.pos) {
+            let height = self.attack_height(t.pos);
+            if height > -1.1 && height < 0.90 * self.scale() && inside && self.clear_shot(t.pos) {
                 t.combat.hurt(self.strike_damage());
                 return;
             }
@@ -481,6 +478,59 @@ mod tests {
             pos: Vec3::X * x,
             combat,
         }
+    }
+
+    #[test]
+    fn sentries_hold_the_deck_and_hit_the_floor_but_miss_a_jump() {
+        use crate::{scene::Region, terrain};
+        let r = Region::Canyon;
+        let mut arena = Arena::wild(r);
+        let mut tested = 0;
+        for m in &mut arena.mobs {
+            if !m.home.is_some_and(Home::perched) {
+                continue;
+            }
+            assert_eq!(m.kind, Kind::CliffDart);
+            let from = (m.pos - r.origin()).xz();
+            let deck = terrain::height(r, from);
+            assert!(deck > 1. && (m.pos.y - deck).abs() < 0.01);
+            assert_eq!(m.pos, m.previous);
+            let floor = (0..64)
+                .map(|i| from + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 64.) * 8.2)
+                .find(|&p| r.walkable(p) && terrain::height(r, p) < 0.05 && r.clear_line(from, p));
+            let Some(p) = floor else { continue };
+            tested += 1;
+            let mut c = Combat::default();
+            let mob = std::slice::from_mut(m);
+            let pop = arena.wild.as_mut().unwrap();
+            let mut actor = target(1, 0., &mut c);
+            actor.pos = r.origin() + vec3(p.x, 0.003, p.y);
+            let actors = std::slice::from_mut(&mut actor);
+            pop.prepare(mob, actors);
+            let m = &mut mob[0];
+            assert!(m.can_target(actors[0].pos));
+            m.rest = 0;
+            let ground = actors[0].pos;
+            actors[0].pos = m.pos + (ground - m.pos) * 1.4;
+            m.advance(actors, Vec2::X);
+            assert_eq!(m.vel.xz(), Vec2::ZERO);
+            assert_eq!(m.windup, 0);
+            for jump in [true, false] {
+                actors[0].pos = ground;
+                m.advance(actors, Vec2::ZERO);
+                assert_eq!(m.windup, m.charge());
+                if jump {
+                    actors[0].pos.y += 1.26;
+                }
+                let before = actors[0].combat.life;
+                for _ in 0..m.charge() {
+                    m.advance(actors, Vec2::ZERO);
+                }
+                assert_eq!(before == actors[0].combat.life, jump);
+                m.rest = 0;
+            }
+        }
+        assert!(tested >= 2, "both high camps must cover the low road");
     }
 
     #[test]

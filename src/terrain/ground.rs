@@ -33,6 +33,7 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
         Region::Chama => ([0xd6ad73, 0xe1b97f, 0xdab37a], 0xb9a264, 0xb68854),
         Region::Pine => ([0x948458, 0xa08e65, 0xa4916c], 0x7e8652, 0x736142),
         Region::Reed => ([0xa7b290, 0xb4ba9c, 0xb8b899], 0x869e78, 0x7f906b),
+        Region::Canyon => ([0xd78651, 0xe2975e, 0xdd8e5a], 0xb85f38, 0xad5833),
         Region::Gorge => ([0x637489, 0x607486, 0x637088], 0x43546c, 0x374858),
     };
     let rim = width / 2.;
@@ -78,8 +79,7 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
                 }
                 for side in [-1., 1.] {
                     let p = point(side * (rim + 0.5 + s.random()));
-                    if on_quay(region, p.xz()) || region == Region::Gorge && gorge::clearing(p.xz())
-                    {
+                    if on_quay(region, p.xz()) || clearing(region, p.xz()) {
                         continue;
                     }
                     if j % 2 == 0 {
@@ -89,10 +89,10 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
                         grass(
                             s,
                             p,
-                            if region == Region::Gorge {
-                                [0x4c91a1, 0x70bcb1]
-                            } else {
-                                [0x8d9e3c, 0xb9c353]
+                            match region {
+                                Region::Gorge => [0x4c91a1, 0x70bcb1],
+                                Region::Canyon => [0xb28a42, 0xe9bf68],
+                                _ => [0x8d9e3c, 0xb9c353],
                             },
                         );
                     }
@@ -165,6 +165,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         Region::Chama => ([0x8da459, 0x99ae61, 0x8ca05e], [0x83a046, 0xc6cb5c]),
         Region::Pine => ([0x496d4e, 0x527954, 0x547250], [0x609146, 0x93ac48]),
         Region::Reed => ([0x789978, 0x80a181, 0x8baf87], [0x8ab766, 0xc1cb80]),
+        Region::Canyon => ([0xae5233, 0xb85c3b, 0xb45439], [0xac8434, 0xdb9f4c]),
         Region::Gorge => ([0x394361, 0x34415d, 0x3c4f6b], [0x485778, 0x536c9e]),
     };
     for i in -20..20 {
@@ -178,7 +179,8 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
             }
         }
     }
-    for _ in 0..4200 {
+    let arid = region == Region::Canyon;
+    for _ in 0..if arid { 1300 } else { 4200 } {
         let p = vec2(s.random() * 210. - 105., s.random() * 240.);
         if region
             .lots()
@@ -187,17 +189,19 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         {
             continue;
         }
-        if on_quay(region, p)
-            || region == Region::Gorge && gorge::clearing(p)
-            || road_distance(region, p) < 0.3
-        {
+        if on_quay(region, p) || clearing(region, p) || road_distance(region, p) < 0.3 {
             continue;
         }
         let q = at(p.x, p.y) - y(0.071);
         grass(s, q, leaf);
         if s.random() < 0.17 {
             let r = s.random() * 0.6 + 0.16;
-            s.crown(q, r, [0x366447, 0x528049, leaf[0]]);
+            let shades = if arid {
+                [0x89532c, 0xb17c45, leaf[0]]
+            } else {
+                [0x366447, 0x528049, leaf[0]]
+            };
+            s.crown(q, r, shades);
         }
     }
     for (i, &route) in routes(region).iter().enumerate() {
@@ -223,6 +227,11 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
                 if p.x.abs() < 6. && p.z < 0. {
                     continue;
                 }
+                if arid {
+                    let h = 10. + s.random() * 6.;
+                    structures::cliff(s, p, 7.5, 6.9, h, region);
+                    continue;
+                }
                 let h = if region == Region::Gorge { 10. } else { 5. };
                 let top = p + y(h * (0.5 + s.random() * 0.75));
                 s.taper(p - y(0.5), top, 5., 2.3, 6, 0x53616b);
@@ -242,6 +251,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
             }
         }
         Region::Gorge => gorge::pavement(s),
+        Region::Canyon => canyon::ground(s),
         Region::Reed => {
             reed::shore(s);
             for (bank, z, planks, width) in QUAYS {

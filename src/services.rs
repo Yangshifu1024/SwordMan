@@ -116,7 +116,10 @@ impl Dialogue {
         }
         match self.npc {
             Npc::Inn => options.extend([Bind, Rest]),
-            Npc::Clerk if west => options.push(CoachRide),
+            Npc::Clerk if west => {
+                options.push(CoachRide);
+                options.extend(p.city.scene().gates().map(Mark));
+            }
             Npc::Clerk => {
                 if p.progress.level >= 50 {
                     options.push(CoachRide);
