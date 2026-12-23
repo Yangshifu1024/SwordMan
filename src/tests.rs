@@ -203,6 +203,34 @@ fn flip_uses_new_direction_or_last_facing_and_normalizes_diagonals() {
 }
 
 #[test]
+fn releasing_during_a_flip_carries_momentum_with_double_jump_drag() {
+    let mut app = world();
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 17, &[]);
+    advance(&mut app, 14, &[KeyD, Space]);
+    let air_speed = hero(&app).velocity.x;
+    advance(&mut app, 1, &[]);
+    let drag = air_speed - hero(&app).velocity.x;
+    assert!(drag > 0.);
+
+    let start = feet(&app).x;
+    advance(&mut app, 6, &[KeyD, Space]);
+    advance(&mut app, 18, &[]);
+    assert!((feet(&app).x - start - 3.).abs() < 0.01);
+    // Compare actual travel after the last forced step, including tick 25.
+    for step in 1..=6 {
+        let x = feet(&app).x;
+        advance(&mut app, 1, &[]);
+        let speed = (feet(&app).x - x) * 60.;
+        let expected = air_speed - drag * step as f32;
+        assert!(
+            (speed - expected).abs() < 0.001,
+            "{step} {speed} {expected}"
+        );
+    }
+}
+
+#[test]
 fn flip_grants_no_damage_or_invulnerability_and_preserves_cooldowns() {
     let mut app = world();
     guards(&mut app, &[(1., 0.)]);
@@ -351,6 +379,11 @@ fn walls_slide_without_restoring_a_spent_jump() {
     advance(&mut app, 12, &[KeyD, KeyS, Space]);
     assert_eq!(hero(&app).jumps(), 0);
     assert!((feet(&app).x - corner.x).abs() < 0.01 && feet(&app).z > before_flip.z);
+    advance(&mut app, 12, &[]);
+    assert!(hero(&app).velocity.x.abs() < 0.01);
+    let end = feet(&app);
+    advance(&mut app, 1, &[]);
+    assert!((feet(&app).x - corner.x).abs() < 0.01 && feet(&app).z > end.z);
     for _ in 0..120 {
         advance(&mut app, 1, &[KeyD, KeyS]);
         let p = feet(&app);

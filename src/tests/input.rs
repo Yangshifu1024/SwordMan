@@ -30,6 +30,7 @@ fn a_single_frame_tap_survives_zero_ticks_and_is_not_repeated_on_catch_up() {
 #[test]
 fn a_single_frame_flip_tap_moves_the_same_distance_across_render_rates() {
     let mut reference = None;
+    let mut coast_reference = None;
     for hz in [60, 30, 90, 120] {
         let mut app = world();
         double_jump(&mut app);
@@ -46,6 +47,13 @@ fn a_single_frame_flip_tap_moves_the_same_distance_across_render_rates() {
         assert!(
             delta.abs_diff_eq(*reference.get_or_insert(delta), 0.001),
             "{hz} Hz"
+        );
+        advance(&mut app, hz / 10, &[]);
+        let coast = (feet(&app) - start - delta).xz();
+        assert!(coast.y < 0.);
+        assert!(
+            coast.abs_diff_eq(*coast_reference.get_or_insert(coast), 0.001),
+            "{hz} Hz {coast:?}"
         );
     }
 }

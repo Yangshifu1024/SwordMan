@@ -171,6 +171,10 @@ impl Hero {
         self.velocity.y = speed;
     }
 
+    fn air_speed(&self) -> f32 {
+        self.stats.speed * self.stats.air
+    }
+
     fn steer(&mut self, dt: f32, mobs: &[Demon]) {
         // Letting go in midair retains momentum. An explicit reversal has more authority.
         let acceleration = match (self.grounded, self.aim == Vec2::ZERO) {
@@ -181,7 +185,7 @@ impl Hero {
         };
         let speed = match self.combat.swing.as_ref().map(|a| a.kind) {
             _ if self.combat.hang > 0 || self.combat.lifted() => 1.35,
-            _ if !self.grounded => self.stats.speed * self.stats.air,
+            _ if !self.grounded => self.air_speed(),
             Some(Strike::Heavy | Strike::Plunge) => 3.,
             Some(Strike::Light | Strike::Return | Strike::Rising)
                 if mobs.iter().any(|m| {
@@ -460,7 +464,12 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
         h.grace = h.grace.saturating_sub(1);
     }
     h.grounded = supported;
-    if burst {
+    if h.aim == Vec2::ZERO && h.flip.as_ref().is_some_and(|f| f.elapsed == FLIP_TICKS) {
+        // Hand the last airborne sweep back to normal steering at air speed.
+        // Scale the projected vector so walls remove momentum into the wall.
+        let carry = (h.air_speed() / sweep.xz().length()).min(1.);
+        h.velocity = out.projected_velocity * vec3(carry, 1., carry);
+    } else if burst {
         h.velocity.y = out.projected_velocity.y;
     } else {
         h.velocity = out.projected_velocity;
