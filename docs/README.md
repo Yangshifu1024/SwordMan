@@ -2,18 +2,19 @@
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
+| 查看 v0.2.0 变化、平台支持和升级提示 | [版本说明](releases/v0.2.0.md) · [开发交接](handoff.md) |
+| 构建桌面安装包、验证 WebAssembly 与浏览器存档 | [各平台打包](../packaging/README.md) · [Web 编译与实机回归](../packaging/README.md#webassembly) |
 | 试玩赤霞城、配置挂机、查看七图区间收益 | [第二章与挂机](chixia.md) |
 | 查看交付范围和复现方法 | [双城版本交付报告](m14-report.md) |
-| 核对同屏实战测法、逐帧数据与性能瓶颈 | [同屏实战容量专项](capacity.md) |
+| 核对同屏实战测法、逐帧数据与性能瓶颈 | [容量规则](capacity.md) · [前台基准](foreground-capacity.md) · [Metal 呈现与复测](metal-timing.md) |
 | 查看前十项、M8～M14、自动挂机与承载量专项 | [实施顺序、已确认规则和验收](roadmap-m14.md) |
-| 接手项目，确认当前进度和下一项改动 | [开发交接 · v1.3 设计基线](handoff.md) |
 | 确认游戏玩法、成长与经济规则 | [游戏设计文档 v1.3](game-design.md) · [武功进阶](game-design.md#skill-progression) · [分阶段验收案例](game-design.md#delivery) |
 | 查询 NPC、商品价格与回城规则 | [青墨镇人物](world/qingmo-services.md#people) · [商品与费用](world/qingmo-services.md#goods) · [R 归燕诀](world/qingmo-services.md#recall) |
 | 扩展武器、门派和联网能力 | [门派配置](gameplay-architecture.md#schools) · [单机与联机架构](gameplay-architecture.md#authority) · [代码迁移与验收](gameplay-architecture.md#migration) |
 | 查看登录页和角色命名流程 | [登录与取名](game-design.md#login) · [离线交互原型](ui/login.html) |
-| 启动、试玩、录制演示 | [项目入口与按键](../README.md) |
+| 启动、试玩、对照实机录像 | [项目入口与按键](../README.md) · [八方向三段跳](world/screens/triple-jump.mp4) · [战斗名牌](world/screens/nameplates.mp4) |
 | 设计角色、武器、敌人和特效 | [美术规范与验收基准](art-style-guide.md) |
-| 首次加载、画面呈现和最新实测 | [Metal System Trace 与加载界面](metal-performance.md) |
+| 检查启动预热和画面呈现 | [Metal System Trace 与加载界面](metal-performance.md) · [上屏时序采样](../tools/metal/README.md) |
 | 查阅第一轮优化和复测方法 | [五场景帧时间分析和复测步骤](performance.md) |
 | 调整青墨镇和规划章节 | [当前开放范围、地标和章节设想](world/qingmo.md) |
 | 查看第一章两条路线及四图收支 | [新档至 Lv.50 和四图半小时巡猎](chapter-route.md) |
@@ -41,7 +42,7 @@ Sculta 用米、Z 向上、正面朝 −Y，导出后 Bevy 的 Y 向上、Z 向�
 
 - 角色移动和战斗按 60 Hz 固定步长运行。显示帧按物理余量插值，脚步按真实位移采样。位置和步态要用同一个插值比例，否则在高刷新率屏幕上，角色会在两次物理更新之间滑行，脚步却停在上一帧。切换场景和退出全景时同时重置角色插值或镜头位置，避免跨地图拖影。
 - [自动化测试](../src/tests.rs) 用实际按键路径验证移动、桥面、码头、演武模式切换和完整连招。修改双手握姿还要跑 [握剑检查](../tools/check-grip.py)。空中连击与震地同时核对动作和命中帧。
-- 用 Release 构建验收。右上角的 FPS 取约 0.33 秒窗口，不能代表最慢的一帧。查卡顿时区分帧间隔、应用逻辑、渲染提交和 GPU 执行，分别记录稳定场景与进出地图的尖峰。多人战斗、镇内跑动和全景不能互相替代。
+- 用 Release 构建验收。左上角的 FPS 取约 0.33 秒窗口，不能代表最慢的一帧。查卡顿时区分帧间隔、应用逻辑、渲染提交和 GPU 执行，分别记录稳定场景与进出地图的尖峰。群怪战斗、镇内跑动和全景不能互相替代。
 - 演示使用固定时间步，截图包含回读开销。它们适合核对动作和画面。性能对照应关闭录制，在同一设备、分辨率和路线下交替运行，保留长帧统计。
 
 ## 文档与产物

@@ -2,7 +2,7 @@
 
 [标签工作流](../.github/workflows/build-tag.yml) 将 `v1.2.3`、`1.2.3` 和 `v1.2.3-rc.1` 等标签的数字部分作为安装版本号，其他标签沿用 Cargo.toml 版本。完整标签始终用于 GitHub Release。macOS 的构建号和 Debian 包的修订号使用 GitHub 运行编号。
 
-在仓库根目录执行对应平台的命令。下例使用本地测试版本号 `0.1.0`。打包只生成文件，不会执行安装。
+在仓库根目录执行对应平台的命令。下例使用与 [Cargo.toml](../Cargo.toml) 一致的版本号 `0.2.0`。打包只生成文件，不会执行安装。
 
 ## Windows x64
 
@@ -10,7 +10,7 @@
 
 ```powershell
 ./packaging/windows/build.ps1
-& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=0.1.0 /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
+& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=0.2.0 /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
 ```
 
 ## macOS Apple Silicon
@@ -19,7 +19,7 @@
 
 ```sh
 cargo +stable build --release --locked --bin swordman
-PACKAGE_VERSION=0.1.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.pkg
+PACKAGE_VERSION=0.2.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.pkg
 ```
 
 ## Ubuntu 24.04 amd64
@@ -29,7 +29,7 @@ PACKAGE_VERSION=0.1.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.
 ```sh
 cargo +stable build --release --locked --bin swordman
 desktop-file-validate packaging/linux/swordman.desktop
-PACKAGE_VERSION=0.1.0 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
+PACKAGE_VERSION=0.2.0 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
 dpkg-deb --contents target/SwordMan-linux-amd64.deb
 ```
 

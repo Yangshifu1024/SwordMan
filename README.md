@@ -2,13 +2,15 @@
 
 SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作游戏。为剑客取名，携双手重剑「破晓」从听雨客栈出发。去西北的青岚庭试剑，或从南门进入茶马古道，沿着失踪商队的线索追查沉砚峡的钟声。
 
+**[下载 v0.2.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.2.0)** · [更新说明](docs/releases/v0.2.0.md) · [八方向三段跳演示](docs/world/screens/triple-jump.mp4)
+
 ![听雨客栈前的出生点](docs/world/screens/arrival.png)
 
 [游戏设计文档](docs/game-design.md) · [城镇全景](docs/world/screens/map.jpg) · [九处地标与实机截图](docs/world/qingmo.md) · [环境模型资源库](docs/environment/README.md) · [开发手册](docs/README.md)
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 打开对应版本，在 **Assets** 中选择安装包或便携版。当前版本尚未配置发行签名和 macOS 公证，系统可能提示无法验证发布者。
+从 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 打开对应版本，在 **Assets** 中选择安装包、便携版或 [Web 版](#web-版)。当前版本尚未配置发行签名和 macOS 公证，系统可能提示无法验证发布者。
 
 | 平台 | 安装包 | 便携版 |
 | --- | --- | --- |
@@ -18,11 +20,13 @@ SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作�
 
 Windows 安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。macOS 安装器将 `SwordMan.app` 放入“应用程序”。Ubuntu 在下载目录运行 `sudo apt install ./SwordMan-linux-amd64.deb`，安装后可从应用菜单启动。
 
+从 v0.1.0 升级桌面版时，角色和设置沿用原目录。需要备份时，复制[设置目录](#暂停和设置)下的 `character-1.json` 与 `settings-v1.json`。
+
 ## Web 版
 
-将 `SwordMan-web.zip` 解压到静态站点目录，使用支持 WebGL 2 的桌面浏览器访问。也可在解压目录运行 `python3 -m http.server 8000 --bind 127.0.0.1` 后打开 [本地游戏](http://127.0.0.1:8000/)。直接双击 HTML 文件会受浏览器的本地文件访问限制。
+将 [SwordMan-web.zip](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-web.zip) 解压到静态站点目录，使用支持 WebGL 2 的桌面浏览器访问。也可在解压目录运行 `python3 -m http.server 8000 --bind 127.0.0.1` 后打开 [本地游戏](http://127.0.0.1:8000/)。直接双击 HTML 文件会受浏览器的本地文件访问限制。
 
-Web 版默认使用低画质，首次按键或点击后启动音频。角色和设置保存在当前浏览器、当前站点的本地存储中。清除站点数据会删除进度。请避免在多个标签页同时操作同一角色。
+首次按键或点击后启动音频。Web 版的角色和设置保存在当前浏览器、当前站点的本地存储中，与桌面版分别保存。下次游玩请使用相同的浏览器、协议、主机名和端口。清除站点数据会删除进度。请避免在多个标签页同时操作同一角色。
 
 ## 从源码启动
 
@@ -48,7 +52,7 @@ cargo run --release --locked
 
 - **键位设置**　点击移动、战斗、交互或面板的按键框，再按新键。重复绑定自动交换，Esc 取消录入。Esc 和系统 Super 键保留。游戏提示随键位更新。下文操作示例均使用默认键位。
 - **画面设置**　帧率上限可选 60、90、120，默认 90。默认开启垂直同步和 FPS 显示。左上角约每 0.33 秒更新平均帧率和帧耗时。显示器和渲染负载会影响实际帧率，物理和战斗维持 60 Hz。
-- **画质**　默认高画质。可单独设置抗锯齿和动态阴影，形成自定义组合。「重置本页」只重置当前页，仍需应用才会保存。
+- **画质**　桌面版默认高画质，Web 版默认低画质。可单独设置抗锯齿和动态阴影，形成自定义组合。「重置本页」只重置当前页，仍需应用才会保存。
 
 | 预设 | 抗锯齿 | 动态阴影 |
 | --- | --- | --- |
@@ -220,4 +224,4 @@ Lv.50 后找青墨镇书吏许知白乘车，不要求完成委托。赤霞城�
 
 在野外选择练级点，按 B 设置快捷药、自动服药阈值与拾取过滤。点左上角设置选择巡猎半径和每趟购买上限，按 H 开始。自动服药关闭时不买药。开启后可以切到后台。按 H 停机，或移动、出招接管。关闭游戏、电脑挂起与败北均停止。详情见[双城与挂机验收](docs/chixia.md)。
 
-两章流程、提交和验收结果见[双城版本交付报告](docs/m14-report.md)。[同屏实战容量专项](docs/capacity.md)附带性能对照及原始数据，区分失焦窗口、离屏渲染与前台实战。最新的[前台容量报告](docs/foreground-capacity.md)分列了应用帧间隔、Metal 实际上屏时间和高密度压测。
+两章流程、提交和验收结果见[双城版本交付报告](docs/m14-report.md)。[同屏实战容量专项](docs/capacity.md)附带性能对照及原始数据，区分失焦窗口、离屏渲染与前台实战。[前台容量报告](docs/foreground-capacity.md)记录早期基线和高密度压测，最新的应用帧间隔和实际上屏时间见 [Metal 呈现与前台容量复测](docs/metal-timing.md)。
