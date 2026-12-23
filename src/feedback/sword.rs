@@ -158,9 +158,8 @@ impl Paint {
         }
     }
 
-    fn ribbon(&mut self, [a, b, c, d]: [Vec3; 4], from: Tint, to: Tint) {
-        self.positions.extend([a, b, c, a, c, d]);
-        self.colors.extend([from, from, to, from, to, to]);
+    fn ribbon(&mut self, points: [Vec3; 4], from: Tint, to: Tint) {
+        self.colored_quad(points, [from, from, to, to]);
     }
 
     fn sector(&mut self, s: &Swing, p: Vec3, face: Vec2) {
@@ -466,6 +465,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn indexed_ribbon_preserves_gradient_winding_and_neighboring_layers() {
+        let mut paint = Paint::default();
+        let [a, b, c, d] = [Vec3::ZERO, Vec3::X, Vec3::ONE, Vec3::Y];
+        let from = fade(CYAN, 0.04);
+        let to = fade(CYAN, 0.68);
+        paint.tri([a, c, d], GOLD);
+        paint.ribbon([a, b, c, d], from, to);
+        paint.quad([d, c, b, a], WHITE);
+        assert_eq!(paint.positions.len(), 3 + 4 + 4);
+        assert_eq!(
+            paint.expanded().collect::<Vec<_>>(),
+            vec![
+                (a, GOLD),
+                (c, GOLD),
+                (d, GOLD),
+                (a, from),
+                (b, from),
+                (c, to),
+                (a, from),
+                (c, to),
+                (d, to),
+                (d, WHITE),
+                (c, WHITE),
+                (b, WHITE),
+                (d, WHITE),
+                (b, WHITE),
+                (a, WHITE),
+            ]
+        );
+    }
+
+    #[test]
     fn trail_uses_each_poses_actual_tip_and_breaks_on_turn_or_travel() {
         use crate::input::SlotInput;
         for detail in [false, true] {
@@ -496,8 +527,8 @@ mod tests {
                     Some(&grip),
                     p,
                 );
-                b.positions
-                    .into_iter()
+                b.expanded()
+                    .map(|(p, _)| p)
                     .filter(|v| v.y > 5.)
                     .collect::<Vec<_>>()
             };
@@ -554,7 +585,7 @@ mod tests {
                             }
                             assert_eq!(b.positions.len(), b.colors.len());
                             let mut farthest = 0.0_f32;
-                            for v in b.positions {
+                            for (v, _) in b.expanded() {
                                 assert!(v.is_finite());
                                 assert!(
                                     in_sector(v.xz(), face, skill.reach + 1e-4, skill.degrees),
@@ -579,7 +610,7 @@ mod tests {
             b.slipstream(&[Vec3::ZERO, end, end, end + Vec3::Y], 6, DASH_END);
             assert!(!b.positions.is_empty());
             assert_eq!(b.positions.len(), b.colors.len());
-            for p in b.positions {
+            for (p, _) in b.expanded() {
                 assert!(p.is_finite());
                 assert!((-0.0001..=0.2801).contains(&p.xz().dot(dir)));
                 assert!(p.xz().perp_dot(dir).abs() <= PATH_HALF_WIDTH + 0.0001);
@@ -609,7 +640,7 @@ mod tests {
                     b.shock(impact, age);
                     assert_eq!(b.positions.len(), b.colors.len());
                     let mut farthest = 0.0_f32;
-                    for p in b.positions {
+                    for (p, _) in b.expanded() {
                         assert!(p.is_finite());
                         farthest = farthest.max((p - impact.origin).xz().length());
                     }

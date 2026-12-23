@@ -21,6 +21,9 @@ use bevy::{
     ui::{FocusPolicy, UiSystems},
 };
 
+#[cfg(test)]
+mod layout_tests;
+
 pub fn install(app: &mut App) {
     app.add_systems(
         PostUpdate,
@@ -144,16 +147,43 @@ struct Candidate {
     label: Label,
 }
 
+// A broad phase only. Index the inflated rectangle in every Y band it
+// touches. The original half-open edge tests still decide the final fit.
+const BANDS: usize = 32;
+
 #[derive(Default)]
 struct Layout {
     candidates: Vec<Candidate>,
-    occupied: Vec<Rect>,
+    occupied: [Vec<Rect>; BANDS],
+    bands_per_pixel: f32,
 }
 
 impl Layout {
+    fn bands(&self, r: Rect) -> std::ops::RangeInclusive<usize> {
+        let index = |y: f32| ((y * self.bands_per_pixel) as usize).min(BANDS - 1);
+        index(r.min.y)..=index(r.max.y)
+    }
+
+    fn reserve(&mut self, r: Rect) {
+        let bands = self.bands(r);
+        for band in &mut self.occupied[bands] {
+            band.push(r);
+        }
+    }
+
+    fn place(&mut self, c: Candidate, screen: Vec2, unit: f32) -> Option<Rect> {
+        let rect = Self::slot(c, screen, unit, |r| {
+            self.occupied[self.bands(r)]
+                .iter()
+                .all(|band| free(r, band))
+        })?;
+        self.reserve(rect.inflate(2. * unit));
+        Some(rect)
+    }
+
     // Keep the text attached to its actor. If both rows are full, the health
     // bar remains visible instead of sending a label across the battlefield.
-    fn place(&mut self, c: Candidate, screen: Vec2, unit: f32) -> Option<Rect> {
+    fn slot(c: Candidate, screen: Vec2, unit: f32, fits: impl Fn(Rect) -> bool) -> Option<Rect> {
         let width =
             44. + 13. * c.label.name.chars().count() as f32 + 7. * c.label.level.ilog10() as f32;
         let size = vec2(width, 20.) * unit;
@@ -176,16 +206,7 @@ impl Layout {
         ] {
             let min = (c.anchor - size * vec2(0.5, 1.) + shift).round();
             let r = Rect::from_corners(min, min + size);
-            if r.min.cmpge(Vec2::ZERO).all()
-                && r.max.cmple(screen).all()
-                && self.occupied.iter().all(|other| {
-                    r.max.y <= other.min.y
-                        || r.min.y >= other.max.y
-                        || r.max.x <= other.min.x
-                        || r.min.x >= other.max.x
-                })
-            {
-                self.occupied.push(r.inflate(2. * unit));
+            if r.min.cmpge(Vec2::ZERO).all() && r.max.cmple(screen).all() && fits(r) {
                 return Some(r);
             }
         }
@@ -193,23 +214,57 @@ impl Layout {
     }
 
     fn reserve_hud(&mut self, screen: Vec2, unit: f32, journal: bool) {
-        let (w, h) = (screen.x, screen.y);
-        self.occupied.extend([
-            Rect::new(0., 0., 286. * unit, 88. * unit),
-            Rect::new(0., 88. * unit, 155. * unit, 110. * unit),
-            Rect::new(w - 240. * unit, 0., w, 250. * unit),
-            Rect::new(w * 0.5 - 122. * unit, 0., w * 0.5 + 122. * unit, 54. * unit),
-            Rect::new(
-                w * 0.5 - 350. * unit,
-                h - 112. * unit,
-                w * 0.5 + 350. * unit,
-                h,
-            ),
-        ]);
-        if journal {
-            self.occupied
-                .push(Rect::new(0., h - 210. * unit, 210. * unit, h - 110. * unit));
+        for band in &mut self.occupied {
+            band.clear();
         }
+        self.bands_per_pixel = BANDS as f32 / screen.y.max(1.);
+        for r in hud_regions(screen, unit, journal) {
+            self.reserve(r);
+        }
+    }
+}
+
+fn free(r: Rect, occupied: &[Rect]) -> bool {
+    occupied.iter().all(|other| {
+        r.max.y <= other.min.y
+            || r.min.y >= other.max.y
+            || r.max.x <= other.min.x
+            || r.min.x >= other.max.x
+    })
+}
+
+fn hud_regions(screen: Vec2, unit: f32, journal: bool) -> impl Iterator<Item = Rect> {
+    let (w, h) = (screen.x, screen.y);
+    [
+        Rect::new(0., 0., 286. * unit, 88. * unit),
+        Rect::new(0., 88. * unit, 155. * unit, 110. * unit),
+        Rect::new(w - 240. * unit, 0., w, 250. * unit),
+        Rect::new(w * 0.5 - 122. * unit, 0., w * 0.5 + 122. * unit, 54. * unit),
+        Rect::new(
+            w * 0.5 - 350. * unit,
+            h - 112. * unit,
+            w * 0.5 + 350. * unit,
+            h,
+        ),
+    ]
+    .into_iter()
+    .chain(journal.then(|| Rect::new(0., h - 210. * unit, 210. * unit, h - 110. * unit)))
+}
+
+// Mirror Camera::world_to_viewport in Bevy 0.20. Keep the affine and clip
+// transforms separate: pre-multiplying can move a rounded label by a pixel.
+fn projector(cam: &Camera, transform: &GlobalTransform) -> impl Fn(Vec3) -> Option<Vec2> {
+    let viewport = cam.logical_viewport_rect();
+    let view = transform.affine().inverse();
+    let clip = cam.clip_from_view();
+    move |world| {
+        let rect = viewport?;
+        let point = view.transform_point3a(world.into());
+        let ndc = clip.project_point3a(point);
+        if ndc.is_nan() || !(0. ..=1.).contains(&ndc.z) {
+            return None;
+        }
+        Some((vec2(ndc.x, -ndc.y) + Vec2::ONE) / 2. * rect.size() + rect.min)
     }
 }
 
@@ -252,9 +307,7 @@ fn project(
     let translate = cam.target_scaling_factor().is_some_and(|s| s.fract() == 0.);
     let hud_scale = crate::hud::scale(screen);
     let unit = hud_scale.max(0.82);
-    let view = |p| cam.world_to_viewport(transform, p).ok();
     layout.candidates.clear();
-    layout.occupied.clear();
     if screen.min_element() > 0.
         && !visit.map
         && !actors.menu.blocks_game()
@@ -262,11 +315,10 @@ fn project(
         && actors.loading.is_none()
         && actors.login.is_none()
     {
+        let view = projector(cam, transform);
         layout.reserve_hud(screen, hud_scale, !journal.lines.is_empty());
         if let Some(p) = view(hero.feet(1.) + Vec3::Y) {
-            layout
-                .occupied
-                .push(Rect::from_center_size(p, vec2(34., 65.) * unit));
+            layout.reserve(Rect::from_center_size(p, vec2(34., 65.) * unit));
         }
         let up = *transform.up();
         let mut add = |label: Label, feet: Vec3, top: f32, clearance: f32| {
@@ -540,7 +592,7 @@ mod tests {
             assert!(layout.place(candidate(p), screen, 1.).is_none());
         }
         let hero = Rect::from_center_size(vec2(580., 310.), vec2(34., 65.));
-        layout.occupied.push(hero);
+        layout.reserve(hero);
         let side = layout
             .place(candidate(vec2(580., 330.)), screen, 1.)
             .unwrap();

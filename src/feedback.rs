@@ -13,7 +13,7 @@ use crate::{
 use bevy::{
     camera::visibility::{NoFrustumCulling, VisibilitySystems},
     light::NotShadowCaster,
-    mesh::{PrimitiveTopology, VertexAttributeValues},
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     prelude::*,
 };
 
@@ -37,6 +37,16 @@ struct Trail {
     samples: Vec<(u64, Vec3, Vec3)>,
 }
 
+// Keep a valid indexed batch from startup, including when hidden. This uses
+// the same triangle-list topology and vertex layout as the loading probes.
+fn batch_mesh() -> Mesh {
+    Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![Vec3::ZERO; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y; 3])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0_f32; 4]; 3])
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2]))
+}
+
 fn spawn(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -47,15 +57,7 @@ fn spawn(
         NotShadowCaster,
         NoFrustumCulling,
         Visibility::Hidden,
-        // A hidden degenerate triangle keeps the mesh valid before the first attack.
-        Mesh3d(
-            meshes.add(
-                Mesh::new(PrimitiveTopology::TriangleList, default())
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![Vec3::ZERO; 3])
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y; 3])
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0_f32; 4]; 3]),
-            ),
-        ),
+        Mesh3d(meshes.add(batch_mesh())),
         MeshMaterial3d(mats.add(StandardMaterial {
             unlit: true,
             cull_mode: None,
@@ -86,11 +88,26 @@ struct Paint {
     detail: bool,
     positions: Vec<Vec3>,
     colors: Vec<Tint>,
+    indices: Vec<u32>,
 }
 impl Paint {
-    // The batch keeps the same three attributes for its lifetime. Reuse
-    // their allocations and avoid a Modified event when a hit stop or a
-    // paused simulation produces exactly the same vertices and colours.
+    #[cfg(test)]
+    fn expanded(&self) -> impl Iterator<Item = (Vec3, Tint)> + '_ {
+        assert_eq!(self.positions.len(), self.colors.len());
+        assert_eq!(self.indices.len() % 3, 0);
+        self.indices
+            .iter()
+            .map(move |&i| (self.positions[i as usize], self.colors[i as usize]))
+    }
+
+    fn clear(&mut self) {
+        self.positions.clear();
+        self.colors.clear();
+        self.indices.clear();
+    }
+
+    // Reuse the vertex and index buffers. A change in triangle order alone
+    // can change the appearance of the transparent layers.
     fn matches(&self, mesh: &Mesh) -> bool {
         let Some(VertexAttributeValues::Float32x3(points)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -104,6 +121,7 @@ impl Paint {
                 .all(|(a, b)| *a == b.to_array())
             && matches!(mesh.attribute(Mesh::ATTRIBUTE_COLOR),
                 Some(VertexAttributeValues::Float32x4(colors)) if colors == &self.colors)
+            && matches!(mesh.indices(), Some(Indices::U32(indices)) if indices == &self.indices)
     }
 
     fn upload(&self, mesh: &mut Mesh) {
@@ -126,6 +144,10 @@ impl Paint {
             unreachable!()
         };
         colors.clone_from(&self.colors);
+        let Some(Indices::U32(indices)) = mesh.indices_mut() else {
+            unreachable!()
+        };
+        indices.clone_from(&self.indices);
     }
 
     fn lane(
@@ -223,12 +245,19 @@ impl Paint {
         }
     }
     fn tri(&mut self, p: [Vec3; 3], tint: Tint) {
+        let i = self.positions.len() as u32;
         self.positions.extend(p);
         self.colors.extend([tint; 3]);
+        self.indices.extend([i, i + 1, i + 2]);
     }
-    fn quad(&mut self, [a, b, c, d]: [Vec3; 4], tint: Tint) {
-        self.tri([a, b, c], tint);
-        self.tri([a, c, d], tint);
+    fn quad(&mut self, p: [Vec3; 4], tint: Tint) {
+        self.colored_quad(p, [tint; 4]);
+    }
+    fn colored_quad(&mut self, p: [Vec3; 4], colors: [Tint; 4]) {
+        let i = self.positions.len() as u32;
+        self.positions.extend(p);
+        self.colors.extend(colors);
+        self.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
     }
     fn arc(&mut self, p: Vec3, dir: Vec2, degrees: f32, outer: f32, inner: f32, tint: Tint) {
         // Full-circle foot shadows use the same sixty directions each frame.
@@ -253,20 +282,31 @@ impl Paint {
                     .rotate(dir),
             )
         };
-        let mut a = axis(0);
-        for i in 1..=steps {
-            let b = axis(i);
-            if inner == 0. {
-                // The second triangle in a filled sector had two corners at p.
-                self.tri([p, p + a * outer, p + b * outer], tint);
-            } else {
-                self.quad(
-                    [p + a * inner, p + a * outer, p + b * outer, p + b * inner],
-                    tint,
-                );
+        // Share only consecutive edges in one arc. Keep both endpoints of
+        // a full circle so the original floating-point positions survive.
+        let base = self.positions.len() as u32;
+        if inner == 0. {
+            self.positions.push(p);
+            self.positions
+                .extend((0..=steps).map(|i| p + axis(i) * outer));
+            self.indices.reserve(3 * steps);
+            for i in 1..=steps as u32 {
+                self.indices.extend([base, base + i, base + i + 1]);
             }
-            a = b;
+        } else {
+            self.positions.reserve(2 * (steps + 1));
+            for i in 0..=steps {
+                let d = axis(i);
+                self.positions.extend([p + d * inner, p + d * outer]);
+            }
+            self.indices.reserve(6 * steps);
+            for i in 0..steps as u32 {
+                let j = base + i * 2;
+                // Previous inner/outer then next outer/inner, as in quad().
+                self.indices.extend([j, j + 1, j + 3, j, j + 3, j + 2]);
+            }
         }
+        self.colors.resize(self.positions.len(), tint);
     }
     fn bar(&mut self, mid: Vec3, width: f32, height: f32, tint: Tint) {
         let side = Vec3::X * width * 0.5;
@@ -329,8 +369,7 @@ fn draw(
     let up = vec3(0., pitch.cos(), -pitch.sin());
     brush.up = up;
     brush.detail = prefs.quality.shadows != crate::settings::Shadows::Off;
-    brush.positions.clear();
-    brush.colors.clear();
+    brush.clear();
     for m in arena
         .mobs
         .iter()
@@ -531,10 +570,7 @@ fn draw(
 
 #[test]
 fn filled_and_hollow_warnings_keep_every_non_degenerate_triangle_and_tint() {
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![Vec3::ZERO; 3])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y; 3])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0_f32; 4]; 3]);
+    let mut mesh = batch_mesh();
     let p = vec3(-1.3, 0.04, 334.);
     for (dir, degrees, outer, inner) in [
         (Vec2::X, 360_f32, 0.4, 0.),
@@ -544,6 +580,9 @@ fn filled_and_hollow_warnings_keep_every_non_degenerate_triangle_and_tint() {
         (Vec2::X, 360., 1.04, 0.99),
     ] {
         let mut batch = Paint::default();
+        // An earlier primitive forces a nonzero base for every arc.
+        let prefix = [Vec3::X, Vec3::Y, Vec3::Z];
+        batch.tri(prefix, CYAN);
         batch.arc(p, dir, degrees, outer, inner, RED);
         let steps = (degrees / 6.).ceil() as usize;
         let axis = |i: usize| {
@@ -552,31 +591,68 @@ fn filled_and_hollow_warnings_keep_every_non_degenerate_triangle_and_tint() {
                     .rotate(dir),
             )
         };
-        let mut reference = Paint::default();
+        // Expand the old triangle list independently of the new helpers.
+        let mut reference = prefix.map(|q| (q, CYAN)).to_vec();
         for i in 0..steps {
             let (a, b) = (axis(i), axis(i + 1));
-            reference.quad(
-                [p + a * inner, p + a * outer, p + b * outer, p + b * inner],
-                RED,
-            );
+            if inner == 0. {
+                reference.extend([p, p + a * outer, p + b * outer].map(|q| (q, RED)));
+            } else {
+                let (x, y, z, w) = (p + a * inner, p + a * outer, p + b * outer, p + b * inner);
+                reference.extend([x, y, z, x, z, w].map(|q| (q, RED)));
+            }
         }
-        let points: Vec<_> = reference
-            .positions
-            .chunks_exact(3)
-            .filter(|t| t[0] != t[2])
-            .flatten()
-            .copied()
-            .collect();
-        assert_eq!(batch.positions, points);
-        assert_eq!(batch.colors, vec![RED; points.len()]);
+        assert_eq!(batch.expanded().collect::<Vec<_>>(), reference);
+        let vertices = if inner == 0. {
+            steps + 2
+        } else {
+            2 * (steps + 1)
+        };
+        assert_eq!(batch.positions.len(), prefix.len() + vertices);
         assert!(!batch.matches(&mesh));
         batch.upload(&mut mesh);
         assert!(batch.matches(&mesh));
         assert_eq!(
             mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().len(),
-            points.len()
+            batch.positions.len()
         );
-        batch.colors[0] = CYAN;
+        batch.colors[0] = RED;
         assert!(!batch.matches(&mesh));
     }
+}
+
+#[test]
+fn indexed_batch_tracks_order_only_changes_growth_and_clear() {
+    let mut mesh = batch_mesh();
+    assert_eq!(mesh.primitive_topology(), PrimitiveTopology::TriangleList);
+    assert_eq!(mesh.count_vertices(), 3);
+    assert_eq!(mesh.indices(), Some(&Indices::U32(vec![0, 1, 2])));
+    let mut paint = Paint::default();
+    paint.quad([Vec3::ZERO, Vec3::X, Vec3::ONE, Vec3::Y], ORANGE);
+    paint.upload(&mut mesh);
+    assert!(paint.matches(&mesh));
+    paint.indices.rotate_left(3);
+    assert!(!paint.matches(&mesh));
+    paint.upload(&mut mesh);
+    assert!(paint.matches(&mesh));
+    assert_eq!(mesh.indices(), Some(&Indices::U32(vec![0, 2, 3, 0, 1, 2])));
+
+    paint.clear();
+    let discs = usize::from(u16::MAX) / 62 + 1;
+    for i in 0..discs {
+        paint.arc(Vec3::X * i as f32, Vec2::X, 360., 0.4, 0., RED);
+    }
+    paint.upload(&mut mesh);
+    assert!(paint.matches(&mesh));
+    assert_eq!(mesh.count_vertices(), discs * 62);
+    let indices = mesh.indices().unwrap();
+    assert_eq!(indices.len(), discs * 180);
+    assert_eq!(indices.iter().max(), Some(discs * 62 - 1));
+
+    paint.clear();
+    paint.tri([Vec3::X, Vec3::Z, Vec3::Y], WHITE);
+    paint.upload(&mut mesh);
+    assert!(paint.matches(&mesh));
+    assert_eq!(mesh.count_vertices(), 3);
+    assert_eq!(mesh.indices(), Some(&Indices::U32(vec![0, 1, 2])));
 }
