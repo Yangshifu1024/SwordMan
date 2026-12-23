@@ -2,7 +2,7 @@
 //! The controller sweeps its capsule at a fixed 60 Hz and renders between ticks.
 use crate::{
     character::{Character, CharacterId},
-    combat::{Combat, Strike},
+    combat::{Combat, Strike, Swing},
     enemy::{Demon, Target},
     input::{Actions, InputQueue, consume},
     scene::{Arenas, Scene},
@@ -14,6 +14,10 @@ use bevy::prelude::*;
 pub const HALF_HEIGHT: f32 = 0.9;
 pub const JUMP_SPEED: f32 = 9.25;
 pub const SPEED: f32 = 5.4;
+pub(crate) const MAX_JUMPS: u8 = 3;
+pub(crate) const FLIP_TICKS: u8 = 24;
+const FLIP_DISTANCE: f32 = 3.;
+const FLIP_LIFT: f32 = 8.;
 const GRACE: u8 = 5;
 const BUFFER: u8 = 7;
 const SKIN: f32 = 0.003;
@@ -29,6 +33,11 @@ impl Plugin for Movement {
     }
 }
 
+struct Flip {
+    direction: Vec2,
+    elapsed: u8,
+}
+
 #[derive(Component)]
 pub struct Hero {
     shape: Collider,
@@ -42,15 +51,17 @@ pub struct Hero {
     stats: crate::progression::Stats,
     aim: Vec2,
     grace: u8,
-    air_jump: bool,
+    air_jumps: u8,
+    flip: Option<Flip>,
     buffered: u8,
+    jump_face: Vec2,
     pub grounded: bool,
     pub yaw: f32,
     stride: f32,
     pub landing: u8,
     pub support_y: f32,
     pub placement: u64,
-    pub double_origin: Option<(Vec3, u8)>,
+    pub air_step_origin: Option<(Vec3, u8)>,
 }
 
 impl Default for Hero {
@@ -68,15 +79,17 @@ impl Default for Hero {
             stats: default(),
             aim: Vec2::ZERO,
             grace: GRACE,
-            air_jump: true,
+            air_jumps: MAX_JUMPS - 1,
+            flip: None,
             buffered: 0,
+            jump_face: Vec2::X,
             grounded: true,
             yaw: -0.18,
             stride: 0.,
             landing: 0,
             support_y: 0.,
             placement: 0,
-            double_origin: None,
+            air_step_origin: None,
         }
     }
 }
@@ -108,7 +121,29 @@ impl Hero {
     }
 
     pub fn jumps(&self) -> u8 {
-        u8::from(self.grace > 0) + u8::from(self.air_jump)
+        u8::from(self.grace > 0) + self.air_jumps
+    }
+
+    pub fn can_flip(&self) -> bool {
+        self.jumps() == 1 && !self.combat.diving() && self.combat.life > 0
+    }
+
+    // Sword trails and the animation graph must agree on which pose owns the grip.
+    pub fn visible_swing(&self) -> Option<&Swing> {
+        self.combat.swing.as_ref().filter(|_| self.flip.is_none())
+    }
+
+    pub fn flip_at(&self, alpha: f32) -> Option<f32> {
+        let flip = self.flip.as_ref()?;
+        if self.combat.life == 0 {
+            return None;
+        }
+        let alpha = if self.previous == self.center {
+            1.
+        } else {
+            alpha
+        };
+        Some(f32::from(flip.elapsed - 1) + alpha)
     }
 
     pub fn vertical_speed(&self) -> f32 {
@@ -129,7 +164,8 @@ impl Hero {
     pub fn launch(&mut self, speed: f32) {
         self.grace = 0;
         self.landing = 0;
-        self.air_jump = true;
+        self.air_jumps = MAX_JUMPS - 1;
+        self.flip = None;
         self.grounded = false;
         self.velocity *= 0.25;
         self.velocity.y = speed;
@@ -167,7 +203,7 @@ impl Hero {
             .move_towards(self.aim * speed, acceleration * dt);
         self.velocity.x = flat.x;
         self.velocity.z = flat.y;
-        if self.aim != Vec2::ZERO {
+        if self.aim != Vec2::ZERO && self.flip.is_none() {
             let target = (-self.aim.y).atan2(self.aim.x);
             let diff = target - self.yaw;
             self.yaw = if self.combat.swing.is_some() {
@@ -178,24 +214,49 @@ impl Hero {
         }
     }
 
-    fn jump(&mut self) {
-        if self.buffered == 0 {
-            return;
-        }
-        self.buffered -= 1;
+    fn jump(&mut self, speed: f32) {
         if self.grace > 0 {
             self.grace = 0;
-        } else if self.air_jump {
-            self.air_jump = false;
-            self.double_origin = Some((self.feet(1.), 0));
         } else {
-            return;
+            self.air_jumps -= 1;
+            self.air_step_origin = Some((self.feet(1.), 0));
         }
         self.buffered = 0;
         self.combat.hang = 0;
-        self.velocity.y = JUMP_SPEED * if self.air_jump { 1. } else { self.stats.air };
+        self.velocity.y = speed;
         self.landing = 0;
         self.grounded = false;
+    }
+
+    // A strike keeps its startup and damage window. Its recovery can overlap a
+    // flip, and a new attack can take over without stacking two movement bursts.
+    fn update_flip(&mut self) {
+        if self.flip.is_none() && self.buffered == 0 {
+            return;
+        }
+        if self
+            .combat
+            .swing
+            .as_ref()
+            .is_some_and(|a| a.t < a.kind.data().end)
+        {
+            self.flip = None;
+        } else if self.buffered > 0 && self.can_flip() {
+            self.jump(FLIP_LIFT);
+            self.velocity.x = 0.;
+            self.velocity.z = 0.;
+            self.yaw = (-self.jump_face.y).atan2(self.jump_face.x);
+            self.flip = Some(Flip {
+                direction: self.jump_face,
+                elapsed: 1,
+            });
+        } else if let Some(flip) = &mut self.flip {
+            if flip.elapsed == FLIP_TICKS {
+                self.flip = None;
+            } else {
+                flip.elapsed += 1;
+            }
+        }
     }
 
     pub fn release_input(&mut self) {
@@ -208,13 +269,15 @@ impl Hero {
         self.aim = actions.direction.normalize_or_zero();
         if self.aim != Vec2::ZERO {
             self.combat.face = self.aim;
-            if self.combat.swing.is_some() {
+            if self.combat.swing.is_some() && self.flip.is_none() {
                 self.yaw = (-self.aim.y).atan2(self.aim.x);
             }
         }
         self.combat.read(actions.slots, !self.grounded, slots);
         if actions.jump && !self.combat.diving() {
             self.buffered = BUFFER;
+            // A release or turn can arrive before the next non-frozen step.
+            self.jump_face = self.combat.face;
         }
     }
 
@@ -259,11 +322,13 @@ fn step(
         let moving = alive && h.combat.stop == 0;
         if moving {
             h.landing = h.landing.saturating_sub(1);
-            h.double_origin = h
-                .double_origin
+            h.air_step_origin = h
+                .air_step_origin
                 .and_then(|(pos, age)| (age < 16).then_some((pos, age + 1)));
-            if !h.combat.diving() {
-                h.jump();
+            // Resolve takeoff before selecting ground/air attacks. The third
+            // jump is always airborne, so it can yield to a simultaneous strike.
+            if h.buffered > 0 && !h.combat.diving() && h.jumps() > 1 {
+                h.jump(JUMP_SPEED * if h.grace > 0 { 1. } else { h.stats.air });
             }
             h.combat.begin_for(
                 character.school,
@@ -271,6 +336,8 @@ fn step(
                 progress,
                 matches!(visit.scene, Scene::Field(_)),
             );
+            h.update_flip();
+            h.buffered = h.buffered.saturating_sub(1);
         } else if alive {
             h.combat.stop -= 1;
         }
@@ -347,6 +414,10 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
         let speed = h.combat.swing.as_ref().unwrap().dash_speed();
         sweep.x = h.combat.face.x * speed;
         sweep.z = h.combat.face.y * speed;
+    } else if let Some(flip) = &h.flip {
+        let speed = FLIP_DISTANCE / (f32::from(FLIP_TICKS) * dt);
+        sweep.x = flip.direction.x * speed;
+        sweep.z = flip.direction.y * speed;
     }
     // A grazing capsule-floor contact can consume an entire fast sweep.
     // Start just clear and include that clearance in the downward travel.
@@ -374,20 +445,22 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
         },
     );
     h.center = out.position;
+    let burst = dash || h.flip.is_some();
     if supported {
         if !h.grounded && h.velocity.y < -2. {
             h.landing = 7;
         }
         h.combat.landed();
         h.grace = GRACE;
-        h.air_jump = true;
+        h.air_jumps = MAX_JUMPS - 1;
+        h.flip = None;
         h.support_y = h.center.y - HALF_HEIGHT;
         h.stride += (h.center - h.previous).xz().length();
     } else {
         h.grace = h.grace.saturating_sub(1);
     }
     h.grounded = supported;
-    if dash {
+    if burst {
         h.velocity.y = out.projected_velocity.y;
     } else {
         h.velocity = out.projected_velocity;

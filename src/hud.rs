@@ -6,7 +6,7 @@ use crate::{
     combat::Strike,
     inventory::{Bag, Item, MEDICINE_TICKS},
     loot::Journal,
-    movement::Hero,
+    movement::{Hero, MAX_JUMPS},
     progression::Progress,
     recall::TICKS,
     scene::Arenas,
@@ -407,6 +407,7 @@ fn update(
     let count = arena.remaining();
     let air = !h.grounded;
     let chain = c.can_chain(air);
+    let jumps = h.jumps();
     let stock = bag.count(bag.quick);
     let site = town::nearest_in(v.scene, v.position(h));
     let gate = v.scene.gate_at(v.position(h));
@@ -425,7 +426,7 @@ fn update(
     let disabled = |i: usize| {
         c.life == 0
             || match i {
-                3 => h.jumps() == 0,
+                3 => jumps == 0 || c.diving(),
                 4 => stock == 0 || c.life >= max,
                 5 => {
                     h.recall.ticks == 0
@@ -625,7 +626,8 @@ fn update(
                         let skill = actor.slots()[i].skill(p);
                         skill.name.to_owned()
                     }
-                    3 => format!("跳跃 {}/2", h.jumps()),
+                    3 if h.can_flip() && !disabled(i) => format!("前翻 {jumps}/{MAX_JUMPS}"),
+                    3 => format!("跳跃 {jumps}/{MAX_JUMPS}"),
                     4 if stock == 0 => "缺药".into(),
                     4 => bag.quick.name().into(),
                     _ => "归燕诀".into(),

@@ -45,12 +45,12 @@ cargo build --release --locked
 
 ## 3. 验证记录
 
-本轮在 Apple M4 的 macOS 上使用 Release 构建。离线复测需要本地缓存依赖。第一章另有八项长时回归，需要显式运行。
+在 Apple M4 的 macOS 上使用 Release 构建。三段跳验收通过 307 项常规测试、18 项专项与长时测试、826 项握剑检查。30、60、90、120 Hz 的单帧点按在 24 个逻辑帧内均前进 3 米。未使用前翻的既有战斗回放与基线逐步一致。离线复测需要本地缓存依赖。
 
 ```sh
 cargo fmt --check
 cargo test --release --locked --offline
-cargo test --release --locked --offline endurance -- --ignored --nocapture
+cargo test --release --locked --offline -- --ignored
 python3 tools/check-grip.py
 python3 tools/bake-environment.py --check
 ```
@@ -62,6 +62,7 @@ M1 验收覆盖 169 项常规与 8 项长时回归。[六项委托联测](../src
 | `--login-preview`、`--loading-preview` | 隔离档案、取名、取消退出、进入城镇后键盘退出、启动插画、预热后入场。另测 `--login-preview --quit-at-login` 从登录页直接确认退出，不创建角色 |
 | `--settings-preview --battle`、`--town-preview` | 暂停、改键、帧率与阴影变更、镇内巡览与演武往返 |
 | `--battle-demo`、`--demo` | 战斗 210 帧，移动 270 帧。P0 时与原战斗基准逐帧一致，后续 HUD 已更新 |
+| `--flip-demo` | 青岚庭八向三段跳。每组 60 帧，在第 7、16、25 帧（从 0 起算）点按跳跃，第三次同时点按方向键。记录在 `target/flip-demo/` |
 | `--journey-preview`、`--field-preview` | 行囊、服药、武功、归燕诀、四张野外地图、怪物预警与高等级战斗。对照 `field-187.png` 与 `field-199.png` 的茶棚材质和投影 |
 | `--character-preview` | 鼠标拖动四组实装角色各一圈，覆盖 Lv.1 +0、Lv.50 +15、Lv.200 +0 与 +100。检查八向、场景角色朝向和相机停用 |
 | `--service-preview` | 隔离角色在鸣铁铺从 +14 升至 +15，修炼一点、查看任务、买药、读回存档、检查名帖、当前与未解锁的武功对比，复测 P 独立开关 |
@@ -72,10 +73,11 @@ M1 验收覆盖 169 项常规与 8 项长时回归。[六项委托联测](../src
 
 ## 4. 美术证据和边界
 
-遵循 [AGENTS.md](../AGENTS.md) 和[美术规范](art-style-guide.md)。[角色](../art/kestrel.sculta)与[重剑](../art/daybreak.sculta)源文件、原始 GLB 及 13 段动画保持不变。甲片、加长的剑体、强化光效和居民由程序分件生成。更改模型源文件时按 [Sculta 制作步骤](../README.md#sculta)重建。
+遵循 [AGENTS.md](../AGENTS.md) 和[美术规范](art-style-guide.md)。[角色](../art/kestrel.sculta)与[重剑](../art/daybreak.sculta)造型源文件与原 13 段动画保持不变。[运行时 GLB](../assets/kestrel.glb) 新增 `Flip`，骨架负责收腿抱剑，渲染时整模绕胶囊中心前翻，位移走原有碰撞检测。甲片、加长的剑体、强化光效和居民由程序分件生成。更改模型源文件时按 [Sculta 制作步骤](../README.md#sculta)重建。
 
 | 观察位置 | 实机画面与检查 |
 | --- | --- |
+| 青岚庭 · 前滚翻 | [八方向实机录像](world/screens/triple-jump.mp4) 以 30 帧每秒采样。Lv.1 +0 朝右、右下、下、左下，Lv.200 +100 朝左、左上、上、右上。检查双手握剑、斗笠、强化光效与落地恢复，未逐档录制中间装备 |
 | 青岚庭 · 朝南待机 | [Lv.200 +100](world/screens/hero-200.png) 保留青色斗笠、金边、红巾与重剑。另测 Lv.1 +0、Lv.50 +15、Lv.200 +0 的八向待机、跑动、连斩、举剑、重劈、突进、震地 |
 | 茶马古道 · 朝南施法 | [Lv.200 +100 低画质](world/screens/recall-low.png) 青燕与剑光错开。[一级归燕诀](world/screens/recall.png)与[行囊](world/screens/satchel.png)可对照 |
 | 探索与遮挡 | [客栈前的名牌](world/screens/arrival.png)、[客栈背后的半透明屋檐](world/screens/cover.png) |

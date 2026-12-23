@@ -10,16 +10,32 @@ use std::{path::Path, time::Duration};
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/demo");
 const BATTLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/battle-demo");
+const FLIP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/flip-demo");
+const FLIP_FRAMES: usize = 60;
 #[derive(Resource, Default)]
-pub struct Recording(bool);
+pub enum Recording {
+    #[default]
+    Movement,
+    Battle,
+    Flip,
+}
+impl Recording {
+    fn output(&self) -> (&'static str, usize) {
+        match self {
+            Self::Movement => (DIR, 270),
+            Self::Battle => (BATTLE, BATTLE_FRAMES),
+            Self::Flip => (FLIP, 8 * FLIP_FRAMES),
+        }
+    }
+}
 // Exactly two rounded fixed deltas, including the first recorded frame.
 pub const BATTLE_FRAMES: usize = 210;
 pub fn interval() -> Duration {
     Duration::from_secs_f64(1. / 60.) * 2
 }
-pub fn install(app: &mut App, battle: bool) {
-    app.insert_resource(Recording(battle));
-    std::fs::create_dir_all(if battle { BATTLE } else { DIR }).expect("demo output directory");
+pub fn install(app: &mut App, mode: Recording) {
+    std::fs::create_dir_all(mode.output().0).expect("demo output directory");
+    app.insert_resource(mode);
     app.insert_resource(TimeUpdateStrategy::ManualDuration(interval()))
         .add_systems(
             RunFixedMainLoop,
@@ -79,6 +95,7 @@ fn record(
     mut cmd: Commands,
     mut frame: Local<usize>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
+    player: Single<(&mut Hero, &mut crate::progression::Progress), With<LocalPlayer>>,
     pending: Query<(), With<Screenshot>>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -86,17 +103,49 @@ fn record(
     let Some(i) = frame.checked_sub(100) else {
         return;
     };
-    if i >= if mode.0 { BATTLE_FRAMES } else { 270 } {
+    let (dir, frames) = mode.output();
+    if i >= frames {
         if pending.is_empty() {
             exit.write(AppExit::Success);
         }
         return;
     }
-    *keys = if mode.0 { battle_keys(i) } else { keys_at(i) };
+    *keys = match *mode {
+        Recording::Movement => keys_at(i),
+        Recording::Battle => battle_keys(i),
+        Recording::Flip => {
+            use KeyCode::*;
+            let directions: [&[KeyCode]; 8] = [
+                &[KeyD],
+                &[KeyD, KeyS],
+                &[KeyS],
+                &[KeyS, KeyA],
+                &[KeyA],
+                &[KeyA, KeyW],
+                &[KeyW],
+                &[KeyW, KeyD],
+            ];
+            let (index, step) = (i / FLIP_FRAMES, i % FLIP_FRAMES);
+            if step == 0 {
+                let (mut hero, mut stats) = player.into_inner();
+                hero.reset_to(Hero::default());
+                (stats.level, stats.enhancement) = if index < 4 { (1, 0) } else { (200, 100) };
+                hero.combat.life = stats.stats().max_life;
+            }
+            let mut input = ButtonInput::default();
+            if matches!(step, 7 | 16 | 25) {
+                input.press(Space);
+            }
+            if step == 25 {
+                for &key in directions[index] {
+                    input.press(key);
+                }
+            }
+            input
+        }
+    };
     cmd.spawn(Screenshot::primary_window())
-        .observe(save_to_disk(
-            Path::new(if mode.0 { BATTLE } else { DIR }).join(format!("{i:03}.png")),
-        ));
+        .observe(save_to_disk(Path::new(dir).join(format!("{i:03}.png"))));
 }
 
 pub fn preview(
@@ -178,7 +227,7 @@ pub fn town_preview(
 
 pub fn tour(app: &mut App) {
     std::fs::create_dir_all(Path::new(DIR).with_file_name("qingmo")).expect("town preview folder");
-    app.insert_resource(Recording(false)).add_systems(
+    app.init_resource::<Recording>().add_systems(
         RunFixedMainLoop,
         town_preview
             .before(read_keys)

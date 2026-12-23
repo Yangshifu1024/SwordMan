@@ -51,10 +51,25 @@ def check(clip):
         delta = tuple(a-b for a,b in zip(point,translations[i]))
         return rotate((-x,-y,-z,w),delta)
 
+    def brim_clearance(point):
+        # Distance from the conical canopy and lower rim in hat space.
+        head = inverse("Head", inverse("Chest", point))
+        x,y,z = inverse("Hat", head)
+        radius = math.hypot(x,z)
+        return max(radius-0.519, -0.041-y, (y-0.255+0.5*radius)/math.hypot(1,0.5))
+
     worst = 0.
     overhead = []
     angle = []
     run_tips = []
+    flip_tips = []
+    if name == "Flip":
+        # These rigid pieces stay on the hilt at all weapon levels.
+        guard = []
+        for part in ("Sword_guard","Sword_wings"):
+            mesh = doc["meshes"][nodes[joint[part]]["mesh"]]
+            for primitive in mesh["primitives"]:
+                guard.extend((part,p) for p in set(read(primitive["attributes"]["POSITION"])))
     for frame in range(len(times)):
         translations = {i:n["translation"] for i,n in enumerate(nodes) if "translation" in n}
         rotations = {i:n["rotation"] for i,n in enumerate(nodes) if "rotation" in n}
@@ -73,6 +88,23 @@ def check(clip):
         if clip["name"]=="Run":
             run_tips.append(tip[1])
         crown = local("Chest",local("Head",local("Hat",(0.,0.252,0.))))
+        if name == "Flip":
+            # Worst-case launch at ground level, integrating gravity before
+            # each 60 Hz step. Match the rotation about the capsule centre.
+            u = frame/24
+            roll = -math.tau*u*u*(3-2*u)
+            height = frame*(8.-0.25*(frame+1))/60
+            def clearance_at(point):
+                x,y,_ = point
+                return height + 0.9 + x*math.sin(roll) + (y-0.9)*math.cos(roll)
+            flip_tips.append(clearance_at(tip))
+            assert flip_tips[-1] > 0.2, (name,frame,"blade too low",flip_tips[-1])
+            assert clearance_at(local("Pelvis",crown)) > 0., (name,frame,"hat hits ground")
+            for part,p in guard:
+                point = local("Grip",local("Sword",local(part,p)))
+                assert brim_clearance(point) > 0., (name,frame,part,"guard crosses brim")
+            if 6 <= frame <= 16:
+                assert direction[2] < -0.96, (name,frame,"blade not held across body")
         hands = []
         for side in "RL":
             hand = local("Grip", local("Hand"+side, (0, 0, 0)))
@@ -80,16 +112,13 @@ def check(clip):
             elbow = local("Wrist"+side, (0, -0.35, 0))
             wrist = local("Chest", local("Arm"+side, elbow))
             worst = max(worst, math.dist(hand, wrist))
-            if name in AIR_TIMING or name == "RisingSlash":
-                # Compare the hand in hat space to the conical canopy and
-                # its lower rim, allowing for the radius of the glove.
-                head = inverse("Head", inverse("Chest", hand))
-                x,y,z = inverse("Hat", head)
-                radius = math.hypot(x,z)
-                clearance = max(radius-0.519, -0.041-y, (y-0.255+0.5*radius)/math.hypot(1,0.5))
-                assert clearance > 0.09, (name,frame,side,"glove crosses brim")
+            if name in AIR_TIMING or name in ("RisingSlash","Flip"):
+                assert brim_clearance(hand) > 0.09, (name,frame,side,"glove crosses brim")
                 ankle = local("Pelvis", local("Thigh"+side, local("Shin"+side, (0,-0.38,0))))
-                if name == "RisingSlash" and frame <= 6:
+                if name == "Flip":
+                    if 6 <= frame <= 16:
+                        assert ankle[1] > 0.55, (name,frame,side,"boot is not tucked")
+                elif name == "RisingSlash" and frame <= 6:
                     assert abs(ankle[1]-0.1025) < 1e-5, (name,frame,side,"boot left floor too early")
                 elif name in AIR_TIMING or frame >= 10:
                     assert ankle[1] > 0.23, (name,frame,side,"boot is not tucked")
@@ -113,6 +142,9 @@ def check(clip):
         sway=max(abs(a-b) for a,b in zip(run_tips, run_tips[1:]))
         assert sway<0.04, ("running blade jitter",sway)
         print(f"Run: max sword-tip movement per frame {sway*100:.2f} cm at Lv. 100")
+    if flip_tips:
+        assert len(times) == 25 and abs(times[-1][0]*60 - 24) < 1e-5
+        print(f"Flip: minimum extended sword-tip clearance {min(flip_tips):.3f} m")
     if clip["name"] in ("Slash01","Slash02","Heavy","Lunge","Plunge"):
         assert overhead and min(angle[max(overhead):]) < 0, (clip["name"],"expected overhead chop")
         print(f"{clip['name']}: both hands above crown on frames {overhead}")
@@ -135,7 +167,7 @@ def check_air_links():
 
 
 if __name__ == "__main__":
-    assert len(doc["animations"]) == 13
+    assert len(doc["animations"]) == 14 and any(c["name"] == "Flip" for c in doc["animations"])
     assert all(joint[n] in nodes[joint["Grip"]]["children"] for n in ("Sword","HandL","HandR"))
     check_air_links()
     print(sum(check(clip) for clip in doc["animations"]), "grip checks passed")

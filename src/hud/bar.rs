@@ -72,6 +72,7 @@ pub(super) fn key_size(slot: usize, caption: &str) -> f32 {
 #[test]
 fn air_and_medicine_cues_keep_the_rebound_keys_and_last_cooldown_tick() {
     let mut settings = Settings::default();
+    settings.keys[4] = KeyCode::ShiftLeft;
     settings.keys[5] = KeyCode::KeyU;
     settings.keys[6] = KeyCode::KeyI;
     settings.extra[0] = KeyCode::KeyO;
@@ -81,6 +82,7 @@ fn air_and_medicine_cues_keep_the_rebound_keys_and_last_cooldown_tick() {
     hero.combat.air_count = 2;
     assert_eq!(caption(0, &settings, &hero, true, 0), "U  续 2/3");
     assert_eq!(caption(1, &settings, &hero, false, 0), "I  震地");
+    assert_eq!(caption(3, &settings, &hero, false, 0), "L Shift");
     assert_eq!(caption(4, &settings, &hero, false, 9900), "O  ×9900");
     assert_eq!(countdown(MEDICINE_TICKS), "3.0s");
     assert_eq!(countdown(crate::combat::COOLDOWN.into()), "0.5s");

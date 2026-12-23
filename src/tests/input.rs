@@ -21,10 +21,51 @@ fn a_single_frame_tap_survives_zero_ticks_and_is_not_repeated_on_catch_up() {
         advance(&mut app, 1, &[Space, KeyJ]);
         advance(&mut app, hz / 5 - 1, &[]);
         let h = hero(&app);
-        assert_eq!(h.jumps(), 1, "{hz} Hz");
+        assert_eq!(h.jumps(), 2, "{hz} Hz");
         let swing = h.combat.swing.as_ref().unwrap();
         assert_eq!((swing.kind, swing.t), (Strike::Air1, 12), "{hz} Hz");
     }
+}
+
+#[test]
+fn a_single_frame_flip_tap_moves_the_same_distance_across_render_rates() {
+    let mut reference = None;
+    for hz in [60, 30, 90, 120] {
+        let mut app = world();
+        double_jump(&mut app);
+        render_at(&mut app, hz);
+        let start = feet(&app);
+        advance(&mut app, 1, &[Space, KeyW]);
+        advance(&mut app, 2 * hz / 5 - 1, &[]);
+        let delta = feet(&app) - start;
+        assert_eq!(hero(&app).jumps(), 0);
+        assert!(
+            delta.xz().abs_diff_eq(Vec2::NEG_Y * 3., 0.01),
+            "{hz} Hz {delta:?}"
+        );
+        assert!(
+            delta.abs_diff_eq(*reference.get_or_insert(delta), 0.001),
+            "{hz} Hz"
+        );
+    }
+}
+
+#[test]
+fn focus_loss_freezes_an_airborne_flip_and_resume_finishes_it() {
+    let mut app = world();
+    let window = app.world_mut().spawn(Window::default()).id();
+    double_jump(&mut app);
+    let start = feet(&app);
+    advance(&mut app, 6, &[Space, KeyD]);
+    let paused = feet(&app);
+    assert!(paused.x > start.x);
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+    advance(&mut app, 30, &[KeyA]);
+    assert_eq!(feet(&app), paused);
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+    advance(&mut app, 18, &[]);
+    assert!((feet(&app) - start).xz().abs_diff_eq(Vec2::X * 3., 0.01));
+    assert_eq!(hero(&app).jumps(), 0);
 }
 
 #[test]
@@ -96,7 +137,7 @@ fn court_entry_and_exit_are_resolved_in_order_within_one_tick() {
 }
 
 #[test]
-fn only_a_new_command_for_the_right_character_spends_the_air_jump() {
+fn only_a_new_command_for_the_right_character_spends_an_air_jump() {
     let mut app = world();
     let actor = CharacterId(2);
     let second = app
@@ -108,11 +149,13 @@ fn only_a_new_command_for_the_right_character_spends_the_air_jump() {
         ..default()
     };
     for (recipient, sequence, remaining) in [
-        (actor, 2, 1),
-        (actor, 2, 1),
-        (actor, 1, 1),
-        (CharacterId(3), 3, 1),
-        (actor, 3, 0),
+        (actor, 2, 2),
+        (actor, 2, 2),
+        (actor, 1, 2),
+        (CharacterId(3), 3, 2),
+        (actor, 3, 1),
+        (actor, 3, 1),
+        (actor, 4, 0),
     ] {
         app.world_mut()
             .resource_mut::<InputQueue>()
@@ -127,7 +170,7 @@ fn only_a_new_command_for_the_right_character_spends_the_air_jump() {
             remaining,
             "{recipient:?} sequence {sequence}"
         );
-        assert_eq!(hero(&app).jumps(), 2);
+        assert_eq!(hero(&app).jumps(), 3);
     }
 }
 

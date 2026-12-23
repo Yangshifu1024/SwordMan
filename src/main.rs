@@ -57,7 +57,8 @@ use bevy::prelude::*;
 
 fn main() {
     let launched = web_time::Instant::now();
-    let demo = std::env::args().any(|a| a == "--demo");
+    let flip_demo = std::env::args().any(|a| a == "--flip-demo");
+    let demo = flip_demo || std::env::args().any(|a| a == "--demo");
     let battle_demo = std::env::args().any(|a| a == "--battle-demo");
     let practice = std::env::args().any(|a| a == "--practice");
     let battle = std::env::args().any(|a| a == "--battle");
@@ -240,7 +241,14 @@ fn main() {
     } else if profile {
         profile::install(&mut app, launched);
     } else if demo || battle_demo {
-        demo::install(&mut app, battle_demo);
+        let mode = if battle_demo {
+            demo::Recording::Battle
+        } else if flip_demo {
+            demo::Recording::Flip
+        } else {
+            demo::Recording::Movement
+        };
+        demo::install(&mut app, mode);
     } else if std::env::args().any(|a| a == "--town-preview") {
         demo::tour(&mut app);
     } else if std::env::args().any(|a| a == "--preview") {

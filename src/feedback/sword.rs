@@ -71,16 +71,14 @@ impl Paint {
         if let Some((impact, age)) = c.wave {
             self.shock(impact, age);
         }
-        let attack = c
-            .swing
-            .as_ref()
-            .map(|s| (scene, hero.placement, s.started_at, s.kind));
+        let swing = hero.visible_swing();
+        let attack = swing.map(|s| (scene, hero.placement, s.started_at, s.kind));
         if attack != trail.attack || c.face != trail.face || c.tick == 0 {
             trail.samples.clear();
             trail.face = c.face;
             trail.attack = attack;
         }
-        let Some(s) = &c.swing else { return };
+        let Some(s) = swing else { return };
         let motion = s.kind.data();
         let f = s.frame();
         if f >= motion.end + 6 {

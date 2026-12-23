@@ -1,7 +1,7 @@
 use crate::{
     character::LocalPlayer,
     combat::Strike,
-    movement::{Hero, JUMP_SPEED},
+    movement::{FLIP_TICKS, HALF_HEIGHT, Hero, JUMP_SPEED},
     scene::Scene,
     town::Visit,
 };
@@ -228,6 +228,7 @@ fn bind(
         let clips: Vec<_> = ["Idle", "Run", "Jump", "Jump", "Land"]
             .into_iter()
             .chain(Strike::ALL.map(|k| k.data().clip))
+            .chain(["Flip"])
             .map(|name| {
                 graph.add_clip_with_mask(model.named_animations[name].clone(), mask, 1., graph.root)
             })
@@ -260,7 +261,8 @@ fn pose(
     model.translation = hero.feet(alpha);
     // A slight side-on guard keeps the blade visible when running along the view axis.
     let guard_angle = 0.36 * hero.yaw.sin().powi(6);
-    let attack = hero.combat.swing.as_ref();
+    let flip = hero.flip_at(alpha);
+    let attack = hero.visible_swing();
     let dir = hero.combat.face;
     let yaw = if attack.is_some() {
         (-dir.y).atan2(dir.x)
@@ -270,6 +272,16 @@ fn pose(
     model.rotation = Quat::from_rotation_y(yaw);
     if hero.combat.life == 0 {
         model.rotation *= Quat::from_rotation_z(-1.32);
+    } else if let Some(frame) = flip {
+        // Rotate the entire rig (including both hands and the equipped sword)
+        // about the capsule centre. Local +X is forward, +Y is up.
+        let t = frame / f32::from(FLIP_TICKS);
+        let turn = -std::f32::consts::TAU * t * t * (3. - 2. * t);
+        let guard = guard_angle * (2. * t - 1.).powi(6);
+        let rotation = Quat::from_rotation_y(hero.yaw - guard) * Quat::from_rotation_z(turn);
+        let pivot = Vec3::Y * HALF_HEIGHT;
+        model.rotation = rotation;
+        model.translation += pivot - rotation * pivot;
     }
 
     let (clip, frame) = if hero.recall.ticks > 0 {
@@ -281,8 +293,10 @@ fn pose(
             (t / 36.).clamp(0., 1.)
                 * (3.35 + 0.33 * (t / 20.).sin() + 1.4 * ((t - 252.) / 48.).max(0.)),
         )
+    } else if let Some(frame) = flip {
+        (5 + Strike::ALL.len(), frame)
     } else if !hero.grounded {
-        let index = if hero.jumps() == 0 { 3 } else { 2 };
+        let index = if hero.jumps() <= 1 { 3 } else { 2 };
         (
             index,
             ((JUMP_SPEED - hero.vertical_speed()) * 2.).clamp(0., 36.),
@@ -416,7 +430,7 @@ fn markers(
                 }
             }
             Marker::AirStep => {
-                if let Some((pos, age)) = hero.double_origin {
+                if let Some((pos, age)) = hero.air_step_origin {
                     let phase = age as f32 / 16.;
                     transform.translation = pos + Vec3::Y * 0.05;
                     transform.scale = Vec3::splat(0.75 + phase * 1.2);

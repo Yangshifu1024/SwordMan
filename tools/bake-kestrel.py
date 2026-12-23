@@ -179,6 +179,7 @@ def pose(clip, t, length):
     dx, sink, lean, wx, wy, blade, depth = GUARD
     feet = [(0.242,0,0), (-0.236,0,0)]
     wind, wave, pitch = 0., p, 0.
+    cant = 0.
     if clip == "Idle":
         sink = 0.014*math.cos(p)
         lean += 1.8*math.sin(p)
@@ -200,12 +201,31 @@ def pose(clip, t, length):
         wx, wy = 0.47+0.016*math.cos(p), -0.242+0.022*math.sin(2*p)
         blade, depth = 53-1.6*math.cos(2*p), 0.068+0.01*math.sin(p)
         wind = 1.
-    elif clip == "Jump":
-        up,back,lean,blade,depth = keys(t,[(0,0,0,16,53,0.08),(9,0.39,0.32,23,40,0.06),
+    elif clip in ("Jump","Flip"):
+        # The flip starts at 8 m/s. Match the Jump sample at either end
+        # using the same velocity-to-frame conversion as the game.
+        jump = t if clip == "Jump" else t + (9.25-8.)*2
+        wave = math.tau*jump/36
+        up,back,lean,blade,depth = keys(jump,[(0,0,0,16,53,0.08),(9,0.39,0.32,23,40,0.06),
                          (19,0.44,0.31,11,42,0.07),(30,0.22,0.13,-5,66,0.126),(36,0,0,5,55,0.078)])
         feet = [(0.235+up*0.22,up,-up*50),(-0.228-back*0.63,back,-back*140)]
-        wx, wy = 0.424, -0.182+0.125*math.sin(p/2)
-        wind = 0.66 - math.cos(p/2)
+        wx, wy = 0.424, -0.182+0.125*math.sin(wave/2)
+        wind = 0.66 - math.cos(wave/2)
+        if clip == "Flip":
+            # Bring the rear knee forward and fold over the leading knee.
+            # Hold the long blade across the body until it clears the floor.
+            tuck, = keys(t, [(0,0.),(6,1.),(16,1.),(24,0.)])
+            def fold(a,b):
+                return a + (b-a)*tuck
+            feet = [tuple(map(fold,foot,target)) for foot,target in
+                    zip(feet,[(0.116,0.523,-54),(-0.064,0.458,-78)])]
+            lean, blade, depth = fold(lean,35), fold(blade,38), fold(depth,0.04)
+            # Reach over the knee and tip the brim up as the guard passes.
+            reach = 4*tuck*(1-tuck)
+            wx, wy = fold(wx,0.32)+0.095*reach, fold(wy,-0.08)
+            blade -= 15*reach
+            wind, pitch = fold(wind,0.9), 15*math.sqrt(reach)-14*tuck
+            cant = math.radians(75)*tuck
     elif clip == "Land":
         sink, lean, blade, depth = keys(t,[(0,0,5,55,0.078),(2,0.147,23,40,0.057),(7,0,8,58,0.073)])
         wave = p/3
@@ -267,11 +287,14 @@ def pose(clip, t, length):
     direction = math.radians(blade)
     angles["Grip"] = blade
     rotations = {joint:qz(value) for joint,value in angles.items()}
+    if cant:
+        rotations["Grip"] = product(qz(blade),(0,math.sin(cant/2),0,math.cos(cant/2)))
     for side,sign in (("R",1),("L",-1)):
         sx, _, sz = BONES["Arm"+side][1:]
         offset = BONES["Hand"+side][1]
-        target = (wx+offset*math.cos(direction)-sx*math.cos(tilt),
-                  wy+offset*math.sin(direction)-sx*math.sin(tilt),depth-sz)
+        planar = offset*math.cos(cant)
+        target = (wx+planar*math.cos(direction)-sx*math.cos(tilt),
+                  wy+planar*math.sin(direction)-sx*math.sin(tilt),depth-offset*math.sin(cant)-sz)
         arm,forearm = arms(target,sign,lift)
         rotations["Arm"+side]=product(qz(lean),arm)
         rotations["Wrist"+side]=product((-arm[0],-arm[1],-arm[2],arm[3]),forearm)
@@ -351,7 +374,7 @@ def bake():
         return len(doc["accessors"])-1
 
     doc["animations"]=[]
-    ticks={"Idle":144,"Run":28,"Jump":36,"Land":7,**{k:v[-1][0] for k,v in ATTACKS.items()}}
+    ticks={"Idle":144,"Run":28,"Jump":36,"Land":7,**{k:v[-1][0] for k,v in ATTACKS.items()},"Flip":24}
     for clip,length in ticks.items():
         frames=list(range(0,length+1,4 if clip=="Idle" else 1))
         samples=[pose(clip,t,length) for t in frames]

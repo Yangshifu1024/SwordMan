@@ -143,23 +143,143 @@ fn equal_speed_in_all_screen_directions() {
     }
 }
 
+fn double_jump(app: &mut App) {
+    for _ in 0..2 {
+        advance(app, 1, &[Space]);
+        advance(app, 17, &[]);
+    }
+    assert!(hero(app).can_flip());
+}
+
 #[test]
-fn hold_does_not_repeat_and_third_jump_is_rejected() {
+fn hold_does_not_repeat_and_fourth_jump_is_rejected() {
     let mut app = world();
+    assert_eq!(hero(&app).jumps(), 3);
     advance(&mut app, 18, &[Space]);
     assert!((1.3..1.45).contains(&feet(&app).y));
-    assert_eq!(hero(&app).jumps(), 1);
+    assert_eq!(hero(&app).jumps(), 2);
+    assert!(!hero(&app).can_flip());
     advance(&mut app, 1, &[]);
     advance(&mut app, 12, &[Space]);
+    assert_eq!(hero(&app).jumps(), 1);
+    assert!(hero(&app).can_flip());
+    assert!(feet(&app).y > 2.5);
+    advance(&mut app, 1, &[]);
+    advance(&mut app, 1, &[Space]);
     assert_eq!(hero(&app).jumps(), 0);
+    assert!(!hero(&app).can_flip());
+    assert!(hero(&app).vertical_speed() > 0.);
     advance(&mut app, 1, &[]);
     let v = hero(&app).vertical_speed();
     advance(&mut app, 1, &[Space]);
     assert!(hero(&app).vertical_speed() < v);
-    assert!(feet(&app).y > 2.5);
+    assert_eq!(hero(&app).jumps(), 0);
     advance(&mut app, 54, &[Space]);
     assert!(hero(&app).grounded);
-    assert_eq!(hero(&app).jumps(), 2);
+    assert_eq!(hero(&app).jumps(), 3);
+}
+
+#[test]
+fn flip_uses_new_direction_or_last_facing_and_normalizes_diagonals() {
+    for (keys, direction) in [
+        (&[Space][..], Vec2::NEG_X),
+        (&[Space, KeyD], Vec2::X),
+        (&[Space, KeyD, KeyW], Vec2::new(1., -1.).normalize()),
+    ] {
+        let mut app = world();
+        double_jump(&mut app);
+        advance(&mut app, 4, &[KeyA]);
+        assert!(hero(&app).velocity.x < 0.);
+        let start = feet(&app);
+        advance(&mut app, 1, keys);
+        assert!((feet(&app) - start).xz().dot(direction) > 0.);
+        advance(&mut app, 23, &[]);
+        let delta = (feet(&app) - start).xz();
+        assert!(
+            delta.abs_diff_eq(direction * 3., 0.01),
+            "{keys:?} {delta:?}"
+        );
+    }
+}
+
+#[test]
+fn flip_grants_no_damage_or_invulnerability_and_preserves_cooldowns() {
+    let mut app = world();
+    guards(&mut app, &[(1., 0.)]);
+    for _ in 0..2 {
+        advance(&mut app, 1, &[Space]);
+        advance(&mut app, 1, &[]);
+    }
+    let actor = local_entity(&app);
+    app.world_mut()
+        .get_mut::<Hero>(actor)
+        .unwrap()
+        .combat
+        .cooldown = [30, 28, 26];
+    advance(&mut app, 1, &[Space]);
+    for _ in 0..23 {
+        let combat = &hero(&app).combat;
+        assert!(combat.swing.is_none());
+        assert_eq!(combat.invulnerable, 0);
+        advance(&mut app, 1, &[]);
+    }
+    assert_eq!(hero(&app).combat.cooldown, [6, 4, 2]);
+    assert_eq!(mobs(&app)[0].hp, 96);
+}
+
+#[test]
+fn airborne_attacks_can_start_during_a_flip() {
+    for (key, strike) in [
+        (KeyJ, Strike::Air1),
+        (KeyK, Strike::Plunge),
+        (KeyL, Strike::Dash),
+    ] {
+        let mut app = world();
+        double_jump(&mut app);
+        advance(&mut app, 4, &[Space]);
+        assert!(hero(&app).flip_at(1.).is_some());
+        advance(&mut app, 1, &[key]);
+        assert_eq!(hero(&app).visible_swing().unwrap().kind, strike);
+        assert!(hero(&app).flip_at(1.).is_none());
+        assert_eq!(hero(&app).jumps(), 0);
+    }
+}
+
+#[test]
+fn buffered_flip_keeps_the_pressed_direction_and_waits_for_the_last_active_hit() {
+    let mut app = world();
+    double_jump(&mut app);
+    let end = Strike::Air1.data().end as usize;
+    advance(&mut app, 1, &[KeyJ]);
+    advance(&mut app, end - 3, &[]);
+    advance(&mut app, 1, &[Space, KeyA]);
+    advance(&mut app, 1, &[KeyD]);
+    let last = hero(&app).visible_swing().unwrap();
+    assert_eq!(last.frame() as usize, end - 1);
+    assert!(hero(&app).can_flip());
+    let start = feet(&app);
+    advance(&mut app, 1, &[KeyD]);
+    assert_eq!(hero(&app).flip_at(0.5), Some(0.5));
+    assert!(hero(&app).visible_swing().is_none());
+    assert_eq!(hero(&app).combat.air_count, 1);
+    advance(&mut app, 23, &[KeyD]);
+    assert!((feet(&app).x - start.x + 3.).abs() < 0.01);
+    advance(&mut app, 1, &[KeyD]);
+    assert!(hero(&app).flip_at(1.).is_none());
+    assert!(feet(&app).x > start.x - 3.);
+}
+
+#[test]
+fn third_jump_cannot_interrupt_plunge() {
+    let mut app = world();
+    double_jump(&mut app);
+    advance(&mut app, 1, &[KeyK]);
+    assert!(hero(&app).combat.diving());
+    advance(&mut app, 1, &[Space]);
+    assert!(hero(&app).combat.diving());
+    assert_eq!(hero(&app).jumps(), 1);
+    advance(&mut app, 20, &[]);
+    assert!(hero(&app).grounded && hero(&app).combat.wave.is_some());
 }
 
 #[test]
@@ -224,8 +344,13 @@ fn walls_slide_without_restoring_a_spent_jump() {
     advance(&mut app, 1, &[KeyD, KeyS, Space]);
     advance(&mut app, 16, &[KeyD, KeyS]);
     advance(&mut app, 16, &[KeyD, KeyS, Space]);
-    assert_eq!(hero(&app).jumps(), 0);
+    assert_eq!(hero(&app).jumps(), 1);
     assert!((feet(&app).x - corner.x).abs() < 0.01 && feet(&app).z > 1.5);
+    advance(&mut app, 1, &[KeyD, KeyS]);
+    let before_flip = feet(&app);
+    advance(&mut app, 12, &[KeyD, KeyS, Space]);
+    assert_eq!(hero(&app).jumps(), 0);
+    assert!((feet(&app).x - corner.x).abs() < 0.01 && feet(&app).z > before_flip.z);
     for _ in 0..120 {
         advance(&mut app, 1, &[KeyD, KeyS]);
         let p = feet(&app);
@@ -251,14 +376,13 @@ fn late_jump_off_a_ledge_keeps_the_air_jump() {
     advance(&mut app, 2, &[KeyS]);
     advance(&mut app, 1, &[KeyS, Space]);
     assert!(hero(&app).vertical_speed() > 8.);
-    assert_eq!(hero(&app).jumps(), 1);
+    assert_eq!(hero(&app).jumps(), 2);
 }
 
 #[test]
 fn press_just_before_landing_is_buffered_once() {
     let mut app = world();
-    advance(&mut app, 1, &[Space]);
-    advance(&mut app, 17, &[]);
+    double_jump(&mut app);
     advance(&mut app, 1, &[Space]);
     for _ in 0..50 {
         advance(&mut app, 1, &[]);
@@ -270,7 +394,7 @@ fn press_just_before_landing_is_buffered_once() {
     advance(&mut app, 1, &[Space]);
     advance(&mut app, 6, &[]);
     assert!(hero(&app).vertical_speed() > 5.);
-    assert_eq!(hero(&app).jumps(), 1);
+    assert_eq!(hero(&app).jumps(), 2);
     advance(&mut app, 42, &[]);
     assert!(hero(&app).grounded);
 }
@@ -465,7 +589,7 @@ fn full_chain_then_wave() {
     assert_eq!(hero(&app).combat.chain, 6);
     assert_eq!(hero(&app).combat.swing.as_ref().unwrap().kind, Strike::Air3);
     assert!(hero(&app).combat.hang > 0 && mobs(&app)[0].hang > 0);
-    assert!(!hero(&app).grounded && hero(&app).jumps() == 1);
+    assert!(!hero(&app).grounded && hero(&app).jumps() == 2);
     advance(&mut app, 1, &[KeyK, KeyJ]);
     for _ in 0..40 {
         advance(&mut app, 1, &[]);
@@ -638,7 +762,7 @@ fn jump_dodges_an_incoming_guard_and_plunge_beats_buffered_slashes() {
     }
     assert!(hero(&app).combat.diving());
     advance(&mut app, 1, &[Space, KeyL]);
-    assert!(hero(&app).combat.diving() && hero(&app).jumps() == 1);
+    assert!(hero(&app).combat.diving() && hero(&app).jumps() == 2);
     for _ in 0..30 {
         if hero(&app).grounded {
             break;
@@ -813,8 +937,12 @@ fn custom_keys_drive_movement_jump_and_all_three_attacks() {
     }
     let mut app = world();
     app.world_mut().resource_mut::<Settings>().keys.swap(0, 4);
-    advance(&mut app, 3, &[KeyW]);
-    assert!(!hero(&app).grounded);
+    for remaining in [2, 1, 0] {
+        advance(&mut app, 3, &[KeyW]);
+        assert!(!hero(&app).grounded);
+        assert_eq!(hero(&app).jumps(), remaining);
+        advance(&mut app, 1, &[]);
+    }
 }
 
 #[test]
