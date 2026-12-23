@@ -1,6 +1,6 @@
 //! Non-modal hunting controls in the strip between life/FPS and loot history.
 //! All start/stop requests still pass through the normal local input adapter.
-use super::{Halt, Pilot};
+use super::{Halt, Pilot, recommend};
 use crate::{
     character::LocalPlayer,
     hud::{self, Ink},
@@ -8,7 +8,9 @@ use crate::{
     inventory::Bag,
     movement::Hero,
     panels::Panels,
-    scene::Scene,
+    progression::Progress,
+    quests::Quests,
+    scene::{Arenas, Scene},
     settings::{Menu, Settings},
     town::Visit,
 };
@@ -61,6 +63,7 @@ enum Caption {
 struct State {
     expanded: bool,
     running: bool,
+    suggestion: Option<(u16, bool, String)>,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -93,6 +96,7 @@ struct OverlayContext<'w, 's> {
     panels: Res<'w, Panels>,
     menu: Res<'w, Menu>,
     halt: Res<'w, Halt>,
+    arenas: Res<'w, Arenas>,
     loading: Option<Res<'w, crate::loading::Loading>>,
     login: Option<Res<'w, crate::login::Login>>,
 }
@@ -287,8 +291,17 @@ fn net(gold: u64, spent: u64) -> i128 {
     i128::from(gold) - i128::from(spent)
 }
 
+type Hunter<'a> = (
+    &'a Hero,
+    &'a Visit,
+    &'a Bag,
+    &'a Pilot,
+    &'a Progress,
+    &'a Quests,
+);
+
 fn draw(
-    actor: Single<(&Hero, &Visit, &Bag, &Pilot), With<LocalPlayer>>,
+    actor: Single<Hunter<'_>, With<LocalPlayer>>,
     context: OverlayContext,
     settings: Res<Settings>,
     mut state: ResMut<State>,
@@ -301,7 +314,7 @@ fn draw(
         &mut BorderColor,
     )>,
 ) {
-    let (h, v, bag, pilot) = *actor;
+    let (h, v, bag, pilot, progress, quests) = *actor;
     let view = context.window.resolution.size();
     let scale = hud::scale(view);
     let show =
@@ -309,6 +322,21 @@ fn draw(
     if state.running != pilot.active {
         state.running = pilot.active;
         state.expanded = false;
+    }
+    if pilot.status() != recommend::RELOCATE {
+        state.suggestion = None;
+    } else if let Some(camp) = pilot.camp
+        && state.suggestion.as_ref().is_none_or(|(level, north, _)| {
+            (*level, *north) != (progress.level, quests.north_open())
+        })
+    {
+        let north = quests.north_open();
+        let mobs = &context.arenas.get(Scene::Field(camp.region)).mobs;
+        state.suggestion = Some((
+            progress.level,
+            north,
+            recommend::hint(camp, progress.level, north, mobs),
+        ));
     }
     let has_status = context.halt.0 || pilot.enabled() || pilot.status() != "尚未开启";
     for (part, mut node, mut transform) in &mut parts {
@@ -403,7 +431,9 @@ fn draw(
             ),
             Caption::Status if has_status => {
                 tint.set_if_neq(TextColor(if pilot.enabled() { GOLD } else { RED }));
-                let value = if pilot.enabled() {
+                let value = if let Some((_, _, suggestion)) = &state.suggestion {
+                    suggestion.clone()
+                } else if pilot.enabled() {
                     format!(
                         "{}    ·    {}    ·    {} 斩",
                         pilot.status(),

@@ -238,6 +238,23 @@ const SUN_COURT: Tour = Tour {
 
 fn route(flag: &str) -> Option<Tour> {
     match flag {
+        "--world-preview" => Some(Tour {
+            cuts: &[(1, Chama, 0., 13., 15), (10, Pine, 0., 13., 15)],
+            buttons: &[
+                (17, 17, KeyCode::KeyM),
+                (24, 24, KeyCode::Tab),
+                (30, 30, KeyCode::ArrowLeft),
+                (34, 34, KeyCode::Enter),
+                (40, 40, KeyCode::Enter),
+            ],
+            shots: &[
+                (7, "world-road"),
+                (22, "world-region-map"),
+                (29, "world-overview-map"),
+                (38, "world-confirm-map"),
+                (86, "world-arrive"),
+            ],
+        }),
         "--field-preview" => Some(FIELD),
         "--pine-preview" => Some(RIDGE),
         "--reed-preview" => Some(MARSH),
@@ -317,6 +334,11 @@ fn advance(
                 (feet.x - 56.).abs() < 1. && (92.0..134.).contains(&feet.z) && feet.y > 2.5,
                 "failed to climb the timber walk, feet at {feet:?}"
             );
+        }
+        if *name == "world-arrive" {
+            assert_eq!(v.scene, Scene::Field(Chama));
+            assert!(!v.map);
+            assert!(v.position(&h).distance(vec2(0., 13.)) < 0.1);
         }
         if name.ends_with("-map") {
             assert!(v.map, "failed to open the map for {name}");

@@ -46,6 +46,7 @@ mod terrain;
 mod town;
 mod view;
 mod wardrobe_preview;
+mod waypoints;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod wild;
@@ -209,6 +210,7 @@ fn main() {
     outfit::install(&mut app);
     panels::install(&mut app);
     compass::install(&mut app);
+    waypoints::install(&mut app);
     nameplates::install(&mut app);
     chime::install(&mut app);
     auto::install(&mut app);

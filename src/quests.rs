@@ -1,6 +1,9 @@
 //! City-specific quest state. Kill credit, collected quantities, permanent
 //! story flags and one-time reward claims have separate lifetimes.
 mod chixia;
+mod journal;
+mod legacy;
+use journal::Tracking;
 mod story;
 use crate::{
     inventory::{Bag, Item, Stack},
@@ -128,15 +131,45 @@ pub enum Quest {
     Sun,
 }
 
+/// A chapter can present any number of tasks, with stable IDs independent
+/// of where they appear in the journal.
+#[derive(Clone, Copy)]
+pub struct Chapter(&'static [Quest]);
+
+impl std::ops::Deref for Chapter {
+    type Target = [Quest];
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}
+
+impl IntoIterator for Chapter {
+    type Item = Quest;
+    type IntoIter = std::iter::Copied<std::slice::Iter<'static, Quest>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter().copied()
+    }
+}
+
 pub(crate) struct Details {
     pub name: &'static str,
     pub level: u16,
     pub task: &'static str,
+    /// Total of repeatable credits and ordered, one-time observations.
     pub target: u16,
+    inspections: u16,
     pub npc: Npc,
     pub xp: u64,
     pub gold: u64,
     pub goods: Stack,
+}
+
+impl Details {
+    fn quantity(&self) -> u16 {
+        self.target - self.inspections
+    }
 }
 
 impl Quest {
@@ -148,10 +181,10 @@ impl Quest {
         Self::Reed,
         Self::Gorge,
     ];
-    pub const fn at(city: City) -> [Self; 6] {
-        match city {
-            City::Qingmo => Self::ALL,
-            City::Chixia => [
+    pub const fn at(city: City) -> Chapter {
+        Chapter(match city {
+            City::Qingmo => &Self::ALL,
+            City::Chixia => &[
                 Self::Letter,
                 Self::Cart,
                 Self::WaterMap,
@@ -159,7 +192,7 @@ impl Quest {
                 Self::Sluice,
                 Self::Sun,
             ],
-        }
+        })
     }
     pub const fn city(self) -> City {
         match self {
@@ -171,14 +204,16 @@ impl Quest {
             }
         }
     }
-    fn prerequisite(self) -> Option<Quest> {
+    fn prerequisites(self) -> &'static [Quest] {
+        use Quest::*;
         match self {
-            Self::Cart => Some(Self::Letter),
-            Self::WaterMap => Some(Self::Cart),
-            Self::Oasis => Some(Self::WaterMap),
-            Self::Sluice => Some(Self::Oasis),
-            Self::Sun => Some(Self::Sluice),
-            _ => None,
+            Gorge => &[Pine, Reed],
+            Cart => &[Letter],
+            WaterMap => &[Cart],
+            Oasis => &[WaterMap],
+            Sluice => &[Oasis],
+            Sun => &[Sluice],
+            _ => &[],
         }
     }
     pub fn details(self) -> Details {
@@ -321,6 +356,7 @@ impl Quest {
             level,
             task,
             target,
+            inspections: 0,
             npc,
             xp,
             gold,
@@ -346,15 +382,14 @@ impl Quest {
 #[serde(default)]
 pub struct Quests {
     active: BTreeMap<Quest, u16>,
+    /// One-based index of the last verified, consecutive observation.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    inspected: BTreeMap<Quest, u16>,
     claimed: BTreeSet<Quest>,
-    tracked: Option<Quest>,
-    muted: bool,
+    #[serde(flatten)]
+    tracking: Tracking,
     iron_down: bool,
     rescued: bool,
-    // Original fields stay untouched so saves can resume the first city's
-    // exact tracking selection after a round trip to the second.
-    chixia_tracked: Option<Quest>,
-    chixia_muted: bool,
     sun_defeated: bool,
 }
 
@@ -369,10 +404,7 @@ pub enum Stage {
 impl Quests {
     pub fn validate(&self) -> Result<(), String> {
         if self.rescued && !self.iron_down
-            || self.tracked.is_some_and(|q| q.city() != City::Qingmo)
-            || self
-                .chixia_tracked
-                .is_some_and(|q| q.city() != City::Chixia)
+            || !self.tracking.valid()
             || self.active.get(&Quest::Letter).is_some_and(|&n| n != 1)
             || self.claimed.contains(&Quest::Sun) && !self.sun_defeated
             || self
@@ -382,7 +414,10 @@ impl Quests {
             || self
                 .active
                 .iter()
-                .any(|(&q, &n)| n > q.details().target || self.claimed.contains(&q))
+                .any(|(&q, &n)| n > q.details().quantity() || self.claimed.contains(&q))
+            || self.inspected.iter().any(|(&q, &step)| {
+                !self.active.contains_key(&q) || step == 0 || step > q.details().inspections
+            })
             || self
                 .claimed
                 .iter()
@@ -402,10 +437,16 @@ impl Quests {
     fn available(&self, q: Quest) -> bool {
         match q {
             Quest::Pine | Quest::Reed => self.rescued,
-            Quest::Gorge => self.north_open(),
-            _ => q.prerequisite().is_none_or(|p| self.claimed.contains(&p)),
+            _ => self.missing(q).is_none(),
         }
     }
+    fn missing(&self, q: Quest) -> Option<Quest> {
+        q.prerequisites()
+            .iter()
+            .copied()
+            .find(|p| !self.claimed.contains(p))
+    }
+
     pub fn pine_unlocked(&self) -> bool {
         self.claimed.contains(&Quest::Pine)
     }
@@ -413,7 +454,7 @@ impl Quests {
         self.claimed.contains(&Quest::Reed)
     }
     pub fn north_open(&self) -> bool {
-        self.pine_unlocked() && self.ferry_open()
+        self.available(Quest::Gorge)
     }
     pub fn rescued(&self) -> bool {
         self.rescued
@@ -456,11 +497,33 @@ impl Quests {
     }
 
     fn add(&mut self, q: Quest, amount: u32) {
-        if let Some(count) = self.active.get_mut(&q) {
+        self.credit(q, &q.details(), amount, None);
+    }
+
+    /// Only accepted quests can receive credits. Quantities never substitute
+    /// for a missing inspection. A repeated or skipped checkpoint is inert.
+    fn credit(&mut self, q: Quest, d: &Details, amount: u32, step: Option<u16>) {
+        let Some(count) = self.active.get_mut(&q) else {
+            return;
+        };
+        if let Some(index) = step {
+            let previous = self.inspected.get(&q).copied().unwrap_or(0);
+            if index <= d.inspections && previous.checked_add(1) == Some(index) {
+                self.inspected.insert(q, index);
+            }
+        } else {
             *count = count
                 .saturating_add(amount.min(u16::MAX as u32) as u16)
-                .min(q.details().target);
+                .min(d.quantity());
         }
+    }
+
+    fn credited(&self, q: Quest) -> u16 {
+        self.active
+            .get(&q)
+            .copied()
+            .unwrap_or_default()
+            .saturating_add(self.inspected.get(&q).copied().unwrap_or_default())
     }
 
     pub fn kill(&mut self, region: Region, kind: Kind) {
@@ -503,7 +566,7 @@ impl Quests {
     }
 
     fn complete(&self, q: Quest) -> bool {
-        self.active.get(&q) == Some(&q.details().target)
+        self.active.contains_key(&q) && self.credited(q) == q.details().target
     }
 
     pub(crate) fn deliveries_at(&self, city: City, npc: Npc) -> impl Iterator<Item = Quest> + '_ {
@@ -555,25 +618,13 @@ impl Quests {
         *bag = next;
         progress.gain(d.xp);
         self.active.remove(&q);
+        self.inspected.remove(&q);
         self.claimed.insert(q);
-        if self.tracking(city).0 == Some(q) {
-            self.track(city, None, false);
+        if self.tracking.selected(city) == Some(q) {
+            self.tracking.reset(city);
         }
         self.refresh_at(city, progress.level);
         Ok(())
-    }
-
-    fn tracking(&self, city: City) -> (Option<Quest>, bool) {
-        match city {
-            City::Qingmo => (self.tracked, self.muted),
-            City::Chixia => (self.chixia_tracked, self.chixia_muted),
-        }
-    }
-    fn track(&mut self, city: City, quest: Option<Quest>, muted: bool) {
-        match city {
-            City::Qingmo => (self.tracked, self.muted) = (quest, muted),
-            City::Chixia => (self.chixia_tracked, self.chixia_muted) = (quest, muted),
-        }
     }
 
     fn pending(&self, city: City) -> impl Iterator<Item = Quest> + '_ {
@@ -586,11 +637,11 @@ impl Quests {
         self.current_at(City::Qingmo)
     }
     pub fn current_at(&self, city: City) -> Option<Quest> {
-        let (tracked, muted) = self.tracking(city);
-        if muted {
+        if self.tracking.muted(city) {
             return None;
         }
-        tracked
+        self.tracking
+            .selected(city)
             .filter(|&q| self.available(q) && !self.claimed.contains(&q))
             .or_else(|| self.pending(city).find(|&q| self.active.contains_key(&q)))
             .or_else(|| self.pending(city).next())
@@ -606,7 +657,7 @@ impl Quests {
         } else {
             self.pending(city).next()
         };
-        self.track(city, next, next.is_none());
+        self.tracking.set(city, next);
     }
     #[cfg(test)]
     pub fn destination(&self) -> Option<Npc> {
@@ -673,7 +724,7 @@ impl Quests {
     pub fn tracker_at(&self, city: City, level: u16) -> Option<(&'static str, String)> {
         match self.current_at(city) {
             Some(q) => Some((q.name(), self.status(q, level))),
-            None if self.tracking(city).1 => None,
+            None if self.tracking.muted(city) => None,
             None if city == City::Chixia => {
                 Some(("第二章委托已全部完成", "赤霞城 · 水渠复流".into()))
             }
@@ -703,7 +754,7 @@ impl Quests {
         } else if self.complete(q) {
             Stage::Deliver
         } else {
-            Stage::Active(self.active.get(&q).copied().unwrap_or_default())
+            Stage::Active(self.credited(q))
         }
     }
 
@@ -711,7 +762,7 @@ impl Quests {
         let city = q.city();
         if self.pending(city).any(|p| p == q) {
             let muted = self.current_at(city) == Some(q);
-            self.track(city, (!muted).then_some(q), muted);
+            self.tracking.set(city, (!muted).then_some(q));
         }
     }
 }

@@ -13,9 +13,7 @@ impl Quests {
 
     pub(super) fn chixia_status(&self, q: Quest, level: u16) -> String {
         let d = q.details();
-        if let Some(prior) = q.prerequisite()
-            && !self.claimed.contains(&prior)
-        {
+        if let Some(prior) = self.missing(q) {
             return format!("先交付「{}」", prior.name());
         }
         if level < d.level {

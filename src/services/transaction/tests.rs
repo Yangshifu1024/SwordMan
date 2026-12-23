@@ -153,17 +153,22 @@ fn claims_and_training_use_the_same_durable_transaction_as_town_services() {
 
 #[test]
 fn lv50_rides_without_quest_clues_keep_the_inn_and_save_only_after_commit() {
-    use crate::scene::City;
     scenario("coach", |c, s, arenas, folder| {
         c.hero.reset_to(Hero::in_town(Npc::Clerk.position()));
-        c.progress.level = 49;
-        let order = c.prepare(Some(s), Order::CoachRide);
+        c.progress.level = 50;
         let before = s.revision();
+        let local = c.prepare(Some(s), Order::CoachRide(City::Qingmo));
+        assert!(c.execute(Some(s), arenas, &local).is_err());
+        let order = c.prepare(Some(s), Order::CoachRide(City::Chixia));
+        c.hero.relocate(Hero::in_town(Npc::Trader.position()));
+        assert!(c.execute(Some(s), arenas, &order).is_err());
+        c.hero.relocate(Hero::in_town(Npc::Clerk.position()));
+        c.progress.level = 49;
         assert!(c.execute(Some(s), arenas, &order).is_err());
         assert_eq!(s.revision(), before);
         assert_eq!(c.visit.scene, Scene::Town);
         c.progress.level = 50;
-        let order = c.prepare(Some(s), Order::CoachRide);
+        let order = c.prepare(Some(s), Order::CoachRide(City::Chixia));
         assert_eq!(c.execute(Some(s), arenas, &order), Ok(Effect::CoachRide));
         assert!(c.execute(Some(s), arenas, &order).is_err());
         assert_eq!(c.visit.scene, Scene::Chixia);
@@ -188,7 +193,7 @@ fn lv50_rides_without_quest_clues_keep_the_inn_and_save_only_after_commit() {
         assert_eq!(c.character.inn, InnId::SUN);
         c.hero
             .reset_to(Hero::in_city(Scene::Chixia, Npc::Clerk.position()));
-        let back = c.prepare(Some(s), Order::CoachRide);
+        let back = c.prepare(Some(s), Order::CoachRide(City::Qingmo));
         assert_eq!(c.execute(Some(s), arenas, &back), Ok(Effect::CoachRide));
         assert_eq!(c.visit.scene, Scene::Town);
         assert_eq!(c.character.inn, InnId::SUN);
@@ -200,7 +205,7 @@ fn lv50_rides_without_quest_clues_keep_the_inn_and_save_only_after_commit() {
         let mut data = conflict.snapshot();
         data.bag.gold += 1;
         conflict.write(data).unwrap();
-        let fail = c.prepare(Some(s), Order::CoachRide);
+        let fail = c.prepare(Some(s), Order::CoachRide(City::Chixia));
         assert!(c.execute(Some(s), arenas, &fail).is_err());
         assert_eq!(c.visit.scene, Scene::Town);
         assert_eq!(c.character.inn, InnId::SUN);

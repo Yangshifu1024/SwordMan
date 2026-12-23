@@ -133,7 +133,7 @@ impl Dialogue {
                 Action::Rest => Controls::Confirm("歇脚"),
                 Action::Ferry => Controls::Confirm("上船"),
                 Action::Rescue => Controls::Confirm("解救马夫"),
-                Action::CoachRide => Controls::Confirm("确认乘车"),
+                Action::CoachRide(_) => Controls::Confirm("确认乘车"),
                 Action::SouthGate => Controls::Confirm("返回南门"),
                 Action::Claim(_) => Controls::Confirm("交付委托"),
                 Action::Mark(_) | Action::Skills => unreachable!("immediate actions have no offer"),
@@ -212,9 +212,9 @@ impl Dialogue {
             }
             Rescue if p.quests.can_rescue() => Line::new("救出马夫", "铁辕已败", Jade),
             Rescue => Line::new("救出马夫", "先击败铁辕", Muted),
-            CoachRide => Line::new(
-                format!("乘驿车前往{}", p.city.other().name()),
-                "Lv.50  ·  免费",
+            CoachRide(ride) => Line::new(
+                format!("乘驿车前往{}", ride.to.name()),
+                format!("Lv.{}  ·  免费", ride.level()),
                 Jade,
             ),
             SouthGate => Line::new("随马夫回青墨镇南门", "免费", Jade),
@@ -406,12 +406,16 @@ impl Dialogue {
                 "乘船往返不会更改客栈登记。",
             ),
             Rescue => Quote::note("击败铁辕后，替马夫松绑，问问商队的下落。"),
-            CoachRide => Quote::new(
+            CoachRide(ride) => Quote::new(
                 vec![
-                    Line::new("前往", p.city.other().name(), Jade),
+                    Line::new(
+                        "驿路",
+                        format!("{}  →  {}", ride.from.name(), ride.to.name()),
+                        Jade,
+                    ),
                     Line::new(
                         "当前等级",
-                        format!("Lv.{}   /   50", p.progress.level),
+                        format!("Lv.{}   /   {}", p.progress.level, ride.level()),
                         Gold,
                     ),
                     Line::new("归燕诀", p.inn.destination().unwrap().0, Paper),

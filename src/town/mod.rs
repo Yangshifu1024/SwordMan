@@ -393,6 +393,7 @@ pub fn build(
     ] {
         let origin = scene.origin();
         spawn_blocks(&mut cmd, &town, origin);
+        crate::waypoints::landmark(&mut town.ground, scene);
         let solid = finishes.solid(scene);
         let root = cmd
             .spawn((

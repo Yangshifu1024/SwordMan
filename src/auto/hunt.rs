@@ -53,7 +53,7 @@ impl Pilot {
             let ordinary = m.hp > 0
                 && !m.elite()
                 && !m.kind.is_boss()
-                && m.level.saturating_add(10) >= level
+                && recommend::eligible(level, m.level)
                 && (m.pos.xz() - origin).distance_squared(camp.pos) <= radius * radius
                 && !navigation::protected(scene, m.pos.xz() - origin, mobs);
             // A temporarily skipped, unreachable target is still in camp.
@@ -125,7 +125,11 @@ impl Pilot {
                 self.leave(Some("道路受阻，已回城"));
             }
         } else {
-            self.notice = "等待合适目标";
+            self.notice = if available || recommend::can_respawn(camp, radius, level, mobs) {
+                "等待合适目标"
+            } else {
+                recommend::RELOCATE
+            };
             self.blocked = 0;
         }
         action

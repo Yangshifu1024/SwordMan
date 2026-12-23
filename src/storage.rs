@@ -24,7 +24,7 @@ pub struct Record {
     pub data: Profile,
 }
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Envelope<T> {

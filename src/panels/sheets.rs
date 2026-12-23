@@ -334,39 +334,56 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         ),
     );
     ui.bar(698., 60., 131., 3., done as f32 / all.len() as f32, JADE);
+    // Keep the original six-row spacing and fit the two additional rows
+    // within the same panel above the key prompts.
+    let stride = (336. / all.len() as f32).min(56.);
+    let height = stride - 7.;
     for (i, quest) in all.into_iter().enumerate() {
-        let y = 88. + i as f32 * 56.;
+        let y = 88. + i as f32 * stride;
+        let middle = y + (height * 0.5).floor();
         let focused = quest == selected;
         let tracking = tracked == Some(quest);
         let d = quest.details();
         let stage = q.stage(quest, level);
         let (tag, color) = stage_tag(stage);
-        ui.rect(28., y, 298., 49., if focused { ACTIVE } else { PANEL });
+        ui.rect(28., y, 298., height, if focused { ACTIVE } else { PANEL });
         if focused {
-            ui.frame(28., y, 298., 49., JADE);
-            ui.rect(28., y, 3., 49., GOLD);
+            ui.frame(28., y, 298., height, JADE);
+            ui.rect(28., y, 3., height, GOLD);
         }
         if let Stage::Active(n) = stage {
-            ui.bar(68., y + 43., 170., 2., n as f32 / d.target as f32, JADE);
+            ui.bar(
+                68.,
+                y + height - 6.,
+                170.,
+                2.,
+                n as f32 / d.target as f32,
+                JADE,
+            );
         }
         if stage == Stage::Deliver {
-            ui.rect(245., y + 10., 72., 29., JADE.with_alpha(0.12));
-            ui.frame(245., y + 10., 72., 29., JADE.with_alpha(0.38));
+            ui.rect(245., middle - 14., 72., 29., JADE.with_alpha(0.12));
+            ui.frame(245., middle - 14., 72., 29., JADE.with_alpha(0.38));
         }
-        ui.diamond(49., y + 24., 9., if tracking { GOLD } else { LINE });
+        ui.diamond(49., middle, 9., if tracking { GOLD } else { LINE });
         if !tracking {
-            ui.diamond(49., y + 24., 6., DARK);
+            ui.diamond(49., middle, 6., DARK);
         }
         ui.text(
             68.,
-            y + 15.,
+            middle - 9.,
             16.,
             if focused { PAPER } else { MUTED },
             d.name,
         );
-        ui.right([185., y, 57., 49.], 13., MUTED, format!("Lv.{}", d.level));
-        ui.right([250., y, 60., 49.], 14., color, tag);
-        ui.hit(28., y, 298., 49., Action::Inspect(i));
+        ui.right(
+            [185., y, 57., height],
+            13.,
+            MUTED,
+            format!("Lv.{}", d.level),
+        );
+        ui.right([250., y, 60., height], 14., color, tag);
+        ui.hit(28., y, 298., height, Action::Inspect(i));
     }
     let d = selected.details();
     let stage = q.stage(selected, level);

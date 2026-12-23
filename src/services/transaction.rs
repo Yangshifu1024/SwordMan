@@ -9,7 +9,7 @@ use crate::{
     quests::{Npc, Quest, Quests},
     recall, residents,
     save::{Profile, Session},
-    scene::{Arenas, Region, Scene},
+    scene::{Arenas, City, Region, Scene},
     town::Visit,
 };
 use bevy::prelude::vec2;
@@ -76,7 +76,7 @@ pub(crate) enum Order {
     Ferry,
     Rescue,
     SouthGate,
-    CoachRide,
+    CoachRide(City),
     Train(usize),
 }
 
@@ -93,7 +93,7 @@ impl Order {
             Self::Bind | Self::Rest => npc == Npc::Inn,
             Self::Respec => npc == Npc::Coach,
             Self::Enhance => npc == Npc::Smith,
-            Self::CoachRide => npc == Npc::Clerk && scene.is_city(),
+            Self::CoachRide(_) => npc == Npc::Clerk && scene.is_city(),
             Self::Ferry => npc == Npc::Boatman && scene == Scene::Town,
             Self::Rescue | Self::SouthGate => npc == Npc::Driver,
             Self::Train(_) => false,
@@ -161,16 +161,11 @@ impl Order {
                 p.quests.refresh(p.progress.level);
                 "救出马夫    红绳指向白芦渡，马铃沾了松烟岭的烟灰".into()
             }
-            CoachRide => {
-                if p.progress.level < 50 {
-                    return Err("驿车需达到 Lv.50".into());
-                }
-                if p.region.is_some() {
-                    return Err("请在城镇驿站乘车".into());
-                }
-                p.city = p.city.other();
+            CoachRide(to) => {
+                super::coach::Ride::check(p, to)?;
+                p.city = to;
                 p.quests.refresh_at(p.city, p.progress.level);
-                p.safe = crate::town::chixia::ARRIVAL.to_array();
+                p.safe = to.arrival().to_array();
                 return Ok(Effect::CoachRide);
             }
             SouthGate => {

@@ -37,7 +37,18 @@ pub enum Region {
 }
 /// Persistent home of a safe point, independent of both the temporary
 /// instance a player is visiting and the inn bound to their recall.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum City {
     #[default]
     Qingmo,
@@ -54,12 +65,6 @@ impl City {
         match self {
             Self::Qingmo => "青墨镇",
             Self::Chixia => "赤霞城",
-        }
-    }
-    pub fn other(self) -> Self {
-        match self {
-            Self::Qingmo => Self::Chixia,
-            Self::Chixia => Self::Qingmo,
         }
     }
     pub fn title(self) -> &'static str {

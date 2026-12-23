@@ -63,12 +63,17 @@ type Cells = Vec<OnceLock<bool>>;
 fn cells(scene: Scene) -> &'static Cells {
     static FIELDS: [OnceLock<Cells>; Region::ALL.len()] =
         [const { OnceLock::new() }; Region::ALL.len()];
-    static CITIES: [OnceLock<Cells>; 2] = [const { OnceLock::new() }; 2];
+    static CITIES: [OnceLock<Cells>; crate::scene::City::ALL.len()] =
+        [const { OnceLock::new() }; crate::scene::City::ALL.len()];
     let map = match scene {
         Scene::Field(r) => &FIELDS[Region::ALL.iter().position(|&v| v == r).unwrap()],
-        Scene::Town => &CITIES[0],
-        Scene::Chixia => &CITIES[1],
         Scene::Court(_) => unreachable!(),
+        city => {
+            &CITIES[crate::scene::City::ALL
+                .iter()
+                .position(|c| c.scene() == city)
+                .unwrap()]
+        }
     };
     map.get_or_init(|| vec![OnceLock::new(); LEN])
 }
@@ -127,7 +132,7 @@ pub(super) fn protected(scene: Scene, local: Vec2, mobs: &[Demon]) -> bool {
     buffers(scene, mobs).any(|b| b.contains(local))
 }
 
-fn passable(scene: Scene, from: Vec2, to: Vec2) -> bool {
+pub(crate) fn passable(scene: Scene, from: Vec2, to: Vec2) -> bool {
     // Clear sight is not enough. Check the whole capsule corridor and the
     // local slope, so a bridge deck can only be reached via its ramps.
     let steps = (from.distance(to) * 4.).ceil().max(1.) as usize;

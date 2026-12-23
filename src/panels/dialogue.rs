@@ -24,10 +24,10 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
         _ => p.city.name(),
     };
     ui.title(
-        if p.city == crate::scene::City::Chixia {
-            d.npc.at(p.city).1
-        } else {
+        if p.city == crate::scene::City::Qingmo {
             d.site()
+        } else {
+            d.npc.at(p.city).1
         },
         place,
     );
@@ -80,14 +80,12 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
         Screen::Options { rows, selected } => {
             ui.text(LEFT + 2., 86., 19., PAPER, d.greeting(p));
             ui.gradient([LEFT, 117., W, 1.], GOLD, LINE, false);
-            let step = match rows.len() {
-                0..=4 => 59.,
-                5 => 48.,
-                _ => 40.,
-            };
+            // A clerk can offer several cities, local gates and a hand-in.
+            // Keep every pointer target above the status strip at y = 374.
+            let step = (240. / rows.len().max(1) as f32).min(59.);
             for (i, line) in rows.iter().enumerate() {
                 let y = 130. + step * i as f32;
-                let h = step - 7.;
+                let h = step - if step < 40. { 3. } else { 7. };
                 row(ui, line, y, h, Some(i == selected));
                 ui.hit(LEFT, y, W, h, Action::Option(i));
             }

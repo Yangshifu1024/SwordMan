@@ -19,6 +19,7 @@ const LOCAL: CharacterId = CharacterId(1);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub(crate) discovery: crate::waypoints::Discovery,
     pub(crate) auto: crate::auto::History,
     pub id: CharacterId,
     pub name: String,
@@ -37,6 +38,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            discovery: default(),
             auto: default(),
             id: LOCAL,
             name: String::new(),
@@ -61,7 +63,8 @@ impl Profile {
         if !self.name.is_empty() && validate_name(&self.name)? != self.name {
             return Err("名号含多余空格".into());
         }
-        if !self.auto.valid()
+        if !self.discovery.valid()
+            || !self.auto.valid()
             || self.id != LOCAL
             || self.inn.destination().is_none()
             || self.region.is_some_and(|r| r.city() != self.city.scene())
@@ -208,6 +211,7 @@ type RestorePlayer<'a> = (
 fn restore(
     mut session: ResMut<Session>,
     mut panels: ResMut<Panels>,
+    travel: Option<ResMut<crate::waypoints::Travel>>,
     actor: Single<RestorePlayer, With<LocalPlayer>>,
 ) {
     if session.active || session.name.is_none() {
@@ -215,6 +219,9 @@ fn restore(
     }
     let (mut c, mut h, mut v, mut p, mut bag, mut q, mut pilot) = actor.into_inner();
     let data = &session.data;
+    if let Some(mut travel) = travel {
+        travel.restore(data);
+    }
     *c = Character {
         id: data.id,
         name: data.name.clone(),
@@ -257,7 +264,10 @@ fn checkpoint(
     (time, mut last): (Res<Time<Real>>, Local<f64>),
     mut queue: Option<ResMut<crate::input::InputQueue>>,
     mut halt: Option<ResMut<crate::auto::Halt>>,
-    mut exit: MessageReader<AppExit>,
+    (travel, mut exit): (
+        Option<Res<crate::waypoints::Travel>>,
+        MessageReader<AppExit>,
+    ),
 ) {
     if !session.active {
         return;
@@ -271,6 +281,9 @@ fn checkpoint(
         && !city_changed
         && (session.error.is_some()
             || (c.inn == session.data.inn
+                && travel
+                    .as_ref()
+                    .is_none_or(|t| t.discovery == session.data.discovery)
                 && p == &session.data.progress
                 && q == &session.data.quests
                 && bag.gold == session.data.bag.gold
@@ -280,6 +293,9 @@ fn checkpoint(
     }
     *last = now;
     let mut next = session.data.clone();
+    if let Some(t) = travel {
+        next.discovery = t.discovery.clone();
+    }
     next.auto = pilot.history();
     next.inn = c.inn;
     next.progress = p.clone();

@@ -42,7 +42,7 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
             BackgroundColor(Color::srgb_u8(12, 32, 39)),
         ));
     }
-    for i in 0..label_count() {
+    for i in 0..=label_count() {
         let stem = cmd
             .spawn((
                 Stem,
@@ -131,7 +131,12 @@ pub(super) fn labels(
         let (target, offset) = if let Some(i) = key.0 {
             let sites = super::sites(visit.scene);
             let p = sites[i].p;
-            label.set_if_neq(Text::new(sites[i].name));
+            let name = if i == 1 {
+                format!("◆ {}", sites[i].name)
+            } else {
+                sites[i].name.to_owned()
+            };
+            label.set_if_neq(Text::new(name));
             (
                 visit.scene.origin() + at(p.x, p.y),
                 vec2(
@@ -172,7 +177,7 @@ pub(super) struct Border(bool);
 pub(super) struct Stop(usize, Entity);
 #[derive(Component)]
 pub(super) struct Stem;
-const CHAMA: [(&str, Vec2); 10] = [
+pub(crate) const CHAMA: [(&str, Vec2); 10] = [
     ("青墨镇", vec2(0., 9.)),
     ("断辕坡", vec2(-19., 47.)),
     ("云脚茶田", vec2(-70., 64.)),
@@ -290,34 +295,33 @@ pub(super) fn landscape(
             stem.display = Display::None;
         }
         let dest = if let Some(r) = region {
-            stop(r, *i).map(|(n, p)| (n, r.origin() + at(p.x, p.y)))
+            let field = if *i == 0 {
+                crate::waypoints::Point::at(player.scene).map(|p| (p.name, p.pos))
+            } else {
+                stop(r, *i - 1)
+            };
+            field.map(|(n, p)| (n, r.origin() + at(p.x, p.y), *i == 0))
         } else if player.map
             && player.in_town()
             && let Some(r) = player.scene.gates().nth(*i)
         {
             let p = r.gate();
-            let name = if panels.mark == Some(r) {
-                match r {
-                    Region::Chama => "◆ 茶马古道",
-                    Region::Pine => "◆ 松烟岭",
-                    Region::Reed => "◆ 白芦渡",
-                    Region::Gorge => "◆ 沉砚峡",
-                    Region::Sun => "◆ 日轮遗址",
-                    Region::Dunes => "◆ 流沙古道",
-                    Region::Canyon => "◆ 赤岩峡道",
-                }
-            } else {
-                r.name()
-            };
-            Some((name, player.scene.origin() + at(p.x, p.y)))
+            Some((
+                r.name(),
+                player.scene.origin() + at(p.x, p.y),
+                panels.mark == Some(r),
+            ))
         } else {
             None
         };
-        if let Some((name, pos)) = dest
+        if let Some((name, pos, mark)) = dest
             && let Ok(p) = cam.world_to_viewport(tr, pos)
         {
             node.display = Display::Flex;
-            let size = vec2(12. + 13. * name.chars().count() as f32, 22.);
+            let size = vec2(
+                12. + 13. * name.chars().count() as f32 + if mark { 18. } else { 0. },
+                22.,
+            );
             let pos = if region.is_some() {
                 layout.pin(screen, p, size)
             } else {
@@ -335,7 +339,9 @@ pub(super) fn landscape(
                 stem.top = px(p.y.min(edge));
                 stem.height = px(length);
             }
-            if label.0 != name {
+            if mark {
+                label.set_if_neq(Text::new(format!("◆ {name}")));
+            } else if label.0 != name {
                 label.0 = name.into();
             }
         } else if node.display != Display::None {

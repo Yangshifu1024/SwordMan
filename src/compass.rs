@@ -1,5 +1,6 @@
 //! A north-up local chart. Static roads and live markers share map-local
 //! metres, with a single texture instead of one UI entity per enemy.
+mod world;
 use crate::{
     character::LocalPlayer,
     enemy::Arena,
@@ -17,6 +18,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     ui::FocusPolicy,
 };
+pub(crate) use world::navigate;
 
 const WIDTH: usize = 216;
 const HEIGHT: usize = 120;
@@ -39,6 +41,7 @@ enum Line {
 }
 
 pub fn install(app: &mut App) {
+    world::install(app);
     app.add_systems(
         Update,
         update
@@ -106,6 +109,8 @@ pub fn setup(cmd: &mut ChildSpawnerCommands, font: Handle<Font>) {
             if header {
                 ui.spawn((
                     Chart,
+                    world::Action::Open,
+                    bevy::ui::RelativeCursorPosition::default(),
                     ImageNode::default().with_mode(NodeImageMode::Stretch),
                     Node {
                         width: px(WIDTH as f32),
@@ -130,7 +135,7 @@ struct Refresh {
 
 fn update(
     player: Single<(&Hero, &Visit, &Progress, &Quests), With<LocalPlayer>>,
-    arenas: Res<Arenas>,
+    (arenas, travel): (Res<Arenas>, Res<crate::waypoints::Travel>),
     (panels, menu, settings): (Res<Panels>, Res<Menu>, Res<Settings>),
     (time, mut refresh): (Res<Time<Real>>, Local<Refresh>),
     mut visible: Single<&mut Visibility, With<Compass>>,
@@ -205,6 +210,16 @@ fn update(
         destination,
         quests.north_open(),
     );
+    if let Some(p) = crate::waypoints::Point::at(scene) {
+        let pos = map.point(p.pos);
+        map.diamond(pos, 7, DARK);
+        map.diamond(pos, 6, if travel.known(scene) { 0x60f4e9 } else { BRASS });
+        map.diamond(pos, 4, DARK);
+        if travel.known(scene) {
+            map.diamond(pos, 2, 0x60f4e9);
+        }
+        map.player(hero.combat.face);
+    }
     if let Some(handle) = &refresh.image {
         if images.get(handle).and_then(|i| i.data.as_ref()) != Some(&refresh.pixels)
             && let Some(mut image) = images.get_mut(handle)
@@ -274,14 +289,7 @@ fn annotation(
         }
         Scene::Field(r) => {
             if destination.is_some() || mark.is_some_and(|m| m != r) {
-                return distance(
-                    if r.city() == Scene::Chixia {
-                        "回赤霞城"
-                    } else {
-                        "回青墨镇"
-                    },
-                    r.entry(),
-                );
+                return distance(&format!("回{}", r.city().home().name()), r.entry());
             }
             if r == Region::Chama && focus.distance(residents::DRIVER) < 21. {
                 return distance("落铃驿马夫", residents::DRIVER);

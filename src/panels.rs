@@ -5,7 +5,7 @@ mod model;
 pub(crate) mod model_preview;
 mod spin;
 pub(crate) use model::PreviewPart;
-mod paper;
+pub(crate) mod paper;
 mod runes;
 mod sheets;
 #[cfg(test)]
@@ -533,11 +533,28 @@ type SheetPlayer<'a> = (
 );
 
 #[derive(SystemParam)]
-struct SheetAssets<'w> {
+pub(crate) struct SheetAssets<'w> {
     ink: Res<'w, crate::hud::Ink>,
     art: Res<'w, paper::Library>,
     icons: Res<'w, crate::satchel::icons::Icons>,
     skills: Res<'w, crate::hud::Emblems>,
+}
+
+impl SheetAssets<'_> {
+    pub(crate) fn canvas<'a, 'w>(
+        &'a self,
+        children: &'a mut ChildSpawnerCommands<'w>,
+        scale: f32,
+    ) -> paper::Canvas<'a, 'w> {
+        paper::Canvas {
+            children,
+            scale,
+            ink: &self.ink,
+            art: &self.art,
+            icons: &self.icons,
+            skills: &self.skills,
+        }
+    }
 }
 
 fn draw(
@@ -589,14 +606,7 @@ fn draw(
             ..default()
         })
         .with_children(|children| {
-            let mut ui = paper::Canvas {
-                children,
-                scale,
-                ink: &assets.ink,
-                art: &assets.art,
-                icons: &assets.icons,
-                skills: &assets.skills,
-            };
+            let mut ui = assets.canvas(children, scale);
             ui.base();
             match page {
                 Page::Character => sheets::character(&mut ui, &sheet.profile),

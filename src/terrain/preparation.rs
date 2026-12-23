@@ -48,6 +48,7 @@ fn generate(region: Region) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut land = Stonework::default();
     ground::draw(&mut land, region);
+    crate::waypoints::landmark(&mut land, Scene::Field(region));
     for &lot in region.lots() {
         if lot.height < 1.2
             || lot.raised_path()
@@ -145,6 +146,7 @@ impl Field {
 pub(super) struct Cache {
     fields: BTreeMap<Region, Field>,
     visible: Option<Entity>,
+    recent: std::collections::VecDeque<Region>,
 }
 
 impl Cache {
@@ -156,6 +158,10 @@ impl Cache {
         matte: &Handle<StandardMaterial>,
         entering: bool,
     ) -> Option<Entity> {
+        if self.recent.front() != Some(&region) {
+            self.recent.retain(|&r| r != region);
+            self.recent.push_front(region);
+        }
         let field = self
             .fields
             .entry(region)
@@ -184,8 +190,8 @@ pub(super) fn build(
     mut cache: Local<Cache>,
     mut meshes: ResMut<Assets<Mesh>>,
     finishes: Res<Finishes>,
-    loading: Option<Res<Loading>>,
-    login: Option<Res<Login>>,
+    (loading, login): (Option<Res<Loading>>, Option<Res<Login>>),
+    travel: Option<ResMut<crate::waypoints::Travel>>,
 ) {
     let (hero, visit, quests) = local.into_inner();
     let target = match visit.scene {
@@ -206,6 +212,21 @@ pub(super) fn build(
         )
     });
     cache.show(&mut cmd, visible);
+    if let Some(mut travel) = travel
+        && let Some(r) = travel.preparing()
+    {
+        let scene = Scene::Field(r);
+        cache.prepare(&mut cmd, &mut meshes, r, finishes.solid(scene), false);
+        if matches!(cache.fields[&r].stage, Stage::Ready) {
+            travel.prepared = Some(scene);
+        }
+    }
+    // Evict only render trees. Populations, drops, timers and collision persist.
+    while cache.recent.len() > 3 {
+        let r = cache.recent.pop_back().unwrap();
+        let field = cache.fields.remove(&r).unwrap();
+        cmd.entity(field.root).despawn();
+    }
 }
 
 #[cfg(test)]

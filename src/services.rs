@@ -9,6 +9,7 @@ use crate::{
 };
 use bevy::prelude::{ButtonInput, KeyCode};
 
+mod coach;
 mod quote;
 mod story;
 mod transaction;
@@ -45,7 +46,7 @@ enum Action {
     Ferry,
     Rescue,
     SouthGate,
-    CoachRide,
+    CoachRide(coach::Ride),
     Talk,
 }
 
@@ -114,24 +115,19 @@ impl Dialogue {
         options.extend(p.quests.deliveries_at(p.city, self.npc).map(Claim));
         match self.npc {
             Npc::Inn => options.extend([Bind, Rest]),
-            Npc::Clerk if west => {
-                options.push(CoachRide);
-                options.extend(p.city.scene().gates().map(Mark));
-            }
             Npc::Clerk => {
-                if p.progress.level >= 50 {
-                    options.push(CoachRide);
-                }
-                let regions = match p.progress.level {
-                    0..=11 => [Chama, Pine],
-                    12..=14 => [Pine, Chama],
-                    15..=29 => [Pine, Reed],
-                    30..=35 => [Reed, Gorge],
-                    _ => [Gorge, Reed],
-                };
-                options.extend(regions.map(Mark));
-                if p.progress.level < 50 {
-                    options.push(CoachRide);
+                options.extend(coach::Ride::available(p).map(CoachRide));
+                if p.city == crate::scene::City::Qingmo {
+                    let regions = match p.progress.level {
+                        0..=11 => [Chama, Pine],
+                        12..=14 => [Pine, Chama],
+                        15..=29 => [Pine, Reed],
+                        30..=35 => [Reed, Gorge],
+                        _ => [Gorge, Reed],
+                    };
+                    options.extend(regions.map(Mark));
+                } else {
+                    options.extend(p.city.scene().gates().map(Mark));
                 }
             }
             Npc::Keeper | Npc::Granny => {}
@@ -294,7 +290,7 @@ impl Dialogue {
             Sell => Order::Sell(self.selling.clone()),
             Ferry => Order::Ferry,
             Rescue => Order::Rescue,
-            CoachRide => Order::CoachRide,
+            CoachRide(ride) => Order::CoachRide(ride.to),
             SouthGate => Order::SouthGate,
             Talk | Preview => {
                 self.detail = None;
@@ -335,6 +331,68 @@ mod tests {
 
     fn save(d: &mut Dialogue, p: &mut Profile) {
         assert!(matches!(press(d, p, Enter), Ok(Effect::Save(_))));
+    }
+
+    #[test]
+    fn clerk_offers_only_eligible_stops_and_confirms_the_selected_route() {
+        use crate::scene::City;
+        for city in City::ALL {
+            for level in [49, 50, 99, 100, 149, 150] {
+                let mut p = Profile {
+                    city,
+                    ..Profile::default()
+                };
+                p.progress.level = level;
+                let mut clerk = Dialogue::new(Npc::Clerk);
+                let menu = clerk.menu(&p);
+                for to in City::ALL {
+                    let mut rows = menu.iter().enumerate().filter_map(|(i, action)| {
+                        matches!(action, Action::CoachRide(r) if r.to == to).then_some(i)
+                    });
+                    let eligible = city != to && level >= city.coach_level().max(to.coach_level());
+                    let index = rows.next();
+                    assert_eq!(index.is_some(), eligible);
+                    assert!(rows.next().is_none());
+                    let Some(i) = index else { continue };
+                    clerk.select(i);
+                    key(&mut clerk, &mut p, Enter);
+                    let Screen::Details(offer) = clerk.screen(&p) else {
+                        panic!()
+                    };
+                    assert!(offer.title.label.contains(to.name()));
+                    assert!(offer.quote.rows[0].value.starts_with(city.name()));
+                    assert!(offer.quote.rows[0].value.ends_with(to.name()));
+                    let mut staged = p.clone();
+                    assert_eq!(press(&mut clerk, &mut staged, Enter), Ok(Effect::CoachRide));
+                    assert_eq!(staged.city, to);
+                    assert_eq!(staged.safe, to.arrival().to_array());
+                    assert_eq!(staged.inn, p.inn);
+                    assert_eq!(staged.bag.gold, p.bag.gold);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalidated_trip_is_never_retargeted_to_another_city_or_actor() {
+        use crate::{character::CharacterId, scene::City};
+        for change in 0..4 {
+            let mut p = Profile::default();
+            p.progress.level = 100;
+            let mut clerk = Dialogue::new(Npc::Clerk);
+            key(&mut clerk, &mut p, Enter);
+            assert!(matches!(clerk.detail, Some(Action::CoachRide(_))));
+            match change {
+                0 => p.progress.level = 49,
+                1 => p.city = City::Chixia,
+                2 => p.id = CharacterId(2),
+                _ => p.region = Some(Region::Chama),
+            }
+            let before = p.clone();
+            assert!(press(&mut clerk, &mut p, Enter).is_err());
+            assert_eq!(p, before);
+            assert!(clerk.detail.is_none());
+        }
     }
 
     #[test]

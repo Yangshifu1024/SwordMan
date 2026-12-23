@@ -59,10 +59,10 @@ pub(super) fn load(mut cmd: Commands, mut images: ResMut<Assets<Image>>) {
     });
 }
 
-pub(super) struct Canvas<'a, 'w> {
+pub(crate) struct Canvas<'a, 'w> {
     pub children: &'a mut ChildSpawnerCommands<'w>,
     pub scale: f32,
-    pub art: &'a Library,
+    pub(super) art: &'a Library,
     pub ink: &'a crate::hud::Ink,
     pub icons: &'a crate::satchel::icons::Icons,
     pub skills: &'a crate::hud::Emblems,
@@ -240,7 +240,7 @@ impl Canvas<'_, '_> {
             FocusPolicy::Pass,
         ));
     }
-    pub fn hit(&mut self, x: f32, y: f32, w: f32, h: f32, action: Action) {
+    pub fn hit(&mut self, x: f32, y: f32, w: f32, h: f32, action: impl Component) {
         self.children.spawn((
             Node {
                 border: UiRect::all(px(1.5 * self.scale)),

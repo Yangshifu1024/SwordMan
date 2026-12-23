@@ -582,7 +582,7 @@ fn run(route: Route, full_updates: bool) -> (Account, u32, Profile, Vec<Sample>)
         let actions = match scene {
             Scene::Town => {
                 assert_eq!(tick, 1);
-                order(&mut app, &mut s, Some(Npc::Clerk), Order::CoachRide);
+                order(&mut app, &mut s, Some(Npc::Clerk), Order::CoachRide(Chixia));
                 assert_eq!(visit(&app).scene, Scene::Chixia);
                 assert_ne!(s.snapshot().inn, Chixia.inn());
                 Actions::default()
@@ -722,7 +722,7 @@ fn defeat_returns_to_chixia_and_preserves_the_letter_and_bound_inn() {
     std::fs::create_dir(&folder).unwrap();
     let mut s = Session::open(folder.clone());
     s.enter("隼").unwrap();
-    order(&mut app, &mut s, Some(Npc::Clerk), Order::CoachRide);
+    order(&mut app, &mut s, Some(Npc::Clerk), Order::CoachRide(Chixia));
     step(&mut app, 1, Actions::default(), false);
     order(&mut app, &mut s, Some(Npc::Inn), Order::Bind);
     let r = Region::Canyon;

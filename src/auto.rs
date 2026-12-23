@@ -2,9 +2,10 @@
 //! character systems. Only an explicit start creates an in-memory anchor.
 pub(crate) mod background;
 mod hunt;
-mod navigation;
+pub(crate) mod navigation;
 mod overlay;
 pub(crate) mod preview;
+mod recommend;
 use crate::{
     character::{Character, LocalPlayer},
     enemy::MobId,
