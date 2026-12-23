@@ -63,18 +63,28 @@ class TestCapacity(unittest.TestCase):
         self.assertIn('应用=16.667/16.667/33.333ms >33.33ms=1 步差峰/末=0/+0', out)
         self.assertIn('渲染样本=50', out)
         self.assertIn('实际呈现=17.000/19.000/19.000ms', out)
+        self.assertIn('100.00%', out)
 
     def test_unknown_display_and_instrumentation_are_isolated(self):
         active = dict(hz=144, active=True, asleep=False)
         args = dict(display_hz=144, display_checks=[active, active])
         self.fixture(0, **args)
         self.fixture(0, pace='game', **args)
-        self.fixture(0, pace='game', screen_source='MTLDrawable.presentedTime', screen_us=[14000], **args)
+        self.fixture(0, pace='game', screen_source='MTLDrawable.presentedTime',
+                     screen_us=[14000], metal=dict(displayed=2), **args)
         self.fixture(0, display_hz=144, display_checks=[active, dict(active, asleep=True)])
         out = self.report()
         self.assertIn('显示器休眠、切换或状态不明确', out)
         self.assertEqual(out.count('同条件 device='), 3)
         self.assertEqual(out.count('[通过]'), 3)
+
+    def test_reject_missing_metal_intervals_and_mislabelled_pacing(self):
+        self.fixture(0, pace='game', flags=['--continuous'])
+        self.fixture(0, screen_source='MTLDrawable.presentedTime',
+                     screen_us=[14000], metal=dict(displayed=3))
+        out = self.report(code=2)
+        self.assertIn('continuous launch does not use game pacing', out)
+        self.assertIn('incomplete Metal display intervals', out)
 
     def test_dense_stress_is_separate_and_cannot_raise_capacity(self):
         self.fixture(246, density='hex 1.56m')

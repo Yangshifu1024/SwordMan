@@ -218,8 +218,37 @@ fn setup(
     crate::panels::setup(&mut cmd, font.clone().unwrap_or_default());
     town::atlas::setup(&mut cmd, font.clone());
     crate::settings::spawn(&mut cmd, font.clone());
+    damage_numbers(&mut cmd, &ink.body);
+    let (icons, medicines) = load_icons(&mut images);
+    bar::spawn(&mut cmd, &ink, &icons);
+    cmd.insert_resource(ink);
+    cmd.insert_resource(icons);
+    cmd.insert_resource(medicines);
+}
+
+// Share one camera target and stacking root per pool. Each FixedNode still
+// lays out in viewport coordinates, independent of this transparent parent.
+pub(crate) fn overhead_layer(cmd: &mut Commands, layer: i32) -> Entity {
+    cmd.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100.),
+            height: percent(100.),
+            ..default()
+        },
+        GlobalZIndex(layer),
+        Pickable::IGNORE,
+        bevy::ui::FocusPolicy::Pass,
+    ))
+    .id()
+}
+
+fn damage_numbers(cmd: &mut Commands, font: &Handle<Font>) {
+    let parent = overhead_layer(cmd, 0);
     for i in 0..crate::demon::pool_size() {
         cmd.spawn((
+            ChildOf(parent),
+            FixedNode,
             Damage {
                 index: i,
                 shown: None,
@@ -230,7 +259,7 @@ fn setup(
                 ..default()
             },
             Text::default(),
-            TextFont::from_font_size(17.).with_font(ink.body.clone()),
+            TextFont::from_font_size(17.).with_font(font.clone()),
             TextColor(PAPER),
             TextLayout::no_wrap(),
             TextShadow {
@@ -239,11 +268,51 @@ fn setup(
             },
         ));
     }
-    let (icons, medicines) = load_icons(&mut images);
-    bar::spawn(&mut cmd, &ink, &icons);
-    cmd.insert_resource(ink);
-    cmd.insert_resource(icons);
-    cmd.insert_resource(medicines);
+}
+
+#[test]
+fn overhead_roots_pass_input_and_keep_ordered_viewport_slots() {
+    use bevy::ui::FocusPolicy;
+
+    let mut app = App::new();
+    app.add_systems(Startup, |mut cmd: Commands| {
+        crate::nameplates::setup(&mut cmd, default());
+        damage_numbers(&mut cmd, &Handle::default());
+    });
+    app.update();
+    let world = app.world_mut();
+    let mut roots = world.query_filtered::<Entity, (With<Node>, Without<ChildOf>)>();
+    let mut layers = Vec::new();
+    for root in roots.iter(world) {
+        assert_eq!(world.get::<Pickable>(root), Some(&Pickable::IGNORE));
+        assert!(matches!(
+            world.get::<FocusPolicy>(root),
+            Some(FocusPolicy::Pass)
+        ));
+        let z = world.get::<GlobalZIndex>(root).unwrap().0;
+        layers.push(z);
+        let slots = world.get::<Children>(root).unwrap();
+        assert_eq!(
+            slots.len(),
+            crate::demon::pool_size() + usize::from(z == -2)
+        );
+        for (index, slot) in slots.iter().enumerate() {
+            assert!(world.get::<FixedNode>(slot).is_some());
+            assert!(world.get::<GlobalZIndex>(slot).is_none());
+            let node = world.get::<Node>(slot).unwrap();
+            assert_eq!(node.position_type, PositionType::Absolute);
+            assert_eq!(node.display, Display::None);
+            if z == -2 {
+                assert_eq!(world.get::<Pickable>(slot), Some(&Pickable::IGNORE));
+                assert_eq!(world.get::<Children>(slot).unwrap().len(), 3);
+            } else {
+                assert_eq!(world.get::<Damage>(slot).unwrap().index, index);
+                assert!(world.get::<Text>(slot).is_some());
+            }
+        }
+    }
+    layers.sort_unstable();
+    assert_eq!(layers, [-2, 0]);
 }
 
 fn load_icons(images: &mut Assets<Image>) -> (Emblems, MedicineIcons) {

@@ -43,6 +43,8 @@ class Run:
     main95: int
     render95: Optional[int]
     surface95: Optional[int]
+    screen95: Optional[float]
+    screen_over: Optional[float]
 
 
 def read_frames(path):
@@ -135,6 +137,9 @@ def inspect(folder):
     screen = meta.get('screen_us', [])
     if not isinstance(screen, list) or any(not math.isfinite(t) or t <= 0 for t in screen):
         raise ValueError('invalid screen_us')
+    if meta.get('screen_source') == 'MTLDrawable.presentedTime':
+        if not screen or len(screen) + 1 != meta.get('metal', {}).get('displayed'):
+            raise ValueError('missing or incomplete Metal display intervals')
     rows = read_frames(folder / 'frames.csv')
     warm = sum(r['warm'] for r in rows)
     sample = rows[warm:]
@@ -153,6 +158,8 @@ def inspect(folder):
         raise ValueError('requested count differs from launch flags')
     surface = 'texture' if '--capacity-texture' in flags else meta.get('surface', 'window')
     pace = meta.get('pace', 'window')
+    if pace == 'game' and '--continuous' in flags:
+        raise ValueError('continuous launch does not use game pacing')
     if '--capacity-sync' in flags:
         pace = 'gpu-sync'
     if pace == 'gpu-sync' and surface != 'texture':
@@ -243,13 +250,15 @@ def inspect(folder):
     config = tuple(json.dumps(meta[k], ensure_ascii=False, sort_keys=True) for k in FIXTURE)
     config += (mode, surface, pace, meta.get('screen_source', 'untracked'), diagnostics or 'none', meta.get('display_hz'), *window, *duration)
     return Run(config, revision, role, count, not diagnostic, not reasons, p95, main,
-               stages.get('render_us'), stages.get('surface_us'))
+               stages.get('render_us'), stages.get('surface_us'),
+               percentiles(screen)[1] if screen else None,
+               100 * sum(t > 16667 for t in screen) / len(screen) if screen else None)
 
 
 def contrast(groups, label):
     if not groups:
         return
-    print(f'  {label} 各次P95中位数(ms)    应用     较空场     主线程    渲染     表面')
+    print(f'  {label} 各次P95中位数(ms)    应用     较空场     主线程    渲染     表面     上屏     上屏超16.667ms占比')
     base = median(r.p95 for r in groups[0]) if 0 in groups else None
     for n, group in sorted(groups.items()):
         app = median(r.p95 for r in group)
@@ -257,9 +266,11 @@ def contrast(groups, label):
         verdict = f'通过={sum(r.passed for r in group)}/{len(group)}' if group[0].eligible else '不计入'
         line = f'  N={n} {verdict}'
         stages = []
-        for key in ('main95', 'render95', 'surface95'):
+        for key in ('main95', 'render95', 'surface95', 'screen95'):
             times = [getattr(r, key) for r in group if getattr(r, key) is not None]
             stages.append(f'{median(times)/1000:8.3f}' if times else '       —')
+        ratios = [r.screen_over for r in group if r.screen_over is not None]
+        stages.append(f'{median(ratios):8.2f}%' if ratios else '       —')
         print(f'{line:<23} {app/1000:8.3f} {delta:>9} ' + ' '.join(stages))
 
 

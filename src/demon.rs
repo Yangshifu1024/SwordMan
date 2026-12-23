@@ -29,6 +29,13 @@ enum Part {
     Arm(f32),
     Boot(f32),
 }
+const PARTS: [Part; 5] = [
+    Part::Body,
+    Part::Arm(1.),
+    Part::Arm(-1.),
+    Part::Boot(1.),
+    Part::Boot(-1.),
+];
 #[derive(Component)]
 pub(crate) struct Guard(pub usize);
 
@@ -248,23 +255,34 @@ fn mesh(part: Part, elite: bool) -> Mesh {
     s.finish()
 }
 
+// Run once per shared rigid part, before upload. Bevy compares all attribute
+// bytes, preserving hard edges, flat colours and the original triangle order.
+fn shared_mesh(mut model: Mesh) -> Mesh {
+    if model.indices().is_some() {
+        return model;
+    }
+    let original = model.get_vertex_buffer_size();
+    model
+        .merge_duplicate_vertices()
+        .expect("fresh unindexed model");
+    model.compress_indices(); // Keep U32 above 65,535 distinct vertices.
+    if model.get_vertex_buffer_size() + model.get_index_buffer_bytes().unwrap().len() >= original {
+        model.duplicate_vertices();
+    }
+    model
+}
+
 fn spawn(
     mut cmd: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
-    let pieces = [
-        Part::Body,
-        Part::Arm(1.),
-        Part::Arm(-1.),
-        Part::Boot(1.),
-        Part::Boot(-1.),
-    ];
-    let models = [false, true].map(|elite| pieces.map(|part| meshes.add(mesh(part, elite))));
+    let models =
+        [false, true].map(|elite| PARTS.map(|part| meshes.add(shared_mesh(mesh(part, elite)))));
     let mut models = models.to_vec();
     for k in Kind::FIELD {
         debug_assert_eq!(models.len(), k as usize + 1);
-        models.push(pieces.map(|part| meshes.add(field::make(k, part))));
+        models.push(PARTS.map(|part| meshes.add(shared_mesh(field::make(k, part)))));
     }
     let armour = Armour(std::array::from_fn(|tick| {
         let flash = (tick as f32 / 10.).powi(2);
@@ -282,7 +300,7 @@ fn spawn(
             Visibility::default(),
         ))
         .with_children(|root| {
-            for (part, mesh) in pieces.into_iter().zip(&models[0]) {
+            for (part, mesh) in PARTS.into_iter().zip(&models[0]) {
                 root.spawn((
                     part,
                     Mesh3d(mesh.clone()),
@@ -505,6 +523,75 @@ fn animate(
 }
 
 #[test]
+fn shared_meshes_preserve_every_face_colour_normal_and_bounds() {
+    use bevy::camera::primitives::MeshAabb;
+
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Startup, spawn);
+    app.update();
+    let models = &app.world().resource::<ModelsByKind>().0;
+    let meshes = app.world().resource::<Assets<Mesh>>();
+    assert_eq!(models.len(), Kind::FIELD.len() + 2);
+    for (i, handles) in models.iter().enumerate() {
+        let mut before = 0;
+        let mut after = 0;
+        for (part, handle) in PARTS.into_iter().zip(handles) {
+            let source = if i < 2 {
+                mesh(part, i == 1)
+            } else {
+                field::make(Kind::FIELD[i - 2], part)
+            };
+            let actual = meshes.get(handle).unwrap();
+            assert_eq!(actual.primitive_topology(), source.primitive_topology());
+            assert_eq!(actual.get_aabb(), source.get_aabb());
+            let size = actual.get_vertex_buffer_size()
+                + actual.get_index_buffer_bytes().map_or(0, |data| data.len());
+            assert!(size <= source.get_vertex_buffer_size());
+            before += source.count_vertices();
+            after += actual.count_vertices();
+            let expanded = actual.clone().with_duplicated_vertices();
+            assert!(
+                expanded.create_packed_vertex_buffer_data()
+                    == source.create_packed_vertex_buffer_data(),
+                "altered vertex data in model {i}"
+            );
+        }
+        if i == Bandit as usize + 1 {
+            assert!(after < before);
+            eprintln!("bandit shared mesh vertices {before} -> {after}");
+        }
+    }
+}
+
+#[test]
+fn shared_mesh_respects_existing_indices_and_the_u16_limit() {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+
+    let triangle = Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![Vec3::ZERO, Vec3::X, Vec3::Z]);
+    assert!(shared_mesh(triangle.clone()).indices().is_none());
+    let indices = Indices::U32(vec![2, 1, 0]);
+    let indexed = triangle.with_inserted_indices(indices.clone());
+    assert_eq!(shared_mesh(indexed).indices(), Some(&indices));
+
+    let limit = u16::MAX as usize;
+    for distinct in [limit, limit + 1] {
+        let points: Vec<_> = (0..2 * limit)
+            .map(|i| [(i % distinct) as f32, 0., 0.])
+            .collect();
+        let source = Mesh::new(PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points);
+        let model = shared_mesh(source);
+        assert_eq!(model.count_vertices(), distinct);
+        let indices = model.indices().unwrap();
+        assert_eq!(matches!(indices, Indices::U16(_)), distinct == limit);
+        assert!(indices.iter().eq((0..2 * limit).map(|i| i % distinct)));
+    }
+}
+
+#[test]
 fn capacity_counts_complete_living_models_from_the_current_camera_once() {
     use crate::{
         enemy::{Arena, Target},
@@ -523,14 +610,7 @@ fn capacity_counts_complete_living_models_from_the_current_camera_once() {
     let mut camera = Camera::default();
     camera.computed.clip_from_view = Mat4::IDENTITY;
     let mesh = TypeId::of::<Mesh3d>();
-    let pieces = [
-        Part::Body,
-        Part::Arm(1.),
-        Part::Arm(-1.),
-        Part::Boot(1.),
-        Part::Boot(-1.),
-    ];
-    let ids = pieces.map(|part| {
+    let ids = PARTS.map(|part| {
         world
             .spawn((
                 ChildOf(guard),

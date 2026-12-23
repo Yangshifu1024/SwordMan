@@ -103,10 +103,12 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
         ColorStop::percent(edge, 100.),
     ]))]);
     let ignore = || (Pickable::IGNORE, FocusPolicy::Pass);
+    let parent = crate::hud::overhead_layer(cmd, -2);
     for _ in 0..=crate::demon::pool_size() {
         cmd.spawn((
             Plate::default(),
-            GlobalZIndex(-2),
+            ChildOf(parent),
+            FixedNode,
             Node {
                 display: Display::None,
                 position_type: PositionType::Absolute,
