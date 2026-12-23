@@ -8,6 +8,8 @@
 | 查看交付范围和复现方法 | [双城版本交付报告](m14-report.md) |
 | 核对同屏实战测法、逐帧数据与性能瓶颈 | [容量规则](capacity.md) · [前台基准](foreground-capacity.md) · [Metal 呈现与复测](metal-timing.md) |
 | 查看前十项、M8～M14、自动挂机与承载量专项 | [实施顺序、已确认规则和验收](roadmap-m14.md) |
+| 评审 M15～M18 范围、顺序与验收 | [里程碑与 17 项决策](roadmap-m15-m18.md) · [预研与测算](research-m15-m18.md) |
+| 查看后两章、满级内容和联网封测设计 | [北溟关与天阙城草案](world/chapters-3-4.md) · [单机与 MMORPG 双模式](m18-mmorpg.md) |
 | 确认游戏玩法、成长与经济规则 | [游戏设计文档 v1.3](game-design.md) · [武功进阶](game-design.md#skill-progression) · [分阶段验收案例](game-design.md#delivery) |
 | 查询 NPC、商品价格与回城规则 | [青墨镇人物](world/qingmo-services.md#people) · [商品与费用](world/qingmo-services.md#goods) · [R 归燕诀](world/qingmo-services.md#recall) |
 | 扩展武器、门派和联网能力 | [门派配置](gameplay-architecture.md#schools) · [单机与联机架构](gameplay-architecture.md#authority) · [代码迁移与验收](gameplay-architecture.md#migration) |
