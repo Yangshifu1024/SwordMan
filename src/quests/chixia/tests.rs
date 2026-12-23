@@ -155,6 +155,12 @@ fn six_independent_hand_ins_keep_one_first_kill_and_restore_the_water_only_at_th
         assert!(q.town_note("胡杨里", "").contains("三尺"));
         assert!(!q.caravan_open() && !q.rescued());
         let settled = q.clone();
+        assert!(q.tracker_at(Chixia, 100).unwrap().1.contains("沈驿"));
+        assert!(q.chixia_subject(Npc::Clerk).contains("空袋"));
+        assert!(q.chixia_talk(Npc::Clerk, 99).contains("Lv.100"));
+        let clue = q.chixia_talk(Npc::Clerk, 100);
+        assert!(clue.contains("归雁驿") && clue.contains("铜羽"));
+        assert_eq!(q, settled, "the introduction never accepts a contract");
         q.kill(Region::Sun, Kind::SunLord);
         assert_eq!(q.refresh_at(Chixia, p.level), None);
         assert_eq!(q, settled);

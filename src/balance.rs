@@ -79,6 +79,8 @@ impl Product {
             Self::SmallPill => 28,
             Self::LargePill => 96,
             Self::JadePill => 250,
+            // At Lv.120 an untrained swordsman recovers 3,041 HP vs 2,500.
+            Self::RevivePill => 300,
             Self::TravelPack => 80,
             Self::JourneyPack => 220,
             Self::Tassel => 300,

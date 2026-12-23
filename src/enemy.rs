@@ -177,6 +177,7 @@ pub struct Demon {
     elite: bool,
     pub windup: u8,
     windup_target: Option<CharacterId>,
+    strike_point: Vec2,
     pub slash: u8,
     pub flash: u8,
     pub damage: i32,
@@ -215,6 +216,7 @@ impl Demon {
             elite: false,
             windup: 0,
             windup_target: None,
+            strike_point: Vec2::ZERO,
             slash: 0,
             flash: 0,
             damage: 0,
@@ -299,6 +301,16 @@ impl Demon {
             self.pursue(targets, separation);
         }
         self.vel.y = (self.vel.y - 0.5).max(-20.);
+        // The colonel follows through the committed lane. Both advances
+        // use the normal world sweep and stop short of the warned endpoint.
+        if self.kind == Kind::BannerChief && self.grounded && self.slash > 0 {
+            let speed = (self.strike_point - self.pos.xz())
+                .dot(self.face)
+                .clamp(0., 0.26)
+                * 60.;
+            self.vel.x = self.face.x * speed;
+            self.vel.z = self.face.y * speed;
+        }
     }
 
     fn pursue(&mut self, targets: &[Target<'_>], separation: impl FnOnce() -> Vec2) {
@@ -333,9 +345,14 @@ impl Demon {
                     self.commit_boss();
                 } else {
                     self.overhead = !self.overhead;
+                    if self.kind == Kind::HookElder {
+                        self.face =
+                            Vec2::from_angle(if self.overhead { 0.24 } else { -0.24 }).rotate(to);
+                    }
                 }
                 self.windup = self.charge();
                 self.windup_target = Some(target.id);
+                self.strike_point = target.pos.xz();
                 return;
             }
             if self.kind == Kind::CliffDart && self.home.is_some_and(Home::perched) {
@@ -361,6 +378,16 @@ impl Demon {
         }
     }
 
+    // The bell targets a point on the ground. Moving the victim does not
+    // move either the warning or the eventual hit test.
+    pub(crate) fn drop_zone(&self) -> Option<(Vec2, f32)> {
+        if let crate::wild::species::Area::Drop(radius) = self.attack().area {
+            Some((self.strike_point, radius))
+        } else {
+            None
+        }
+    }
+
     fn advance_windup(&mut self, targets: &mut [Target<'_>]) {
         // A telegraphed swing keeps its facing and victim, even if a closer
         // character arrives. Losing that victim makes this swing miss.
@@ -379,7 +406,9 @@ impl Demon {
         self.rest = self.attack().recovery;
         if let Some(t) = target {
             let diff = t.pos - self.pos;
-            let inside = if let Some(core) = self.safe_core() {
+            let inside = if let Some((point, radius)) = self.drop_zone() {
+                point.distance_squared(t.pos.xz()) <= radius * radius
+            } else if let Some(core) = self.safe_core() {
                 (core..=self.reach()).contains(&diff.xz().length())
             } else if let Some(width) = self.line_width() {
                 in_line(diff.xz(), self.face * self.reach(), width)
@@ -388,11 +417,21 @@ impl Demon {
             };
             let height = self.attack_height(t.pos);
             if height > -1.1 && height < 0.90 * self.scale() && inside && self.clear_shot(t.pos) {
+                let life = t.combat.life;
                 t.combat.hurt(self.strike_damage());
+                if self.kind == Kind::IceGuard && t.combat.life < life {
+                    t.combat.shove = self.face * 0.68;
+                }
                 return;
             }
         }
-        if self.overhead && self.attack().braced {
+        if self.overhead
+            && self.attack().braced
+            && !matches!(
+                self.kind,
+                Kind::HookElder | Kind::ChainChief | Kind::BannerChief
+            )
+        {
             self.rest = self.rest.max(90);
         }
     }
@@ -481,6 +520,33 @@ mod tests {
             id: CharacterId(id),
             pos: Vec3::X * x,
             combat,
+        }
+    }
+
+    #[test]
+    fn northerners_commit_the_bell_flag_and_shield_before_impact() {
+        let mut m = Demon::new(0., 0., 100, 0);
+        m.kind = Kind::BellCaster;
+        m.strike_point = Vec2::X * 4.;
+        assert_eq!(m.drop_zone(), Some((Vec2::X * 4., 1.35)));
+        for kind in [Kind::BannerChief, Kind::IceGuard] {
+            for immune in [true, false] {
+                let mut m = Demon::new(0., 0., 100, 0);
+                m.kind = kind;
+                let mut c = Combat::default();
+                if immune {
+                    c.invulnerable = 120;
+                }
+                let life = c.life;
+                m.advance(&mut [target(1, 1.8, &mut c)], Vec2::ZERO);
+                assert_eq!(m.windup, m.charge());
+                for _ in 0..m.charge() {
+                    m.advance(&mut [target(1, 1.8, &mut c)], Vec2::ZERO);
+                }
+                assert_eq!(c.life == life, immune);
+                assert_eq!(c.shove.x > 0., kind == Kind::IceGuard && !immune);
+                assert_eq!(m.vel.x > 0., kind == Kind::BannerChief);
+            }
         }
     }
 

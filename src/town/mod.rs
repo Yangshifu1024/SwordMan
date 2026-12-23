@@ -1,6 +1,7 @@
 //! Qingmo uses local metres east (+X) and south (+Z). Keeping the two play
 //! spaces apart lets Avian keep both sets of static colliders across visits.
 pub(crate) mod atlas;
+pub(crate) mod beiming;
 pub(crate) mod buildings;
 pub(crate) mod chixia;
 mod landscape;
@@ -280,7 +281,9 @@ pub const SITES: [Site; 16] = [
     ),
 ];
 pub fn sites(scene: Scene) -> &'static [Site; 16] {
-    if scene == Scene::Chixia {
+    if scene == Scene::Beiming {
+        &beiming::SITES
+    } else if scene == Scene::Chixia {
         &chixia::SITES
     } else {
         &SITES
@@ -390,6 +393,7 @@ pub fn build(
     for (scene, mut town) in [
         (Scene::Town, Town::landscape()),
         (Scene::Chixia, chixia::layout()),
+        (Scene::Beiming, beiming::layout()),
     ] {
         let origin = scene.origin();
         spawn_blocks(&mut cmd, &town, origin);
@@ -459,9 +463,11 @@ pub(crate) fn navigation_blocks(scene: Scene) -> &'static [(Vec3, Vec3, f32)] {
     type Blocks = Vec<(Vec3, Vec3, f32)>;
     static EAST: OnceLock<Blocks> = OnceLock::new();
     static WEST: OnceLock<Blocks> = OnceLock::new();
+    static NORTH: OnceLock<Blocks> = OnceLock::new();
     match scene {
         Scene::Town => EAST.get_or_init(|| Town::landscape().blocks),
         Scene::Chixia => WEST.get_or_init(|| chixia::layout().blocks),
+        Scene::Beiming => NORTH.get_or_init(|| beiming::layout().blocks),
         _ => &[],
     }
 }
@@ -522,6 +528,7 @@ impl Plugin for Qingmo {
         occlusion::install(app);
         layers::install(app);
         chixia::install(app);
+        beiming::install(app);
         app.add_systems(Startup, build)
             .add_systems(Update, (animate, atlas::lens))
             .add_systems(
@@ -536,4 +543,5 @@ impl Plugin for Qingmo {
 pub(crate) fn test_colliders(mut cmd: Commands) {
     spawn_blocks(&mut cmd, &Town::landscape(), ORIGIN);
     spawn_blocks(&mut cmd, &chixia::layout(), Scene::Chixia.origin());
+    spawn_blocks(&mut cmd, &beiming::layout(), Scene::Beiming.origin());
 }

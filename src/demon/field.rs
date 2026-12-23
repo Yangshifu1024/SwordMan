@@ -8,7 +8,19 @@ use super::*;
 use crate::wild::Kind::{self, *};
 
 pub fn beast(k: Kind) -> bool {
-    matches!(k, Wolf | Fox | WolfKing | Beast | Tusk | InkHound | SandRam)
+    matches!(
+        k,
+        Wolf | Fox
+            | WolfKing
+            | Beast
+            | Tusk
+            | InkHound
+            | SandRam
+            | FrostWolf
+            | Otter
+            | MineBeast
+            | Ibex
+    )
 }
 
 pub fn make(k: Kind, part: Part) -> Mesh {

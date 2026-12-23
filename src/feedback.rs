@@ -408,7 +408,14 @@ fn draw(
                 let t = 1. - m.windup as f32 / m.charge() as f32;
                 let r = m.reach();
                 let col = if m.slash > 0 { ORANGE } else { RED };
-                if let Some(core) = m.safe_core() {
+                if let Some((point, radius)) = m.drop_zone() {
+                    let at = vec3(point.x, center.y, point.y);
+                    brush.arc(at, Vec2::X, 360., radius, 0., fade(col, 0.18));
+                    brush.arc(at, Vec2::X, 360., radius * t, 0., fade(col, 0.35));
+                    brush.arc(at, Vec2::X, 360., radius, radius - 0.07, ORANGE);
+                    let bell = at + Vec3::Y * (1. - t) * 2.7;
+                    brush.arc(bell, Vec2::X, 360., 0.23, 0.14, GOLD);
+                } else if let Some(core) = m.safe_core() {
                     // A safe disc remains visibly open even on low quality.
                     brush.arc(center, m.face, 360., r, core, fade(col, 0.19));
                     brush.arc(

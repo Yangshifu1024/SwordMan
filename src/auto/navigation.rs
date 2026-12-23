@@ -9,6 +9,9 @@ use bevy::prelude::*;
 use std::{cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
 
 const MAX_SLOPE: f32 = 0.42;
+// Field obstacles use axis-aligned boxes padded by 0.50 m. At most 0.175 m
+// per axis back from an open point still clears a 0.32 m capsule + 0.003 skin.
+const FIELD_MARGIN: f32 = 0.175;
 const MIN: IVec2 = IVec2::new(-105, -58);
 const WIDTH: usize = 211;
 const HEIGHT: usize = 299;
@@ -29,7 +32,7 @@ fn point(i: usize) -> IVec2 {
 fn open(scene: Scene, p: Vec2) -> bool {
     match scene {
         Scene::Field(r) => r.walkable(p),
-        Scene::Town | Scene::Chixia => {
+        Scene::Town | Scene::Chixia | Scene::Beiming => {
             (p - vec2(4., 3.)).abs().cmplt(vec2(83., 61.)).all()
                 && !town::navigation_blocks(scene)
                     .iter()
@@ -106,6 +109,7 @@ fn buffers(scene: Scene, mobs: &[Demon]) -> impl Iterator<Item = Buffer> + '_ {
         Scene::Field(Region::Reed) => Some((crate::residents::FERRY, 2.4)),
         Scene::Field(Region::Gorge) => Some((wild::BOSS_HOME, 15.)),
         Scene::Field(Region::Sun) => Some((wild::SUN_HOME, 15.)),
+        Scene::Field(Region::Palace) => Some((wild::PALACE_HOME, 15.)),
         _ => None,
     };
     let seal = match scene {
@@ -166,18 +170,22 @@ impl Route {
         if !pos.is_finite() || protected(self.scene, self.goal, mobs) {
             return None;
         }
-        if pos.distance(self.goal) <= self.reach
+        let on_grid = open(self.scene, pos);
+        if on_grid
+            && pos.distance(self.goal) <= self.reach
             && !protected(self.scene, pos, mobs)
             && passable(self.scene, pos, self.goal)
         {
             return Some(Vec2::ZERO);
         }
-        while self.path.len() > 1 && self.path.last()?.distance(pos) < 0.47 {
+        // Never skip the short first step out of the steering margin.
+        while on_grid && self.path.len() > 1 && self.path.last()?.distance(pos) < 0.47 {
             self.path.pop();
         }
         let next = *self.path.last()?;
         let delta = next - pos;
-        if delta.length_squared() > 2.6 * 2.6
+        if !on_grid && delta.abs().max_element() > FIELD_MARGIN + 0.0001
+            || delta.length_squared() > 2.6 * 2.6
             || !passable(self.scene, pos, next)
             || buffers(self.scene, mobs).any(|b| !b.permits(pos, next))
         {
@@ -204,10 +212,36 @@ pub(super) fn plan(
         || !goal.is_finite()
         || !reach.is_finite()
         || reach < 0.
-        || !open(scene, from)
         || !open(scene, goal)
         || protected(scene, goal, mobs)
     {
+        return None;
+    }
+    if !open(scene, from) {
+        // A knockback can leave the player inside the planner's extra
+        // clearance but outside every physical wall. Only rejoin via one
+        // short eight-way step into open field. The full path from there
+        // must still pass the ordinary terrain and moving-guard tests.
+        if !matches!(scene, Scene::Field(_)) {
+            return None;
+        }
+        for dir in [
+            Vec2::X,
+            Vec2::NEG_X,
+            Vec2::Y,
+            Vec2::NEG_Y,
+            Vec2::ONE,
+            Vec2::NEG_ONE,
+            vec2(1., -1.),
+            vec2(-1., 1.),
+        ] {
+            let start = from + dir * FIELD_MARGIN;
+            if open(scene, start) && clear(scene, from, start, mobs) {
+                let mut route = plan(scene, start, goal, reach, mobs)?;
+                route.path.push(start);
+                return Some(route);
+            }
+        }
         return None;
     }
     let mut route = Route {
@@ -452,6 +486,30 @@ mod tests {
         }
     }
 
+    const OASIS_SHED: Vec2 = vec2(-36.903015, 107.59347);
+
+    #[test]
+    fn a_knockback_at_the_western_oasis_can_rejoin_but_cannot_cross_the_shed() {
+        let r = Region::Dunes;
+        let scene = Scene::Field(r);
+        let mut mobs = Arena::wild(r).mobs;
+        assert!(!open(scene, OASIS_SHED));
+        for goal in [vec2(-37., 114.), r.entry()] {
+            let mut route = check(scene, OASIS_SHED, goal, &mobs);
+            assert_eq!(route.direction(OASIS_SHED, &mobs), Some(Vec2::Y));
+            let start = *route.path.last().unwrap();
+            assert!(open(scene, start));
+            assert!(start.y > 107.65);
+            // Starting inside an obstacle or targeting the clearance strip
+            // must never be permitted, even when close to valid ground.
+            assert!(plan(scene, vec2(-36.9, 107.41), goal, 0.8, &mobs).is_none());
+            assert!(plan(scene, goal, OASIS_SHED, 0.8, &mobs).is_none());
+        }
+        let elite = mobs.iter_mut().find(|m| m.elite()).unwrap();
+        elite.pos = r.origin() + vec3(OASIS_SHED.x, 0., OASIS_SHED.y + 2.);
+        assert!(plan(scene, OASIS_SHED, r.entry(), 0.8, &mobs).is_none());
+    }
+
     #[test]
     fn an_approaching_elite_invalidates_a_route_but_allows_retreat() {
         let r = Region::Gorge;
@@ -510,6 +568,11 @@ mod tests {
                 (Scene::Field(r), r.entry(), far, mobs.as_slice()),
                 (r.city(), r.gate(), Npc::Herbalist.position(), &[][..]),
             ];
+            if r == Region::Dunes {
+                // Begin in the shed's steering margin, then walk back to
+                // the normal hunting point after a full evacuation route.
+                trips.push((Scene::Field(r), OASIS_SHED, r.entry(), &mobs));
+            }
             if r == Region::Canyon {
                 for center in [vec2(-32., 88.), vec2(34., 151.)] {
                     trips.push((Scene::Field(r), center + Vec2::X * 8., center, &mobs));
@@ -529,7 +592,12 @@ mod tests {
                     .insert((hero, Visit { scene, ..default() }));
                 let pos =
                     |w: &World| (w.get::<Hero>(player).unwrap().feet(1.) - scene.origin()).xz();
-                for target in [goal, from] {
+                let return_to = if r == Region::Dunes && from == OASIS_SHED {
+                    vec2(-37., 114.)
+                } else {
+                    from
+                };
+                for target in [goal, return_to] {
                     let mut route = plan(scene, pos(world), target, 0.9, guard).unwrap();
                     for tick in 0..6000 {
                         let p = pos(world);

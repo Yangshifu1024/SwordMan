@@ -547,6 +547,14 @@ fn update(
                     npc.at(v.scene.home()).2
                 )
             }
+            Field::Guide
+                if c.life > 0
+                    && h.grounded
+                    && v.scene.home() == crate::scene::City::Beiming
+                    && let Some(hint) = quests.investigation_prompt(region, v.position(h)) =>
+            {
+                format!("{}    {hint}", key(10))
+            }
             Field::Guide if let Some(r) = region => {
                 let pos = (h.feet(1.) - r.origin()).xz();
                 if let Some(boss) = arena.mobs.iter().find(|m| {

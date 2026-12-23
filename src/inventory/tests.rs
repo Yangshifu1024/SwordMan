@@ -110,7 +110,7 @@ fn decorations_skip_inventory_and_cannot_be_purchased_twice() {
     assert_eq!(bag.gold, 1_100);
     assert_eq!(
         Product::ALL.map(Product::price),
-        [4, 8, 28, 96, 250, 80, 220, 300, 150, 450]
+        [4, 8, 28, 96, 250, 300, 80, 220, 300, 150, 450]
     );
 }
 
@@ -222,4 +222,28 @@ fn invalid_saved_capacity_stacks_and_quick_settings_are_rejected() {
     bag.quick = Item::Cake;
     bag.auto = 25;
     assert!(bag.validate().is_err());
+}
+
+#[test]
+fn northern_medicine_drop_tier_is_independent_of_the_quick_slot() {
+    for (level, expected) in [(119, Item::JadePill), (120, Item::RevivePill)] {
+        let mut bag = Bag {
+            quick: Item::RevivePill,
+            ..Default::default()
+        };
+        let mut found = false;
+        for _ in 0..512 {
+            for stack in bag.field_loot(EnemyRank::Normal, level) {
+                if stack.item.recovery(5000, 1.) > 0 {
+                    assert_eq!(stack.item, expected);
+                    found = true;
+                }
+            }
+        }
+        assert!(found);
+        bag.grant(0, &[Stack::new(Item::RevivePill, 1)]).unwrap();
+        let mut hp = 1;
+        assert_eq!(bag.tick_medicine(true, &mut hp, 5000, 1.), 3000);
+        assert_eq!(hp, 3001);
+    }
 }

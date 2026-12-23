@@ -11,6 +11,7 @@ pub(crate) enum Area {
     Sector(f32),
     Lane(f32),
     Ring(f32),
+    Drop(f32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -47,7 +48,7 @@ impl Attack {
 impl Kind {
     // The render cache follows the enum's order. All non-court entries need
     // five rigid meshes, including those first encountered after travelling.
-    pub const FIELD: [Kind; 32] = [
+    pub const FIELD: [Kind; 53] = [
         Wolf,
         Fox,
         Bandit,
@@ -80,6 +81,27 @@ impl Kind {
         SunMirror,
         SealKeeper,
         SunLord,
+        FrostWolf,
+        Lumberjack,
+        Needler,
+        BoughAxe,
+        Otter,
+        IceThief,
+        Netter,
+        HookElder,
+        MineBeast,
+        Pickaxe,
+        Riveter,
+        ChainChief,
+        Ibex,
+        Pikeman,
+        FlagGuard,
+        BannerChief,
+        IceGuard,
+        Golem,
+        BellCaster,
+        BronzeGiant,
+        Puppeteer,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -89,6 +111,27 @@ impl Kind {
             SunMirror => "镜轮傀儡",
             SealKeeper => "镇闸力士",
             SunLord => "日轮闸主",
+            FrostWolf => "霜耳狼",
+            Lumberjack => "伐木匪",
+            Needler => "松针手",
+            BoughAxe => "披枝客",
+            Otter => "白背獭",
+            IceThief => "凿冰盗",
+            Netter => "投网客",
+            HookElder => "双钩渔叟",
+            MineBeast => "矿甲兽",
+            Pickaxe => "短镐匪",
+            Riveter => "铆钉手",
+            ChainChief => "炉盔监工",
+            Ibex => "角羊",
+            Pikeman => "雪披枪卒",
+            FlagGuard => "号旗卫",
+            BannerChief => "断旗校尉",
+            IceGuard => "玄甲卫",
+            Golem => "冰棱傀",
+            BellCaster => "悬铃使",
+            BronzeGiant => "镇门铜人",
+            Puppeteer => "守关偃师",
             SandRam => "盘角沙羚",
             Blowgun => "绿洲吹箭客",
             DuneChief => "逐沙双月将",
@@ -126,10 +169,14 @@ impl Kind {
 
     pub const fn rank(self) -> EnemyRank {
         match self {
-            Armored | Beast | Tusk | Stele | SandRam | SunMirror => EnemyRank::Enhanced,
+            Armored | Beast | Tusk | Stele | SandRam | SunMirror | MineBeast | Ibex | Golem => {
+                EnemyRank::Enhanced
+            }
             WolfKing | Chief | Iron | AxeChief | Claw | Warden | CliffChief | DuneChief
-            | SealKeeper => EnemyRank::Elite,
-            Boss | SunLord => EnemyRank::Boss,
+            | SealKeeper | BoughAxe | HookElder | ChainChief | BannerChief | BronzeGiant => {
+                EnemyRank::Elite
+            }
+            Boss | SunLord | Puppeteer => EnemyRank::Boss,
             _ => EnemyRank::Normal,
         }
     }
@@ -156,6 +203,12 @@ impl Demon {
             SunMirror => 2.13,
             SealKeeper => 2.3,
             SunLord => 2.71,
+            FrostWolf | Otter => 1.52,
+            MineBeast | Ibex => 1.88,
+            BoughAxe | HookElder | ChainChief | BronzeGiant => 2.53,
+            Pikeman | FlagGuard | BannerChief | BellCaster => 2.65,
+            Puppeteer => 2.98,
+            Lumberjack | Needler | IceThief | Netter | Pickaxe | Riveter | IceGuard | Golem => 2.15,
             _ => 1.86,
         };
         h * self.scale()
@@ -204,7 +257,41 @@ impl Demon {
                 53,
             )
             .braced(),
-            SunLord => self.sequence.pattern.attack(),
+            SunLord | Puppeteer => self.sequence.pattern.attack(),
+            FrostWolf => Attack::new(Lane(0.55), 2.65, 21, 40),
+            Lumberjack => Attack::new(Sector(146.), 2.13, 30, 42),
+            Needler => Attack::new(Lane(0.32), 6.4, 32, 48).projectile(),
+            BoughAxe => Attack::new(Sector(198.), 3.34, 54, 67).braced(),
+            Otter => Attack::new(Lane(0.46), 2.85, 19, 42),
+            IceThief => Attack::new(Lane(0.43), 2.22, 26, 38),
+            Netter => Attack::new(Sector(53.), 6.2, 51, 59).projectile(),
+            HookElder => {
+                Attack::new(Lane(0.78), 3.91, 40, if self.overhead { 14 } else { 75 }).braced()
+            }
+            MineBeast => Attack::new(Lane(0.76), 3.21, 39, 52),
+            Pickaxe => Attack::new(Sector(102.), 1.93, 22, 37),
+            Riveter => Attack::new(Lane(0.35), 8.86, 47, 59).projectile(),
+            ChainChief => Attack::new(
+                if self.overhead {
+                    Sector(220.)
+                } else {
+                    Lane(1.03)
+                },
+                3.7,
+                48,
+                if self.overhead { 20 } else { 76 },
+            )
+            .braced(),
+            Ibex => Attack::new(Lane(0.59), 3.75, 33, 51),
+            Pikeman => Attack::new(Lane(0.47), 3.05, 29, 47),
+            FlagGuard => Attack::new(Lane(0.33), 8.51, 36, 52).projectile(),
+            BannerChief => {
+                Attack::new(Lane(0.92), 4.2, 39, if self.overhead { 16 } else { 81 }).braced()
+            }
+            IceGuard => Attack::new(Sector(104.), 2.2, 29, 46),
+            Golem => Attack::new(Sector(122.), 2.01, 32, 41),
+            BellCaster => Attack::new(Drop(1.35), 7.26, 58, 56).projectile(),
+            BronzeGiant => Attack::new(Sector(158.), 3.83, 57, 67).braced(),
             Wolf | WolfKing => Attack::new(Lane(0.54 * scale), 2.4 * scale, 22, 46),
             Fox => Attack::new(Sector(75.), 1.62 * scale, 18, 46),
             Archer => Attack::new(Lane(0.35), 7.6, 44, 46).projectile(),
@@ -307,11 +394,21 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
                 spec.projectile,
                 matches!(
                     k,
-                    Archer | ReedBow | InkSpirit | CliffDart | Blowgun | SunMirror
+                    Archer
+                        | ReedBow
+                        | InkSpirit
+                        | CliffDart
+                        | Blowgun
+                        | SunMirror
+                        | Needler
+                        | Netter
+                        | Riveter
+                        | FlagGuard
+                        | BellCaster
                 )
             );
             match spec.area {
-                Area::Ring(inner) => assert!(inner > 0. && inner < spec.reach),
+                Area::Ring(inner) | Area::Drop(inner) => assert!(inner > 0. && inner < spec.reach),
                 Area::Sector(a) => {
                     assert_eq!(d.threat(), a);
                     assert_eq!(d.line_width(), None);

@@ -59,7 +59,7 @@ fn generate(region: Region) -> Vec<Part> {
         }
         let mut model = Stonework::default();
         scenery::draw(&mut model, lot, region);
-        let width = if matches!(lot.kind, Pine | Gold | Palm) {
+        let width = if matches!(lot.kind, Pine | Gold | Palm | SnowFir) {
             lot.height * 0.84
         } else {
             lot.size.x

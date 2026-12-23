@@ -1,6 +1,8 @@
-# <img src="assets/icon.png" alt="" width="56" height="56" align="absmiddle"> SwordMan · 青墨镇与赤霞城
+# <img src="assets/icon.png" alt="" width="56" height="56" align="absmiddle"> SwordMan · 青墨镇、赤霞城与北溟关
 
 SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作游戏。为剑客取名，携双手重剑「破晓」从听雨客栈出发。去西北的青岚庭试剑，或从南门进入茶马古道，沿着失踪商队的线索追查沉砚峡的钟声。
+
+**开发版**　按 M 打开区域图，Tab 查看[山河舆图](docs/m15-report.md)。Lv.100 可乘驿车进入[北溟关](docs/m16-report.md)，调查失联的驿信或直接探索五张野外。下方 v0.2.0 下载仍是双城版。
 
 **[下载 v0.2.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.2.0)** · [更新说明](docs/releases/v0.2.0.md) · [八方向三段跳演示](docs/world/screens/triple-jump.mp4)
 

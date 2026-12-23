@@ -34,17 +34,27 @@ enum Route {
     Smoke,
 }
 
-fn progress(app: &App) -> &Progress {
+pub(super) fn progress(app: &App) -> &Progress {
     app.world().get::<Progress>(local_entity(app)).unwrap()
 }
-fn quests(app: &App) -> &Quests {
+pub(super) fn quests(app: &App) -> &Quests {
     app.world().get::<Quests>(local_entity(app)).unwrap()
 }
-fn bag(app: &App) -> &Bag {
+pub(super) fn bag(app: &App) -> &Bag {
     app.world().get::<Bag>(local_entity(app)).unwrap()
 }
 
 fn setup(full_updates: bool) -> App {
+    let p = Progress {
+        level: 50,
+        enhancement: 46,
+        qigong: [20, 0, 0, 0, 0, 0, 3, 0, 16, 0, 0, 0, 0, 0, 20, 0],
+        ..default()
+    };
+    loaded(full_updates, p, GOLD, SAND)
+}
+
+pub(super) fn loaded(full_updates: bool, p: Progress, gold: u64, sand: u32) -> App {
     let mut app = simulation();
     if !full_updates {
         app.edit_schedule(FixedUpdate, |s| {
@@ -52,18 +62,12 @@ fn setup(full_updates: bool) -> App {
         });
     }
     app.add_systems(Startup, (town::test_colliders, terrain::colliders));
-    let p = Progress {
-        level: 50,
-        enhancement: 46,
-        qigong: [20, 0, 0, 0, 0, 0, 3, 0, 16, 0, 0, 0, 0, 0, 20, 0],
-        ..default()
-    };
     p.validate().unwrap();
     let mut h = Hero::in_town(town::SPAWN);
     h.combat.life = p.stats().max_life;
     let mut b = Bag {
-        gold: GOLD,
-        slots: vec![Stack::new(Item::Sand, SAND)],
+        gold,
+        slots: vec![Stack::new(Item::Sand, sand)],
         auto: 50,
         ..default()
     };
@@ -87,7 +91,7 @@ fn setup(full_updates: bool) -> App {
 
 // City relocations retain life, cooldowns and tick. Training can be ordered
 // from the field and never changes the hero's position.
-fn order(app: &mut App, s: &mut Session, npc: Option<Npc>, order: Order) {
+pub(super) fn order(app: &mut App, s: &mut Session, npc: Option<Npc>, order: Order) {
     let actor = local_entity(app);
     app.world_mut()
         .resource_scope(|world, mut arenas: Mut<Arenas>| {
@@ -144,7 +148,7 @@ fn train(app: &mut App, s: &mut Session) {
     }
 }
 
-fn act(travel: Travel) -> Actions {
+pub(super) fn act(travel: Travel) -> Actions {
     Actions {
         travel: Some(travel),
         ..default()
@@ -458,32 +462,7 @@ impl Patrol {
             .min_by(|a, b| a.1.length_squared().total_cmp(&b.1.length_squared()));
         if let Some((m, d)) = target {
             self.since = tick;
-            if m.kind.is_boss() && m.windup > 0 && m.windup < 19 && m.line_width().is_some() {
-                return Actions {
-                    direction: m.face.perp().round(),
-                    ..default()
-                };
-            }
-            let mut a = Actions {
-                direction: d.normalize_or_zero().round(),
-                ..default()
-            };
-            if d.length_squared() < 3.1 * 3.1
-                && h.combat.cooldown[1] == 0
-                && h.combat.swing.is_none()
-            {
-                if h.grounded {
-                    a.jump = true;
-                } else {
-                    a.slots[1] = SlotInput {
-                        pressed: true,
-                        held: true,
-                    };
-                }
-            } else if d.length_squared() < 2.2 * 2.2 {
-                a.slots[0].held = true;
-            }
-            return a;
+            return attack(h, m, d);
         }
         if !uphill && account.returning(app, r, route) {
             return act(Travel::ReturnToInn);
@@ -492,7 +471,33 @@ impl Patrol {
     }
 }
 
-fn step(app: &mut App, tick: u32, actions: Actions, full_updates: bool) {
+pub(super) fn attack(h: &Hero, m: &Demon, d: Vec2) -> Actions {
+    if m.kind.is_boss() && m.windup > 0 && m.windup < 19 && m.line_width().is_some() {
+        return Actions {
+            direction: m.face.perp().round(),
+            ..default()
+        };
+    }
+    let mut a = Actions {
+        direction: d.normalize_or_zero().round(),
+        ..default()
+    };
+    if d.length_squared() < 3.1 * 3.1 && h.combat.cooldown[1] == 0 && h.combat.swing.is_none() {
+        if h.grounded {
+            a.jump = true;
+        } else {
+            a.slots[1] = SlotInput {
+                pressed: true,
+                held: true,
+            };
+        }
+    } else if d.length_squared() < 2.2 * 2.2 {
+        a.slots[0].held = true;
+    }
+    a
+}
+
+pub(super) fn step(app: &mut App, tick: u32, actions: Actions, full_updates: bool) {
     app.world_mut()
         .resource_mut::<InputQueue>()
         .submit(PlayerCommand {

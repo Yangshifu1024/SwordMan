@@ -119,6 +119,11 @@ pub(super) fn setup(r: Region, initial: u32) -> (Profile, Vec2, Product) {
         Canyon => (60, 50, 60),
         Dunes => (75, 66, 74),
         Sun => (90, 82, 90),
+        Frost => (107, 90, 108),
+        Lake => (117, 92, 117),
+        Mine => (128, 95, 128),
+        Ridge => (137, 97, 137),
+        Palace => (145, 100, 145),
     };
     let anchor = if r == Chama {
         vec2(7., 104.)
@@ -144,6 +149,9 @@ pub(super) fn setup(r: Region, initial: u32) -> (Profile, Vec2, Product) {
         (13, MAX_RANK),
         (12, MAX_RANK),
         (5, MAX_RANK),
+        (4, MAX_RANK),
+        (1, MAX_RANK),
+        (2, MAX_RANK),
     ] {
         while p.points() > 0 && p.qigong[i] < cap {
             p.train(i).unwrap();
@@ -478,6 +486,31 @@ fn chapter_ceiling() {
         Region::Sun,
         WINDOW,
         10,
+        Mode::Auto,
+        (profile, anchor, product),
+    );
+}
+
+#[test]
+#[ignore = "Eight hours in the far Lv.150 palace ring, empty bag and Qingmo binding"]
+fn palace_eight_hours() {
+    let (mut profile, _, product) = setup(Region::Palace, 0);
+    let anchor = terrain::camps(Region::Palace)
+        .unwrap()
+        .iter()
+        .filter(|camp| camp.level == 150 && camp.count > 1)
+        .max_by(|a, b| a.center.y.total_cmp(&b.center.y))
+        .expect("missing Lv.150 ordinary camp")
+        .center;
+    profile.progress.level = 150;
+    while profile.progress.points() > 0 {
+        profile.progress.train(2).unwrap();
+    }
+    profile.life = profile.progress.stats().max_life;
+    run_from(
+        Region::Palace,
+        8 * HOUR,
+        0,
         Mode::Auto,
         (profile, anchor, product),
     );

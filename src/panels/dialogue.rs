@@ -13,8 +13,8 @@ use bevy::prelude::*;
 const LEFT: f32 = 310.;
 const W: f32 = 526.;
 
-pub(super) fn art(npc: Npc, west: bool) -> Image {
-    portrait::draw(npc, west)
+pub(super) fn art(npc: Npc, city: crate::scene::City) -> Image {
+    portrait::draw(npc, city)
 }
 
 pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, failed: bool) {

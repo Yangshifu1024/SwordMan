@@ -17,6 +17,11 @@ pub(crate) enum Pattern {
     Wave,
     Ratchet,
     Seal,
+    FlagLine,
+    BellLeft,
+    BellRight,
+    Wheel,
+    Outside,
 }
 
 #[derive(Default)]
@@ -40,12 +45,22 @@ impl Pattern {
             Self::Wave => Attack::new(Ring(2.16), 6.25, 67, 58),
             Self::Ratchet => Attack::new(Sector(145.), 3.32, 32, 20),
             Self::Seal => Attack::new(Lane(0.90), 5.2, 46, 108),
+            Self::FlagLine => Attack::new(Lane(0.83), 5.32, 52, 84),
+            Self::BellLeft => Attack::new(Lane(0.95), 5.45, 43, 14),
+            Self::BellRight => Attack::new(Lane(0.95), 5.45, 40, 72),
+            Self::Wheel => Attack::new(Sector(360.), 3.42, 60, 18),
+            Self::Outside => Attack::new(Ring(2.24), 6.85, 65, 109),
         }
         .braced()
     }
     pub fn cue(self) -> &'static str {
         match self {
             Self::Sweep => "横扫",
+            Self::FlagLine => "铜旗 · 侧闪反击",
+            Self::BellLeft => "左铃 · 换边",
+            Self::BellRight => "右铃 · 换边",
+            Self::Wheel => "轮扫 · 退开",
+            Self::Outside => "外令 · 贴身",
             Self::Split => "砸碑",
             Self::Tide => "墨浪 · 贴身避让",
             Self::Cross => "连扫",
@@ -79,6 +94,9 @@ impl Demon {
         }
         let plan: &[Pattern] = match (self.kind, phase) {
             (Kind::SunLord, 1) => &[Gate, Ray],
+            (Kind::Puppeteer, 1) => &[FlagLine],
+            (Kind::Puppeteer, 2) => &[BellLeft, BellRight],
+            (Kind::Puppeteer, _) => &[Wheel, Outside],
             (Kind::SunLord, 2) => &[Wave, Ray, Gate],
             (Kind::SunLord, _) => &[Ratchet, Seal, Wave, Gate],
             (_, 1) => &[Split, Sweep],
@@ -88,6 +106,11 @@ impl Demon {
         self.sequence.pattern = plan[self.sequence.cursor as usize % plan.len()];
     }
     pub(crate) fn commit_boss(&mut self) {
+        match self.sequence.pattern {
+            Pattern::BellLeft => self.face = Vec2::from_angle(0.24).rotate(self.face),
+            Pattern::BellRight => self.face = Vec2::from_angle(-0.24).rotate(self.face),
+            _ => {}
+        }
         self.sequence.cursor = self.sequence.cursor.wrapping_add(1);
         self.overhead = matches!(
             self.sequence.pattern,
@@ -106,6 +129,42 @@ impl Demon {
 mod tests {
     use super::*;
     use crate::progression::Progress;
+    #[test]
+    fn puppeteer_keeps_committed_areas_and_has_walkable_gaps() {
+        use Pattern::*;
+        for (life, plan) in [
+            (3600, &[FlagLine][..]),
+            (1900, &[BellLeft, BellRight][..]),
+            (900, &[Wheel, Outside][..]),
+        ] {
+            let (mut b, mut c) = duel(150);
+            b.kind = Kind::Puppeteer;
+            b.hp = life;
+            b.level = 150;
+            for &pattern in plan {
+                for _ in 0..=b.rest {
+                    frame(&mut b, &mut c, Vec2::X * 2.5);
+                }
+                assert_eq!(b.sequence.pattern, pattern);
+                let face = b.face;
+                let safe = match pattern {
+                    Wheel => Vec2::X * 4.,
+                    Outside => Vec2::X,
+                    _ => Vec2::Y * 2.,
+                };
+                let before = c.life;
+                b.hp = 1;
+                for _ in 0..b.charge() {
+                    frame(&mut b, &mut c, safe);
+                    assert_eq!(b.face, face);
+                    assert_eq!(b.sequence.pattern, pattern);
+                }
+                assert_eq!(c.life, before);
+                assert!(b.rest >= pattern.attack().recovery);
+                b.hp = life;
+            }
+        }
+    }
     fn duel(level: u16) -> (Demon, Combat) {
         let mut monster = Demon::new(0., 0., 3600, 0);
         monster.kind = Kind::Boss;
@@ -206,7 +265,7 @@ mod tests {
                 let safe = match pattern.attack().area {
                     Area::Sector(_) => Vec2::NEG_X,
                     Area::Ring(_) => Vec2::X,
-                    Area::Lane(_) => Vec2::Y * 1.75,
+                    Area::Drop(_) | Area::Lane(_) => Vec2::Y * 1.75,
                 };
                 for _ in 0..b.charge() {
                     frame(&mut b, &mut c, safe);

@@ -111,13 +111,13 @@ impl Dialogue {
             return vec![Ferry];
         }
         let mut options = Vec::with_capacity(6);
-        let west = p.city == crate::scene::City::Chixia;
+        let home = p.city == crate::scene::City::Qingmo;
         options.extend(p.quests.deliveries_at(p.city, self.npc).map(Claim));
         match self.npc {
             Npc::Inn => options.extend([Bind, Rest]),
             Npc::Clerk => {
                 options.extend(coach::Ride::available(p).map(CoachRide));
-                if p.city == crate::scene::City::Qingmo {
+                if home {
                     let regions = match p.progress.level {
                         0..=11 => [Chama, Pine],
                         12..=14 => [Pine, Chama],
@@ -133,7 +133,7 @@ impl Dialogue {
             Npc::Keeper | Npc::Granny => {}
             Npc::Coach => options.extend([Skills, Respec]),
             Npc::Smith => options.extend([Enhance, Preview]),
-            Npc::Ink | Npc::Boatman if west => {}
+            Npc::Ink | Npc::Boatman if !home => {}
             Npc::Ink => options.push(Mark(Pine)),
             Npc::Herbalist => {}
             Npc::Trader => options.push(Sell),
@@ -371,6 +371,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn northern_services_only_mark_local_gates_and_do_not_sell_ferry_tickets() {
+        let mut p = Profile {
+            city: crate::scene::City::Beiming,
+            ..Profile::default()
+        };
+        p.progress.level = 100;
+        let clerk = Dialogue::new(Npc::Clerk).menu(&p);
+        for gate in p.city.scene().gates() {
+            assert!(clerk.contains(&Action::Mark(gate)));
+        }
+        assert!(
+            !Dialogue::new(Npc::Ink)
+                .menu(&p)
+                .contains(&Action::Mark(Region::Pine))
+        );
+        assert!(
+            !Dialogue::new(Npc::Boatman)
+                .menu(&p)
+                .contains(&Action::Ferry)
+        );
     }
 
     #[test]

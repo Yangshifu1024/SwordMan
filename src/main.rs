@@ -80,7 +80,7 @@ fn main() {
                     canvas: Some("#game".into()),
                     #[cfg(target_arch = "wasm32")]
                     fit_canvas_to_parent: true,
-                    title: "SwordMan   /   青墨镇 · 赤霞城".into(),
+                    title: "SwordMan   /   青墨镇 · 赤霞城 · 北溟关".into(),
                     resolution: if std::env::args().any(|a| a == "--service-preview")
                         && std::env::args().any(|a| a == "--narrow")
                     {

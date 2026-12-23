@@ -1,6 +1,7 @@
 //! Ink-coloured, faceted portraits. The clothing, headwear and tools follow
 //! the physical residents. Draw once at 2× and reuse for every conversation.
-use crate::quests::Npc;
+use crate::{quests::Npc, scene::City};
+mod winter;
 use Npc::*;
 use bevy::{
     asset::RenderAssetUsages,
@@ -721,7 +722,9 @@ fn tools(c: &mut Print, npc: Npc) {
     }
 }
 
-pub(super) fn draw(npc: Npc, west: bool) -> Image {
+pub(super) fn draw(npc: Npc, city: City) -> Image {
+    let west = city == City::Chixia;
+    let north = city == City::Beiming;
     let (coat, trim, hair) = match npc {
         Inn => (0xab5574, 0xfcbd89, 0x352337),
         Clerk => (0x3b6796, 0xbce1dd, INK),
@@ -736,7 +739,11 @@ pub(super) fn draw(npc: Npc, west: bool) -> Image {
         Driver => (0x784132, 0xe0b163, 0x493329),
     };
     let mut c = Print(vec![0; W * H * 4]);
-    horizon(&mut c, npc);
+    if north {
+        winter::horizon(&mut c);
+    } else {
+        horizon(&mut c, npc);
+    }
     let (coat, trim) = if west {
         // Light catches the windward facets of the western mesa.
         c.facet(
@@ -781,11 +788,17 @@ pub(super) fn draw(npc: Npc, west: bool) -> Image {
             ],
         );
         (crate::residents::desert_dye(npc), 0xf6c571)
+    } else if north {
+        crate::residents::winter_palette(npc)
     } else {
         (coat, trim)
     };
-    clothing(&mut c, npc, coat, trim);
-    features(&mut c, npc, hair, trim);
+    if north {
+        winter::figure(&mut c, npc, coat, trim, hair);
+    } else {
+        clothing(&mut c, npc, coat, trim);
+        features(&mut c, npc, hair, trim);
+    }
     if west {
         let blue = 0x194966;
         // Folded sun cloth and a pendant over the travelling mantle.
@@ -838,7 +851,9 @@ pub(super) fn draw(npc: Npc, west: bool) -> Image {
             c.disc(blue, 179, 152, 3);
         }
     }
-    tools(&mut c, npc);
+    if !north {
+        tools(&mut c, npc);
+    }
     Image::new(
         Extent3d {
             width: W as u32,
@@ -856,8 +871,8 @@ pub(super) fn draw(npc: Npc, west: bool) -> Image {
 fn residents_have_distinct_opaque_portraits() {
     let mut art = std::collections::BTreeSet::new();
     for npc in Npc::ALL.into_iter().chain([Npc::Driver]) {
-        for west in [true, false] {
-            let data = draw(npc, west).data.unwrap();
+        for city in City::ALL {
+            let data = draw(npc, city).data.unwrap();
             assert_eq!(data.len(), W * H * 4);
             assert!(data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
             assert!(art.insert(data));

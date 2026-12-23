@@ -76,7 +76,10 @@ impl Quests {
     pub(crate) fn chixia_greeting(&self, npc: Npc) -> &'static str {
         use Npc::*;
         match npc {
-            Clerk if self.water_restored() => "今天的驿车往青墨送了两坛清水。",
+            Clerk if self.water_restored() && self.claimed.contains(&Quest::NorthernFire) => {
+                "北溟的家书终于又能送到了。"
+            }
+            Clerk if self.water_restored() => "井水回来了，北行的驿袋却连着三回空返。",
             Clerk if self.claimed.contains(&Quest::Letter) => "来信在我这儿收着。车队有消息了么？",
             Clerk => "青墨镇来的信？快给我看看封泥。",
             Trader if self.water_restored() => "驼背上总算能多驮两匹绸子了。",
@@ -112,6 +115,10 @@ impl Quests {
         match npc {
             Keeper if self.water_restored() => "问问开闸后的水势",
             Keeper => "打听日轮闸主",
+            Clerk if self.water_restored() && self.claimed.contains(&Quest::NorthernFire) => {
+                "打听北行驿信"
+            }
+            Clerk if self.water_restored() => "问问北行的空袋",
             Clerk => "核对青墨镇的来信",
             Ink => "问水图和闸机",
             Trader => "查问峡道失货",
@@ -131,7 +138,19 @@ impl Quests {
             return format!("「{}」有着落了？正好，咱们把这笔账结清。", q.name());
         }
         let line = match npc {
-            Clerk if self.water_restored() => "若是往青墨去，烦你给船家捎个口信。赤霞的井又满了。",
+            Clerk if self.water_restored() && self.claimed.contains(&Quest::NorthernFire) => {
+                "陆遥捎来口信，军驿复通了。\n这回车上堆满了家书，袋底再没夹过铜羽。"
+            }
+            Clerk if self.water_restored() => {
+                let route = if level < 100 {
+                    "到 Lv.100 可乘驿车去北溟关，找他问问。"
+                } else {
+                    "去北溟关的车就在这儿，归雁驿找陆遥。"
+                };
+                return format!(
+                    "水渠复流那日，北行驿袋第三回空返。\n缝里夹着半片铜羽，陆遥也认不出。\n{route}"
+                );
+            }
             Clerk => "商船带来一封催单信。货车在西门外覆车坡翻了，药市的陆百川等了三日。",
             Trader if self.water_restored() => "这趟车去青墨，卸了空水囊，能多运两匹绸。",
             Trader if self.claimed.contains(&Quest::Cart) => {

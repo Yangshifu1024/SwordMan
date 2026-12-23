@@ -310,8 +310,12 @@ mod tests {
         for mob in Arena::wild(region).mobs {
             let point = mob.home.unwrap().destination() - region.origin().xz();
             assert!(region.spawnable(point));
-            assert!(terrain::on_reed_bank(point, point));
-            assert!(!terrain::on_reed_bank(point, vec2(point.x, MID)));
+            assert!(terrain::same_bank(crate::scene::Region::Reed, point, point));
+            assert!(!terrain::same_bank(
+                crate::scene::Region::Reed,
+                point,
+                vec2(point.x, MID)
+            ));
             assert!(mob.reach() < RIVER.south - RIVER.north);
             assert!(point.distance(crate::residents::FERRY) > mob.reach());
             if mob.kind == ReedBow {

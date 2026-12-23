@@ -1,9 +1,9 @@
 //! City-specific quest state. Kill credit, collected quantities, permanent
 //! story flags and one-time reward claims have separate lifetimes.
+mod beiming;
 mod chixia;
 mod journal;
 mod legacy;
-use journal::Tracking;
 mod story;
 use crate::{
     inventory::{Bag, Item, Stack},
@@ -12,6 +12,7 @@ use crate::{
     wild::Kind,
 };
 use bevy::prelude::Component;
+use journal::Tracking;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -61,7 +62,10 @@ impl Npc {
     }
     pub fn at(self, city: crate::scene::City) -> (&'static str, &'static str, &'static str) {
         use Npc::*;
-        if city == crate::scene::City::Qingmo {
+        if city == City::Beiming {
+            return beiming::identity(self);
+        }
+        if city == City::Qingmo {
             return (self.name(), self.site(), self.role());
         }
         match self {
@@ -80,10 +84,10 @@ impl Npc {
     }
     pub fn level_at(self, city: crate::scene::City) -> u16 {
         self.display_level()
-            + if city == crate::scene::City::Chixia {
-                50
-            } else {
-                0
+            + match city {
+                City::Qingmo => 0,
+                City::Chixia => 50,
+                City::Beiming => 100,
             }
     }
     pub fn name(self) -> &'static str {
@@ -129,6 +133,14 @@ pub enum Quest {
     Oasis,
     Sluice,
     Sun,
+    EmptyBags,
+    SnowTracks,
+    MirrorSeal,
+    SwordLedger,
+    Beacons,
+    FalseOrder,
+    BronzeBells,
+    NorthernFire,
 }
 
 /// A chapter can present any number of tasks, with stable IDs independent
@@ -184,6 +196,7 @@ impl Quest {
     pub const fn at(city: City) -> Chapter {
         Chapter(match city {
             City::Qingmo => &Self::ALL,
+            City::Beiming => beiming::QUESTS,
             City::Chixia => &[
                 Self::Letter,
                 Self::Cart,
@@ -202,12 +215,26 @@ impl Quest {
             Self::Letter | Self::Cart | Self::WaterMap | Self::Oasis | Self::Sluice | Self::Sun => {
                 City::Chixia
             }
+            Self::EmptyBags
+            | Self::SnowTracks
+            | Self::MirrorSeal
+            | Self::SwordLedger
+            | Self::Beacons
+            | Self::FalseOrder
+            | Self::BronzeBells
+            | Self::NorthernFire => City::Beiming,
         }
     }
     fn prerequisites(self) -> &'static [Quest] {
         use Quest::*;
         match self {
             Gorge => &[Pine, Reed],
+            SnowTracks | MirrorSeal => &[EmptyBags],
+            SwordLedger => &[SnowTracks, MirrorSeal],
+            Beacons => &[SwordLedger],
+            FalseOrder => &[Beacons],
+            BronzeBells => &[FalseOrder],
+            NorthernFire => &[BronzeBells],
             Cart => &[Letter],
             WaterMap => &[Cart],
             Oasis => &[WaterMap],
@@ -218,6 +245,14 @@ impl Quest {
     }
     pub fn details(self) -> Details {
         let (name, level, task, target, npc, xp, gold, item, count) = match self {
+            Self::EmptyBags
+            | Self::SnowTracks
+            | Self::MirrorSeal
+            | Self::SwordLedger
+            | Self::Beacons
+            | Self::FalseOrder
+            | Self::BronzeBells
+            | Self::NorthernFire => return beiming::details(self),
             Self::Wolves => (
                 "古道狼患",
                 1,
@@ -416,7 +451,10 @@ impl Quests {
                 .iter()
                 .any(|(&q, &n)| n > q.details().quantity() || self.claimed.contains(&q))
             || self.inspected.iter().any(|(&q, &step)| {
-                !self.active.contains_key(&q) || step == 0 || step > q.details().inspections
+                !self.active.contains_key(&q)
+                    || step == 0
+                    || step > q.details().inspections
+                    || (q == Quest::FalseOrder && self.active.get(&q) != Some(&1))
             })
             || self
                 .claimed
@@ -497,15 +535,16 @@ impl Quests {
     }
 
     fn add(&mut self, q: Quest, amount: u32) {
-        self.credit(q, &q.details(), amount, None);
+        self.credit(q, amount, None);
     }
 
     /// Only accepted quests can receive credits. Quantities never substitute
     /// for a missing inspection. A repeated or skipped checkpoint is inert.
-    fn credit(&mut self, q: Quest, d: &Details, amount: u32, step: Option<u16>) {
+    fn credit(&mut self, q: Quest, amount: u32, step: Option<u16>) {
         let Some(count) = self.active.get_mut(&q) else {
             return;
         };
+        let d = q.details();
         if let Some(index) = step {
             let previous = self.inspected.get(&q).copied().unwrap_or(0);
             if index <= d.inspections && previous.checked_add(1) == Some(index) {
@@ -529,6 +568,12 @@ impl Quests {
     pub fn kill(&mut self, region: Region, kind: Kind) {
         match (region, kind) {
             (_, Kind::Guard) => {}
+            (Region::Frost, Kind::Lumberjack) => self.add(Quest::SnowTracks, 1),
+            (Region::Lake, Kind::Netter) => self.add(Quest::MirrorSeal, 1),
+            (Region::Mine, Kind::ChainChief) => self.add(Quest::SwordLedger, 1),
+            (Region::Ridge, Kind::BannerChief) => self.add(Quest::FalseOrder, 1),
+            (Region::Palace, Kind::BronzeGiant) => self.add(Quest::BronzeBells, 1),
+            (Region::Palace, Kind::Puppeteer) => self.add(Quest::NorthernFire, 1),
             (Region::Chama, Kind::Wolf) => self.add(Quest::Wolves, 1),
             (Region::Chama, Kind::Iron) => self.iron_down = true,
             (Region::Pine, _) => self.add(Quest::Pine, 1),
@@ -674,6 +719,9 @@ impl Quests {
         if self.claimed.contains(&q) {
             return "已完成".into();
         }
+        if q.city() == City::Beiming {
+            return self.beiming_status(q, level);
+        }
         if q.city() == City::Chixia {
             return self.chixia_status(q, level);
         }
@@ -725,9 +773,18 @@ impl Quests {
         match self.current_at(city) {
             Some(q) => Some((q.name(), self.status(q, level))),
             None if self.tracking.muted(city) => None,
-            None if city == City::Chixia => {
-                Some(("第二章委托已全部完成", "赤霞城 · 水渠复流".into()))
+            None if city == City::Beiming => {
+                Some(("第三章委托已全部完成", "北溟关 · 军驿复通".into()))
             }
+            None if city == City::Chixia => Some((
+                "第二章委托已全部完成",
+                if self.claimed.contains(&Quest::EmptyBags) {
+                    "赤霞城 · 水渠复流"
+                } else {
+                    "赤霞驿 · 向沈驿打听北行空袋"
+                }
+                .into(),
+            )),
             None => Some(("第一章委托已全部完成", String::new())),
         }
     }

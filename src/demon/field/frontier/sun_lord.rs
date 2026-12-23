@@ -232,7 +232,9 @@ pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
     // blast, while the long weapon leads the sweep and straight slam.
     let root = body.transform_point(vec3(0., 0.56, side * 0.494));
     let (roll, yaw) = match (area, side > 0.) {
-        (Area::Lane(_), true) => (0.124 + 0.847 * f.lift - 1.559 * f.hit, 0.12 * f.lift),
+        (Area::Lane(_) | Area::Drop(_), true) => {
+            (0.124 + 0.847 * f.lift - 1.559 * f.hit, 0.12 * f.lift)
+        }
         (Area::Ring(_), true) => (0.117 + 0.121 * f.lift - 0.59 * f.hit, -0.693 * f.lift),
         (Area::Sector(_), true) => (
             0.136 - 1.134 * (f.lift + f.hit),

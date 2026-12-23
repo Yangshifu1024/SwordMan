@@ -4,6 +4,7 @@ use super::{dialogue, runes};
 use crate::{
     inventory::{Item, Product},
     quests::Npc,
+    scene::City,
 };
 use bevy::{
     prelude::*,
@@ -37,7 +38,7 @@ pub enum Action {
 #[derive(Resource)]
 pub(super) struct Library {
     pub(super) model: Handle<Image>,
-    portraits: BTreeMap<(Npc, bool), Handle<Image>>,
+    portraits: BTreeMap<(Npc, City), Handle<Image>>,
     glyphs: [Handle<Image>; 16],
     pub(super) seals: BTreeMap<Product, Handle<Image>>,
 }
@@ -48,9 +49,9 @@ pub(super) fn load(mut cmd: Commands, mut images: ResMut<Assets<Image>>) {
         portraits: Npc::ALL
             .into_iter()
             .chain([Npc::Driver])
-            .flat_map(|npc| [false, true].into_iter().map(move |west| (npc, west)))
-            .filter(|&(n, w)| n != Npc::Driver || !w)
-            .map(|(npc, west)| ((npc, west), images.add(dialogue::art(npc, west))))
+            .flat_map(|npc| City::ALL.into_iter().map(move |city| (npc, city)))
+            .filter(|&(n, city)| n != Npc::Driver || city == City::Qingmo)
+            .map(|(npc, city)| ((npc, city), images.add(dialogue::art(npc, city))))
             .collect(),
         glyphs: std::array::from_fn(|i| images.add(runes::draw(i))),
         seals: super::SEALS
@@ -217,12 +218,13 @@ impl Canvas<'_, '_> {
     pub fn item(&mut self, x: f32, y: f32, size: f32, item: Item) {
         self.image(x, y, size, size, self.icons.0[&Some(item)].clone());
     }
-    pub fn portrait(&self, npc: Npc, city: crate::scene::City) -> Handle<Image> {
-        self.art.portraits[&(
-            npc,
-            city == crate::scene::City::Chixia && npc != Npc::Driver,
-        )]
-            .clone()
+    pub fn portrait(&self, npc: Npc, city: City) -> Handle<Image> {
+        let city = if npc == Npc::Driver {
+            City::Qingmo
+        } else {
+            city
+        };
+        self.art.portraits[&(npc, city)].clone()
     }
     pub fn glyph(&self, i: usize) -> Handle<Image> {
         self.art.glyphs[i].clone()

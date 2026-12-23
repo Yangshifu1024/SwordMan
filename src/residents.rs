@@ -1,16 +1,18 @@
 //! Service providers use the same local coordinates for art, targeting and wayfinding.
 mod gesture;
 pub mod preview;
+mod winter;
 use crate::{
     character::LocalPlayer,
     court::geometry::{Stonework, polar},
     movement::Hero,
     quests::{Npc, Quests},
-    scene::{Region, Scene},
+    scene::{City, Region, Scene},
     town::Visit,
 };
 use bevy::prelude::*;
 use std::f32::consts::TAU;
+pub(crate) use winter::palette as winter_palette;
 
 pub const DRIVER: Vec2 = vec2(5., 220.);
 pub const FERRY: Vec2 = vec2(6.3, 12.7);
@@ -40,7 +42,7 @@ pub fn nearby(hero: &Hero, visit: &Visit) -> Option<Npc> {
     }
     let p = hero.feet(1.);
     match visit.scene {
-        Scene::Town | Scene::Chixia => {
+        Scene::Town | Scene::Chixia | Scene::Beiming => {
             let local = visit.position(hero);
             Npc::ALL
                 .into_iter()
@@ -122,7 +124,7 @@ fn spawn(
         idle: enamel.clone(),
         completed,
     });
-    let town = [Scene::Town, Scene::Chixia].into_iter().flat_map(|city| {
+    let town = City::ALL.into_iter().map(City::scene).flat_map(|city| {
         Npc::ALL
             .into_iter()
             .map(move |npc| (city, npc, npc.position()))
@@ -139,10 +141,9 @@ fn spawn(
             Npc::Boatman | Npc::Driver => -0.89,
         };
         let position = origin + vec3(at.x, 0., at.y);
-        let rig = if scene == Scene::Chixia {
-            caravan(npc, true)
-        } else {
-            model(npc)
+        let rig = match scene.home() {
+            City::Qingmo => model(npc),
+            city => caravan(npc, city),
         };
         let marker = commands
             .spawn((
@@ -182,7 +183,7 @@ fn spawn(
                     pivot: rig.pivot,
                     freight,
                 },
-                Name::new(npc.name()),
+                Name::new(npc.at(scene.home()).0),
                 Mesh3d(meshes.add(rig.body.finish())),
                 MeshMaterial3d(cloth.clone()),
                 Transform::from_translation(position).with_rotation(Quat::from_rotation_y(rest)),
@@ -241,7 +242,7 @@ fn animate(
                 });
         }
         let ready = match visit.scene {
-            Scene::Town | Scene::Chixia => {
+            Scene::Town | Scene::Chixia | Scene::Beiming => {
                 quests.ready_at(visit.scene.home(), resident.npc).is_some()
             }
             Scene::Field(Region::Chama) => resident.npc == Npc::Driver && quests.can_rescue(),
@@ -282,7 +283,7 @@ fn y(h: f32) -> Vec3 {
 
 // All figures face local +Z. Their hand positions are the anchors for tools.
 fn model(npc: Npc) -> gesture::Rig {
-    caravan(npc, false)
+    caravan(npc, City::Qingmo)
 }
 pub(crate) fn desert_dye(npc: Npc) -> u32 {
     use Npc::*;
@@ -299,7 +300,8 @@ pub(crate) fn desert_dye(npc: Npc) -> u32 {
         _ => 0x32325b,
     }
 }
-fn caravan(npc: Npc, west: bool) -> gesture::Rig {
+fn caravan(npc: Npc, city: City) -> gesture::Rig {
+    let north = city == City::Beiming;
     use Npc::*;
     let mut s = Stonework::default();
     let mut working = Stonework::default();
@@ -316,7 +318,7 @@ fn caravan(npc: Npc, west: bool) -> gesture::Rig {
         Boatman => (0x286388, 0xa9d2c6, 0x342d32, 1.05),
         Driver => (0x784132, 0xe0b163, 0x493329, 1.05),
     };
-    let (cloth, trim) = if west {
+    let (cloth, trim) = if city == City::Chixia {
         let dye = desert_dye(npc);
         // A desert travel mantle with a gold clasp and two long shaded tails.
         for side in [-1., 1.] {
@@ -338,10 +340,13 @@ fn caravan(npc: Npc, west: bool) -> gesture::Rig {
         }
         s.block(vec3(0., 1.306, 0.226), vec3(0.119, 0.143, 0.09), 0xffc155);
         (dye, 0xf6c571)
+    } else if north {
+        winter::mantle(&mut s, npc, bulk)
     } else {
         (cloth, trim)
     };
-    let skirt = matches!(npc, Inn | Granny | Herbalist | Clerk | Ink);
+    let skirt =
+        matches!(npc, Inn | Herbalist | Clerk | Ink) || npc == if north { Boatman } else { Granny };
     let hem = if skirt { 0.16 } else { 0.47 };
     let radius = 0.37 * bulk;
     let left = vec3(
@@ -375,7 +380,11 @@ fn caravan(npc: Npc, west: bool) -> gesture::Rig {
             0.082,
             0.135,
             7,
-            if npc == Boatman { SKIN } else { 0x393446 },
+            if npc == Boatman && !north {
+                SKIN
+            } else {
+                0x393446
+            },
         );
         s.taper(ankle + y(0.22), ankle + y(0.29), 0.111, 0.13, 7, trim);
         let s = if npc.moves_arm(sign) {
@@ -447,19 +456,27 @@ fn caravan(npc: Npc, west: bool) -> gesture::Rig {
         let side = vec3(sign * 0.185, 1.41, -0.048);
         s.taper(side, side + y(0.317), 0.056, 0.09, 6, hair);
     }
-    if !matches!(npc, Boatman | Keeper | Clerk | Smith | Trader) {
+    if !matches!(npc, Boatman | Keeper | Clerk | Smith | Trader) && (!north || npc != Granny) {
         let bun = vec3(0., 1.868, -0.08);
         s.taper(bun - y(0.096), bun + y(0.058), 0.158, 0.131, 8, hair);
         s.crown(bun + y(0.051), 0.146, [hair, hair, hair]);
         s.block(bun, vec3(0.4, 0.044, 0.137), trim);
         s.crown(bun + Vec3::X * 0.216, 0.079, [GOLD, trim, PAPER]);
     }
-    accessories(&mut s, &mut working, npc, left, right, trim);
+    if north {
+        winter::tools(&mut s, &mut working, npc, left, right, trim);
+    } else {
+        accessories(&mut s, &mut working, npc, left, right, trim);
+    }
     gesture::Rig {
         body: s,
         working,
         pivot: npc.pivot(bulk),
-        freight: gesture::freight(npc, left, right),
+        freight: if north {
+            None
+        } else {
+            gesture::freight(npc, left, right)
+        },
     }
 }
 

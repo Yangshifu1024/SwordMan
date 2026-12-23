@@ -1,4 +1,6 @@
 //! Isolated real-render field regression. Every camera cut resets interpolation.
+mod north;
+
 use crate::{
     character::LocalPlayer,
     movement::Hero,
@@ -236,8 +238,12 @@ const SUN_COURT: Tour = Tour {
     ],
 };
 
+#[derive(Resource, Default)]
+struct Frame(u32);
+
 fn route(flag: &str) -> Option<Tour> {
     match flag {
+        "--north-preview" => Some(north::TOUR),
         "--world-preview" => Some(Tour {
             cuts: &[(1, Chama, 0., 13., 15), (10, Pine, 0., 13., 15)],
             buttons: &[
@@ -274,7 +280,17 @@ pub fn install(app: &mut App) {
     let tour = std::env::args()
         .find_map(|flag| route(&flag))
         .expect("field preview");
-    app.insert_resource(TimeUpdateStrategy::ManualDuration(crate::demo::interval()))
+    if std::env::args().any(|arg| arg == "--north-preview") {
+        app.add_systems(
+            PreUpdate,
+            north::stage
+                .after(advance)
+                .before(crate::panels::input)
+                .run_if(not(resource_exists::<crate::loading::Loading>)),
+        );
+    }
+    app.init_resource::<Frame>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(crate::demo::interval()))
         .insert_resource(tour)
         .init_resource::<crate::demo::Recording>()
         .add_systems(
@@ -286,8 +302,8 @@ pub fn install(app: &mut App) {
         );
 }
 fn advance(
-    tour: Res<Tour>,
-    (mut frame, mut warning): (Local<u32>, Local<Option<u32>>),
+    (tour, mut frame): (Res<Tour>, ResMut<Frame>),
+    mut warning: Local<Option<u32>>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut cmd: Commands,
     mut arenas: ResMut<Arenas>,
@@ -295,8 +311,8 @@ fn advance(
     (pending, mut exit): (Query<(), With<Screenshot>>, MessageWriter<AppExit>),
 ) {
     let (mut h, mut v, mut p) = local.into_inner();
-    *frame += 1;
-    let n = *frame;
+    frame.0 += 1;
+    let n = frame.0;
     keys.reset_all();
     for &(start, r, x, z, level) in tour.cuts {
         if n == start {
@@ -384,10 +400,10 @@ fn advance(
                 .unwrap();
             if (5..=boss.charge() / 2).contains(&boss.windup) {
                 cmd.spawn(Screenshot::primary_window())
-                    .observe(save_to_disk(if r == Sun {
-                        "target/sun-warning.png"
-                    } else {
-                        "target/gorge-warning.png"
+                    .observe(save_to_disk(match r {
+                        Sun => "target/sun-warning.png",
+                        Palace => "target/north-palace-warning.png",
+                        _ => "target/gorge-warning.png",
                     }));
                 *warning = Some(n);
             } else {
@@ -404,8 +420,24 @@ fn advance(
 
 #[test]
 fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
-    for tour in [RIDGE, MARSH, INK_GORGE, RED_CANYON, DUNE_ROAD, SUN_COURT] {
-        assert_eq!(tour.cuts.first().unwrap().0, 1);
+    for tour in [
+        RIDGE,
+        MARSH,
+        INK_GORGE,
+        RED_CANYON,
+        DUNE_ROAD,
+        SUN_COURT,
+        north::TOUR,
+    ] {
+        let first_field = tour.cuts.first().unwrap().0;
+        assert_eq!(
+            first_field,
+            if tour.cuts[0].1 == Frost {
+                north::FIRST_FIELD
+            } else {
+                1
+            }
+        );
         for &(_, r, x, z, level) in tour.cuts {
             // A zero-height footbridge is walkable, but deliberately not
             // a valid enemy spawn. Elevated decks are reached by walking.
@@ -419,6 +451,9 @@ fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
         }
         assert!(tour.shots.windows(2).all(|pair| pair[0].0 < pair[1].0));
         for &(frame, _) in tour.shots {
+            if frame < first_field {
+                continue;
+            }
             let cut = tour.cuts.iter().rev().find(|cut| cut.0 <= frame).unwrap();
             assert!(frame >= cut.0 + 5);
         }

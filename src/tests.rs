@@ -4,6 +4,8 @@ mod campaign;
 mod input;
 mod instances;
 mod journey;
+mod north_campaign;
+mod north_services;
 mod regions;
 mod sun_campaign;
 

@@ -164,7 +164,7 @@ fn update(
         .unwrap_or(("任务列表", String::new()));
     let quest_color = if destination.is_some() { GREEN } else { GOLD };
     let map = match scene {
-        Scene::Town | Scene::Chixia => scene.home().name(),
+        Scene::Town | Scene::Chixia | Scene::Beiming => scene.home().name(),
         Scene::Field(r) => r.name(),
         Scene::Court(_) => crate::quests::Npc::Coach.at(visit.home()).1,
     };
@@ -249,7 +249,7 @@ fn update(
 
 fn origin(scene: Scene) -> Vec2 {
     match scene {
-        Scene::Town | Scene::Chixia => scene.origin().xz(),
+        Scene::Town | Scene::Chixia | Scene::Beiming => scene.origin().xz(),
         Scene::Field(r) => r.origin().xz(),
         Scene::Court(_) => Vec2::ZERO,
     }
@@ -264,7 +264,7 @@ fn annotation(
 ) -> String {
     let distance = |name: &str, p: Vec2| format!("◆  {name}    {:.0} 米", p.distance(focus));
     match scene {
-        Scene::Town | Scene::Chixia => {
+        Scene::Town | Scene::Chixia | Scene::Beiming => {
             if let Some(npc) = destination {
                 return distance(npc.at(scene.home()).0, npc.position());
             }
@@ -340,7 +340,7 @@ struct Map<'a> {
 impl<'a> Map<'a> {
     fn new(pixels: &'a mut [u8], scene: Scene, focus: Vec2) -> Self {
         let scale = match scene {
-            Scene::Town | Scene::Chixia => 2.6,
+            Scene::Town | Scene::Chixia | Scene::Beiming => 2.6,
             Scene::Field(_) => 3.,
             Scene::Court(_) => 6.,
         };
@@ -507,7 +507,7 @@ impl<'a> Map<'a> {
             }
         }
         match self.scene {
-            Scene::Town | Scene::Chixia => {
+            Scene::Town | Scene::Chixia | Scene::Beiming => {
                 for r in self.scene.gates() {
                     self.gate(
                         self.point(r.gate()),
@@ -558,9 +558,18 @@ fn surface(scene: Scene, p: Vec2) -> u32 {
                 return ROAD;
             }
         }
-        Scene::Town | Scene::Chixia => {
+        Scene::Town | Scene::Chixia | Scene::Beiming => {
             if !(-76.0..=84.).contains(&x) || !(-55.0..=61.).contains(&y) {
                 return DARK;
+            }
+            if scene == Scene::Beiming {
+                return if town::beiming::on_lane(p) {
+                    0x7392a4
+                } else if x.rem_euclid(10.) < 0.35 || y.rem_euclid(10.) < 0.35 {
+                    0x375766
+                } else {
+                    0x213e4c
+                };
             }
             if x.abs() < 3.4
                 || y.abs() < 3.4
@@ -623,6 +632,27 @@ mod tests {
             chart.point(Npc::Inn.position())
         );
         assert!(chart.bearing(Region::Chama.gate()).y > CENTER.y);
+    }
+
+    #[test]
+    fn northern_gates_follow_the_paved_axes_without_the_qingmo_river() {
+        let city = Scene::Beiming;
+        let packed = surface(city, Vec2::ZERO);
+        for gate in city.gates() {
+            assert_eq!(surface(city, gate.gate()), packed);
+        }
+        for p in [
+            vec2(-55., -15.),
+            vec2(26., 12.),
+            vec2(12., -40.),
+            vec2(16., 41.),
+        ] {
+            assert_eq!(surface(city, p), packed);
+        }
+        for p in [vec2(31., 12.), vec2(69., 45.), vec2(39., 12.)] {
+            assert_ne!(surface(city, p), WATER);
+            assert_ne!(surface(city, p), packed);
+        }
     }
 
     #[test]

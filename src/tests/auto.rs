@@ -437,8 +437,17 @@ fn using_and_picking_up_the_same_medicine_in_one_tick_counts_the_dose_once() {
 
 #[test]
 fn every_field_restocks_in_its_own_city_then_resumes_combat_at_the_original_camp() {
-    for region in Region::ALL {
-        let (profile, anchor, product) = super::auto_long::setup(region, 0);
+    for (region, custom) in Region::ALL
+        .map(|r| (r, false))
+        .into_iter()
+        .chain([(Region::Frost, true)])
+    {
+        let (mut profile, anchor, mut product) = super::auto_long::setup(region, 0);
+        if custom {
+            // A player can choose the northern pill before its recommended level.
+            profile.bag.quick = Item::RevivePill;
+            product = Product::RevivePill;
+        }
         let field = Scene::Field(region);
         let city = region.city();
         let medicine = profile.bag.quick;
@@ -447,7 +456,11 @@ fn every_field_restocks_in_its_own_city_then_resumes_combat_at_the_original_camp
         let level = profile.progress.level;
         let weapon = profile.progress.enhancement;
         assert_eq!(profile.bag.count(medicine), 0);
-        let mut run = Hunt::from_profile(&format!("roundtrip-{region:?}"), profile, anchor);
+        let mut run = Hunt::from_profile(
+            &format!("roundtrip-{region:?}-{medicine:?}"),
+            profile,
+            anchor,
+        );
         let cap = run.pilot().limit;
         let cost = product.price() * u64::from(cap);
         let check_active = |s: &Hunt| {

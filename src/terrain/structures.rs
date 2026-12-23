@@ -29,6 +29,22 @@ pub(super) fn cliff(s: &mut Stonework, p: Vec3, w: f32, d: f32, h: f32, region: 
         })
     };
     let palette = match region {
+        Region::Frost | Region::Lake | Region::Ridge => [
+            [0x364960, 0x2a394e, 0x32485d],
+            [0x517282, 0x5c748b, 0x436378],
+            [0x455771, 0x526986, 0x576c84],
+            [0x687c91, 0x577087, 0x708ca1],
+            [0xbdcfd6, 0xc5dce5, 0xb0c6da],
+            [0xdbebf1, 0xd5e6f1, 0xcadce5],
+        ],
+        Region::Mine | Region::Palace => [
+            [0x191a32, 0x272233, 0x242336],
+            [0x416472, 0x648b8d, 0x437682],
+            [0x454256, 0x505362, 0x51566c],
+            [0x575871, 0x5d6378, 0x626179],
+            [0x55758b, 0x769099, 0x7598a1],
+            [0x516479, 0x526c80, 0x68809a],
+        ],
         Region::Canyon => [
             [0x873c29, 0x7b3424, 0x994025],
             [0xdd7a42, 0xe0904c, 0xc6603d],

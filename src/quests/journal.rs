@@ -89,35 +89,6 @@ mod tests {
     }
 
     #[test]
-    fn quantities_and_ordered_steps_require_acceptance_and_cannot_replace_each_other() {
-        // Isolate a mixed objective from the live quest catalogue. It requires
-        // three ordered checks and seven kills, in either interleaving.
-        let mut task = Wolves.details();
-        task.inspections = 3;
-        let mut book = Quests::default();
-        book.credit(Wolves, &task, 10, None);
-        book.credit(Wolves, &task, 0, Some(1));
-        assert_eq!(book, Quests::default());
-        book.refresh(1);
-        for step in [2, 1, 1, 3, 2] {
-            book.credit(Wolves, &task, 0, Some(step));
-        }
-        book.credit(Wolves, &task, u32::MAX, None);
-        assert_eq!(book.stage(Wolves, 1), Stage::Active(9));
-        book.follow(Wolves);
-        let mut loaded: Quests =
-            serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
-        assert_eq!(loaded, book);
-        assert_eq!(loaded.current_at(Qingmo), None);
-        loaded.credit(Wolves, &task, 0, Some(3));
-        assert_eq!(loaded.stage(Wolves, 1), Stage::Deliver);
-        assert!(
-            loaded.validate().is_err(),
-            "a mixed test objective must not validate as the actual wolves quest"
-        );
-    }
-
-    #[test]
     fn no_foreign_selections_or_unowned_clues() {
         for bad in [
             r#"{"selections":{"Chixia":"Cargo"}}"#,

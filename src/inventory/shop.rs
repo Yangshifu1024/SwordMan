@@ -15,16 +15,18 @@ pub enum Product {
     FishSeal,
     PineSeal,
     JadePill,
+    RevivePill,
 }
 
 impl Product {
     #[cfg(test)]
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Cake,
         Self::Jinchuang,
         Self::SmallPill,
         Self::LargePill,
         Self::JadePill,
+        Self::RevivePill,
         Self::TravelPack,
         Self::JourneyPack,
         Self::Tassel,
@@ -39,6 +41,7 @@ impl Product {
             Self::SmallPill => Item::SmallPill.name(),
             Self::LargePill => Item::LargePill.name(),
             Self::JadePill => Item::JadePill.name(),
+            Self::RevivePill => Item::RevivePill.name(),
             Self::TravelPack => "行脚药包",
             Self::JourneyPack => "远行药包",
             Self::Tassel => "靛青兵穗",
@@ -54,6 +57,7 @@ impl Product {
             Self::SmallPill => &[(Item::SmallPill, 1)],
             Self::LargePill => &[(Item::LargePill, 1)],
             Self::JadePill => &[(Item::JadePill, 1)],
+            Self::RevivePill => &[(Item::RevivePill, 1)],
             Self::TravelPack => &[(Item::Jinchuang, 10)],
             Self::JourneyPack => &[(Item::Jinchuang, 10), (Item::SmallPill, 5)],
             Self::Tassel | Self::FishSeal | Self::PineSeal => &[],

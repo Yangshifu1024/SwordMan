@@ -233,7 +233,7 @@ fn lv50_rides_without_quest_clues_keep_the_inn_and_save_only_after_commit() {
 }
 
 #[test]
-fn jade_pills_are_exclusive_to_chixia_and_share_quick_use_and_resupply() {
+fn jade_pills_start_in_chixia_and_share_quick_use_and_resupply() {
     use crate::services::{Action, Dialogue};
     use bevy::prelude::{ButtonInput, KeyCode};
 
@@ -292,5 +292,44 @@ fn jade_pills_are_exclusive_to_chixia_and_share_quick_use_and_resupply() {
         assert_eq!(c.bag.tick_medicine(false, &mut life, 3000, 1.), 2500);
         assert_eq!(c.bag.tick_medicine(true, &mut life, 3000, 1.), 0);
         assert_eq!((life, c.bag.count(c.bag.quick)), (2600, 6));
+    });
+}
+
+#[test]
+fn first_visit_to_beiming_permits_manual_and_pilot_orders_at_the_same_price() {
+    scenario("snow", |c, s, arenas, folder| {
+        let product = Product::RevivePill;
+        let price = product.price();
+        c.hero.reset_to(Hero::in_town(Npc::Clerk.position()));
+        c.progress.level = 99;
+        let denied = c.prepare(Some(s), Order::CoachRide(City::Beiming));
+        assert!(c.execute(Some(s), arenas, &denied).is_err());
+        c.progress.level = 100;
+        c.bag.quick = Item::JadePill;
+        c.bag.gold = price * 6;
+        let ride = c.prepare(Some(s), Order::CoachRide(City::Beiming));
+        assert_eq!(c.execute(Some(s), arenas, &ride), Ok(Effect::CoachRide));
+        let arrived = Session::open(folder.to_owned()).snapshot();
+        assert_eq!(arrived.city, City::Beiming);
+        assert_eq!(arrived.inn, InnId::RAIN);
+        assert_eq!(arrived.safe, City::Beiming.arrival().to_array());
+        assert!(!stock(Npc::Herbalist, Scene::Town).contains(&product));
+        assert!(!stock(Npc::Herbalist, Scene::Chixia).contains(&product));
+        c.hero
+            .reset_to(Hero::in_city(Scene::Beiming, Npc::Herbalist.position()));
+        let single = c.prepare(Some(s), Order::Buy(product, 1));
+        c.execute(Some(s), arenas, &single).unwrap();
+        assert_eq!(c.bag.quick, Item::JadePill);
+        let quick = c.prepare(Some(s), Order::Quick(product));
+        c.execute(Some(s), arenas, &quick).unwrap();
+        let supply = c.restock(s, Item::RevivePill, 10).unwrap();
+        assert_eq!(supply.order, Order::Buy(product, 5));
+        c.buy_for_pilot(s, arenas, &supply, crate::auto::History::default())
+            .unwrap();
+        assert!(c.execute(Some(s), arenas, &supply).is_err());
+        let saved = Session::open(folder.to_owned()).snapshot();
+        assert_eq!(saved.bag.quick, Item::RevivePill);
+        assert_eq!(saved.bag.count(Item::RevivePill), 6);
+        assert_eq!(saved.bag.gold, 0);
     });
 }

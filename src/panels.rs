@@ -463,11 +463,12 @@ fn toast(
     mut panels: ResMut<Panels>,
     time: Res<Time>,
     menu: Res<Menu>,
-    local: Single<&Visit, With<LocalPlayer>>,
+    local: Single<(&Visit, &Hero), With<LocalPlayer>>,
     root: Single<&mut Node, NoticePart<Notice>>,
     heading: Single<(&mut Node, &mut Text), With<NoticeHeading>>,
     body: Single<(&mut Text, &mut TextColor), NoticePart<NoticeBody>>,
 ) {
+    let (local, hero) = local.into_inner();
     // Reading a panel or the map should not consume a level-up notification.
     let hidden = panels.page.is_some() || menu.blocks_game() || local.map;
     if !hidden && panels.remaining > 0. {
@@ -481,6 +482,11 @@ fn toast(
     }
     if !show {
         return;
+    }
+    let near_boss = matches!(local.scene,crate::scene::Scene::Field(r) if r.boss_home().is_some_and(|center| center.distance_squared(local.position(hero))<26.*26.));
+    let top = percent(if near_boss { 22. } else { 14. });
+    if root.top != top {
+        root.top = top;
     }
     let (mut node, mut title) = heading.into_inner();
     let (mut text, mut color) = body.into_inner();

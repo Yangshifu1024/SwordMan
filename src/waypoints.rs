@@ -40,11 +40,13 @@ impl Point {
         let chapter = match city {
             City::Qingmo => 1,
             City::Chixia => 2,
+            City::Beiming => 3,
         };
         let (pos, name, grade) = match scene {
             Scene::Court(_) => return None,
             Scene::Town => (city.arrival(), "砚心坪", (1, 50)),
             Scene::Chixia => (city.arrival(), "赤霞驿", (51, 100)),
+            Scene::Beiming => (city.arrival(), "归雁驿", (101, 150)),
             Scene::Field(r) => {
                 // Inside the trailhead, past the return gate and outside all pursuit
                 // volumes (which start at 18 m). Arriving at the gate alone is insufficient.
@@ -56,6 +58,11 @@ impl Point {
                     Region::Canyon => "覆车坡口",
                     Region::Dunes => "流沙驿道",
                     Region::Sun => "残渠入口",
+                    Region::Frost => "松林道口",
+                    Region::Lake => "冰湖渡头",
+                    Region::Mine => "旧矿门",
+                    Region::Ridge => "雪岭南坡",
+                    Region::Palace => "关隧石灯",
                 };
                 (vec2(0., 13.), name, r.levels())
             }

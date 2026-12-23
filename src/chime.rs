@@ -62,18 +62,18 @@ impl Playback {
 
 fn theme(scene: Scene, boss: bool) -> Music {
     match scene {
-        Scene::Town => Music::Town,
+        Scene::Town | Scene::Beiming => Music::Town,
         Scene::Chixia => Music::Oasis,
         Scene::Court(_) => Music::Court,
         Scene::Field(Region::Sun) if boss => Music::Sluice,
         Scene::Field(_) if boss => Music::King,
         Scene::Field(Region::Chama) => Music::Path,
-        Scene::Field(Region::Pine) => Music::Pine,
-        Scene::Field(Region::Reed) => Music::Reed,
-        Scene::Field(Region::Gorge) => Music::Gorge,
+        Scene::Field(Region::Pine | Region::Frost) => Music::Pine,
+        Scene::Field(Region::Reed | Region::Lake) => Music::Reed,
+        Scene::Field(Region::Gorge | Region::Mine | Region::Palace) => Music::Gorge,
         Scene::Field(Region::Sun) => Music::Sun,
         Scene::Field(Region::Dunes) => Music::Dunes,
-        Scene::Field(Region::Canyon) => Music::Canyon,
+        Scene::Field(Region::Canyon | Region::Ridge) => Music::Canyon,
     }
 }
 

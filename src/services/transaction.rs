@@ -56,6 +56,9 @@ pub(super) fn stock(npc: Npc, scene: Scene) -> &'static [Product] {
         Npc::Inn => &[Cake],
         Npc::Smith => &[Tassel],
         Npc::Ink => &[FishSeal, PineSeal],
+        Npc::Herbalist if scene == Scene::Beiming => {
+            &[Jinchuang, SmallPill, LargePill, JadePill, RevivePill]
+        }
         Npc::Herbalist if scene == Scene::Chixia => &[Jinchuang, SmallPill, LargePill, JadePill],
         Npc::Herbalist => &[Jinchuang, SmallPill, LargePill],
         Npc::Trader => &[TravelPack, JourneyPack],

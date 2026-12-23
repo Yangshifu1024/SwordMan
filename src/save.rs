@@ -68,8 +68,7 @@ impl Profile {
             || self.id != LOCAL
             || self.inn.destination().is_none()
             || self.region.is_some_and(|r| r.city() != self.city.scene())
-            || (self.city == crate::scene::City::Chixia || self.inn == InnId::SUN)
-                && self.progress.level < 50
+            || self.progress.level < self.city.coach_level().max(self.inn.city().coach_level())
             || !self.school.accepts(self.weapon)
             || !(1..=self.school.stats(&self.progress).max_life).contains(&self.life)
             || !self.safe.iter().all(|v| v.abs() <= 86.)
@@ -188,7 +187,11 @@ pub fn install(app: &mut App) {
             .unwrap()
             .to_owned()
     };
-    app.insert_resource(Session::open(folder))
+    install_session(app, Session::open(folder));
+}
+
+pub(crate) fn install_session(app: &mut App, session: Session) {
+    app.insert_resource(session)
         .add_systems(
             PreUpdate,
             restore

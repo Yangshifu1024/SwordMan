@@ -64,7 +64,26 @@ pub(crate) fn pool_size() -> usize {
         count <= crate::wild::PRESSURE_LIMIT,
         "not enough free station cells"
     );
-    count.max(93)
+    // Chama still uses its original 93 hand-placed homes. Each other
+    // field can reuse the same pool, but every home needs its own slot,
+    // including the lone elites listed after the ordinary patrols.
+    crate::scene::Region::ALL
+        .into_iter()
+        .filter_map(crate::terrain::camps)
+        .map(|camps| camps.iter().map(|c| c.count).sum::<usize>())
+        .fold(count.max(93), usize::max)
+}
+
+#[test]
+fn model_and_label_slots_cover_the_last_home_in_every_field() {
+    for r in crate::scene::Region::ALL {
+        let arena = crate::enemy::Arena::wild(r);
+        assert!(
+            arena.mobs.len() <= pool_size(),
+            "{r:?}: {}",
+            arena.mobs.len()
+        );
+    }
 }
 
 /// Use in Last, after world camera culling and transform propagation. This
@@ -146,7 +165,12 @@ impl VisibleGuards<'_, '_> {
 }
 
 #[derive(Resource)]
-struct ModelsByKind(Vec<[Handle<Mesh>; 5]>);
+struct ModelsByKind {
+    parts: Vec<[Handle<Mesh>; 5]>,
+    // Stage one is the regular Puppeteer model. Both later shoulder
+    // assemblies are built alongside it, never at a health threshold.
+    bells: [Handle<Mesh>; 2],
+}
 // One immutable material for each tick of hit flash, shared across all
 // actors and armour pieces. Simultaneous hits never re-upload materials.
 #[derive(Resource)]
@@ -311,7 +335,11 @@ fn spawn(
         });
     }
     cmd.insert_resource(armour);
-    cmd.insert_resource(ModelsByKind(models));
+    let bells = [2, 3].map(|stage| meshes.add(shared_mesh(field::frontier::north::frame(stage))));
+    cmd.insert_resource(ModelsByKind {
+        parts: models,
+        bells,
+    });
 }
 
 fn animate(
@@ -410,7 +438,12 @@ fn animate(
             if paint.0 != *material {
                 paint.0 = material.clone();
             }
-            let handle = &models.0[kind][i];
+            let handle = if m.kind == Puppeteer && matches!(part, Part::Body) && m.boss_phase() > 1
+            {
+                &models.bells[usize::from(m.boss_phase() - 2)]
+            } else {
+                &models.parts[kind][i]
+            };
             if model.0 != *handle {
                 model.0 = handle.clone();
             }
@@ -531,7 +564,7 @@ fn shared_meshes_preserve_every_face_colour_normal_and_bounds() {
         .init_resource::<Assets<StandardMaterial>>()
         .add_systems(Startup, spawn);
     app.update();
-    let models = &app.world().resource::<ModelsByKind>().0;
+    let models = &app.world().resource::<ModelsByKind>().parts;
     let meshes = app.world().resource::<Assets<Mesh>>();
     assert_eq!(models.len(), Kind::FIELD.len() + 2);
     for (i, handles) in models.iter().enumerate() {

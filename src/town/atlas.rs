@@ -492,7 +492,7 @@ fn fields_keep_town_framing_across_travel_and_map_toggles() {
             ..default()
         });
         player.get_mut::<Hero>().unwrap().reset_to(match scene {
-            Scene::Town | Scene::Chixia => Hero::in_city(scene, SPAWN),
+            Scene::Town | Scene::Chixia | Scene::Beiming => Hero::in_city(scene, SPAWN),
             Scene::Field(r) => Hero::field(r, r.entry()),
             Scene::Court(_) => Hero::default(),
         });
@@ -518,7 +518,10 @@ fn fields_keep_town_framing_across_travel_and_map_toggles() {
         if !map {
             let feet = world.get::<Hero>(actor).unwrap().feet(1.);
             let focus = pose.translation + *pose.forward() * 25.;
-            assert!(focus.abs_diff_eq(feet.with_y(1.34 + feet.y * 0.2), 1e-4));
+            assert!(
+                focus.abs_diff_eq(feet.with_y(1.34 + feet.y * 0.2), 1e-4),
+                "{scene:?} feet={feet:?} focus={focus:?}"
+            );
         }
     };
     check(Scene::Town, false, (15., 16.2), 47.);
@@ -528,7 +531,10 @@ fn fields_keep_town_framing_across_travel_and_map_toggles() {
         check(Scene::Field(r), false, (15., 16.2), 47.);
         check(Scene::Town, false, (15., 16.2), 47.);
     }
-    check(Scene::Town, true, (188., 144.), 64.);
+    for city in crate::scene::City::ALL {
+        check(city.scene(), false, (15., 16.2), 47.);
+        check(city.scene(), true, (188., 144.), 64.);
+    }
     check(Scene::Town, false, (15., 16.2), 47.);
     check(Scene::Court(1), false, (10., 10.3), 39.);
     check(Scene::Field(Region::Chama), false, (15., 16.2), 47.);

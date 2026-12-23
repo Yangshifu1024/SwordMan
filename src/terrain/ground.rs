@@ -30,6 +30,11 @@ fn grass(s: &mut Stonework, p: Vec3, colors: [u32; 2]) {
 
 fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32) {
     let (dirt, curb, rut) = match region {
+        Region::Frost => ([0x95aeb0, 0x93abb2, 0x9db7b8], 0xcadce0, 0x70858d),
+        Region::Lake => ([0x77a7bc, 0x7eb2c2, 0x85b7c3], 0xbad9df, 0x5f92a4),
+        Region::Mine => ([0x8a7973, 0x8c7b78, 0x827474], 0x485567, 0x433d47),
+        Region::Ridge => ([0x8e9ab3, 0x8394a9, 0x8399b0], 0xb5c9d7, 0x6a7492),
+        Region::Palace => ([0x486379, 0x496779, 0x426275], 0x978c76, 0x37424d),
         Region::Chama => ([0xd6ad73, 0xe1b97f, 0xdab37a], 0xb9a264, 0xb68854),
         Region::Pine => ([0x948458, 0xa08e65, 0xa4916c], 0x7e8652, 0x736142),
         Region::Reed => ([0xa7b290, 0xb4ba9c, 0xb8b899], 0x869e78, 0x7f906b),
@@ -95,6 +100,10 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
                                 Region::Gorge => [0x4c91a1, 0x70bcb1],
                                 Region::Canyon | Region::Dunes => [0xb28a42, 0xe9bf68],
                                 Region::Sun => [0x6c7550, 0x998e55],
+                                Region::Frost | Region::Lake | Region::Ridge => {
+                                    [0x69717c, 0xd8ba7e]
+                                }
+                                Region::Mine | Region::Palace => [0x416474, 0x66a6b5],
                                 _ => [0x8d9e3c, 0xb9c353],
                             },
                         );
@@ -165,6 +174,11 @@ fn crossings(s: &mut Stonework) {
 
 pub(super) fn draw(s: &mut Stonework, region: Region) {
     let (earth, leaf) = match region {
+        Region::Frost => ([0xb4cbd1, 0xbdcfd9, 0xc1d7dc], [0x466271, 0x679998]),
+        Region::Lake => ([0xb2d4e2, 0xaccfdc, 0xb1cfe0], [0x9e7c56, 0xd1b995]),
+        Region::Mine => ([0x454252, 0x494655, 0x4c495a], [0x437c87, 0x589b9d]),
+        Region::Ridge => ([0xabb9d3, 0xafc3d0, 0xb0c4d1], [0x596388, 0x777795]),
+        Region::Palace => ([0x263951, 0x2c4459, 0x283e58], [0x617d93, 0x6acbce]),
         Region::Chama => ([0x8da459, 0x99ae61, 0x8ca05e], [0x83a046, 0xc6cb5c]),
         Region::Pine => ([0x496d4e, 0x527954, 0x547250], [0x609146, 0x93ac48]),
         Region::Reed => ([0x789978, 0x80a181, 0x8baf87], [0x8ab766, 0xc1cb80]),
@@ -185,7 +199,11 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         }
     }
     let arid = matches!(region, Region::Canyon | Region::Dunes | Region::Sun);
-    for _ in 0..if arid { 1300 } else { 4200 } {
+    let north = matches!(
+        region,
+        Region::Frost | Region::Lake | Region::Mine | Region::Ridge | Region::Palace
+    );
+    for _ in 0..if arid || north { 1300 } else { 4200 } {
         let p = vec2(s.random() * 210. - 105., s.random() * 240.);
         if region
             .lots()
@@ -201,7 +219,9 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         grass(s, q, leaf);
         if s.random() < 0.17 {
             let r = s.random() * 0.6 + 0.16;
-            let shades = if arid {
+            let shades = if north {
+                [0x556272, 0x7798a3, 0xabc0c6]
+            } else if arid {
                 [0x89532c, 0xb17c45, leaf[0]]
             } else {
                 [0x366447, 0x528049, leaf[0]]
@@ -230,6 +250,11 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
             let z = i as f32 * 5. - 3.;
             for p in [at(108. * side, z), at(z - 120., 120. + 123. * side)] {
                 if p.x.abs() < 6. && p.z < 0. {
+                    continue;
+                }
+                if north {
+                    let h = if region == Region::Ridge { 9. } else { 4. } + s.random() * 4.;
+                    structures::cliff(s, p, 7.2, 6.6, h, region);
                     continue;
                 }
                 if arid {
@@ -267,6 +292,9 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         Region::Canyon => canyon::ground(s),
         Region::Dunes => dunes::ground(s),
         Region::Sun => sun::ground(s),
+        Region::Frost | Region::Lake | Region::Mine | Region::Ridge | Region::Palace => {
+            north::ground(s, region)
+        }
         Region::Reed => {
             reed::shore(s);
             for (bank, z, planks, width) in QUAYS {

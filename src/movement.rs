@@ -117,7 +117,13 @@ impl Hero {
     }
 
     pub fn feet(&self, alpha: f32) -> Vec3 {
-        self.previous.lerp(self.center, alpha) - Vec3::Y * HALF_HEIGHT
+        // Avoid a one-ULP wobble on distant maps when both poses coincide.
+        let center = if self.previous == self.center {
+            self.center
+        } else {
+            self.previous.lerp(self.center, alpha)
+        };
+        center - Vec3::Y * HALF_HEIGHT
     }
 
     pub fn jumps(&self) -> u8 {
@@ -423,6 +429,11 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
         sweep.x = flip.direction.x * speed;
         sweep.z = flip.direction.y * speed;
     }
+    // A successful shield shove is consumed through the capsule sweep,
+    // never by teleporting or adding to the player's input velocity.
+    let shove = h.combat.shove.clamp_length_max(0.085);
+    h.combat.shove -= shove;
+    sweep += vec3(shove.x, 0., shove.y) / dt;
     // A grazing capsule-floor contact can consume an entire fast sweep.
     // Start just clear and include that clearance in the downward travel.
     let lift = if dash && h.grounded && sweep.y <= 0. {
@@ -449,7 +460,7 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
         },
     );
     h.center = out.position;
-    let burst = dash || h.flip.is_some();
+    let burst = dash || h.flip.is_some() || shove != Vec2::ZERO;
     if supported {
         if !h.grounded && h.velocity.y < -2. {
             h.landing = 7;

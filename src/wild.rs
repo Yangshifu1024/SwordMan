@@ -42,6 +42,27 @@ pub enum Kind {
     SunMirror,
     SealKeeper,
     SunLord,
+    FrostWolf,
+    Lumberjack,
+    Needler,
+    BoughAxe,
+    Otter,
+    IceThief,
+    Netter,
+    HookElder,
+    MineBeast,
+    Pickaxe,
+    Riveter,
+    ChainChief,
+    Ibex,
+    Pikeman,
+    FlagGuard,
+    BannerChief,
+    IceGuard,
+    Golem,
+    BellCaster,
+    BronzeGiant,
+    Puppeteer,
 }
 pub(crate) mod species;
 use Kind::*;
@@ -92,8 +113,8 @@ impl Home {
         if local.y < 18. || local.distance_squared(self.pos) > 18. * 18. {
             return false;
         }
-        if self.region == Region::Reed {
-            return crate::terrain::on_reed_bank(self.pos, local);
+        if matches!(self.region, Region::Reed | Region::Lake) {
+            return crate::terrain::same_bank(self.region, self.pos, local);
         }
         if let Some(center) = self.region.boss_home() {
             // A pack pursuing a player down the pass must break off at
@@ -265,6 +286,7 @@ impl Arena {
 
 pub const BOSS_HOME: Vec2 = Vec2::new(6., 222.);
 pub const SUN_HOME: Vec2 = Vec2::new(0., 222.);
+pub const PALACE_HOME: Vec2 = Vec2::new(0., 222.);
 
 pub(crate) const STATION: Vec2 = Vec2::new(5., 199.);
 // 7 rows of 17 and 8 staggered rows of 16, less the player's cell.
@@ -364,6 +386,7 @@ impl Region {
         match self {
             Self::Gorge => Some(BOSS_HOME),
             Self::Sun => Some(SUN_HOME),
+            Self::Palace => Some(PALACE_HOME),
             _ => None,
         }
     }
@@ -430,7 +453,8 @@ impl Population {
             }
             let radius = match m.kind {
                 Archer | InkSpirit | Blowgun => 8.,
-                ReedBow | CliffDart | SunMirror => 9.,
+                ReedBow | CliffDart | SunMirror | Needler | Netter | Riveter | FlagGuard
+                | BellCaster => 9.,
                 _ => 5.8,
             };
             self.alerts[home.pack] |= targets.iter().any(|a| {

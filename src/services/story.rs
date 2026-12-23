@@ -5,6 +5,9 @@ use crate::quests::Stage;
 
 impl Dialogue {
     pub(crate) fn greeting(&self, p: &Profile) -> &'static str {
+        if p.city == crate::scene::City::Beiming {
+            return p.quests.beiming_greeting(self.npc);
+        }
         if p.city == crate::scene::City::Chixia {
             return p.quests.chixia_greeting(self.npc);
         }
@@ -46,6 +49,9 @@ impl Dialogue {
     }
 
     pub(super) fn subject(&self, p: &Profile) -> &'static str {
+        if p.city == crate::scene::City::Beiming {
+            return p.quests.beiming_subject(self.npc);
+        }
         if p.city == crate::scene::City::Chixia {
             return p.quests.chixia_subject(self.npc);
         }
@@ -71,6 +77,9 @@ impl Dialogue {
     }
 
     pub(super) fn talk(&self, p: &Profile) -> String {
+        if p.city == crate::scene::City::Beiming {
+            return p.quests.beiming_talk(self.npc, p.progress.level);
+        }
         if p.city == crate::scene::City::Chixia {
             return p.quests.chixia_talk(self.npc, p.progress.level);
         }

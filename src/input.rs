@@ -317,7 +317,7 @@ pub fn consume(
         &mut InputCursor,
         &mut Visit,
         &mut Hero,
-        &crate::quests::Quests,
+        &mut crate::quests::Quests,
         &crate::progression::Progress,
     )>,
     mut arenas: ResMut<Arenas>,
@@ -332,7 +332,7 @@ pub fn consume(
         pending, automatic, ..
     } = &mut *queue;
     for cmd in pending.drain(..).chain(automatic.drain(..)) {
-        let Some((character, mut cursor, mut visit, mut hero, q, p)) =
+        let Some((character, mut cursor, mut visit, mut hero, mut q, p)) =
             actors.iter_mut().find(|(c, ..)| c.id == cmd.actor)
         else {
             continue;
@@ -350,7 +350,22 @@ pub fn consume(
         );
         hero.medicine |= cmd.actions.medicine;
         hero.pickup |= cmd.actions.travel == Some(Travel::Practice) && !visit.in_town();
-        visit.travel(&cmd.actions, q, p, &mut hero, &mut arenas);
+        if cmd.actions.travel == Some(Travel::Interact)
+            && hero.combat.life > 0
+            && hero.grounded
+            && visit.scene.home() == crate::scene::City::Beiming
+            && let Some(msg) = q.investigate(
+                match visit.scene {
+                    crate::scene::Scene::Field(r) => Some(r),
+                    _ => None,
+                },
+                visit.position(&hero),
+            )
+        {
+            hero.recall.notice = Some(msg);
+        } else {
+            visit.travel(&cmd.actions, &q, p, &mut hero, &mut arenas);
+        }
         if hero.combat.life > 0 {
             hero.apply_input(&cmd.actions, character.slots());
         }

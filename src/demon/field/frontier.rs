@@ -9,6 +9,7 @@ use std::f32::consts::TAU;
 
 mod canyon;
 mod dunes;
+pub(in crate::demon) mod north;
 mod sun;
 mod sun_lord;
 
@@ -30,7 +31,7 @@ pub(super) fn draw(s: &mut Stonework, k: Kind, part: Part) -> bool {
         SandRam | Blowgun | DuneChief => dunes::draw(s, k, part),
         BronzeGuard | SunMirror | SealKeeper => sun::draw(s, k, part),
         SunLord => sun_lord::draw(s, part),
-        _ => return false,
+        _ => return north::draw(s, k, part),
     }
     true
 }
@@ -67,7 +68,7 @@ pub(in crate::demon) fn pose(
         SandRam | Blowgun | DuneChief => dunes::pose(m, part, motion),
         BronzeGuard | SunMirror | SealKeeper => sun::pose(m, part, motion),
         SunLord => sun_lord::pose(m, part, motion),
-        _ => None,
+        _ => north::pose(m, part, motion),
     }
 }
 

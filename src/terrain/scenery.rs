@@ -492,8 +492,16 @@ pub(super) fn draw(s: &mut Stonework, lot: Lot, region: Region) {
         Region::Canyon => 0x214f86,
         Region::Dunes => 0x457c79,
         Region::Sun => 0x9e3824,
+        Region::Frost => 0x4a8078,
+        Region::Lake => 0x9e542f,
+        Region::Mine => 0xb67937,
+        Region::Ridge => 0x9e3655,
+        Region::Palace => 0x4a90ac,
     };
     match lot.kind {
+        SnowFir | IceShard | Brazier | MineLift | BronzeBells | Watchtower => {
+            north::draw(s, lot, region)
+        }
         Water if region == Region::Dunes => dunes::pool(s, p, w, d),
         Water => river(s, p, w, d),
         Palm => dunes::palm(s, p, h),

@@ -175,7 +175,12 @@ impl Dialogue {
                 Line::new(product.name(), "已拥有", Muted).product(product)
             }
             Buy(product) => {
-                Line::new(product.name(), format!("{} 金", product.price()), Gold).product(product)
+                let price = if product == Product::RevivePill {
+                    format!("推荐 Lv.120    ·    {} 金", product.price())
+                } else {
+                    format!("{} 金", product.price())
+                };
+                Line::new(product.name(), price, Gold).product(product)
             }
             Sell => Line::new("出售普通杂物", "收购", Jade),
             Mark(region) => {
@@ -187,6 +192,11 @@ impl Dialogue {
                     Region::Sun => "北门",
                     Region::Dunes => "东门",
                     Region::Canyon => "西门",
+                    Region::Frost => "西门",
+                    Region::Lake => "东埠",
+                    Region::Mine => "西北矿道",
+                    Region::Ridge => "北坡",
+                    Region::Palace => "东北关隧",
                 };
                 let (low, high) = region.levels();
                 let mut levels = format!("Lv.{low}～{high}");

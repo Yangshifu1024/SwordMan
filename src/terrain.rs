@@ -4,6 +4,7 @@ mod canyon;
 mod dunes;
 mod gorge;
 mod ground;
+mod north;
 mod pine;
 mod preparation;
 mod reed;
@@ -126,6 +127,11 @@ fn plan(region: Region) -> Option<&'static Plan> {
         Region::Canyon => Some(&canyon::PLAN),
         Region::Dunes => Some(&dunes::PLAN),
         Region::Sun => Some(&sun::PLAN),
+        Region::Frost => Some(&north::FOREST),
+        Region::Lake => Some(&north::MIRROR),
+        Region::Mine => Some(&north::QUARRY),
+        Region::Ridge => Some(&north::SUMMIT),
+        Region::Palace => Some(&north::TEMPLE),
         Region::Chama => None,
     }
 }
@@ -139,7 +145,11 @@ pub(crate) fn stops(region: Region) -> &'static [(&'static str, Vec2)] {
 }
 
 pub(crate) fn raised_route(region: Region) -> Option<Route> {
-    (region == Region::Pine).then(pine::raised_route)
+    match region {
+        Region::Pine => Some(pine::raised_route()),
+        Region::Mine => Some(north::ramp()),
+        _ => None,
+    }
 }
 
 pub(crate) fn routes(region: Region) -> &'static [Route] {
@@ -202,6 +212,12 @@ enum Kind {
     Sluice,
     SunColumn,
     WaterJar,
+    SnowFir,
+    IceShard,
+    Brazier,
+    MineLift,
+    BronzeBells,
+    Watchtower,
 }
 use Kind::*;
 
@@ -267,6 +283,7 @@ fn channel(region: Region) -> Option<Channel> {
             ford: (65., 6.),
         }),
         Region::Reed => Some(reed::RIVER),
+        Region::Lake => Some(north::MELT),
         _ => None,
     }
 }
@@ -288,8 +305,10 @@ pub(crate) fn crossing(region: Region, local: Vec2) -> bool {
     })
 }
 
-pub(crate) fn on_reed_bank(home: Vec2, local: Vec2) -> bool {
-    let river = reed::RIVER;
+pub(crate) fn same_bank(region: Region, home: Vec2, local: Vec2) -> bool {
+    let Some(river) = channel(region) else {
+        return true;
+    };
     (home.y < river.north && local.y < river.north - 1.)
         || (home.y > river.south && local.y > river.south + 1.)
 }
@@ -303,6 +322,7 @@ fn clearing(region: Region, p: Vec2) -> bool {
     match region {
         Region::Gorge => gorge::clearing(p),
         Region::Sun => sun::clearing(p),
+        Region::Palace => p.distance_squared(crate::wild::PALACE_HOME) < 24. * 24.,
         Region::Canyon => canyon::firing_lane(p),
         _ => false,
     }
@@ -386,6 +406,9 @@ fn landmarks(region: Region) -> Vec<Lot> {
         Region::Canyon => canyon::landmarks(&mut add),
         Region::Dunes => dunes::landmarks(&mut add),
         Region::Sun => sun::landmarks(&mut add),
+        Region::Frost | Region::Lake | Region::Mine | Region::Ridge | Region::Palace => {
+            north::landmarks(region, &mut add)
+        }
     }
     // A reproducible field layout shared by graphics and headless worlds.
     // Keep adjoining clearings and the forks themselves open for combat.
@@ -422,6 +445,19 @@ fn landmarks(region: Region) -> Vec<Lot> {
                 Region::Sun if r < 0.22 => (SunColumn, 1.64, 1.4 + rand() * 4.2),
                 Region::Sun if r < 0.74 => (Cliff, mm(3140), 1.2 + rand() * 2.2),
                 Region::Sun => continue,
+                Region::Frost if r < 0.70 => (SnowFir, 0.76, 4.4 + rand() * 3.),
+                Region::Frost if r < 0.88 => (Cliff, 2.1, 0.9 + rand() * 1.7),
+                Region::Lake if r < 0.12 => (Reeds, 1.2, 0.85),
+                Region::Lake if r < 0.29 => (IceShard, 1.5, 1.3 + rand() * 1.7),
+                Region::Lake if r < 0.41 => (SnowFir, 0.63, 4.2 + rand() * 1.1),
+                Region::Mine if r < 0.52 => (Cliff, 3.4, 2.3 + rand() * 4.),
+                Region::Mine if r < 0.65 => (IceShard, 1.6, 1.2 + rand()),
+                Region::Ridge if r < 0.45 => (Cliff, 3.5, 2.7 + rand() * 4.),
+                Region::Ridge if r < 0.58 => (SnowFir, 0.8, 4.2 + rand()),
+                Region::Palace if r < 0.26 => (IceShard, 1.6, 2.1 + rand() * 1.7),
+                Region::Frost | Region::Lake | Region::Mine | Region::Ridge | Region::Palace => {
+                    continue;
+                }
                 _ if r < 0.4 => (Rock, 2.8, 1.1 + rand() * 2.),
                 _ if r > 0.88 => (Gold, 0.52, 4.2 + rand()),
                 _ => (Pine, 0.62, 3.8 + rand() * 2.3),
@@ -621,8 +657,17 @@ mod tests {
     }
 
     #[test]
-    fn western_roads_connect_every_camp_and_have_accessible_landmarks() {
-        for r in [Region::Canyon, Region::Dunes, Region::Sun] {
+    fn western_and_northern_roads_connect_every_camp_and_have_accessible_landmarks() {
+        for r in [
+            Region::Canyon,
+            Region::Dunes,
+            Region::Sun,
+            Region::Frost,
+            Region::Lake,
+            Region::Mine,
+            Region::Ridge,
+            Region::Palace,
+        ] {
             let plan = plan(r).unwrap();
             let main = plan.roads[0].0;
             for &(branch, _) in &plan.roads[1..] {

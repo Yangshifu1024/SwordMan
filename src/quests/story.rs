@@ -26,6 +26,9 @@ impl Quests {
 
     pub(crate) fn briefing(&self, quest: Quest, level: u16) -> String {
         use Quest::*;
+        if quest.city() == super::City::Beiming {
+            return self.beiming_briefing(quest, level);
+        }
         if quest.city() == super::City::Chixia {
             return self.chixia_briefing(quest, level);
         }
@@ -54,6 +57,14 @@ impl Quests {
 
     pub(crate) fn reply(&self, quest: Quest) -> &'static str {
         match quest {
+            Quest::EmptyBags => "林里的车辙，湖底的印模，哪头先查都成。",
+            Quest::SnowTracks => "猎棚的灯亮了。车轴干净得很，驿车出关时是空的。",
+            Quest::MirrorSeal => "铜羽朝向铸反了！顾砧认得这块印模的来路。",
+            Quest::SwordLedger => "同一炉铜铸的令牌，三十面全送上了伏龙雪岭。",
+            Quest::Beacons => "烽火又通了！看那面倒旗，校尉传的可是封关令？",
+            Quest::FalseOrder => "我误信了假令。发令的机关藏在地宫，去找温衡。",
+            Quest::BronzeBells => "听见第三响就看铜旗。退开旋轮，再贴近偃师。",
+            Quest::NorthernFire => "北烽重燃，驿信终于到了。可这落款的长老已故去十年……",
             Quest::Wolves => "客栈又能开门迎客了。这些药，给你路上备着。",
             Quest::Caravan => "人平安就好。马铃和红绳，你先查哪头都成。",
             Quest::Cargo => "三张货签对得上，这批货确实从落铃驿发出。",

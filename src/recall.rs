@@ -19,7 +19,9 @@ pub struct Recall {
 
 impl InnId {
     pub fn city(self) -> crate::scene::City {
-        if self == Self::SUN {
+        if self == Self::SNOW {
+            crate::scene::City::Beiming
+        } else if self == Self::SUN {
             crate::scene::City::Chixia
         } else {
             crate::scene::City::Qingmo
@@ -28,6 +30,7 @@ impl InnId {
     pub fn destination(self) -> Option<(&'static str, Vec2)> {
         match self {
             Self::SUN => Some(("迎沙客栈", SPAWN)),
+            Self::SNOW => Some(("松灯客栈", SPAWN)),
             Self::RAIN => Some(("听雨客栈", SPAWN)),
             #[cfg(test)]
             Self(2) => Some(("测试客栈", vec2(3., 3.))),
