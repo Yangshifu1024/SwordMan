@@ -43,6 +43,8 @@ mod town;
 mod view;
 mod wardrobe_preview;
 mod wild;
+#[cfg(target_os = "macos")]
+mod world_pass;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -96,6 +98,7 @@ fn main() {
     .add_systems(Startup, (court::colliders, court::build));
     #[cfg(target_os = "macos")]
     {
+        world_pass::install(&mut app);
         // The town has only sunlight and ambient light. One CPU cluster
         // avoids dispatching the GPU light grid on Metal.
         app.add_systems(

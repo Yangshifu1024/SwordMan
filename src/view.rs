@@ -21,6 +21,11 @@ pub(crate) const MODEL: &str = crate::character::School::Swordsman.definition().
 
 /// Gameplay and startup systems must ignore offscreen views and their lights.
 #[derive(Component)]
+#[cfg_attr(
+    target_os = "macos",
+    derive(Clone, bevy::render::extract_component::ExtractComponent)
+)]
+#[cfg_attr(target_os = "macos", extract_app(bevy::render::RenderApp))]
 pub(crate) struct WorldCamera;
 
 #[derive(Component)]
