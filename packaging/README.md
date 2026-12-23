@@ -1,0 +1,50 @@
+# SwordMan 安装包
+
+[标签工作流](../.github/workflows/build-tag.yml) 将 `v1.2.3`、`1.2.3` 和 `v1.2.3-rc.1` 等标签的数字部分作为安装版本号，其他标签沿用 Cargo.toml 版本。完整标签始终用于 GitHub Release。macOS 的构建号和 Debian 包的修订号使用 GitHub 运行编号。
+
+在仓库根目录执行对应平台的命令。下例使用本地测试版本号 `0.1.0`。打包只生成文件，不会执行安装。
+
+## Windows x64
+
+在带有 Windows SDK、Rust MSVC 和 NSIS 3 的 PowerShell 中执行。构建脚本将图标资源链接到游戏 EXE。安装器写入当前用户的开始菜单和卸载信息，卸载时保留存档与设置。
+
+```powershell
+./packaging/windows/build.ps1
+& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=0.1.0 /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
+```
+
+## macOS Apple Silicon
+
+使用系统的 `iconutil` 生成 ICNS，组装应用后用 `productbuild` 生成安装包。
+
+```sh
+cargo +stable build --release --locked --bin swordman
+PACKAGE_VERSION=0.1.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.pkg
+```
+
+## Ubuntu 24.04 amd64
+
+编译依赖见工作流的 Linux 安装步骤。包内包含游戏程序、应用菜单入口和图标。安装时由 APT 解析运行库和中文字体依赖。
+
+```sh
+cargo +stable build --release --locked --bin swordman
+desktop-file-validate packaging/linux/swordman.desktop
+PACKAGE_VERSION=0.1.0 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
+dpkg-deb --contents target/SwordMan-linux-amd64.deb
+```
+
+## 图标
+
+[1024 像素 PNG 主图](../assets/icon.png) 采用[美术规范](../docs/art-style-guide.md)中隼的斗笠、红巾与破晓的冰蓝刃口。macOS 打包时直接读取主图。修改主图后，可在装有 Node.js 的 macOS 上重新生成 Windows 多尺寸图标和 Linux 桌面图标。
+
+```sh
+npx --yes png-to-ico@3.0.2 assets/icon.png > packaging/windows/SwordMan.ico
+sips -Z 512 assets/icon.png --out packaging/linux/swordman.png
+```
+
+<details>
+<summary>内置 ImageGen 的原始提示词</summary>
+
+Design the single finished square desktop game icon for SwordMan, an original Chinese wuxia game. No lettering. A striking close-up emblem of its masked wandering swordsman facing right in 3/4 view. His VERY wide angular upturned Chinese conical reed hat in dark peacock teal with a brilliant warm gold rim casts a deep ink shadow over a black half-mask. A single narrow light eye visible. A bold vermilion red scarf billows to the left in one sharp sweeping ribbon, teal overlapping shoulder plates, a broad diagonal shard of icy blue steel greatsword with a dark spine and near-white bevel rises in the lower right foreground. Golden round rising sun behind the hat on a deep midnight indigo background. Hero fills the square. Readable silhouette even at 32px. Crisp stylized low-poly faceted game key art, large graphic planes of flat color, strong directional light, minimal details, graphic negative shapes, intentional hard corners and clean edges. Palette #1D1D36 #0D5263 #098F94 #FF371C #FFAB33 #DDFFFF. Keep an elegant focal point and clear separation. Full bleed edge to edge square artwork, no border, no text, no watermark, no mockup, no badge frame, no margins, no rounded corners, no backdrop outside the artwork.
+
+</details>

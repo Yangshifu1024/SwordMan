@@ -1,0 +1,144 @@
+name: Build SwordMan
+run-name: Build SwordMan ${{ github.ref_name }}
+
+on:
+  push:
+    tags:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.deleted == false
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            archive: SwordMan-windows-x86_64.zip
+            installer: SwordMan-windows-x86_64-setup.exe
+          - os: ubuntu-24.04
+            archive: SwordMan-linux-x86_64.tar.gz
+            installer: SwordMan-linux-amd64.deb
+          - os: macos-latest
+            archive: SwordMan-macos-arm64.tar.gz
+            installer: SwordMan-macos-arm64.pkg
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config desktop-file-utils libasound2-dev libudev-dev libx11-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update
+
+      - name: Determine installer version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_NAME" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+)([-+].*)?$ ]]; then
+            version=${BASH_REMATCH[1]}
+          else
+            version=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+          fi
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build release binary
+        if: runner.os != 'Windows'
+        run: cargo +stable build --release --locked --bin swordman
+
+      - name: Build Windows binary with icon
+        if: runner.os == 'Windows'
+        run: ./packaging/windows/build.ps1
+
+      - name: Package Windows executable
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path target/release/swordman.exe -DestinationPath ${{ matrix.archive }}
+
+      - name: Package Unix executable with permissions
+        if: runner.os != 'Windows'
+        run: tar -czf ${{ matrix.archive }} -C target/release swordman
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ matrix.archive }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" "/DOUTPUT=${{ matrix.installer }}" packaging/windows/installer.nsi
+
+      - name: Build Debian package
+        if: runner.os == 'Linux'
+        run: |
+          desktop-file-validate packaging/linux/swordman.desktop
+          bash packaging/linux/build.sh target/${{ matrix.installer }}
+
+      - name: Build macOS installer
+        if: runner.os == 'macOS'
+        run: bash packaging/macos/build.sh target/${{ matrix.installer }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: target/${{ matrix.installer }}
+          archive: false
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: SwordMan-*
+          path: dist
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Publish installers and portable archives
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=(
+            dist/SwordMan-windows-x86_64-setup.exe
+            dist/SwordMan-linux-amd64.deb
+            dist/SwordMan-macos-arm64.pkg
+            dist/SwordMan-windows-x86_64.zip
+            dist/SwordMan-linux-x86_64.tar.gz
+            dist/SwordMan-macos-arm64.tar.gz
+          )
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "::error::Missing or empty release asset: $asset"
+              exit 1
+            fi
+          done
+
+          if draft=$(gh release view --json isDraft --jq .isDraft -- "$GITHUB_REF_NAME"); then
+            gh release upload --clobber -- "$GITHUB_REF_NAME" "${assets[@]}"
+            if [[ "$draft" == true ]]; then
+              gh release edit --draft=false -- "$GITHUB_REF_NAME"
+            fi
+          else
+            gh release create --verify-tag --generate-notes --title "SwordMan $GITHUB_REF_NAME" \
+              -- "$GITHUB_REF_NAME" "${assets[@]}"
+          fi

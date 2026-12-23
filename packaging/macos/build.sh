@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+app="$work/SwordMan.app"
+icons="$work/SwordMan.iconset"
+mkdir -p "$icons" "$app/Contents/MacOS" "$app/Contents/Resources"
+install -m 755 target/release/swordman "$app/Contents/MacOS/swordman"
+
+for size in 16 32 128 256 512; do
+  sips -Z "$size" assets/icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
+  sips -Z "$((size * 2))" assets/icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$app/Contents/Resources/SwordMan.icns"
+
+plist="$app/Contents/Info.plist"
+plutil -create xml1 "$plist"
+plutil -insert CFBundleIdentifier -string com.github.yangshifu1024.swordman "$plist"
+plutil -insert CFBundleName -string SwordMan "$plist"
+plutil -insert CFBundlePackageType -string APPL "$plist"
+plutil -insert CFBundleExecutable -string swordman "$plist"
+plutil -insert CFBundleIconFile -string SwordMan.icns "$plist"
+plutil -insert CFBundleShortVersionString -string "$PACKAGE_VERSION" "$plist"
+plutil -insert CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$plist"
+plutil -insert LSApplicationCategoryType -string public.app-category.action-games "$plist"
+plutil -lint "$plist"
+
+productbuild --component "$app" /Applications "$1"

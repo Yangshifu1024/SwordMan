@@ -1,4 +1,4 @@
-# SwordMan · 青墨镇与赤霞城
+# <img src="assets/icon.png" alt="" width="56" height="56" align="absmiddle"> SwordMan · 青墨镇与赤霞城
 
 SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作游戏。为剑客取名，携双手重剑「破晓」从听雨客栈出发。去西北的青岚庭试剑，或从南门进入茶马古道，沿着失踪商队的线索追查沉砚峡的钟声。
 
@@ -6,7 +6,19 @@ SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作�
 
 [游戏设计文档](docs/game-design.md) · [城镇全景](docs/world/screens/map.jpg) · [九处地标与实机截图](docs/world/qingmo.md) · [环境模型资源库](docs/environment/README.md) · [开发手册](docs/README.md)
 
-## 启动
+## 安装
+
+从 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 打开对应版本，在 **Assets** 中选择安装包或便携版。当前版本尚未配置发行签名和 macOS 公证，系统可能提示无法验证发布者。
+
+| 平台 | 安装包 | 便携版 |
+| --- | --- | --- |
+| Windows x64 | `SwordMan-windows-x86_64-setup.exe` | `SwordMan-windows-x86_64.zip` |
+| macOS Apple Silicon | `SwordMan-macos-arm64.pkg` | `SwordMan-macos-arm64.tar.gz` |
+| Linux x86_64（以 Ubuntu 24.04 为基准） | `SwordMan-linux-amd64.deb` | `SwordMan-linux-x86_64.tar.gz` |
+
+Windows 安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。macOS 安装器将 `SwordMan.app` 放入“应用程序”。Ubuntu 在下载目录运行 `sudo apt install ./SwordMan-linux-amd64.deb`，安装后可从应用菜单启动。
+
+## 从源码启动
 
 在 SwordMan 仓库根目录执行以下命令。
 
@@ -151,6 +163,14 @@ cargo run --release --locked -- --battle-demo
 运行 `--character-preview` 可复测角色面板内的模型旋转，四组装备的八向截图写入 `target/character/`。
 
 单张预览写入 `target/preview.png`。城镇巡览 `--town-preview` 自动截取九处地标、桥梁、遮挡和演武往返，写入 `target/qingmo/`。移动演示写入 `target/demo/`，共 270 帧。战斗演示写入 `target/battle-demo/`，共 210 帧。各采集模式完成后自动退出，日常游玩不生成截图。
+
+## 推送标签构建
+
+推送任意 Git 标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64 和 macOS arm64（Apple Silicon）的 Release 版本。普通分支推送和删除标签不会执行构建。
+
+三个安装包和三个便携包全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将六个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题、说明和其他附件。如果对应版本仍是草稿，上传成功后会发布该草稿。
+
+也可以在 **Actions → Build SwordMan** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](packaging/README.md)。
 
 ## 管理构建空间
 

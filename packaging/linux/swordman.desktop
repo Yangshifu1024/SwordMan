@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SwordMan
+Name[zh_CN]=SwordMan · 青墨镇与赤霞城
+Exec=swordman
+Icon=swordman
+StartupWMClass=swordman
+Terminal=false
+Categories=Game;ActionGame;

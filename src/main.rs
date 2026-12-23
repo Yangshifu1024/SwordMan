@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod auto;
 mod balance;
 mod bestiary;
@@ -67,6 +69,7 @@ fn main() {
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     focused: !background,
+                    name: Some("swordman".into()),
                     title: "SwordMan   /   青墨镇 · 赤霞城".into(),
                     resolution: if std::env::args().any(|a| a == "--service-preview")
                         && std::env::args().any(|a| a == "--narrow")
