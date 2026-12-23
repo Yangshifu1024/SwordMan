@@ -78,6 +78,19 @@ class TestCapacity(unittest.TestCase):
         self.assertEqual(out.count('同条件 device='), 3)
         self.assertEqual(out.count('[通过]'), 3)
 
+    def test_separate_gpu_callback_and_presentation_only_runs(self):
+        screen = dict(screen_source='MTLDrawable.presentedTime', screen_us=[18000],
+                      metal=dict(displayed=2))
+        summary = dict(displayed=dict(count=2, complete=0),
+                       over_budget=dict(count=1, deadline=dict(both_in_time=0)))
+        self.fixture(0, **screen)
+        self.fixture(0, gpu=summary, **screen)
+        out = self.report()
+        self.assertEqual(out.count('同条件 device='), 2)
+        self.assertIn('GPU时间齐全=0/2 绘制跨度P95=—', out)
+        self.fixture(0, gpu=summary, **dict(screen, screen_us=[10000]))
+        self.assertIn('GPU summary differs', self.report(code=2))
+
     def test_reject_missing_metal_intervals_and_mislabelled_pacing(self):
         self.fixture(0, pace='game', flags=['--continuous'])
         self.fixture(0, screen_source='MTLDrawable.presentedTime',

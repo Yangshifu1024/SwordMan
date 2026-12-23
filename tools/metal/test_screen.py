@@ -13,6 +13,7 @@ class Presentation(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.trace = self.root / 'metal-present.csv'
+        self.header = 'pid,surface,drawable_id,submitted_s,presented_s,status,start_s,end_s'
         (self.root / 'frames.csv').write_text(
             'warm,focused,interval_us\n1,1,20000\n0,1,15000\n0,1,15000\n')
         self.rows = [
@@ -27,15 +28,104 @@ class Presentation(unittest.TestCase):
 
     def capture(self):
         with self.trace.open('w', newline='') as dest:
-            dest.write('pid,surface,drawable_id,submitted_s,presented_s,status,start_s,end_s\n')
+            dest.write(self.header + '\n')
             csv.writer(dest).writerows(self.rows)
         return read_screen(self.root)
 
+    def add_gpu(self):
+        self.header += (',gpu_submit_s,gpu_start_s,gpu_end_s,gpu_submits,'
+                        'gpu_buffers,gpu_callbacks,gpu_timed,gpu_status')
+        for row in self.rows:
+            request = row[3]
+            row.extend([request - .001, request - .0005, request + .001, 2, 3, 3, 3, 'complete'])
+
     def test_display_window_is_independent_of_submission_time(self):
         data = self.capture()
+        self.assertNotIn('gpu', data)
         self.assertEqual(data['screen_us'], [10000., 13000.])
         self.assertEqual(data['metal']['dropped_submissions'], 1)
         self.assertEqual(data['metal']['displayed'], 3)
+
+    def test_gpu_window_dropped_and_warmup_crossings(self):
+        before = self.capture()
+        self.add_gpu()
+        self.rows[1][8:11] = [.98, .981, .988]  # GPU finished before HAL present
+        self.rows[3][8:11] = [.995, .996, 1.023]  # skipped, don't count towards display
+        self.rows[5][8:] = [0] * 7 + ['untracked']  # displayed after the end
+        data = self.capture()
+        gpu = data.pop('gpu')
+        self.assertEqual(data, before)
+        self.assertEqual(gpu['submitted']['count'], 4)
+        self.assertEqual(gpu['submitted']['untracked'], 1)
+        self.assertEqual(gpu['dropped']['span_us']['p95'], 27000)
+        self.assertEqual(gpu['displayed']['complete'], 3)
+        self.assertEqual(gpu['displayed']['span_us'], dict(p50=1500, p95=7000, p99=7000))
+        self.assertEqual(gpu['displayed']['end_to_display_us']['p95'], 13000)
+        self.assertEqual(gpu['displayed']['ready_to_display_us']['p95'], 12000)
+        self.assertEqual(gpu['screen_p95_us'], 13000)
+        self.assertEqual(gpu['p95_tail']['count'], 1)
+        self.assertEqual(gpu['over_budget']['count'], 0)
+        self.assertIsNone(gpu['over_budget']['span_us'])
+
+    def test_late_display_partitions_use_the_same_drawable(self):
+        self.rows[2][4] = 1.021  # 1.001 + 20ms, budget deadline at 1.017667
+        self.rows[3][3] = 1.019
+        self.rows[4][3] = 1.020
+        self.add_gpu()
+        for request, submit, start, end, cause, pending in (
+                (1.012, 1.010, 1.011, 1.018, 'gpu_only_late', 'within_span'),
+                (1.012, 1.010, 1.018, 1.019, 'gpu_only_late', 'not_started'),
+                (1.019, 1.018, 1.019, 1.020, 'both_late', 'not_submitted'),
+                (1.018, 1.010, 1.011, 1.014, 'request_only_late', None),
+                (1.017667, 1.010, 1.011, 1.017667, 'both_in_time', None),
+        ):
+            with self.subTest(cause=cause, pending=pending):
+                self.rows[2][3] = request
+                self.rows[2][8:11] = [submit, start, end]
+                gpu = self.capture()['gpu']
+                slow = gpu['over_budget']
+                self.assertEqual(slow, gpu['p95_tail'])
+                self.assertEqual(slow['deadline'][cause], 1)
+                self.assertEqual(sum(slow['deadline'].values()), 1)
+                self.assertEqual(sum(slow['gpu_pending'].values()), int(bool(pending)))
+                if pending:
+                    self.assertEqual(slow['gpu_pending'][pending], 1)
+
+    def test_incomplete_timings_never_infer_slow_gpu_or_compositor(self):
+        self.rows[2][4] = 1.021
+        self.add_gpu()
+        self.rows[1][8:] = [0] * 7 + ['untracked']
+        self.rows[2][8:] = [1., 1.001, 1.002, 2, 3, 1, 1, 'missing']
+        self.rows[4][8:] = [1.01, 0, 0, 1, 1, 1, 0, 'invalid']
+        data = self.capture()
+        self.assertEqual(data['screen_us'], [20000, 3000])
+        gpu = data['gpu']
+        self.assertEqual(gpu['over_budget']['deadline']['unknown'], 1)
+        self.assertIsNone(gpu['displayed']['span_us'])
+        for state in ('missing', 'invalid', 'untracked'):
+            self.assertEqual(gpu['displayed'][state], 1)
+
+    def test_gpu_completion_after_display_cannot_create_a_negative_wait(self):
+        self.add_gpu()
+        self.rows[4][10] = 1.025
+        tail = self.capture()['gpu']['p95_tail']
+        self.assertEqual(tail['clock_conflict'], 1)
+        self.assertEqual(tail['deadline']['unknown'], 1)
+        self.assertIsNone(tail['ready_to_display_us'])
+
+    def test_reject_partial_gpu_schema_and_mislabelled_complete_drawables(self):
+        self.add_gpu()
+        for col, bad in [(8, float('nan')), (9, .998), (10, 1.), (11, 4), (12, 0),
+                         (13, 2), (14, 2), (15, 'missing'), (15, 'unknown')]:
+            with self.subTest(col=col, bad=bad):
+                value = self.rows[2][col]
+                self.rows[2][col] = bad
+                with self.assertRaises(ValueError):
+                    self.capture()
+                self.rows[2][col] = value
+        self.header = self.header.replace('gpu_start_s', 'wrong_start')
+        with self.assertRaisesRegex(ValueError, 'partial GPU schema'):
+            self.capture()
 
     def test_missing_is_not_a_drop(self):
         self.rows[3][5] = 'missing'

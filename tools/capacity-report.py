@@ -140,6 +140,15 @@ def inspect(folder):
     if meta.get('screen_source') == 'MTLDrawable.presentedTime':
         if not screen or len(screen) + 1 != meta.get('metal', {}).get('displayed'):
             raise ValueError('missing or incomplete Metal display intervals')
+    gpu = meta.get('gpu')
+    if gpu is not None:
+        if (not isinstance(gpu, dict) or meta.get('screen_source') != 'MTLDrawable.presentedTime'
+                or not isinstance(gpu.get('displayed'), dict)
+                or gpu['displayed'].get('count') != len(screen) + 1
+                or not 0 <= gpu['displayed'].get('complete', -1) <= len(screen) + 1
+                or not isinstance(gpu.get('over_budget'), dict)
+                or gpu['over_budget'].get('count') != sum(t > 16667 for t in screen)):
+            raise ValueError('GPU summary differs from Metal display intervals')
     rows = read_frames(folder / 'frames.csv')
     warm = sum(r['warm'] for r in rows)
     sample = rows[warm:]
@@ -248,7 +257,24 @@ def inspect(folder):
           f'网格峰={max(r["meshes"] for r in sample)} 三角形峰={max(r["triangles"] for r in sample)} '
           f'实际呈现={timings(screen)+"ms" if screen else "未采集"}')
     config = tuple(json.dumps(meta[k], ensure_ascii=False, sort_keys=True) for k in FIXTURE)
-    config += (mode, surface, pace, meta.get('screen_source', 'untracked'), diagnostics or 'none', meta.get('display_hz'), *window, *duration)
+    if gpu is not None:
+        displayed, over = gpu['displayed'], gpu['over_budget']
+        if not isinstance(over.get('deadline'), dict) or 'both_in_time' not in over['deadline']:
+            raise ValueError('missing GPU deadline breakdown')
+        def p95_us(key):
+            v = displayed.get(key)
+            if v is None and displayed.get('complete') == 0:
+                return '—'
+            if not isinstance(v, dict) or 'p95' not in v:
+                raise ValueError(f'missing {key} percentiles')
+            return f'{v["p95"]}us'
+        print(f'  GPU时间齐全={displayed["complete"]}/{displayed["count"]} '
+              f'绘制跨度P95={p95_us("span_us")} '
+              f'就绪到上屏P95={p95_us("ready_to_display_us")} '
+              f'上屏超时={over["count"]} 其中GPU完成且已请求呈现={over["deadline"]["both_in_time"]}')
+    config += (mode, surface, pace, meta.get('screen_source', 'untracked'),
+               'MTLCommandBuffer' if gpu is not None else 'untracked',
+               diagnostics or 'none', meta.get('display_hz'), *window, *duration)
     return Run(config, revision, role, count, not diagnostic, not reasons, p95, main,
                stages.get('render_us'), stages.get('surface_us'),
                percentiles(screen)[1] if screen else None,
@@ -318,7 +344,7 @@ def main():
         print('数据缺失或损坏，无法汇总', file=sys.stderr)
         return 2
     for config, variants in groups.items():
-        keys = FIXTURE + ['mode', 'surface', 'pace', 'screen_source', 'diagnostic_flags', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
+        keys = FIXTURE + ['mode', 'surface', 'pace', 'screen_source', 'gpu_source', 'diagnostic_flags', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
         conditions = dict(zip(keys, config))
         print('\n同条件 ' + ' '.join(f'{k}={v}' for k, v in zip(keys, config)))
         values = defaultdict(list)

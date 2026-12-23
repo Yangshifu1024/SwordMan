@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Validate a window run, then extract intervals between actual Metal presents."""
+"""Validate actual Metal presents and summarize optional drawable GPU timings."""
 import argparse
 import csv
+from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
 import re
 import tempfile
+
+GPU_COLUMNS = {
+    'gpu_submit_s', 'gpu_start_s', 'gpu_end_s', 'gpu_submits',
+    'gpu_buffers', 'gpu_callbacks', 'gpu_timed', 'gpu_status',
+}
+GPU_STATES = ('complete', 'untracked', 'missing', 'invalid')
+BUDGET_US = 16667
 
 
 def require(condition, message):
@@ -16,9 +24,129 @@ def require(condition, message):
 
 def records(path):
     with path.open(newline='') as file:
-        rows = list(csv.DictReader(file))
+        reader = csv.DictReader(file)
+        fields = reader.fieldnames or []
+        require(len(fields) == len(set(fields)), f'duplicate column in {path.name}')
+        rows = list(reader)
     require(rows, f'empty file {path.name}')
+    require(all(None not in r and None not in r.values() for r in rows),
+            f'wrong column count in {path.name}')
     return rows
+
+
+def us(seconds):
+    return round(seconds * 1e6, 3)
+
+
+def percentiles(values):
+    """Nearest ranks, matching capacity-report.py. No observations is not zero."""
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    return {f'p{q}': ordered[(q * len(ordered) - 1) // 100] for q in (50, 95, 99)}
+
+
+@dataclass(frozen=True)
+class Drawing:
+    status: str
+    submit: float  # first real command buffer commit
+    start: float
+    end: float
+    request: float  # CPU enters HAL present, possibly after GPU completion
+    display: float
+
+
+def drawing(row):
+    state = row['gpu_status']
+    require(state in GPU_STATES, f'unknown GPU status {state!r}')
+    submits, buffers, callbacks, timed = (int(row['gpu_' + key]) for key in
+                                          ('submits', 'buffers', 'callbacks', 'timed'))
+    submit, start, end = (float(row['gpu_' + key + '_s']) for key in ('submit', 'start', 'end'))
+    request, display = float(row['submitted_s']), float(row['presented_s'])
+    require(all(math.isfinite(t) and t >= 0 for t in (submit, start, end)), 'invalid GPU time')
+    require(0 <= timed <= callbacks <= buffers, 'inconsistent GPU callbacks')
+    if not buffers:
+        require(submits == submit == start == end == 0, 'inconsistent untracked GPU row')
+        expected = 'untracked'
+    else:
+        require(0 < submits <= buffers and submit > 0, 'inconsistent GPU submission counts')
+        require((submit <= start <= end if timed else start == end == 0), 'invalid GPU time range')
+        expected = 'missing' if callbacks < buffers else 'invalid' if timed < buffers else 'complete'
+    require(state == expected, 'inconsistent GPU status')
+    # Reject the attribution, not the independent display sample, when valid
+    # GPU timestamps contradict the drawable chronology.
+    if state == 'complete' and (submit > request or (display and end > display)):
+        state = 'clock_conflict'
+    return Drawing(state, submit, start, end, request, display)
+
+
+def gpu_stats(rows, displayed=False):
+    """Only fully timed drawables contribute to timing percentiles."""
+    out = dict(count=len(rows))
+    out.update({key: sum(r.status == key for r in rows) for key in GPU_STATES + ('clock_conflict',)})
+    valid = [r for r in rows if r.status == 'complete']
+    out['submit_to_start_us'] = percentiles(us(r.start - r.submit) for r in valid)
+    # First start to last end can include gaps between command buffers.
+    out['span_us'] = percentiles(us(r.end - r.start) for r in valid)
+    if displayed:
+        out['end_to_display_us'] = percentiles(us(r.display - r.end) for r in valid)
+        out['ready_to_display_us'] = percentiles(
+            us(r.display - max(r.end, r.request)) for r in valid)
+    return out
+
+
+def deadline_stats(gaps):
+    """Compare this drawable's milestones to the previous actual display.
+
+    The budget is a diagnostic cutoff, not a compositor latch deadline. Both
+    milestones being early does not prove which part of presentation waited.
+    """
+    stats = gpu_stats([row for _, row in gaps], displayed=True)
+    counts = dict(gpu_only_late=0, request_only_late=0, both_late=0, both_in_time=0, unknown=0)
+    pending = dict(not_submitted=0, not_started=0, within_span=0)
+    for previous, row in gaps:
+        if row.status != 'complete':
+            key = 'unknown'
+        else:
+            gpu_late = us(row.end - previous) > BUDGET_US
+            request_late = us(row.request - previous) > BUDGET_US
+            if gpu_late:
+                if us(row.submit - previous) > BUDGET_US:
+                    pending['not_submitted'] += 1
+                elif us(row.start - previous) > BUDGET_US:
+                    pending['not_started'] += 1
+                else:
+                    pending['within_span'] += 1
+            if gpu_late and request_late:
+                key = 'both_late'
+            elif gpu_late:
+                key = 'gpu_only_late'
+            elif request_late:
+                key = 'request_only_late'
+            else:
+                key = 'both_in_time'
+        counts[key] += 1
+    stats['deadline'] = counts
+    stats['gpu_pending'] = pending
+    return stats
+
+
+def gpu_report(rows, start, end, intervals):
+    draws = [drawing(r) for r in rows]
+    submitted = [r for r in draws if start <= r.request < end]
+    dropped = [r for r in submitted if not r.display]
+    displayed = sorted((r for r in draws if start <= r.display < end), key=lambda r: r.display)
+    # A dropped drawable must never serve as either endpoint of a screen gap.
+    gaps = [(a.display, b) for a, b in zip(displayed, displayed[1:])]
+    require(len(gaps) == len(intervals), 'GPU and display window mismatch')
+    p95 = percentiles(intervals)['p95']
+    return dict(
+        budget_us=BUDGET_US, screen_p95_us=p95,
+        submitted=gpu_stats(submitted), dropped=gpu_stats(dropped),
+        displayed=gpu_stats(displayed, displayed=True),
+        over_budget=deadline_stats([g for g, d in zip(gaps, intervals) if d > BUDGET_US]),
+        p95_tail=deadline_stats([g for g, d in zip(gaps, intervals) if d >= p95]),
+    )
 
 
 def read_screen(run):
@@ -80,15 +208,19 @@ def read_screen(run):
     require(not missing and not invalid, f'incomplete callbacks: missing={missing}, invalid={invalid}')
     times.sort()
     require(submitted and len(times) >= 2, 'too few Metal presentations')
-    intervals = [round((b - a) * 1e6, 3) for a, b in zip(times, times[1:])]
+    intervals = [us(b - a) for a, b in zip(times, times[1:])]
     require(min(intervals) > 0, 'duplicate display timestamps')
-    return dict(screen_us=intervals, screen_source='MTLDrawable.presentedTime',
-                metal=dict(pid=int(pid), sample_s=round(end - start, 9),
-                           submissions=submitted, dropped_submissions=dropped,
-                           displayed=len(times), missing=missing, invalid=invalid,
-                           first_offset_us=round((times[0] - start) * 1e6, 3),
-                           tail_us=round((end - times[-1]) * 1e6, 3),
-                           unfocused_frames=sum(r['focused'] != '1' for r in frames)))
+    result = dict(screen_us=intervals, screen_source='MTLDrawable.presentedTime',
+                  metal=dict(pid=int(pid), sample_s=round(end - start, 9),
+                             submissions=submitted, dropped_submissions=dropped,
+                             displayed=len(times), missing=missing, invalid=invalid,
+                             first_offset_us=us(times[0] - start),
+                             tail_us=us(end - times[-1]),
+                             unfocused_frames=sum(r['focused'] != '1' for r in frames)))
+    if GPU_COLUMNS.intersection(rows[0]):
+        require(GPU_COLUMNS.issubset(rows[0]), 'partial GPU schema')
+        result['gpu'] = gpu_report(rows, start, end, intervals)
+    return result
 
 
 def main():

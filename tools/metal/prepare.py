@@ -73,6 +73,10 @@ def prepare_backend(stage, source):
     path = metal / 'mod.rs'
     text = replace_one(path.read_text(), 'mod surface;', 'mod surface;\n'
                        '#[cfg(target_os = "macos")]\nmod swordman_probe;')
+    commit = '            for cmd_buffer in command_buffers {\n                cmd_buffer.raw.commit();'
+    text = replace_one(text, commit, '            #[cfg(target_os = "macos")]\n'
+                       '            swordman_probe::track(command_buffers, _surface_textures);\n'
+                       + commit)
     label = '            command_buffer.setLabel(Some(ns_string!("(wgpu internal) Present")));'
     text = replace_one(text, label, label + '\n            #[cfg(target_os = "macos")]\n'
                        '            swordman_probe::register(_surface, &texture.drawable);')
