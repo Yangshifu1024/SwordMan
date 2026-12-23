@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Synthetic time and attribution tests for the macOS presentation reader."""
 import csv
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,11 +29,11 @@ class Presentation(unittest.TestCase):
         ]
         (self.root / 'game.log').write_text(f'Metal presentation PID 18, 6 submissions, {self.trace}\n')
 
-    def capture(self):
+    def capture(self, **kwargs):
         with self.trace.open('w', newline='') as dest:
             dest.write(self.header + '\n')
             csv.writer(dest).writerows(self.rows)
-        return read_screen(self.root)
+        return read_screen(self.root, **kwargs)
 
     def add_gpu(self):
         self.header += (',gpu_submit_s,gpu_start_s,gpu_end_s,gpu_submits,'
@@ -112,6 +115,81 @@ class Presentation(unittest.TestCase):
         self.assertEqual(tail['clock_conflict'], 1)
         self.assertEqual(tail['deadline']['unknown'], 1)
         self.assertIsNone(tail['ready_to_display_us'])
+
+    def test_simultaneous_presents_require_explicit_cli_opt_in(self):
+        self.rows[2][4] = self.rows[4][4]
+        with self.assertRaisesRegex(ValueError, 'duplicate display timestamps'):
+            self.capture()
+        cmd = [sys.executable, '-B', str(Path(__file__).with_name('screen.py')), str(self.root)]
+        for flags in ([], ['--coal']):
+            self.assertNotEqual(subprocess.run(cmd + flags, capture_output=True).returncode, 0)
+        data = json.loads(subprocess.check_output(cmd + ['--coalesced']))
+        self.assertEqual(data['screen_us'], [23000])
+        self.assertNotIn('gpu', data)
+        metal = data['metal']
+        self.assertTrue(metal['coalesced'])
+        self.assertEqual(metal['displayed'], 2)
+        self.assertEqual(metal['display_callbacks'], 3)
+        self.assertEqual(metal['duplicate_callbacks'], 1)
+        self.assertEqual(metal['coalesced_timestamps'], 1)
+        self.assertEqual(metal['dropped_submissions'], 1)
+
+    def test_simultaneous_callbacks_have_no_attributable_gpu_timeline(self):
+        self.rows[2][4] = self.rows[4][4]
+        self.add_gpu()
+        gpu = self.capture(coalesced=True)['gpu']
+        self.assertEqual(gpu['displayed']['count'], 2)
+        self.assertEqual(gpu['displayed']['complete'], 1)
+        self.assertEqual(gpu['displayed']['coalesced'], 1)
+        self.assertEqual(gpu['submitted']['coalesced'], 2)
+        late = gpu['over_budget']
+        self.assertEqual(late, gpu['p95_tail'])
+        self.assertEqual(late['count'], 1)
+        self.assertEqual(late['deadline']['unknown'], 1)
+        self.assertIsNone(late['span_us'])
+        self.assertIsNone(late['ready_to_display_us'])
+        self.assertEqual(sum(late['gpu_pending'].values()), 0)
+
+    def test_warmup_triplet_is_one_boundary_for_next_display(self):
+        self.rows[1][4] = self.rows[2][4] = 1.012
+        self.rows[3][4:6] = [1.012, 'displayed']
+        self.rows[0][4] = self.rows[5][4]  # Duplicate outside the sample.
+        self.add_gpu()
+        data = self.capture(coalesced=True)
+        self.assertEqual(data['screen_us'], [12000])
+        self.assertEqual(data['metal']['display_callbacks'], 4)
+        self.assertEqual(data['metal']['duplicate_callbacks'], 2)
+        self.assertEqual(data['metal']['coalesced_timestamps'], 1)
+        self.assertEqual(data['gpu']['submitted']['coalesced'], 2)
+        self.assertEqual(data['gpu']['p95_tail']['complete'], 1)
+        self.assertEqual(data['gpu']['p95_tail']['deadline']['both_in_time'], 1)
+
+    def test_shared_timestamp_keeps_clock_conflict_from_either_member(self):
+        self.rows[2][4] = self.rows[4][4]
+        self.add_gpu()
+        for i in (2, 4):
+            value = self.rows[i][10]
+            self.rows[i][10] = 1.025
+            gpu = self.capture(coalesced=True)['gpu']
+            self.assertEqual(gpu['displayed']['clock_conflict'], 1)
+            self.assertEqual(gpu['submitted']['clock_conflict'], 1)
+            self.assertEqual(gpu['over_budget']['clock_conflict'], 1)
+            self.assertEqual(gpu['over_budget']['deadline']['unknown'], 1)
+            self.assertIsNone(gpu['over_budget']['end_to_display_us'])
+            self.rows[i][10] = value
+        self.rows[2][13] = 2
+        with self.assertRaisesRegex(ValueError, 'inconsistent GPU callbacks'):
+            self.capture(coalesced=True)
+
+    def test_coalescing_keeps_other_validation_and_requires_two_unique_times(self):
+        self.rows[2][4] = self.rows[4][4]
+        self.rows[3][5] = 'missing'
+        with self.assertRaisesRegex(ValueError, 'incomplete callbacks'):
+            self.capture(coalesced=True)
+        self.rows[3][5] = 'dropped'
+        self.rows[1][4] = self.rows[4][4]
+        with self.assertRaisesRegex(ValueError, 'too few Metal presentations'):
+            self.capture(coalesced=True)
 
     def test_reject_partial_gpu_schema_and_mislabelled_complete_drawables(self):
         self.add_gpu()

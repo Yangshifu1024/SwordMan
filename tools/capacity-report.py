@@ -29,6 +29,9 @@ REQUIRED = (WINDOW + DRAWS + COUNTERS +
             'meshes triangles main_us render_seq interval_us tick full_ai hit_stop life'.split())
 REPEATS = 3
 DIAGNOSTIC_FLAGS = ('--capacity-unpaced', '--capacity-no-vsync')
+METAL_SOURCE = 'MTLDrawable.presentedTime'
+EDGE_US = 33_333
+GAP_US = 100_000
 
 
 @dataclass
@@ -45,6 +48,7 @@ class Run:
     surface95: Optional[int]
     screen95: Optional[float]
     screen_over: Optional[float]
+    screen_incomplete: bool
 
 
 def read_frames(path):
@@ -124,6 +128,54 @@ def replay_window(rows, warm, meta):
     return ('ticks', start, size)
 
 
+def validate_coalescing(metal, is_metal):
+    fields = ('display_callbacks', 'duplicate_callbacks', 'coalesced_timestamps')
+    unique = metal.get('coalesced', False)
+    if type(unique) is not bool or (not unique and any(k in metal for k in fields)):
+        raise ValueError('inconsistent coalesced Metal display counts')
+    if not unique:
+        return 0
+    callbacks, duplicates, shared = (metal.get(k) for k in fields)
+    if (not is_metal or any(type(n) is not int or n < 0 for n in (callbacks, duplicates, shared))
+            or callbacks != metal['displayed'] + duplicates
+            or shared > min(metal['displayed'], duplicates)
+            or bool(duplicates) != bool(shared)):
+        raise ValueError('inconsistent coalesced Metal display counts')
+    # One shared timestamp can have more than two callbacks, and a drawable
+    # submitted just before warmup ended can display inside the sample.
+    return shared
+
+
+def display_gaps(screen, metal, intervals):
+    """Keep the application verdict independent of display coverage."""
+    if not screen:
+        return []
+    issues = []
+    longest = max(screen)
+    if longest > GAP_US:
+        issues.append(f'内部最大间隔={longest/1000:.6f}ms>100ms')
+    if metal is None:
+        return issues
+    fields = ('first_offset_us', 'tail_us', 'sample_s')
+    if any(k not in metal for k in fields):
+        return issues + ['缺少首尾边界或采样时长']
+    first, tail, seconds = (metal[k] for k in fields)
+    if (any(type(t) not in (float, int) or not math.isfinite(t) or t < 0
+            for t in (first, tail, seconds)) or not seconds):
+        raise ValueError('invalid Metal display bounds')
+    for label, offset in [('首部', first), ('尾部', tail)]:
+        if offset > EDGE_US:
+            issues.append(f'{label}空缺={offset/1000:.6f}ms>33.333ms')
+    # screen.py rounds each display span to ns. Match its First/Metal
+    # tolerance for the two clock reads and integer application intervals.
+    duration = seconds * 1e6
+    if abs(first + math.fsum(screen) + tail - duration) > 1 + .001 * len(screen):
+        issues.append('首尾及上屏间隔总和与采样时长不符')
+    if not -2000 <= duration - sum(intervals) <= 2000 + len(intervals):
+        issues.append('上屏与应用采样时长不符')
+    return issues
+
+
 def inspect(folder):
     meta = json.loads((folder / 'metadata.json').read_text())
     if not isinstance(meta, dict):
@@ -135,20 +187,36 @@ def inspect(folder):
     if rss <= 0:
         raise ValueError('rss_bytes must be positive')
     screen = meta.get('screen_us', [])
-    if not isinstance(screen, list) or any(not math.isfinite(t) or t <= 0 for t in screen):
+    if not isinstance(screen, list) or any(type(t) not in (int, float)
+                                           or not math.isfinite(t) or t <= 0 for t in screen):
         raise ValueError('invalid screen_us')
-    if meta.get('screen_source') == 'MTLDrawable.presentedTime':
-        if not screen or len(screen) + 1 != meta.get('metal', {}).get('displayed'):
-            raise ValueError('missing or incomplete Metal display intervals')
+    metal = meta.get('metal', {})
+    if not isinstance(metal, dict):
+        raise ValueError('invalid Metal summary')
+    is_metal = meta.get('screen_source') == METAL_SOURCE
+    if is_metal and (not screen or type(metal.get('displayed')) is not int
+                     or len(screen) + 1 != metal['displayed']):
+        raise ValueError('missing or incomplete Metal display intervals')
+    shared = validate_coalescing(metal, is_metal)
     gpu = meta.get('gpu')
     if gpu is not None:
-        if (not isinstance(gpu, dict) or meta.get('screen_source') != 'MTLDrawable.presentedTime'
+        if (not isinstance(gpu, dict) or not is_metal
                 or not isinstance(gpu.get('displayed'), dict)
                 or gpu['displayed'].get('count') != len(screen) + 1
-                or not 0 <= gpu['displayed'].get('complete', -1) <= len(screen) + 1
+                or type(gpu['displayed'].get('complete')) is not int
+                or not 0 <= gpu['displayed']['complete'] <= len(screen) + 1 - shared
                 or not isinstance(gpu.get('over_budget'), dict)
                 or gpu['over_budget'].get('count') != sum(t > 16667 for t in screen)):
             raise ValueError('GPU summary differs from Metal display intervals')
+        # A contradictory timestamp inside a shared display takes precedence
+        # over the coalesced label, but can never supply a valid GPU timeline.
+        shown = gpu['displayed']
+        ambiguous = shown.get('coalesced', 0)
+        conflicts = shown.get('clock_conflict', 0)
+        if (any(type(n) is not int or n < 0 for n in (ambiguous, conflicts))
+                or not ambiguous <= shared <= ambiguous + conflicts
+                or ambiguous + conflicts + shown['complete'] > shown['count']):
+            raise ValueError('inconsistent GPU coalesced display counts')
     rows = read_frames(folder / 'frames.csv')
     warm = sum(r['warm'] for r in rows)
     sample = rows[warm:]
@@ -177,6 +245,7 @@ def inspect(folder):
     intervals = [r['interval_us'] for r in sample]
     if not min(intervals):
         raise ValueError('missing application interval')
+    gaps = display_gaps(screen, metal if is_metal else None, intervals)
     lost = sum(not r['focused'] for r in rows)
     peak, end = fixed_delta(rows, warm)
     _, p95, p99 = percentiles(intervals)
@@ -239,11 +308,15 @@ def inspect(folder):
     revision = str(meta['revision'])
     role = meta.get('role', '')
     mode = meta.get('mode', 'scripted-replay')
-    print(f'[{label}] {folder.name} {revision} {mode} N={count} 预热={warm} 采样={len(sample)} '
+    warning = '[上屏覆盖不足]' if gaps else ''
+    print(f'[{label}]{warning} {folder.name} {revision} {mode} N={count} 预热={warm} 采样={len(sample)} '
           f'应用={timings(intervals)}ms >33.33ms={sum(t > 33333 for t in intervals)} '
           f'步差峰/末={peak}/{end:+d} RSS={rss/2**20:.1f}MiB')
     if reasons:
         print('  ' + '，'.join(reasons))
+    if gaps:
+        print('  警告 ' + '，'.join(gaps) + '。仅保留应用判定，排除本轮上屏分位数及超时占比。')
+        screen = []
     print('  最少存活/可见/交战=' + '/'.join(str(min(r[k] for r in sample))
           for k in ('alive', 'visible', 'engaged')) +
           f' 预警峰={max(r["attacking"] for r in sample)} ' +
@@ -255,8 +328,12 @@ def inspect(folder):
     print(f'  主线程P95={main/1000:.3f}ms 渲染/管线/表面/图/提交P95(ms)={stage} '
           f'渲染样本={len(draws)} 重复或缺失={len(sample)-len(draws)} 跳号={skipped} '
           f'网格峰={max(r["meshes"] for r in sample)} 三角形峰={max(r["triangles"] for r in sample)} '
-          f'实际呈现={timings(screen)+"ms" if screen else "未采集"}')
+          f'实际呈现={timings(screen)+"ms" if screen else "覆盖不足" if gaps else "未采集"}')
     config = tuple(json.dumps(meta[k], ensure_ascii=False, sort_keys=True) for k in FIXTURE)
+    if metal.get('coalesced'):
+        print(f'  唯一上屏时刻={metal["displayed"]} 正值回调={metal["display_callbacks"]} '
+              f'重复回调={metal["duplicate_callbacks"]} 共同时刻={metal["coalesced_timestamps"]} '
+              f'按提交计跳过={metal.get("dropped_submissions", "—")}/{metal.get("submissions", "—")}')
     if gpu is not None:
         displayed, over = gpu['displayed'], gpu['over_budget']
         if not isinstance(over.get('deadline'), dict) or 'both_in_time' not in over['deadline']:
@@ -268,23 +345,24 @@ def inspect(folder):
             if not isinstance(v, dict) or 'p95' not in v:
                 raise ValueError(f'missing {key} percentiles')
             return f'{v["p95"]}us'
-        print(f'  GPU时间齐全={displayed["complete"]}/{displayed["count"]} '
+        print(f'  {"局部诊断 " if gaps else ""}GPU时间齐全={displayed["complete"]}/{displayed["count"]} '
               f'绘制跨度P95={p95_us("span_us")} '
               f'就绪到上屏P95={p95_us("ready_to_display_us")} '
               f'上屏超时={over["count"]} 其中GPU完成且已请求呈现={over["deadline"]["both_in_time"]}')
     config += (mode, surface, pace, meta.get('screen_source', 'untracked'),
+               'unique' if metal.get('coalesced') else 'strict',
                'MTLCommandBuffer' if gpu is not None else 'untracked',
                diagnostics or 'none', meta.get('display_hz'), *window, *duration)
     return Run(config, revision, role, count, not diagnostic, not reasons, p95, main,
                stages.get('render_us'), stages.get('surface_us'),
                percentiles(screen)[1] if screen else None,
-               100 * sum(t > 16667 for t in screen) / len(screen) if screen else None)
+               100 * sum(t > 16667 for t in screen) / len(screen) if screen else None, bool(gaps))
 
 
 def contrast(groups, label):
     if not groups:
         return
-    print(f'  {label} 各次P95中位数(ms)    应用     较空场     主线程    渲染     表面     上屏     上屏超16.667ms占比')
+    print(f'  {label} 各次P95中位数(ms)    应用     较空场     主线程    渲染     表面     上屏     上屏超16.667ms占比  上屏有效/采集')
     base = median(r.p95 for r in groups[0]) if 0 in groups else None
     for n, group in sorted(groups.items()):
         app = median(r.p95 for r in group)
@@ -297,7 +375,12 @@ def contrast(groups, label):
             stages.append(f'{median(times)/1000:8.3f}' if times else '       —')
         ratios = [r.screen_over for r in group if r.screen_over is not None]
         stages.append(f'{median(ratios):8.2f}%' if ratios else '       —')
-        print(f'{line:<23} {app/1000:8.3f} {delta:>9} ' + ' '.join(stages))
+        incomplete = sum(r.screen_incomplete for r in group)
+        measured = len(ratios) + incomplete
+        coverage = f'{len(ratios)}/{measured}' if measured else '—'
+        print(f'{line:<23} {app/1000:8.3f} {delta:>9} ' + ' '.join(stages) + f'  {coverage}')
+        if incomplete:
+            print(f'    N={n} 上屏覆盖不足={incomplete}轮，已从上屏统计排除')
 
 
 def capacity(runs):
@@ -344,7 +427,8 @@ def main():
         print('数据缺失或损坏，无法汇总', file=sys.stderr)
         return 2
     for config, variants in groups.items():
-        keys = FIXTURE + ['mode', 'surface', 'pace', 'screen_source', 'gpu_source', 'diagnostic_flags', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
+        keys = FIXTURE + ['mode', 'surface', 'pace', 'screen_source', 'display_times', 'gpu_source',
+                          'diagnostic_flags', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
         conditions = dict(zip(keys, config))
         print('\n同条件 ' + ' '.join(f'{k}={v}' for k, v in zip(keys, config)))
         values = defaultdict(list)

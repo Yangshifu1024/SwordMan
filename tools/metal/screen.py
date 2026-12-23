@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate actual Metal presents and summarize optional drawable GPU timings."""
 import argparse
+from collections import Counter
 import csv
 from dataclasses import dataclass
 import json
@@ -56,6 +57,13 @@ class Drawing:
     display: float
 
 
+@dataclass(frozen=True)
+class SharedDisplay:
+    """An observed screen time without an identifiable GPU timeline."""
+    display: float
+    status: str = 'coalesced'
+
+
 def drawing(row):
     state = row['gpu_status']
     require(state in GPU_STATES, f'unknown GPU status {state!r}')
@@ -84,6 +92,8 @@ def gpu_stats(rows, displayed=False):
     """Only fully timed drawables contribute to timing percentiles."""
     out = dict(count=len(rows))
     out.update({key: sum(r.status == key for r in rows) for key in GPU_STATES + ('clock_conflict',)})
+    if shared := sum(r.status == 'coalesced' for r in rows):
+        out['coalesced'] = shared
     valid = [r for r in rows if r.status == 'complete']
     out['submit_to_start_us'] = percentiles(us(r.start - r.submit) for r in valid)
     # First start to last end can include gaps between command buffers.
@@ -131,11 +141,24 @@ def deadline_stats(gaps):
     return stats
 
 
-def gpu_report(rows, start, end, intervals):
+def gpu_report(rows, start, end, intervals, shared):
+    # Validate every row, including every member of a shared timestamp.
     draws = [drawing(r) for r in rows]
     submitted = [r for r in draws if start <= r.request < end]
     dropped = [r for r in submitted if not r.display]
-    displayed = sorted((r for r in draws if start <= r.display < end), key=lambda r: r.display)
+    displayed = [r for r in draws if start <= r.display < end]
+    if shared:
+        # Never select a winner among callbacks. Keep the shared timestamp as
+        # the boundary of both neighbouring gaps, with no GPU attribution for
+        # the gap ending there. Preserve any contradictory clock reading.
+        conflicts = {r.display for r in displayed if r.status == 'clock_conflict'}
+        displayed = [r for r in displayed if r.display not in shared]
+        displayed.extend(SharedDisplay(t, 'clock_conflict' if t in conflicts else 'coalesced')
+                         for t in shared)
+        # Count every submission but exclude ambiguous timings here as well.
+        submitted = [SharedDisplay(r.display) if r.status == 'complete' and r.display in shared
+                     else r for r in submitted]
+    displayed.sort(key=lambda r: r.display)
     # A dropped drawable must never serve as either endpoint of a screen gap.
     gaps = [(a.display, b) for a, b in zip(displayed, displayed[1:])]
     require(len(gaps) == len(intervals), 'GPU and display window mismatch')
@@ -149,7 +172,7 @@ def gpu_report(rows, start, end, intervals):
     )
 
 
-def read_screen(run):
+def read_screen(run, *, coalesced=False):
     """Read the log and both CSVs before the runner writes metadata.json."""
     folder = Path(run)
     if folder.is_file():
@@ -206,6 +229,13 @@ def read_screen(run):
             else:
                 raise ValueError(f'unknown Metal callback status {r["status"]!r}')
     require(not missing and not invalid, f'incomplete callbacks: missing={missing}, invalid={invalid}')
+    callbacks = len(times)
+    shared = set()
+    if coalesced:
+        # Collapse only exact matches within the actual presentation window.
+        counts = Counter(times)
+        shared = {t for t, n in counts.items() if n > 1}
+        times = list(counts)
     times.sort()
     require(submitted and len(times) >= 2, 'too few Metal presentations')
     intervals = [us(b - a) for a, b in zip(times, times[1:])]
@@ -217,19 +247,25 @@ def read_screen(run):
                              first_offset_us=us(times[0] - start),
                              tail_us=us(end - times[-1]),
                              unfocused_frames=sum(r['focused'] != '1' for r in frames)))
+    if coalesced:
+        result['metal'].update(coalesced=True, display_callbacks=callbacks,
+                               duplicate_callbacks=callbacks - len(times),
+                               coalesced_timestamps=len(shared))
     if GPU_COLUMNS.intersection(rows[0]):
         require(GPU_COLUMNS.issubset(rows[0]), 'partial GPU schema')
-        result['gpu'] = gpu_report(rows, start, end, intervals)
+        result['gpu'] = gpu_report(rows, start, end, intervals, shared)
     return result
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('run', type=Path, help='run folder containing log, frames and Metal CSV')
     parser.add_argument('--attach', action='store_true', help='merge into this run’s metadata.json')
+    parser.add_argument('--coalesced', action='store_true',
+                        help='count simultaneous display callbacks once without GPU attribution')
     args = parser.parse_args()
     folder = args.run.parent if args.run.is_file() else args.run
-    result = read_screen(folder)
+    result = read_screen(folder, coalesced=args.coalesced)
     if args.attach:
         path = folder / 'metadata.json'
         meta = json.loads(path.read_text())

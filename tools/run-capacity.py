@@ -54,6 +54,8 @@ def main():
     p.add_argument('--sync', action='store_true', help='Drain the GPU queue every frame (texture only)')
     p.add_argument('--game-pacing', action='store_true', help='Use the game frame limiter during replay')
     p.add_argument('--metal', action='store_true', help='Require a Metal presentation probe build')
+    p.add_argument('--coalesced', action='store_true',
+                   help='Count equal Metal display timestamps only once')
     args = p.parse_args()
     if args.repeat < 1 or any(not 0 <= n <= 926 for n in args.counts):
         p.error('expected positive repeats and 0..926 enemies (247..926 for diagnostics only)')
@@ -61,6 +63,8 @@ def main():
         p.error('--game-pacing requires the regular window loop')
     if args.metal and args.texture:
         p.error('Metal presentation requires a window')
+    if args.coalesced and not args.metal:
+        p.error('--coalesced requires --metal')
     if args.sync and not args.texture:
         p.error('--sync requires --texture')
     with args.bin.open('rb') as binary:
@@ -121,7 +125,9 @@ def main():
             meta['display_hz'] = before['hz'] if before else None
             meta['display_checks'] = [before, after]
             if args.metal:
-                meta.update(json.loads(read(sys.executable, ROOT / 'tools/metal/screen.py', output.resolve())))
+                policy = ['--coalesced'] if args.coalesced else []
+                meta.update(json.loads(read(sys.executable, ROOT / 'tools/metal/screen.py',
+                                            *policy, output.resolve())))
             (output / 'metadata.json').write_text(json.dumps(meta, indent=2)+'\n')
             print(output.name, 'frames', len(sample), 'focused', sum(int(r['focused']) for r in sample),
                   'min engaged', min(int(r['engaged']) for r in sample),

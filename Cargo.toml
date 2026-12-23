@@ -22,3 +22,8 @@ web-sys = { version = "0.3", features = ["Storage", "Window"] }
 
 [profile.dev]
 debug = 0
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
+raw-window-handle = "0.6.2"

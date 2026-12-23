@@ -22,6 +22,8 @@ mod inventory;
 mod loading;
 mod login;
 mod loot;
+#[cfg(target_os = "macos")]
+mod metal_present;
 mod movement;
 mod nameplates;
 mod outfit;
@@ -108,6 +110,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         world_pass::install(&mut app);
+        metal_present::install(&mut app);
         // The town has only sunlight and ambient light. One CPU cluster
         // avoids dispatching the GPU light grid on Metal.
         app.add_systems(
