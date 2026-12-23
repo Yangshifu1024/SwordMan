@@ -44,6 +44,17 @@ bash packaging/web/build.sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
 ```
 
+打包脚本只编译游戏入口。改动平台相关代码时，可用以下命令同时检查 Web 游戏和测试代码。第二条命令会编译并链接测试用的 WASM 文件，跳过执行。
+
+```sh
+cargo +stable clippy --locked --target wasm32-unknown-unknown --all-targets --all-features -- -D warnings
+cargo +stable test --locked --release --target wasm32-unknown-unknown --no-run
+```
+
+浏览器回归时，使用临时浏览器配置创建角色。进入青墨镇后移动几步，等至少 3 秒让角色存档，再修改帧率上限并应用。刷新页面后继续游戏，核对角色名、位置和帧率设置。登录页出现时后台仍可能在预热。
+
+按 C 打开角色面板，拖动模型转一圈，检查斗笠、飘带、甲片和剑刃的明暗。Bevy 的 WebGL 2 渲染器每个视图只支持一盏方向光，预览相机所在的图层用两盏远距离点光源保留主光和轮廓光。可对照 [Chrome 低画质实机截图](../docs/world/screens/web-character.png)，画面为 Lv.200 剑客持破晓 +100 的待机姿势。
+
 [Web 工作流](../.github/workflows/web.yml) 也可从 Actions 单独触发，仅上传构建产物。升级 wasm-bindgen 时同步更新工作流中的 CLI 版本和 Linux 归档的 SHA-256。
 
 Web 字体取自 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)，使用 FontTools 固定字重 400，保留汉字、拉丁字母和常用标点符号。字体嵌入 WASM，压缩包附带 [SIL Open Font License](web/OFL.txt)。

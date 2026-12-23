@@ -71,6 +71,7 @@ fn setup(
         (vec3(-4., 6., 6.), 5100., Color::srgb(1., 0.94, 0.85)),
         (vec3(4., 3., -4.), 3300., Color::srgb(0.55, 0.9, 1.)),
     ] {
+        #[cfg(not(target_arch = "wasm32"))]
         cmd.spawn((
             STAGE,
             DirectionalLight {
@@ -81,6 +82,23 @@ fn setup(
             },
             Transform::from_translation(location).looking_at(Vec3::ZERO, Vec3::Y),
         ));
+        // WebGL 2 supports one directional light per view. Keep the warm key
+        // and cool rim nearly parallel, matching their lux at the model centre.
+        #[cfg(target_arch = "wasm32")]
+        {
+            const DISTANCE: f32 = 40.;
+            let position = Vec3::Y * 1.23 + location.normalize() * DISTANCE;
+            cmd.spawn((
+                STAGE,
+                PointLight {
+                    intensity: 4. * std::f32::consts::PI * DISTANCE * DISTANCE * illuminance,
+                    range: DISTANCE * 5.,
+                    color,
+                    ..default()
+                },
+                Transform::from_translation(position),
+            ));
+        }
     }
     let matte = materials.add(StandardMaterial {
         unlit: true,

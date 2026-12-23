@@ -497,7 +497,7 @@ mod tests {
             now + Duration::from_millis(17),
         ));
         app.insert_resource(crate::pacing::WakeGuard(Some(
-            std::time::SystemTime::now() - Duration::from_secs(600),
+            web_time::SystemTime::now() - Duration::from_secs(600),
         )));
         press(&mut app, None);
         assert_eq!(

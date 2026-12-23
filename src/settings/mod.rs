@@ -212,7 +212,11 @@ impl Settings {
         use crate::web::read;
         #[cfg(not(target_arch = "wasm32"))]
         use std::fs::read;
-        let mut raw: serde_json::Value = serde_json::from_slice(&read(path)?)?;
+        Self::decode(&read(path)?)
+    }
+
+    fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let mut raw: serde_json::Value = serde_json::from_slice(bytes)?;
         let defaults = Self::default();
         // Only migrate known formats. Other array lengths are invalid.
         let kept = match raw.get_mut("extra") {
@@ -243,19 +247,23 @@ impl Settings {
         settings.validate()
     }
 
+    fn encode(self) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(&self.validate()?)?)
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn save(self, path: &Path) -> io::Result<()> {
-        crate::web::write(path, &serde_json::to_vec_pretty(&self.validate()?)?)
+        crate::web::write(path, &self.encode()?)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn save(self, path: &Path) -> io::Result<()> {
-        self.validate()?;
+        let bytes = self.encode()?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec_pretty(&self)?)?;
+        fs::write(&tmp, bytes)?;
         fs::rename(tmp, path)
     }
 }
@@ -508,6 +516,28 @@ fn preview_inputs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decode_legacy(json: &serde_json::Value) -> io::Result<Settings> {
+        Settings::decode(&serde_json::to_vec(json)?)
+    }
+
+    fn assert_roundtrip(settings: Settings) {
+        let encoded = settings.encode().unwrap();
+        assert_eq!(Settings::decode(&encoded).unwrap(), settings);
+    }
+
+    #[test]
+    fn invalid_stored_settings_are_rejected_before_use() {
+        assert!(Settings::decode(b"{").is_err());
+        let mut settings = Settings::default();
+        settings.extra[0] = settings.keys[0];
+        assert!(Settings::decode(&serde_json::to_vec(&settings).unwrap()).is_err());
+        settings = Settings::default();
+        settings.volumes[0] = 101;
+        assert!(Settings::decode(&serde_json::to_vec(&settings).unwrap()).is_err());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn settings_roundtrip_and_guard_bad_files() {
         let path = env::temp_dir().join(format!("swordman-settings-{}.json", std::process::id()));
@@ -523,8 +553,14 @@ mod tests {
         prefs.vsync = false;
         prefs.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), prefs);
+        let saved = prefs;
         prefs.keys[2] = prefs.keys[1];
         assert!(prefs.save(&path).is_err());
+        assert_eq!(Settings::load(&path).unwrap(), saved);
+        prefs = saved;
+        prefs.volumes[0] = 101;
+        assert!(prefs.save(&path).is_err());
+        assert_eq!(Settings::load(&path).unwrap(), saved);
         fs::write(&path, b"{").unwrap();
         assert!(Settings::load(&path).is_err());
         fs::remove_file(path).unwrap();
@@ -532,7 +568,6 @@ mod tests {
 
     #[test]
     fn older_settings_keep_keys_and_video_and_gain_independent_audio_channels() {
-        let path = env::temp_dir().join(format!("swordman-audio-{}.json", std::process::id()));
         let mut old = Settings {
             fps_limit: 60,
             quality: Quality::LOW,
@@ -542,31 +577,25 @@ mod tests {
         old.rebind(16, KeyCode::KeyY).unwrap();
         let mut json = serde_json::to_value(old).unwrap();
         json.as_object_mut().unwrap().remove("volumes");
-        fs::write(&path, json.to_string()).unwrap();
-        let mut current = Settings::load(&path).unwrap();
+        let mut current = decode_legacy(&json).unwrap();
         assert_eq!(current, old);
         assert_eq!(current.volumes, [25, 25, 45, 35]);
         current.volumes = [0, 100, 31, 76];
-        current.save(&path).unwrap();
-        assert_eq!(Settings::load(&path).unwrap(), current);
+        assert_roundtrip(current);
         current.volumes[0] = 101;
-        assert!(current.save(&path).is_err());
-        assert_eq!(Settings::load(&path).unwrap().volumes, [0, 100, 31, 76]);
-        fs::remove_file(path).unwrap();
+        assert!(current.encode().is_err());
     }
 
     #[test]
     fn legacy_bindings_win_conflicts_and_survive_repeated_loads() {
         use KeyCode::*;
-        let path = env::temp_dir().join(format!("swordman-legacy-{}.json", std::process::id()));
         let mut custom = Settings::default();
         custom.keys[0] = KeyQ;
         custom.keys[2] = KeyP;
         custom.keys[7] = KeyB;
         let mut old = serde_json::to_value(custom).unwrap();
         old.as_object_mut().unwrap().remove("extra");
-        fs::write(&path, old.to_string()).unwrap();
-        let mut prefs = Settings::load(&path).unwrap();
+        let mut prefs = decode_legacy(&old).unwrap();
         assert_eq!(prefs.keys, custom.keys);
         assert_eq!(
             prefs.extra,
@@ -582,18 +611,14 @@ mod tests {
         assert_eq!(prefs.rebind(17, KeyE), Ok(true));
         assert_eq!((prefs.extra[9], prefs.extra[2]), (KeyE, KeyM));
         assert_eq!(prefs.rebind(8, SuperLeft), Err(()));
-        prefs.save(&path).unwrap();
-        assert_eq!(Settings::load(&path).unwrap(), prefs);
+        assert_roundtrip(prefs);
         prefs.extra[0] = prefs.keys[0];
-        assert!(prefs.save(&path).is_err());
-        assert_eq!(Settings::load(&path).unwrap().extra[0], KeyW);
-        fs::remove_file(path).unwrap();
+        assert!(prefs.encode().is_err());
     }
 
     #[test]
     fn adding_skills_preserves_previous_bindings_and_video_settings() {
         use KeyCode::*;
-        let path = env::temp_dir().join(format!("swordman-skills-{}.json", std::process::id()));
         let mut previous = Settings {
             fps_limit: 120,
             quality: Quality::MEDIUM,
@@ -604,27 +629,22 @@ mod tests {
             previous.extra[9] = map;
             let mut old = serde_json::to_value(previous).unwrap();
             old["extra"].as_array_mut().unwrap().truncate(10);
-            fs::write(&path, old.to_string()).unwrap();
-            let mut current = Settings::load(&path).unwrap();
+            let mut current = decode_legacy(&old).unwrap();
             let mut expected = previous;
             expected.extra[10] = skills;
             assert_eq!(current, expected);
             assert_eq!(current.rebind(18, KeyC), Ok(true));
             assert_eq!((current.extra[6], current.extra[10]), (skills, KeyC));
             assert_eq!(current.key_label(18), "C");
-            current.save(&path).unwrap();
-            assert_eq!(Settings::load(&path).unwrap(), current);
+            assert_roundtrip(current);
             old["extra"].as_array_mut().unwrap().pop();
-            fs::write(&path, old.to_string()).unwrap();
-            assert!(Settings::load(&path).is_err());
+            assert!(decode_legacy(&old).is_err());
         }
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn adding_auto_hunt_reuses_displaced_keys_without_taking_legacy_h_or_p() {
         use KeyCode::*;
-        let path = env::temp_dir().join(format!("swordman-hunt-{}.json", std::process::id()));
         for (kept, map, dash, skills, hunt) in [
             (11, KeyM, KeyL, KeyP, KeyH),
             (11, KeyH, KeyL, KeyP, KeyM),
@@ -639,16 +659,13 @@ mod tests {
             old.extra[9] = map;
             let mut json = serde_json::to_value(old).unwrap();
             json["extra"].as_array_mut().unwrap().truncate(kept);
-            fs::write(&path, json.to_string()).unwrap();
-            let mut prefs = Settings::load(&path).unwrap();
+            let mut prefs = decode_legacy(&json).unwrap();
             assert_eq!((prefs.keys, prefs.volumes), (old.keys, old.volumes));
             assert_eq!(&prefs.extra[..kept], &old.extra[..kept]);
             assert_eq!((prefs.extra[10], prefs.extra[11]), (skills, hunt));
             assert_eq!(prefs.rebind(19, skills), Ok(true));
             assert_eq!((prefs.extra[10], prefs.extra[11]), (hunt, skills));
-            prefs.save(&path).unwrap();
-            assert_eq!(Settings::load(&path).unwrap(), prefs);
+            assert_roundtrip(prefs);
         }
-        fs::remove_file(path).unwrap();
     }
 }

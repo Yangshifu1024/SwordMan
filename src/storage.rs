@@ -142,7 +142,8 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-#[cfg(test)]
+// These tests exercise temporary files, file locking and atomic replacement.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use serde_json::json;
