@@ -1,12 +1,10 @@
-//! The always-on display uses a single logical coordinate system for both
-//! the layout and the space reserved by the world-space nameplates.
+//! The always-on display uses a single logical coordinate system.
 use super::*;
 use bevy::ui::FocusPolicy;
 
 const TRIM: Color = Color::srgb_u8(159, 132, 86);
 const LINE: Color = Color::srgb_u8(62, 108, 108);
 const DEEP: Color = Color::srgb_u8(5, 23, 30);
-// Leave the same 700-unit footprint reserved by world-space nameplates.
 const WIDTHS: [u16; 6] = [108, 108, 108, 108, 132, 96];
 const ICON: u16 = 42;
 

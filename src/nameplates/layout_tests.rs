@@ -63,49 +63,84 @@ fn projection_matches_bevy_to_the_bit_for_every_actor_and_viewport() {
     }
 }
 
-// The old occupancy test scans every rectangle in insertion order.
-fn linear(all: &mut Vec<Rect>, c: Candidate, screen: Vec2, unit: f32) -> Option<Rect> {
-    let r = Layout::slot(c, screen, unit, |r| free(r, all))?;
-    all.push(r.inflate(2. * unit));
-    Some(r)
+fn check_anchor(rect: Rect, anchor: Vec2, size: Vec2, dpi: f32) {
+    let corner = rect.min * dpi;
+    assert!(corner.abs_diff_eq(corner.round(), 0.001), "{corner:?}");
+    // Bevy rounds the laid-out size in physical pixels before translation.
+    // Use the intended size: subtracting distant rect edges loses precision
+    // exactly at half-pixel widths on fractional-DPI displays.
+    let bottom = corner + (size * dpi).round() * vec2(0.5, 1.);
+    assert!(
+        (bottom - anchor * dpi).abs().max_element() <= 0.501,
+        "anchor={anchor:?} bottom={bottom:?} dpi={dpi}"
+    );
 }
 
 #[test]
-fn banded_placement_matches_linear_even_across_resizes_and_band_edges() {
-    let mut layout = Layout::default();
-    for screen in [
-        vec2(1152., 648.),
-        vec2(768., 432.),
-        vec2(1367.5, 743.25),
-        vec2(1920., 1080.),
-        vec2(540., 1152.),
+fn names_stay_over_their_heads_across_hud_regions_and_fractional_dpi() {
+    for screen in [vec2(768., 432.), vec2(1152., 648.), vec2(1920., 1080.)] {
+        let unit = crate::hud::scale(screen).max(0.82);
+        for dpi in [1., 1.25, 1.5, 2.] {
+            for (name, level, rank, width) in [
+                ("量水师", 100, Rank::Service, 97.),
+                ("茶客", 1, Rank::Citizen, 70.),
+                ("精英守卫", 12, Rank::Elite, 103.),
+            ] {
+                let label = Label { name, level, rank };
+                for p in [
+                    vec2(100., 70.),
+                    vec2(screen.x - 80., 70.),
+                    screen * 0.5,
+                    vec2(screen.x * 0.5, screen.y - 45.),
+                ] {
+                    for i in 0..16 {
+                        let anchor = p + vec2(0.21, -0.13) * i as f32;
+                        let rect = plate_rect(label, anchor, screen, unit, dpi).unwrap();
+                        check_anchor(rect, anchor, vec2(width, 20.) * unit, dpi);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn viewport_clips_partial_plates_without_pinning_or_hiding_them() {
+    let screen = vec2(1152., 648.);
+    let label = Label {
+        name: "灰脊狼",
+        level: 13,
+        rank: Rank::Enemy,
+    };
+    let place = |p| plate_rect(label, p, screen, 1., 1.);
+    let size = place(screen * 0.5).unwrap().size();
+    let half = size.x * 0.5;
+    for (outside, inward) in [
+        (vec2(-half, 250.), Vec2::X),
+        (vec2(screen.x + half, 250.), Vec2::NEG_X),
+        (vec2(350., 0.), Vec2::Y),
+        (vec2(350., screen.y + size.y), Vec2::NEG_Y),
     ] {
-        let scale = crate::hud::scale(screen);
-        let unit = scale.max(0.82);
-        for journal in [true, false] {
-            let mut all: Vec<_> = hud_regions(screen, scale, journal).collect();
-            let hero = Rect::from_center_size(screen * 0.5, vec2(34., 65.) * unit);
-            all.push(hero);
-            layout.reserve_hud(screen, scale, journal);
-            layout.reserve(hero);
-            let rect_bits = |r: Rect| (bits(r.min), bits(r.max));
-            for i in 0..1024 {
-                // Include edge-touching, partially offscreen and crowded cases.
-                let x = screen.x * ((i * 97 % 127) as f32 / 126.);
-                let y = screen.y * ((i % (BANDS + 1)) as f32 / BANDS as f32);
-                let c = Candidate {
-                    anchor: vec2(x, y) + vec2(0.5, [0., -0.01, 0.01, 0.5][i % 4]),
-                    label: Label {
-                        name: ["灰脊狼", "环刀匪", "沉砚妖王", "量水师"][i % 4],
-                        level: [1, 13, 50, 100][i % 4],
-                        rank: Rank::Enemy,
-                    },
-                };
-                assert_eq!(
-                    layout.place(c, screen, unit).map(rect_bits),
-                    linear(&mut all, c, screen, unit).map(rect_bits),
-                    "screen={screen:?} journal={journal} candidate={i}"
-                );
+        assert!(place(outside).is_none());
+        let anchor = outside + inward;
+        let partial = place(anchor).unwrap();
+        assert_eq!(partial.size(), size);
+        check_anchor(partial, anchor, size, 1.);
+    }
+}
+
+#[test]
+fn dense_and_coincident_heads_keep_their_own_projected_positions() {
+    let (cam, pose) = rig(2., CameraMode::Explore);
+    let screen = cam.logical_viewport_size().unwrap();
+    let view = projector(&cam, &pose);
+    for n in [93, 246] {
+        for m in &wild::capacity(n).mobs {
+            let label = Label::enemy(m).unwrap();
+            let head = m.pos + Vec3::Y * m.bar_height() + *pose.up() * 0.26;
+            for anchor in [view(head).unwrap(), screen * 0.5] {
+                let rect = plate_rect(label, anchor, screen, 1., 2.).unwrap();
+                check_anchor(rect, anchor, rect.size(), 2.);
             }
         }
     }
@@ -117,55 +152,32 @@ fn compare_nameplates() {
     let (cam, pose) = rig(2., CameraMode::Explore);
     let screen = cam.logical_viewport_size().unwrap();
     let unit = crate::hud::scale(screen);
-    let hero = Rect::from_center_size(screen * 0.5, vec2(34., 65.) * unit);
-    let mut occupied = Vec::new();
-    let mut layout = Layout::default();
     let mut result = Vec::new();
-    let mut candidates = Vec::new();
     for n in [93, 246] {
         let arena = wild::capacity(n);
-        let mut frame = |bands: bool, result: &mut Vec<Option<Rect>>| {
+        let frame = |cached: bool, result: &mut Vec<Option<Rect>>| {
             let mobs = black_box(&arena.mobs);
             let (cam, pose) = black_box((&cam, &pose));
             let up = *pose.up();
-            candidates.clear();
+            result.clear();
             let mut project_all = |view: &dyn Fn(Vec3) -> Option<Vec2>| {
                 for m in mobs {
-                    if let Some(center) = view(m.pos + Vec3::Y)
-                        && center.cmpge(Vec2::ZERO).all()
-                        && center.cmplt(screen).all()
-                        && let Some(anchor) = view(m.pos + Vec3::Y * m.bar_height() + up * 0.26)
-                    {
-                        candidates.push(Candidate {
-                            anchor,
-                            label: Label::enemy(m).unwrap(),
-                        });
-                    }
+                    let head = m.pos + Vec3::Y * m.bar_height() + up * 0.26;
+                    let label = Label::enemy(m).unwrap();
+                    result.push(view(head).and_then(|p| plate_rect(label, p, screen, unit, 2.)));
                 }
             };
-            result.clear();
-            if bands {
+            if cached {
                 project_all(&projector(cam, pose));
-                layout.reserve_hud(screen, unit, false);
-                layout.reserve(hero);
-                result.extend(candidates.iter().map(|&c| layout.place(c, screen, unit)));
             } else {
                 project_all(&|p| cam.world_to_viewport(pose, p).ok());
-                occupied.clear();
-                occupied.extend(hud_regions(screen, unit, false));
-                occupied.push(hero);
-                result.extend(
-                    candidates
-                        .iter()
-                        .map(|&c| linear(&mut occupied, c, screen, unit)),
-                );
             }
             black_box(result);
         };
         let mut expected = Vec::new();
         frame(false, &mut expected);
         frame(true, &mut result);
-        assert_eq!(expected.len(), n);
+        assert_eq!(expected.iter().flatten().count(), n);
         assert_eq!(result, expected);
         for _ in 0..8 {
             frame(false, &mut result);
@@ -174,14 +186,14 @@ fn compare_nameplates() {
         let mut ns = [0u128; 2];
         let rounds = 500;
         for i in 0..rounds {
-            for bands in [i % 2 == 0, i % 2 != 0] {
+            for cached in [i % 2 == 0, i % 2 != 0] {
                 let started = Instant::now();
-                frame(bands, &mut result);
-                ns[usize::from(bands)] += started.elapsed().as_nanos();
+                frame(cached, &mut result);
+                ns[usize::from(cached)] += started.elapsed().as_nanos();
             }
         }
         println!(
-            "headless nameplates n={n} rounds={rounds} linear_ns={} bands_ns={} ratio={:.2}",
+            "headless nameplates n={n} rounds={rounds} bevy_ns={} cached_ns={} ratio={:.2}",
             ns[0] / rounds,
             ns[1] / rounds,
             ns[0] as f64 / ns[1] as f64

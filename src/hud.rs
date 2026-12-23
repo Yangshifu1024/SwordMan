@@ -22,8 +22,7 @@ use bevy::{
 };
 use std::collections::BTreeMap;
 
-/// Logical pixels per design unit. The action strip, chart and labels
-/// reserve space against the same reference viewport.
+/// Logical pixels per design unit for the action strip, chart and labels.
 pub(crate) fn scale(view: Vec2) -> f32 {
     (view.x / 1152.).min(view.y / 648.).min(1.22)
 }
@@ -309,7 +308,7 @@ fn overhead_roots_pass_input_and_keep_ordered_viewport_slots() {
             assert_eq!(node.display, Display::None);
             if z == -2 {
                 assert_eq!(world.get::<Pickable>(slot), Some(&Pickable::IGNORE));
-                assert_eq!(world.get::<Children>(slot).unwrap().len(), 3);
+                assert_eq!(world.get::<Children>(slot).unwrap().len(), 2);
             } else {
                 assert_eq!(world.get::<Damage>(slot).unwrap().index, index);
                 assert!(world.get::<Text>(slot).is_some());
