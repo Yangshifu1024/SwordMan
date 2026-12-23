@@ -22,6 +22,16 @@ security find-identity -v -p codesigning
 4. 上传刚生成的请求，继续并下载 `.cer`。在同一台 Mac 双击安装到「登录」钥匙串。
 5. 打开「登录」→「我的证书」，展开该证书，确认下方有一把私钥。重跑第 1 步的命令，确认有效身份中出现 `Developer ID Application`，括号内的团队与 Team ID 一致。
 
+### 钥匙串显示「证书不受信任」
+
+先检查有效期和系统时间。若证书详情的「签发者名称」显示 `Developer ID Certification Authority` 且组织单位为 `G2`，检查钥匙串里是否有对应的中间证书。缺失时，在 [Apple PKI](https://www.apple.com/certificateauthority/) 的 **Apple Intermediate Certificates** 区域下载 **Developer ID - G2**，双击安装到「登录」钥匙串。保留系统默认信任设置，不要启用「始终信任」。参见 [Apple 的证书链排查说明](https://developer.apple.com/documentation/technotes/tn3161-inside-code-signing-certificates/)。
+
+关闭证书详情再打开，并仅检查「登录」钥匙串。若同一张证书在多个钥匙串出现，导出「登录」中带配对私钥的那一项即可。
+
+```sh
+security find-identity -v -p codesigning "$HOME/Library/Keychains/login.keychain-db"
+```
+
 ## 3. 准备两种密码
 
 1. 在「我的证书」中选中这张证书，右键选择「导出」，选「个人信息交换 (.p12)」。将文件保存为主目录下的 `SwordMan.p12`。设置一个独立的强密码，存入密码管理器。若随后系统要求访问登录钥匙串，按 macOS 提示授权。导出格式里没有 `.p12` 时，检查该证书是否有配对私钥。

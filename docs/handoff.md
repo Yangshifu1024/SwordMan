@@ -52,6 +52,8 @@ cargo build --release --locked
 
 **桌面升级**　用 v0.1.0 发布的 macOS 便携版运行 `--service-preview` 生成隔离存档，再用 v0.2.0 以 `--login-preview --resume-test=<旧预览进程号>` 连续读档并用键盘退出两次。角色资料的 13 个顶层字段均通过比对，安全点坐标容差为 0.001 米。
 
+**Linux 安装包**　[独立构建 51409675152](https://github.com/Yangshifu1024/SwordMan/actions/runs/51409675152) 为 `54815cf` 生成 DEB 和 RPM。下载后分别校验 Actions 摘要，解包比对程序、桌面入口和图标。用 v0.1.0 的 Linux 程序制作两个升级测试包，在 Ubuntu 24.04 和 Fedora 44 的 x86_64 容器中分别用 APT 和 DNF 升级到 `0.2.0-1`，验证启动预热、青墨镇中文界面与卸载。测试使用 Xvfb 和 Vulkan 软件渲染，帧时间不用于性能评估。
+
 **浏览器实测**　Chrome 159 运行解压后的发布包，验证取名、预热后入城、移动、存档、修改帧率和刷新后继续游戏。另测旧设置迁移、损坏存档保护、读取原生测试档和[角色预览照明](world/screens/web-character.png)。复测时使用临时浏览器配置，进入城镇移动后等待至少 3 秒再刷新。尚未在 Safari、Firefox 上复测。
 
 在 Apple M4 的 macOS 上使用 Release 构建。名牌调整后通过 310 项常规测试、18 项专项与长时测试。检查 1、1.25、1.5、2 倍显示缩放，以及重叠、进出画面、死亡、切图和开关地图。
