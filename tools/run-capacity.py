@@ -3,12 +3,15 @@
 must have been built from the indicated revision. Does not change settings."""
 import argparse
 import csv
+import ctypes
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +19,25 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def read(*cmd):
     return subprocess.check_output(cmd, cwd=ROOT, text=True).strip()
+
+
+def active_display():
+    """Only assign a refresh rate if the game has exactly one possible display."""
+    cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+    count = ctypes.c_uint32()
+    if cg.CGGetOnlineDisplayList(0, None, ctypes.byref(count)) or count.value != 1:
+        return None
+    display = cg.CGMainDisplayID()
+    cg.CGDisplayCopyDisplayMode.restype = ctypes.c_void_p
+    cg.CGDisplayModeGetRefreshRate.restype = ctypes.c_double
+    mode = ctypes.c_void_p(cg.CGDisplayCopyDisplayMode(display))
+    try:
+        hz = cg.CGDisplayModeGetRefreshRate(mode) if mode.value else 0.
+    finally:
+        if mode.value:
+            cg.CGDisplayModeRelease(mode)
+    return dict(hz=hz or None, active=bool(cg.CGDisplayIsActive(display)),
+                asleep=bool(cg.CGDisplayIsAsleep(display)))
 
 
 def main():
@@ -30,7 +52,13 @@ def main():
     p.add_argument('--unpaced', action='store_true')
     p.add_argument('--texture', action='store_true')
     p.add_argument('--sync', action='store_true', help='Drain the GPU queue every frame (texture only)')
+    p.add_argument('--game-pacing', action='store_true', help='Use the game frame limiter during replay')
+    p.add_argument('--metal', action='store_true', help='Require a Metal presentation probe build')
     args = p.parse_args()
+    if args.game_pacing and (args.texture or args.unpaced):
+        p.error('--game-pacing requires the regular window loop')
+    if args.metal and args.texture:
+        p.error('Metal presentation requires a window')
     if args.sync and not args.texture:
         p.error('--sync requires --texture')
     with args.bin.open('rb') as binary:
@@ -38,6 +66,8 @@ def main():
         for block in iter(lambda: binary.read(1024 * 1024), b''):
             digest.update(block)
     pace = 'gpu-sync' if args.sync else ('continuous' if args.unpaced or args.texture else 'window')
+    if args.game_pacing:
+        pace = 'game'
     device = read('sysctl', '-n', 'machdep.cpu.brand_string')
     version = read('sw_vers', '-productVersion')
     for _ in range(args.repeat):
@@ -47,7 +77,9 @@ def main():
             power = read('pmset', '-g', 'batt').splitlines()[0]
             trace = ROOT / 'target/perf/capacity.csv'
             log = output / 'game.log'
-            flags = ['--continuous', '--mute-output', f'--capacity={count}']
+            flags = ['--mute-output', f'--capacity={count}']
+            if not args.game_pacing:
+                flags.insert(0, '--continuous')
             if args.texture:
                 flags.append('--capacity-texture')
             if args.sync:
@@ -56,10 +88,15 @@ def main():
                 flags.append('--capacity-unpaced')
             if args.no_vsync:
                 flags.append('--capacity-no-vsync')
+            env = os.environ.copy()
+            if args.metal:
+                env['SWORDMAN_METAL_CSV'] = str((output / 'metal-present.csv').resolve())
+            before = active_display()
             start = time.time_ns()
             with log.open('w') as f:
                 subprocess.run(['/usr/bin/time', '-l', args.bin.resolve(), *flags], cwd=ROOT,
-                               stdout=f, stderr=subprocess.STDOUT, check=True, timeout=100)
+                               stdout=f, stderr=subprocess.STDOUT, check=True, timeout=100, env=env)
+            after = active_display()
             if trace.stat().st_mtime_ns < start:
                 raise SystemExit('No fresh trace')
             rss = int(re.search(r'(\d+)\s+maximum resident set size', log.read_text())[1])
@@ -78,6 +115,10 @@ def main():
                         mode='scripted-replay', pace=pace, binary_sha256=digest.hexdigest(),
                         warm_ticks=120, sample_ticks=360, role=args.role, revision=args.revision,
                         rss_bytes=rss, flags=flags)
+            meta['display_hz'] = before['hz'] if before else None
+            meta['display_checks'] = [before, after]
+            if args.metal:
+                meta.update(json.loads(read(sys.executable, ROOT / 'tools/metal/screen.py', output.resolve())))
             (output / 'metadata.json').write_text(json.dumps(meta, indent=2)+'\n')
             print(output.name, 'frames', len(sample), 'focused', sum(int(r['focused']) for r in sample),
                   'min engaged', min(int(r['engaged']) for r in sample),

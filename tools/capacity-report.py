@@ -190,7 +190,14 @@ def inspect(folder):
         reasons.insert(0, '离屏渲染，排除')
     if diagnostics:
         reasons.insert(0, f'专项参数 {diagnostics}，排除')
-    diagnostic = bool(lost or diagnostics or surface != 'window')
+    checks = meta.get('display_checks')
+    unstable = checks is not None and (
+        len(checks) != 2 or checks[0] != checks[1] or not checks[0]
+        or checks[0].get('asleep') or not checks[0].get('active')
+        or checks[0].get('hz') != meta.get('display_hz'))
+    if unstable:
+        reasons.insert(0, '显示器休眠、切换或状态不明确，排除')
+    diagnostic = bool(lost or diagnostics or unstable or surface != 'window')
     if lost:
         reasons.insert(0, f'失焦{lost}帧含预热，排除')
     # Render timings are last-completed snapshots. Do not re-count stale
@@ -229,7 +236,7 @@ def inspect(folder):
           f'网格峰={max(r["meshes"] for r in sample)} 三角形峰={max(r["triangles"] for r in sample)} '
           f'实际呈现={timings(screen)+"ms" if screen else "未采集"}')
     config = tuple(json.dumps(meta[k], ensure_ascii=False, sort_keys=True) for k in FIXTURE)
-    config += (mode, surface, pace, diagnostics or 'none', meta.get('display_hz'), *window, *duration)
+    config += (mode, surface, pace, meta.get('screen_source', 'untracked'), diagnostics or 'none', meta.get('display_hz'), *window, *duration)
     return Run(config, revision, role, count, not diagnostic, not reasons, p95, main,
                stages.get('render_us'), stages.get('surface_us'))
 
@@ -295,7 +302,7 @@ def main():
         print('数据缺失或损坏，无法汇总', file=sys.stderr)
         return 2
     for config, variants in groups.items():
-        keys = FIXTURE + ['mode', 'surface', 'pace', 'diagnostic_flags', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
+        keys = FIXTURE + ['mode', 'surface', 'pace', 'screen_source', 'diagnostic_flags', 'display_hz'] + WINDOW + ['unit', 'warm', 'sample']
         conditions = dict(zip(keys, config))
         print('\n同条件 ' + ' '.join(f'{k}={v}' for k, v in zip(keys, config)))
         values = defaultdict(list)

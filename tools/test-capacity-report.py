@@ -64,6 +64,18 @@ class TestCapacity(unittest.TestCase):
         self.assertIn('渲染样本=50', out)
         self.assertIn('实际呈现=17.000/19.000/19.000ms', out)
 
+    def test_unknown_display_and_instrumentation_are_isolated(self):
+        active = dict(hz=144, active=True, asleep=False)
+        args = dict(display_hz=144, display_checks=[active, active])
+        self.fixture(0, **args)
+        self.fixture(0, pace='game', **args)
+        self.fixture(0, pace='game', screen_source='MTLDrawable.presentedTime', screen_us=[14000], **args)
+        self.fixture(0, display_hz=144, display_checks=[active, dict(active, asleep=True)])
+        out = self.report()
+        self.assertIn('显示器休眠、切换或状态不明确', out)
+        self.assertEqual(out.count('同条件 device='), 3)
+        self.assertEqual(out.count('[通过]'), 3)
+
     def test_unfocused_and_empty_failure(self):
         self.fixture(0, {0: dict(focused=0)})
         self.fixture(0, {i: dict(interval_us=33334) for i in range(1, 7)})
