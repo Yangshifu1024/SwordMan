@@ -15,12 +15,15 @@
 
 ## macOS Apple Silicon
 
-使用系统的 `iconutil` 生成 ICNS，组装应用后用 `productbuild` 生成安装包。
+脚本使用 `iconutil` 生成图标，组装 `SwordMan.app` 后校验 arm64 架构，并对应用做临时签名和完整性验证。临时签名不提供 Developer ID 身份或 Apple 公证。镜像内包含应用和指向 `/Applications` 的快捷方式。脚本优先用 `diskutil` 创建压缩只读 DMG，旧系统使用 `hdiutil`。
 
 ```sh
 cargo +stable build --release --locked --bin swordman
-PACKAGE_VERSION=0.2.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.pkg
+PACKAGE_VERSION=0.2.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.dmg
+hdiutil verify target/SwordMan-macos-arm64.dmg
 ```
+
+验收时打开 DMG，确认可以将应用拖到“应用程序”文件夹。推出映像后从复制出的应用启动，验证图标、版本号和启动预热。便携版 `SwordMan-macos-arm64.tar.gz` 仍只包含可执行文件。
 
 ## Ubuntu 24.04 amd64
 

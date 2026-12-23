@@ -3,7 +3,8 @@ set -euo pipefail
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-app="$work/SwordMan.app"
+stage="$work/volume"
+app="$stage/SwordMan.app"
 icons="$work/SwordMan.iconset"
 mkdir -p "$icons" "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 target/release/swordman "$app/Contents/MacOS/swordman"
@@ -26,4 +27,18 @@ plutil -insert CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$plist"
 plutil -insert LSApplicationCategoryType -string public.app-category.action-games "$plist"
 plutil -lint "$plist"
 
-productbuild --component "$app" /Applications "$1"
+binary="$app/Contents/MacOS/swordman"
+lipo -verify_arch arm64 "$binary"
+codesign --force --sign - --timestamp=none "$app"
+codesign --verify --strict "$app"
+ln -s /Applications "$stage/Applications"
+
+image="$work/SwordMan.dmg"
+if diskutil image create from --help >/dev/null 2>&1; then
+  diskutil image create from --format UDZO --volumeName SwordMan "$stage" "$image"
+else
+  # Older macOS runners only provide hdiutil for image creation.
+  hdiutil create -volname SwordMan -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
+fi
+hdiutil verify "$image"
+mv "$image" "$1"

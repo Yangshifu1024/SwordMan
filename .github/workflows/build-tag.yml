@@ -25,7 +25,7 @@ jobs:
             installer: SwordMan-linux-amd64.deb
           - os: macos-latest
             archive: SwordMan-macos-arm64.tar.gz
-            installer: SwordMan-macos-arm64.pkg
+            installer: SwordMan-macos-arm64.dmg
 
     steps:
       - uses: actions/checkout@v7
@@ -88,7 +88,7 @@ jobs:
           desktop-file-validate packaging/linux/swordman.desktop
           bash packaging/linux/build.sh target/${{ matrix.installer }}
 
-      - name: Build macOS installer
+      - name: Build and verify macOS disk image
         if: runner.os == 'macOS'
         run: bash packaging/macos/build.sh target/${{ matrix.installer }}
 
@@ -126,7 +126,7 @@ jobs:
             dist/SwordMan-web.zip
             dist/SwordMan-windows-x86_64-setup.exe
             dist/SwordMan-linux-amd64.deb
-            dist/SwordMan-macos-arm64.pkg
+            dist/SwordMan-macos-arm64.dmg
             dist/SwordMan-windows-x86_64.zip
             dist/SwordMan-linux-x86_64.tar.gz
             dist/SwordMan-macos-arm64.tar.gz

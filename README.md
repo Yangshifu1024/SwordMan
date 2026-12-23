@@ -15,10 +15,12 @@ SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作�
 | 平台 | 安装包 | 便携版 |
 | --- | --- | --- |
 | Windows x64 | `SwordMan-windows-x86_64-setup.exe` | `SwordMan-windows-x86_64.zip` |
-| macOS Apple Silicon | `SwordMan-macos-arm64.pkg` | `SwordMan-macos-arm64.tar.gz` |
+| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-macos-arm64.dmg) | `SwordMan-macos-arm64.tar.gz` |
 | Linux x86_64（以 Ubuntu 24.04 为基准） | `SwordMan-linux-amd64.deb` | `SwordMan-linux-x86_64.tar.gz` |
 
-Windows 安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。macOS 安装器将 `SwordMan.app` 放入“应用程序”。Ubuntu 在下载目录运行 `sudo apt install ./SwordMan-linux-amd64.deb`，安装后可从应用菜单启动。
+- **Windows**　安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。
+- **macOS**　双击 DMG，将 `SwordMan.app` 拖到同一窗口中的“应用程序”文件夹。复制完成后推出磁盘映像，从“应用程序”启动游戏。升级时先退出旧版，再替换原应用。
+- **Ubuntu**　在下载目录运行 `sudo apt install ./SwordMan-linux-amd64.deb`，安装后可从应用菜单启动。
 
 从 v0.1.0 升级桌面版时，角色和设置沿用原目录。需要备份时，复制[设置目录](#暂停和设置)下的 `character-1.json` 与 `settings-v1.json`。
 
