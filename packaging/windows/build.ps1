@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-# Link the icon into the game itself, including the portable ZIP build.
+# Link the icon into the installed game executable.
 $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots').KitsRoot10
 $rc = Get-ChildItem "$kits\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
 if (!$rc) { throw 'Windows SDK resource compiler not found' }

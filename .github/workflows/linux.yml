@@ -1,0 +1,56 @@
+name: Build SwordMan Linux
+
+on:
+  workflow_call:
+    inputs:
+      package_version:
+        type: string
+        required: true
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Build Linux x86_64 DEB and RPM
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config desktop-file-utils libasound2-dev libudev-dev libx11-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 rpm rpm2cpio cpio binutils
+
+      - name: Build Linux binary
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable build --release --locked --bin swordman
+
+      - name: Package and verify both installers
+        env:
+          PACKAGE_VERSION: ${{ inputs.package_version }}
+        run: |
+          if [[ -z "$PACKAGE_VERSION" ]]; then
+            PACKAGE_VERSION=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          fi
+          desktop-file-validate packaging/linux/swordman.desktop
+          bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
+          bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/SwordMan-linux-amd64.deb
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/SwordMan-linux-x86_64.rpm
+          archive: false
+          if-no-files-found: error

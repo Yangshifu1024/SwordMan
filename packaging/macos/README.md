@@ -56,11 +56,9 @@ gh secret list --repo Yangshifu1024/SwordMan --env macos-release --json name --j
 
 [Build SwordMan](../../.github/workflows/build-tag.yml) 在单独的 macOS 构建机上编译。中间文件 `macos-build-input` 在 Actions 保留一天，供新的签名构建机下载。它不进入 GitHub Release。签名步骤在临时钥匙串中导入证书，只选择该团队的一张有效 Developer ID Application 证书，结束时清理钥匙串。
 
-- DMG 内的 `SwordMan.app` 启用强化运行时和安全时间戳，镜像另行签名。脚本向 Apple 提交整个 DMG，在收到 `Accepted` 后装订票据并验证 Gatekeeper 评估。
-- 便携版的独立程序也启用强化运行时和安全时间戳，使用临时 ZIP 单独提交公证。收到 `Accepted` 后在线验证票据，再将同一个程序压缩为 `.tar.gz`。Apple 不支持为独立程序装订票据，首次验证可能需要联网。
-- 两项都通过才会上传这两个 macOS 附件。任何签名或公证失败，整个 Release 都会停止发布，保留已有草稿。
+DMG 内的 `SwordMan.app` 启用强化运行时和安全时间戳，镜像另行签名。脚本向 Apple 提交整个 DMG，在收到 `Accepted` 后装订并验证票据，再检查 Gatekeeper 评估结果。工作流只上传通过验证的 DMG 作为 macOS 发布附件。任何签名或公证失败，整个 Release 都会停止发布，保留已有草稿。
 
-下载正式版后，可在含两个附件的目录执行以下验证。便携版解压到新目录，避免覆盖现有文件。
+下载正式版后，在含 DMG 文件的目录执行以下验证。
 
 ```sh
 image=SwordMan-macos-arm64.dmg
@@ -68,9 +66,6 @@ hdiutil verify "$image"
 codesign --verify --strict --verbose "$image"
 xcrun stapler validate "$image"
 spctl --assess --type open --context context:primary-signature -vv "$image"
-check_dir=$(mktemp -d)
-tar -xzf SwordMan-macos-arm64.tar.gz -C "$check_dir" swordman
-codesign --verify --strict --check-notarization -R='notarized' "$check_dir/swordman"
 ```
 
 打开 DMG，拖动应用到「应用程序」，推出映像，再从「应用程序」启动。确认游戏预热完成，可以进入存档。
@@ -81,7 +76,7 @@ codesign --verify --strict --check-notarization -R='notarized' "$check_dir/sword
 | --- | --- |
 | 找不到签名身份 | 确认选择 Developer ID Application、证书有效、私钥与证书配对、团队匹配。导出时只选一张证书。 |
 | 公证认证失败 | 核对 Apple 账户、Team ID 和 App 专用密码。更改 Apple 账户主密码后，需重新生成 App 专用密码。 |
-| Apple 拒绝或超时 | 在 Actions 的签名步骤查看 DMG 和便携版各自的提交 ID 及 Apple 问题列表。超时不会撤销 Apple 已收到的提交。 |
+| Apple 拒绝或超时 | 在 Actions 的签名步骤查看 DMG 的提交 ID 及 Apple 问题列表。超时不会撤销 Apple 已收到的提交。 |
 | 需要更新凭据 | 可重新运行配置脚本。若只更换 App 专用密码，运行 `gh secret set APPLE_APP_SPECIFIC_PASSWORD --repo Yangshifu1024/SwordMan --env macos-release`，在交互提示中输入。 |
 | 修复凭据后重新构建 | 在当前版本的 Actions 运行中选「Re-run failed jobs」。若中间文件已过期，重跑全部任务。旧的临时签名工作流不要重跑。 |
 

@@ -59,55 +59,33 @@ xcrun notarytool store-credentials SwordMan --keychain "$keychain" \
 unset APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD
 umask 022
 
-# The standalone binary needs its own signature, independent of the app bundle.
 image="$work/SwordMan-macos-arm64.dmg"
-portable="$work/swordman"
 bash packaging/macos/build.sh "$image" "$identity"
-install -m 755 target/release/swordman "$portable"
-codesign --force --sign "$identity" --options runtime --timestamp \
-  --identifier com.github.yangshifu1024.swordman.portable "$portable"
-codesign --verify --strict "$portable"
-zip -qj "$work/portable.zip" "$portable"
 
-submit() {
-  xcrun notarytool submit "$1" "${auth[@]}" --no-wait --output-format json |
-    jq -er '.id | select(type == "string" and length > 0)'
-}
+# Apple inspects the nested signed application when notarizing the DMG.
+id=$(xcrun notarytool submit "$image" "${auth[@]}" --no-wait --output-format json |
+  jq -er '.id | select(type == "string" and length > 0)')
+echo "DMG submission $id"
+if ! status=$(xcrun notarytool wait "$id" "${auth[@]}" --timeout 2h --output-format json |
+  jq -er '.status') || [[ "$status" != Accepted ]]; then
+  echo "::error::Notarization $id did not succeed"
+  xcrun notarytool log "$id" "${auth[@]}" | jq '.issues' || true
+  exit 1
+fi
+xcrun notarytool log "$id" "${auth[@]}" | jq '{status,issues}'
 
-await_notarization() {
-  local id=$1 status
-  if ! status=$(xcrun notarytool wait "$id" "${auth[@]}" --timeout 2h --output-format json |
-    jq -er '.status') || [[ "$status" != Accepted ]]; then
-    echo "::error::Notarization $id did not succeed"
-    xcrun notarytool log "$id" "${auth[@]}" | jq '.issues' || true
-    return 1
-  fi
-  xcrun notarytool log "$id" "${auth[@]}" | jq '{status,issues}'
-}
-
-image_id=$(submit "$image")
-echo "DMG submission $image_id"
-portable_id=$(submit "$work/portable.zip")
-echo "Portable submission $portable_id"
-await_notarization "$image_id"
-await_notarization "$portable_id"
-
-verify_ticket() {
-  # Allow time for an accepted ticket to reach Apple's lookup service.
+# Allow time for an accepted ticket to reach Apple's lookup service.
+staple_image() {
   local delay
   for delay in 0 10 30 60; do
     sleep "$delay"
-    if "$@"; then return 0; fi
+    if xcrun stapler staple "$image"; then return 0; fi
   done
   return 1
 }
-
-verify_ticket xcrun stapler staple "$image"
+staple_image
 xcrun stapler validate "$image"
 codesign --verify --strict "$image"
 hdiutil verify "$image"
 spctl --assess --type open --context context:primary-signature -vv "$image"
-# A standalone Mach-O has an online ticket. Only the DMG supports stapling.
-verify_ticket codesign --verify --strict --check-notarization -R='notarized' "$portable"
-tar -czf "$work/SwordMan-macos-arm64.tar.gz" -C "$work" swordman
-mv "$image" "$work/SwordMan-macos-arm64.tar.gz" target/
+mv "$image" target/

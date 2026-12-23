@@ -1,6 +1,6 @@
 # SwordMan 安装包
 
-[标签工作流](../.github/workflows/build-tag.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号和 Debian 包的修订号使用 GitHub 运行编号。
+[标签工作流](../.github/workflows/build-tag.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
 
 在仓库根目录执行对应平台的命令。下例使用与 [Cargo.toml](../Cargo.toml) 一致的版本号 `0.2.0`。打包只生成文件，不会执行安装。
 
@@ -15,7 +15,7 @@
 
 ## macOS Apple Silicon
 
-正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。工作流在单独的构建机上签名和公证 DMG、便携版程序，校验通过后才会发布。
+正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。工作流在单独的构建机上签名应用和 DMG，完成 DMG 的公证、票据装订和验证后才会发布。
 
 以下命令供本地测试，使用临时签名，不向 Apple 提交公证。脚本使用 `iconutil` 生成图标，组装 `SwordMan.app` 并校验 arm64 架构。镜像内包含应用和指向 `/Applications` 的快捷方式。脚本优先用 `diskutil` 创建压缩只读 DMG，旧系统使用 `hdiutil`。
 
@@ -25,17 +25,22 @@ PACKAGE_VERSION=0.2.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.
 hdiutil verify target/SwordMan-macos-arm64.dmg
 ```
 
-验收时打开 DMG，确认可以将应用拖到“应用程序”文件夹。推出映像后从复制出的应用启动，验证图标、版本号和启动预热。便携版 `SwordMan-macos-arm64.tar.gz` 仍只包含可执行文件。
+验收时打开 DMG，确认可以将应用拖到“应用程序”文件夹。推出映像后从复制出的应用启动，验证图标、版本号和启动预热。
 
-## Ubuntu 24.04 amd64
+## Linux x86_64 · DEB 和 RPM
 
-编译依赖见工作流的 Linux 安装步骤。包内包含游戏程序、应用菜单入口和图标。安装时由 APT 解析运行库和中文字体依赖。
+[Linux 工作流](../.github/workflows/linux.yml)在 Ubuntu 24.04 上编译一次，使用同一份可执行文件构建 DEB 和 RPM。也可以从 Actions 单独触发该工作流，无需 Apple 凭据，只向 Actions 上传这两个安装包，不创建 GitHub Release。
+
+两个包都包含 `/usr/bin/swordman`、应用菜单入口和图标。DEB 面向 Ubuntu 24.04，RPM 面向 Fedora。安装 RPM 时，DNF 会按依赖安装 Noto Sans CJK 和 Noto Serif CJK 字体。编译依赖见 Linux 工作流。打包和检查还需安装 `desktop-file-utils`、`rpm`、`rpm2cpio`、`cpio` 和 `binutils`。
 
 ```sh
 cargo +stable build --release --locked --bin swordman
 desktop-file-validate packaging/linux/swordman.desktop
 PACKAGE_VERSION=0.2.0 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
+PACKAGE_VERSION=0.2.0 bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
 dpkg-deb --contents target/SwordMan-linux-amd64.deb
+rpm -qpl target/SwordMan-linux-x86_64.rpm
+rpm -qpR target/SwordMan-linux-x86_64.rpm
 ```
 
 ## WebAssembly

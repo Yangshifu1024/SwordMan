@@ -25,78 +25,40 @@ jobs:
           fi
           echo "number=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
 
-  build:
+  windows:
+    name: Build Windows x64 installer
     needs: version
-    env:
-      PACKAGE_VERSION: ${{ needs.version.outputs.number }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            archive: SwordMan-windows-x86_64.zip
-            installer: SwordMan-windows-x86_64-setup.exe
-          - os: ubuntu-24.04
-            archive: SwordMan-linux-x86_64.tar.gz
-            installer: SwordMan-linux-amd64.deb
-
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            g++ pkg-config desktop-file-utils libasound2-dev libudev-dev libx11-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
-
-      - name: Install stable Rust
-        run: rustup toolchain install stable --profile minimal --no-self-update
-
-      - name: Build release binary
-        if: runner.os != 'Windows'
-        run: cargo +stable build --release --locked --bin swordman
-
       - name: Build Windows binary with icon
-        if: runner.os == 'Windows'
-        run: ./packaging/windows/build.ps1
-
-      - name: Package Windows executable
-        if: runner.os == 'Windows'
-        run: Compress-Archive -Path target/release/swordman.exe -DestinationPath ${{ matrix.archive }}
-
-      - name: Package Unix executable with permissions
-        if: runner.os != 'Windows'
-        run: tar -czf ${{ matrix.archive }} -C target/release swordman
-
-      - uses: actions/upload-artifact@v7
-        with:
-          path: ${{ matrix.archive }}
-          archive: false
-          if-no-files-found: error
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'Rust installation failed' }
+          ./packaging/windows/build.ps1
 
       - name: Build Windows installer
-        if: runner.os == 'Windows'
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.number }}
         run: |
           choco install nsis -y --no-progress
           if ($LASTEXITCODE) { throw 'NSIS installation failed' }
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" "/DOUTPUT=${{ matrix.installer }}" packaging/windows/installer.nsi
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
 
-      - name: Build Debian package
-        if: runner.os == 'Linux'
-        run: |
-          desktop-file-validate packaging/linux/swordman.desktop
-          bash packaging/linux/build.sh target/${{ matrix.installer }}
-
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/${{ matrix.installer }}
+          path: target/SwordMan-windows-x86_64-setup.exe
           archive: false
           if-no-files-found: error
+
+  linux:
+    needs: version
+    uses: ./.github/workflows/linux.yml
+    with:
+      package_version: ${{ needs.version.outputs.number }}
 
   macos-build:
     name: Compile macOS arm64
@@ -135,7 +97,7 @@ jobs:
           name: macos-build-input
           path: target/release
 
-      - name: Sign, notarize and verify both macOS downloads
+      - name: Sign, notarize and verify the macOS disk image
         env:
           PACKAGE_VERSION: ${{ needs.version.outputs.number }}
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
@@ -151,19 +113,13 @@ jobs:
           archive: false
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          path: target/SwordMan-macos-arm64.tar.gz
-          archive: false
-          if-no-files-found: error
-
   web:
     needs: version
     uses: ./.github/workflows/web.yml
 
   release:
     name: Publish GitHub Release
-    needs: [build, macos, web]
+    needs: [windows, linux, macos, web]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -175,7 +131,7 @@ jobs:
           merge-multiple: true
           skip-decompress: true
 
-      - name: Publish installers and portable archives
+      - name: Publish desktop installers and Web site
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -190,10 +146,8 @@ jobs:
             dist/SwordMan-web.zip
             dist/SwordMan-windows-x86_64-setup.exe
             dist/SwordMan-linux-amd64.deb
+            dist/SwordMan-linux-x86_64.rpm
             dist/SwordMan-macos-arm64.dmg
-            dist/SwordMan-windows-x86_64.zip
-            dist/SwordMan-linux-x86_64.tar.gz
-            dist/SwordMan-macos-arm64.tar.gz
           )
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then

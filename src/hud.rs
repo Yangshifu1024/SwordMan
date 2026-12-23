@@ -186,6 +186,7 @@ fn setup(
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "C:/Windows/Fonts/msyh.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
     ]
     .into_iter()
     .find_map(|p| std::fs::read(p).ok())
@@ -195,6 +196,7 @@ fn setup(
         "/System/Library/Fonts/Supplemental/Songti.ttc",
         "C:/Windows/Fonts/simsun.ttc",
         "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-serif-cjk-vf-fonts/NotoSerifCJK-VF.ttc",
     ]
     .into_iter()
     .find_map(|p| std::fs::read(p).ok())

@@ -10,23 +10,25 @@ SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作�
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 打开对应版本，在 **Assets** 中选择安装包、便携版或 [Web 版](#web-版)。Windows 安装包尚未配置发行签名，系统可能提示无法验证发布者。
+在下表中按平台选择一个 v0.2.0 文件。其他版本见 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 的 **Assets**。
 
-| 平台 | 安装包 | 便携版 |
-| --- | --- | --- |
-| Windows x64 | `SwordMan-windows-x86_64-setup.exe` | `SwordMan-windows-x86_64.zip` |
-| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-macos-arm64.dmg) | `SwordMan-macos-arm64.tar.gz` |
-| Linux x86_64（以 Ubuntu 24.04 为基准） | `SwordMan-linux-amd64.deb` | `SwordMan-linux-x86_64.tar.gz` |
+| 平台 | 下载 |
+| --- | --- |
+| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-windows-x86_64-setup.exe) |
+| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-macos-arm64.dmg) |
+| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-linux-amd64.deb) |
+| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-linux-x86_64.rpm) |
+| [Web 版](#web-版) · 支持 WebGL 2 的桌面浏览器 | [SwordMan-web.zip](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-web.zip) |
 
-- **Windows**　安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。
-- **macOS**　双击 DMG，将 `SwordMan.app` 拖到同一窗口中的“应用程序”文件夹。复制完成后推出磁盘映像，从“应用程序”启动游戏。升级时先退出旧版，再替换原应用。发行流程要求 DMG 和便携版程序均通过 Developer ID 签名与 Apple 公证。DMG 自带公证票据，便携版首次验证可能需要联网。
-- **Ubuntu**　在下载目录运行 `sudo apt install ./SwordMan-linux-amd64.deb`，安装后可从应用菜单启动。
+- **Windows**　安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。安装包尚未配置发行签名，系统可能提示无法验证发布者。
+- **macOS**　双击 DMG，将 `SwordMan.app` 拖到同一窗口中的“应用程序”文件夹。复制完成后推出磁盘映像，从“应用程序”启动游戏。升级时先退出旧版，再替换原应用。发布前会对应用和 DMG 进行 Developer ID 签名，并在 DMG 通过 Apple 公证后附上公证票据。
+- **Linux**　在下载目录用系统包管理器安装。Ubuntu 用户运行 `sudo apt install ./SwordMan-linux-amd64.deb`，Fedora 用户运行 `sudo dnf install ./SwordMan-linux-x86_64.rpm`。安装后可从应用菜单启动。
 
 从 v0.1.0 升级桌面版时，角色和设置沿用原目录。需要备份时，复制[设置目录](#暂停和设置)下的 `character-1.json` 与 `settings-v1.json`。
 
 ## Web 版
 
-将 [SwordMan-web.zip](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-web.zip) 解压到静态站点目录，使用支持 WebGL 2 的桌面浏览器访问。也可在解压目录运行 `python3 -m http.server 8000 --bind 127.0.0.1` 后打开 [本地游戏](http://127.0.0.1:8000/)。直接双击 HTML 文件会受浏览器的本地文件访问限制。
+将 `SwordMan-web.zip` 解压到静态站点目录，使用支持 WebGL 2 的桌面浏览器访问。也可在解压目录运行 `python3 -m http.server 8000 --bind 127.0.0.1` 后打开 [本地游戏](http://127.0.0.1:8000/)。直接双击 HTML 文件会受浏览器的本地文件访问限制。
 
 首次按键或点击后启动音频。Web 版的角色和设置保存在当前浏览器、当前站点的本地存储中，与桌面版分别保存。下次游玩请使用相同的浏览器、协议、主机名和端口。清除站点数据会删除进度。请避免在多个标签页同时操作同一角色。
 
@@ -180,9 +182,9 @@ cargo run --release --locked -- --flip-demo
 
 ## 推送标签构建
 
-推送 `v0.2.0` 这类版本标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）和 WebAssembly。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](packaging/macos/README.md)。任一 macOS 附件未通过验证时，工作流会停止发布。
+推送 `v0.2.0` 这类版本标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）和 WebAssembly。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](packaging/macos/README.md)。DMG 未通过验证时，工作流会停止发布。
 
-三个安装包、三个便携包和一个 Web 站点压缩包全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将七个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题、说明和其他附件。如果对应版本仍是草稿，上传成功后会发布该草稿。
+四个桌面安装包（EXE、DMG、DEB、RPM）和一个 Web 站点压缩包全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将五个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 
 也可以在 **Actions → Build SwordMan** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](packaging/README.md)。
 
