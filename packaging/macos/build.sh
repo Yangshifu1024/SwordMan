@@ -35,7 +35,7 @@ plutil -insert LSApplicationCategoryType -string public.app-category.action-game
 plutil -lint "$plist"
 
 binary="$app/Contents/MacOS/swordman"
-lipo -verify_arch arm64 "$binary"
+lipo "$binary" -verify_arch arm64
 if [[ -n "$identity" ]]; then
   codesign --force --sign "$identity" --options runtime --timestamp "$app"
 else
