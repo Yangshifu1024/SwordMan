@@ -77,7 +77,20 @@ class TestCapacity(unittest.TestCase):
         self.assertIn('内部最大间隔=100.000001ms', out)
         self.assertEqual(out.count('实际呈现=覆盖不足'), 3)
         self.assertIn('N=1 上屏覆盖不足=3轮', out)
+        self.assertIn('整段上屏帧率中位数=60.60 上屏P95≤16.667ms轮次=1/1', out)
         self.assertRegex(out, r'N=1 通过=4/4[^\n]*16\.467\s+0\.00%\s+1/4')
+
+    def test_unique_display_rate_and_per_trial_threshold_at_layout_limit(self):
+        for parts in (100, 100, 80):
+            self.fixture(0)
+            self.fixture(246, **self.presentation(parts=parts, unique=True))
+        # The empty run must use matching instrumentation.
+        for _ in range(3):
+            self.fixture(0, **self.presentation(unique=True))
+        out = self.report()
+        self.assertIn('N=246 整段上屏帧率中位数=60.60 上屏P95≤16.667ms轮次=2/3', out)
+        self.assertIn('已通过常规场地全部246个站位', out)
+        self.assertNotIn('前台应用容量=', out)
 
     def test_equal_thresholds_allowed_but_missing_or_shortened_windows_are_unproven(self):
         self.fixture(0, **self.presentation(first=33333, tail=33333, gap=100000))

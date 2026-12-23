@@ -49,6 +49,7 @@ class Run:
     screen95: Optional[float]
     screen_over: Optional[float]
     screen_incomplete: bool
+    screen_fps: Optional[float]
 
 
 def read_frames(path):
@@ -353,10 +354,14 @@ def inspect(folder):
                'unique' if metal.get('coalesced') else 'strict',
                'MTLCommandBuffer' if gpu is not None else 'untracked',
                diagnostics or 'none', meta.get('display_hz'), *window, *duration)
+    # Measure over the full wall-clock window, including both partial edges.
+    # Do not credit multiple callbacks for a single refresh or infer FPS from
+    # submissions. Coverage gaps above have already invalidated those runs.
+    rate = metal['displayed'] / metal['sample_s'] if is_metal and screen else None
     return Run(config, revision, role, count, not diagnostic, not reasons, p95, main,
                stages.get('render_us'), stages.get('surface_us'),
                percentiles(screen)[1] if screen else None,
-               100 * sum(t > 16667 for t in screen) / len(screen) if screen else None, bool(gaps))
+               100 * sum(t > 16667 for t in screen) / len(screen) if screen else None, bool(gaps), rate)
 
 
 def contrast(groups, label):
@@ -379,6 +384,12 @@ def contrast(groups, label):
         measured = len(ratios) + incomplete
         coverage = f'{len(ratios)}/{measured}' if measured else '—'
         print(f'{line:<23} {app/1000:8.3f} {delta:>9} ' + ' '.join(stages) + f'  {coverage}')
+        displayed = [r for r in group if r.screen_fps is not None]
+        if displayed:
+            fps = median(r.screen_fps for r in displayed)
+            within = sum(r.screen95 <= 16667 for r in displayed)
+            print(f'    N={n} 整段上屏帧率中位数={fps:.2f} '
+                  f'上屏P95≤16.667ms轮次={within}/{len(displayed)}')
         if incomplete:
             print(f'    N={n} 上屏覆盖不足={incomplete}轮，已从上屏统计排除')
 
@@ -398,6 +409,9 @@ def capacity(runs):
               if len(group) >= REPEATS and all(r.passed for r in group)]
     best = max(stable, default=0)
     print(f'  最大稳定通过={best or "无正数档"} 首次失败={first or "尚未测到"}')
+    if best == 246 and first is None:
+        print('  已通过常规场地全部246个站位，未测得性能上限，不计算容量倍率')
+        return
     if not best or first != best + 1 or len(groups[first]) < REPEATS:
         print('  容量不可计算，需相邻通过和失败档各至少三次且结果有序')
         return

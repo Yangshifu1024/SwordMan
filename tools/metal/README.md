@@ -11,7 +11,7 @@ set -e
 mkdir -p target
 python3 tools/metal/prepare.py --revision HEAD --build > target/metal-build.log
 binary=$(tail -n 1 target/metal-build.log)
-caffeinate -d python3 tools/run-capacity.py --bin "$binary" --revision "$(git rev-parse --short HEAD)+probe" --role candidate --metal --game-pacing --output target/front 0 93 246
+caffeinate -d python3 tools/run-capacity.py --bin "$binary" --revision "$(git rev-parse --short HEAD)+probe" --role candidate --metal --coalesced --game-pacing --output target/front 0 93 246
 python3 tools/capacity-report.py target/front
 python3 -B tools/metal/test_screen.py
 ```
@@ -24,7 +24,7 @@ python3 -B tools/metal/test_screen.py
 
 - 在容量回放的帧首记录 `CACurrentMediaTime`。第一次帧首 tick 达到 WARM 时开始，第一次达到 END 时结束。两处紧邻应用计时读数。结束后最多等待两秒收齐回调。文件在采样结束后写入。
 - 只统计显示时间 `presentedTime` 落入区间的相邻正值。保留预热末尾提交、测量期间显示的画面。零值代表被跳过，单列按提交时刻统计的丢弃数。没有回调或时间无效时拒绝汇总。
-- `screen.py` 对照进程号、窗口表面、drawable 标识、记录数量和应用时间跨度。采样工具自动写入 `metadata.json`。保留原始运行目录时可执行 `python3 tools/metal/screen.py 轮次目录` 单独复核。日志记录了原始路径，发布数据包时只保留两份 CSV 和去除路径信息的元数据。
+- `screen.py` 对照进程号、窗口表面、drawable 标识、记录数量和应用时间跨度。采样工具自动写入 `metadata.json`。保留原始运行目录时可执行 `python3 tools/metal/screen.py --coalesced 轮次目录` 单独复核。日志记录了原始路径，发布数据包时只保留两份 CSV 和去除路径信息的元数据。
 - 屏幕模式由 CoreGraphics 在每次运行前后读取，单显示器时记录标称刷新率和亮屏状态。焦点沿用窗口逐帧记录。只有设备、画质、调度、采样方式和场景一致时才作对照。内存按整个进程计，包含测量工具自身的开销。
 
 ## 对齐 GPU、请求和显示

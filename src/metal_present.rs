@@ -6,10 +6,12 @@ use bevy::{
     prelude::*,
     render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems},
     window::{Monitor, PresentMode, PrimaryWindow, RawHandleWrapper},
+    winit::WINIT_WINDOWS,
 };
 use objc2::{MainThreadMarker, class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 use raw_window_handle::RawWindowHandle;
+use std::time::{Duration, Instant};
 
 #[derive(Resource, Default)]
 struct Transaction(bool);
@@ -27,37 +29,73 @@ fn eligible(window: &Window, refresh: Option<u32>) -> bool {
         && refresh.is_some_and(|rate| rate >= 120_000)
 }
 
+#[derive(Default)]
+struct Refresh {
+    previous: Option<(Instant, Entity, bool)>,
+    rate: Option<u32>,
+}
+
+impl Refresh {
+    fn current(
+        &mut self,
+        now: Instant,
+        entity: Entity,
+        focused: bool,
+        read: impl FnOnce() -> Option<u32>,
+    ) -> Option<u32> {
+        // Bevy keeps the same Monitor component when the mode of an existing
+        // display changes. Avoid querying CoreGraphics on every frame.
+        if self.previous.is_none_or(|(last, id, active)| {
+            id != entity || active != focused || now.duration_since(last) >= Duration::from_secs(1)
+        }) {
+            self.rate = read();
+            self.previous = Some((now, entity, focused));
+        }
+        self.rate
+    }
+}
+
 // Extraction runs between render frames. No outstanding frame can be partway
 // through reading the flag, even when the player toggles VSync or changes focus.
 fn configure(
     _: NonSendMarker,
     mut transaction: ResMut<Transaction>,
-    windows: Extract<Query<(&Window, &RawHandleWrapper), With<PrimaryWindow>>>,
+    windows: Extract<Query<(Entity, &Window, Ref<RawHandleWrapper>), With<PrimaryWindow>>>,
+    mut refresh: Local<Refresh>,
     monitors: Extract<Query<&Monitor>>,
 ) {
-    let Ok((window, handle)) = windows.single() else {
+    let Ok((id, window, handle)) = windows.single() else {
         transaction.0 = false;
         return;
     };
-    let refresh = monitors
-        .single()
-        .ok()
-        .and_then(|m| m.refresh_rate_millihertz);
+    let refresh = monitors.single().ok().and_then(|_| {
+        refresh.current(Instant::now(), id, window.focused, || {
+            WINIT_WINDOWS.with(|windows| {
+                windows
+                    .try_borrow()
+                    .ok()?
+                    .get_window(id)?
+                    .current_monitor()?
+                    .refresh_rate_millihertz()
+            })
+        })
+    });
     // Configure the layer as soon as wgpu installs it. Switching between
     // presentation queues at the last frame of warmup can strand drawables.
     // Never switch just because the app lost focus.
     let enable = eligible(window, refresh) && (window.focused || transaction.0);
-    if enable == transaction.0 {
+    if enable == transaction.0 && (!enable || !handle.is_changed()) {
         return;
     }
     let Some(marker) = MainThreadMarker::new() else {
         return;
     };
-    let Some(layer) = metal_layer(handle, marker) else {
+    let Some(layer) = metal_layer(&handle, marker) else {
         return;
     };
-    // Do not change displaySyncEnabled or the number of drawables.
-    let enable = enable && layer.displaySyncEnabled();
+    // During extraction displaySyncEnabled still describes the last frame.
+    // Use the requested mode. wgpu applies it before the next acquisition.
+    // Leave both display sync and the drawable count to the backend.
     if layer.presentsWithTransaction() != enable {
         layer.setPresentsWithTransaction(enable);
         debug!("Metal transaction presentation: {enable}");
@@ -106,6 +144,22 @@ fn flush(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refresh_follows_mode_changes_and_rechecks_on_focus() {
+        let mut cache = Refresh::default();
+        let id = Entity::PLACEHOLDER;
+        let t = Instant::now();
+        assert_eq!(cache.current(t, id, true, || Some(144_000)), Some(144_000));
+        assert_eq!(cache.current(t, id, true, || unreachable!()), Some(144_000));
+        let next = t + Duration::from_secs(1);
+        assert_eq!(cache.current(next, id, true, || Some(60_000)), Some(60_000));
+        assert_eq!(cache.current(next, id, false, || None), None);
+        assert_eq!(
+            cache.current(next, id, true, || Some(144_000)),
+            Some(144_000)
+        );
+    }
+
     #[test]
     fn only_visible_fast_fifo_windows() {
         let mut window = Window {
