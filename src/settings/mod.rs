@@ -18,8 +18,10 @@ use bevy::{
 pub use menu::Menu;
 pub(crate) use menu::spawn;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{env, fs};
 use std::{
-    env, fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -85,7 +87,11 @@ impl Default for Settings {
             fps_limit: 90,
             show_fps: true,
             vsync: true,
-            quality: Quality::HIGH,
+            quality: if cfg!(target_arch = "wasm32") {
+                Quality::LOW
+            } else {
+                Quality::HIGH
+            },
             volumes: [25, 25, 45, 35],
         }
     }
@@ -202,7 +208,11 @@ impl Settings {
     }
 
     fn load(path: &Path) -> io::Result<Self> {
-        let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+        #[cfg(target_arch = "wasm32")]
+        use crate::web::read;
+        #[cfg(not(target_arch = "wasm32"))]
+        use std::fs::read;
+        let mut raw: serde_json::Value = serde_json::from_slice(&read(path)?)?;
         let defaults = Self::default();
         // Only migrate known formats. Other array lengths are invalid.
         let kept = match raw.get_mut("extra") {
@@ -233,6 +243,12 @@ impl Settings {
         settings.validate()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn save(self, path: &Path) -> io::Result<()> {
+        crate::web::write(path, &serde_json::to_vec_pretty(&self.validate()?)?)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn save(self, path: &Path) -> io::Result<()> {
         self.validate()?;
         if let Some(dir) = path.parent() {
@@ -244,6 +260,12 @@ impl Settings {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn settings_path() -> PathBuf {
+    PathBuf::from("SwordMan/settings-v1.json")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn settings_path() -> PathBuf {
     let base = if cfg!(target_os = "macos") {
         env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))

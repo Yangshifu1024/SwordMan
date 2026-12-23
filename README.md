@@ -18,6 +18,12 @@ SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作�
 
 Windows 安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。macOS 安装器将 `SwordMan.app` 放入“应用程序”。Ubuntu 在下载目录运行 `sudo apt install ./SwordMan-linux-amd64.deb`，安装后可从应用菜单启动。
 
+## Web 版
+
+将 `SwordMan-web.zip` 解压到静态站点目录，使用支持 WebGL 2 的桌面浏览器访问。也可在解压目录运行 `python3 -m http.server 8000 --bind 127.0.0.1` 后打开 [本地游戏](http://127.0.0.1:8000/)。直接双击 HTML 文件会受浏览器的本地文件访问限制。
+
+Web 版默认使用低画质，首次按键或点击后启动音频。角色和设置保存在当前浏览器、当前站点的本地存储中。清除站点数据会删除进度。请避免在多个标签页同时操作同一角色。
+
 ## 从源码启动
 
 在 SwordMan 仓库根目录执行以下命令。
@@ -166,9 +172,9 @@ cargo run --release --locked -- --battle-demo
 
 ## 推送标签构建
 
-推送任意 Git 标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64 和 macOS arm64（Apple Silicon）的 Release 版本。普通分支推送和删除标签不会执行构建。
+推送任意 Git 标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）和 WebAssembly。普通分支推送和删除标签不会执行构建。
 
-三个安装包和三个便携包全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将六个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题、说明和其他附件。如果对应版本仍是草稿，上传成功后会发布该草稿。
+三个安装包、三个便携包和一个 Web 站点压缩包全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将七个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题、说明和其他附件。如果对应版本仍是草稿，上传成功后会发布该草稿。
 
 也可以在 **Actions → Build SwordMan** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](packaging/README.md)。
 

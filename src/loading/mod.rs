@@ -13,7 +13,7 @@ use bevy::{
         view::screenshot::{Screenshot, save_to_disk},
     },
 };
-use std::time::Instant;
+use web_time::Instant;
 
 #[derive(Resource)]
 pub(crate) struct Loading {

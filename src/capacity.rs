@@ -14,7 +14,8 @@ use crate::{
     wild,
 };
 use bevy::{app::RunFixedMainLoopSystems, camera::visibility::VisibleEntities, prelude::*};
-use std::{any::TypeId, fmt::Write, time::Instant};
+use std::{any::TypeId, fmt::Write};
+use web_time::Instant;
 const WARM: u64 = 120;
 const END: u64 = WARM + 360;
 const FIELD: Scene = Scene::Field(Chama);

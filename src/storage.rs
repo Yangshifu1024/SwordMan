@@ -1,12 +1,16 @@
 //! The format version describes the JSON schema. The revision counts successful
 //! commits for one character. Revision zero means the file must not exist.
+#[cfg(target_arch = "wasm32")]
+use crate::web::{read, write as replace};
 use crate::{character::CharacterId, save::Profile};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
-    fs::{self, File},
-    io::{self, Write},
-    path::{Path, PathBuf},
+    fs::{self, File, read},
+    io::Write,
+    path::Path,
 };
+use std::{io, path::PathBuf};
 
 pub trait Store {
     fn load(&self, id: CharacterId) -> Result<Option<Record>, String>;
@@ -50,7 +54,7 @@ fn write_error(error: io::Error) -> String {
 
 impl Store for FileStore {
     fn load(&self, id: CharacterId) -> Result<Option<Record>, String> {
-        let bytes = match fs::read(self.path(id)) {
+        let bytes = match read(&self.path(id)) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("角色存档读取失败（{e}）")),
@@ -82,18 +86,11 @@ impl Store for FileStore {
         if data.id != id {
             return Err("不能覆盖其他角色的存档".into());
         }
-        fs::create_dir_all(&self.folder).map_err(write_error)?;
         let path = self.path(id);
         // Lock a stable sibling, since rename replaces the save file itself.
         // Keep this handle open through the revision check and replacement.
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path.with_extension("lock"))
-            .map_err(write_error)?;
-        lock.lock().map_err(write_error)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let _lock = lock(&path).map_err(write_error)?;
         let current = self.load(id)?.map_or(0, |record| record.revision);
         if current != expected {
             return Err("角色存档已变更，请重新读取".into());
@@ -110,6 +107,20 @@ impl Store for FileStore {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn lock(path: &Path) -> io::Result<File> {
+    fs::create_dir_all(path.parent().unwrap())?;
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     // Under the per-character lock, any previous temporary file is stale.

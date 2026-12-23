@@ -13,7 +13,8 @@ use crate::{
     view::WorldCamera,
 };
 use bevy::{app::RunFixedMainLoopSystems, camera::visibility::VisibleEntities, prelude::*};
-use std::{any::TypeId, fmt::Write, time::Instant};
+use std::{any::TypeId, fmt::Write};
+use web_time::Instant;
 
 const STAGES: [&str; 4] = ["spread", "skirmish", "crowd", "plunge"];
 const WARM: usize = 120;

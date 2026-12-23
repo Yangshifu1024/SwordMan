@@ -27,8 +27,9 @@ use std::{
     any::TypeId,
     fmt::Write,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 const SCENES: [&str; 5] = ["spawn", "street", "market", "map", "battle"];
 const UI_SCENES: [&str; 5] = ["sheet", "drag", "toggle", "eaves", "panels"];

@@ -9,7 +9,8 @@ use bevy::{
     time::{TimeSystems, TimeUpdateStrategy},
     winit::{UpdateMode, WinitSettings},
 };
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
+use web_time::{Instant, SystemTime};
 
 pub fn install(app: &mut App) {
     app.add_systems(First, pace.before(TimeSystems));

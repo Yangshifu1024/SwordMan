@@ -177,6 +177,11 @@ fn setup(
     visit: Single<&Visit, With<LocalPlayer>>,
     boot: Option<Res<crate::loading::Loading>>,
 ) {
+    #[cfg(target_arch = "wasm32")]
+    let font = Some(fonts.add(Font::from_bytes(
+        include_bytes!("../packaging/web/NotoSansSC-Regular.ttf").to_vec(),
+    )));
+    #[cfg(not(target_arch = "wasm32"))]
     let font = [
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "C:/Windows/Fonts/msyh.ttc",

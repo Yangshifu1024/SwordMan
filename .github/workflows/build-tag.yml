@@ -98,9 +98,13 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  web:
+    if: github.event.deleted == false
+    uses: ./.github/workflows/web.yml
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, web]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -119,6 +123,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           assets=(
+            dist/SwordMan-web.zip
             dist/SwordMan-windows-x86_64-setup.exe
             dist/SwordMan-linux-amd64.deb
             dist/SwordMan-macos-arm64.pkg

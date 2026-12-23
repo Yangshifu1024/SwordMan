@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SwordMan · 青墨镇与赤霞城</title>
+<link rel="icon" href="./icon.png">
+<style>
+  body { margin: 0; background: #08151d; color: #ffde9b; display: grid; place-items: center; height: 100dvh; overflow: hidden; font-family: system-ui, sans-serif; }
+  main { width: min(100vw, 177.78dvh); aspect-ratio: 16 / 9; position: relative; }
+  canvas { display: block; outline: none; width: 100%; height: 100%; }
+  section { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; background: radial-gradient(ellipse at center, #113746, #08151d 74%); }
+  img { width: 96px; border-radius: 22%; }
+  h1 { margin: 18px 0 6px; font: bold 32px Georgia, serif; }
+  p { color: #c2d7d5; margin: 8px; }
+</style>
+<main>
+  <canvas id="game" tabindex="0" aria-label="SwordMan"></canvas>
+  <section id="cover">
+    <img src="./icon.png" alt="">
+    <h1>SwordMan</h1>
+    <p id="status">正在载入青墨镇…</p>
+    <noscript>请启用 JavaScript 后重新加载。</noscript>
+  </section>
+</main>
+<script type="module">
+  const status = document.querySelector('#status');
+  const game = document.querySelector('#game');
+  try {
+    if (!document.createElement('canvas').getContext('webgl2')) {
+      throw new Error('需要支持 WebGL 2 的浏览器，请开启硬件加速。');
+    }
+    const { default: init } = await import('./swordman.js');
+    await init();
+    document.querySelector('#cover').remove();
+    game.focus();
+  } catch (error) {
+    console.error(error);
+    status.textContent = '载入失败。' + error.message;
+  }
+</script>
+</html>

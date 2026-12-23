@@ -44,6 +44,8 @@ mod terrain;
 mod town;
 mod view;
 mod wardrobe_preview;
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod wild;
 #[cfg(target_os = "macos")]
 mod world_pass;
@@ -52,7 +54,7 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 fn main() {
-    let launched = std::time::Instant::now();
+    let launched = web_time::Instant::now();
     let demo = std::env::args().any(|a| a == "--demo");
     let battle_demo = std::env::args().any(|a| a == "--battle-demo");
     let practice = std::env::args().any(|a| a == "--practice");
@@ -70,6 +72,10 @@ fn main() {
                 primary_window: Some(Window {
                     focused: !background,
                     name: Some("swordman".into()),
+                    #[cfg(target_arch = "wasm32")]
+                    canvas: Some("#game".into()),
+                    #[cfg(target_arch = "wasm32")]
+                    fit_canvas_to_parent: true,
                     title: "SwordMan   /   青墨镇 · 赤霞城".into(),
                     resolution: if std::env::args().any(|a| a == "--service-preview")
                         && std::env::args().any(|a| a == "--narrow")

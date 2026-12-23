@@ -33,6 +33,21 @@ PACKAGE_VERSION=0.1.0 bash packaging/linux/build.sh target/SwordMan-linux-amd64.
 dpkg-deb --contents target/SwordMan-linux-amd64.deb
 ```
 
+## WebAssembly
+
+在 macOS 或 Linux 上使用 Rust stable、与 Cargo.lock 匹配的 wasm-bindgen CLI、zip 和 unzip。运行以下命令后访问 [本地游戏](http://127.0.0.1:8000/)。部署时解压 `target/SwordMan-web.zip`，让服务器以 `application/wasm` 提供 `.wasm`，建议开启 HTTP 压缩。
+
+```sh
+rustup target add --toolchain stable wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+bash packaging/web/build.sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
+```
+
+[Web 工作流](../.github/workflows/web.yml) 也可从 Actions 单独触发，仅上传构建产物。升级 wasm-bindgen 时同步更新工作流中的 CLI 版本和 Linux 归档的 SHA-256。
+
+Web 字体取自 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)，使用 FontTools 固定字重 400，保留汉字、拉丁字母和常用标点符号。字体嵌入 WASM，压缩包附带 [SIL Open Font License](web/OFL.txt)。
+
 ## 图标
 
 [1024 像素 PNG 主图](../assets/icon.png) 采用[美术规范](../docs/art-style-guide.md)中隼的斗笠、红巾与破晓的冰蓝刃口。macOS 打包时直接读取主图。修改主图后，可在装有 Node.js 的 macOS 上重新生成 Windows 多尺寸图标和 Linux 桌面图标。

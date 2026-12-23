@@ -88,7 +88,12 @@ fn play(
     arenas: Res<Arenas>,
     mut player: Query<(&Visit, &Hero, &Progress, &mut Journal), With<LocalPlayer>>,
 ) {
-    if !output.attempted {
+    // Browsers require user interaction before starting a Web Audio context.
+    if !output.attempted
+        && (!cfg!(target_arch = "wasm32")
+            || mouse.get_just_pressed().next().is_some()
+            || keys.get_just_pressed().next().is_some())
+    {
         output.attempted = true;
         let preview = std::env::args().any(|s| {
             s.ends_with("-preview")
