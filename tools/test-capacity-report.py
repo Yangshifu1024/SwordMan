@@ -76,6 +76,18 @@ class TestCapacity(unittest.TestCase):
         self.assertEqual(out.count('同条件 device='), 3)
         self.assertEqual(out.count('[通过]'), 3)
 
+    def test_dense_stress_is_separate_and_cannot_raise_capacity(self):
+        self.fixture(246, density='hex 1.56m')
+        for n in [247, 926]:
+            self.fixture(n, density='hex+midpoints 0.78m')
+        out = self.report()
+        self.assertEqual(out.count('[通过]'), 1)
+        self.assertIn('加密站位诊断=2', out)
+        for n in [246, 927]:
+            self.fixture(n, density='hex+midpoints 0.78m')
+        self.fixture(247, density='hex 1.56m')
+        self.assertEqual(self.report(code=2).count('count incompatible'), 3)
+
     def test_unfocused_and_empty_failure(self):
         self.fixture(0, {0: dict(focused=0)})
         self.fixture(0, {i: dict(interval_us=33334) for i in range(1, 7)})

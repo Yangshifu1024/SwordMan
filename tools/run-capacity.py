@@ -55,6 +55,8 @@ def main():
     p.add_argument('--game-pacing', action='store_true', help='Use the game frame limiter during replay')
     p.add_argument('--metal', action='store_true', help='Require a Metal presentation probe build')
     args = p.parse_args()
+    if args.repeat < 1 or any(not 0 <= n <= 926 for n in args.counts):
+        p.error('expected positive repeats and 0..926 enemies (247..926 for diagnostics only)')
     if args.game_pacing and (args.texture or args.unpaced):
         p.error('--game-pacing requires the regular window loop')
     if args.metal and args.texture:
@@ -110,7 +112,8 @@ def main():
                 raise SystemExit('Replay incomplete')
             meta = dict(device=device, os='macOS ' + version, power=power, quality='default',
                         camera='47deg', map='Chama station', enemy='Bandit Lv13 HP1000000',
-                        density='hex 1.56m', seed=0x7942351d, replay='sword-100+50-v1',
+                        density='hex 1.56m' if count <= 246 else 'hex+midpoints 0.78m',
+                        seed=0x7942351d, replay='sword-100+50-v1',
                         surface='texture' if args.texture else 'window',
                         mode='scripted-replay', pace=pace, binary_sha256=digest.hexdigest(),
                         warm_ticks=120, sample_ticks=360, role=args.role, revision=args.revision,

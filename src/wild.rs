@@ -271,10 +271,41 @@ pub(crate) const STATION: Vec2 = Vec2::new(5., 199.);
 // This bounds the initial layout, not the number visible or in pursuit.
 pub(crate) const CAPACITY_LIMIT: usize = 7 * 17 + 8 * 16 - 1;
 
-/// Only the capacity replay uses this arena. Expand outwards at the normal
-/// 1.56 m separation distance. All loads share the same prefix of spawns.
+// Pressure diagnostic only. One refinement adds the midpoint of each edge
+// between adjacent 1.56 m cells, including edges from the empty player cell.
+// 7 wide rows, 8 narrow rows, and 14 gaps with 32 diagonals each. A second
+// refinement would start capsules 0.39 m apart, less than their 0.64 m width.
+pub(crate) const PRESSURE_LIMIT: usize = CAPACITY_LIMIT + 7 * 16 + 8 * 15 + 14 * 32;
+
+fn station_midpoints() -> Vec<(i32, Vec2)> {
+    // Doubled lattice coordinates. Generate just one half-plane: the
+    // caller emits each opposite pair together, as in the original replay.
+    let mut pairs = Vec::with_capacity((PRESSURE_LIMIT - CAPACITY_LIMIT) / 2);
+    let mut add = |x: i32, row: i32| {
+        let offset = vec2(x as f32, row as f32 * 3_f32.sqrt()) * (1.56 / 4.);
+        pairs.push((x * x + 3 * row * row, offset));
+    };
+    for row in 0_i32..=7 {
+        let edge = 16 - row % 2;
+        for x in (-edge..edge).step_by(2) {
+            if row != 0 || x >= 0 {
+                add(2 * x + 2, 2 * row);
+            }
+        }
+        if row < 7 {
+            for x in (-31..=31).step_by(2) {
+                add(x, 2 * row + 1);
+            }
+        }
+    }
+    pairs.sort_by_key(|&(radius, _)| radius);
+    pairs
+}
+
+/// Only the capacity replay uses this arena. All loads share the same
+/// prefix. Counts beyond CAPACITY_LIMIT use a different initial density.
 pub(crate) fn capacity(count: usize) -> Arena {
-    assert!(count <= CAPACITY_LIMIT, "not enough free station cells");
+    assert!(count <= PRESSURE_LIMIT, "not enough free station cells");
     let region = Region::Chama;
     let mut arena = Arena::default();
     let mut pairs = Vec::with_capacity(CAPACITY_LIMIT / 2);
@@ -290,6 +321,9 @@ pub(crate) fn capacity(count: usize) -> Arena {
         }
     }
     pairs.sort_by_key(|&(radius, _)| radius);
+    if count > CAPACITY_LIMIT {
+        pairs.extend(station_midpoints());
+    }
     let sites = pairs
         .into_iter()
         .flat_map(|(_, d)| [STATION + d, STATION - d]);
@@ -536,9 +570,77 @@ mod tests {
     }
 
     #[test]
+    fn pressure_preserves_the_original_prefix_then_adds_ordered_opposite_pairs() {
+        let full = capacity(PRESSURE_LIMIT);
+        assert_eq!(full.mobs.len(), 926);
+        for count in [
+            CAPACITY_LIMIT,
+            CAPACITY_LIMIT + 1,
+            CAPACITY_LIMIT + 2,
+            384,
+            512,
+            768,
+            PRESSURE_LIMIT - 1,
+        ] {
+            let partial = capacity(count);
+            assert_eq!(partial.mobs.len(), count);
+            for (a, b) in partial.mobs.iter().zip(&full.mobs) {
+                assert_eq!((a.pos, a.face), (b.pos, b.face));
+            }
+        }
+        let center = Region::Chama.origin().xz() + STATION;
+        let mut previous = 0;
+        for pair in full.mobs[CAPACITY_LIMIT..].chunks_exact(2) {
+            let d = pair[0].pos.xz() - center;
+            let opposite = pair[1].pos.xz() - center;
+            assert!((d + opposite).length() < 0.0001);
+            let x = (d.x / 0.39).round() as i32;
+            let row = (d.y / (0.39 * 3_f32.sqrt())).round() as i32;
+            let radius = x * x + 3 * row * row;
+            assert!(radius >= previous);
+            previous = radius;
+        }
+    }
+
+    #[test]
+    fn pressure_only_uses_clear_unique_midpoints_and_the_normal_shared_alert() {
+        let region = Region::Chama;
+        let player = region.origin() + vec3(STATION.x, 0., STATION.y);
+        let mut arena = capacity(PRESSURE_LIMIT);
+        let mut combat = Combat::default();
+        let pop = arena.wild.as_mut().unwrap();
+        pop.prepare(&mut arena.mobs, &[target(&mut combat, player)]);
+        assert_eq!(pop.full_ai, PRESSURE_LIMIT);
+        let mut ids = HashSet::new();
+        for (i, m) in arena.mobs.iter().enumerate() {
+            let pos = m.pos.xz();
+            let local = pos - region.origin().xz();
+            assert!(region.spawnable(local) && region.clear_line(local, STATION));
+            assert!(ids.insert(m.id()) && m.can_target(player));
+            assert_eq!((m.kind, m.level, m.hp), (Bandit, 13, 1_000_000));
+            assert!(pos.distance(player.xz()) >= 0.7799);
+            assert!(
+                arena.mobs[..i]
+                    .iter()
+                    .all(|other| pos.distance(other.pos.xz()) >= 0.7799)
+            );
+            if i >= CAPACITY_LIMIT {
+                // Two original neighbours at half spacing, no extrapolation.
+                let ends = arena.mobs[..CAPACITY_LIMIT]
+                    .iter()
+                    .map(|a| a.pos.xz())
+                    .chain([player.xz()])
+                    .filter(|&p| pos.distance(p) < 0.7801)
+                    .count();
+                assert_eq!(ends, 2);
+            }
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "not enough free station cells")]
     fn capacity_never_stacks_overflow_or_substitutes_a_lower_count() {
-        capacity(CAPACITY_LIMIT + 1);
+        capacity(PRESSURE_LIMIT + 1);
     }
 
     #[test]

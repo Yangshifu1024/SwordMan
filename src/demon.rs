@@ -49,11 +49,12 @@ struct Pose {
     slash: u8,
 }
 
-// Keep the normal startup pool, including in the empty-scene baseline.
+// Keep the normal startup pool, including in the empty-scene baseline. Bound
+// the diagnostic request before creating models, damage numbers or labels.
 pub(crate) fn pool_size() -> usize {
     let count = crate::capacity::requested().unwrap_or_default();
     assert!(
-        count <= crate::wild::CAPACITY_LIMIT,
+        count <= crate::wild::PRESSURE_LIMIT,
         "not enough free station cells"
     );
     count.max(93)

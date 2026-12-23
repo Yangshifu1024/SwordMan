@@ -139,6 +139,9 @@ def inspect(folder):
     warm = sum(r['warm'] for r in rows)
     sample = rows[warm:]
     count = sample[0]['requested']
+    dense = meta['density'] == 'hex+midpoints 0.78m'
+    if (count > 246 or dense) and not (dense and 247 <= count <= 926):
+        raise ValueError('count incompatible with station layout')
     window = tuple(sample[0][k] for k in WINDOW)
     if any(tuple(r[k] for k in WINDOW) != window or r['requested'] != count for r in rows):
         raise ValueError('window settings or requested count changed')
@@ -190,6 +193,8 @@ def inspect(folder):
         reasons.insert(0, '离屏渲染，排除')
     if diagnostics:
         reasons.insert(0, f'专项参数 {diagnostics}，排除')
+    if dense:
+        reasons.insert(0, '加密站位，仅作诊断')
     checks = meta.get('display_checks')
     unstable = checks is not None and (
         len(checks) != 2 or checks[0] != checks[1] or not checks[0]
@@ -197,7 +202,7 @@ def inspect(folder):
         or checks[0].get('hz') != meta.get('display_hz'))
     if unstable:
         reasons.insert(0, '显示器休眠、切换或状态不明确，排除')
-    diagnostic = bool(lost or diagnostics or unstable or surface != 'window')
+    diagnostic = bool(lost or diagnostics or unstable or dense or surface != 'window')
     if lost:
         reasons.insert(0, f'失焦{lost}帧含预热，排除')
     # Render timings are last-completed snapshots. Do not re-count stale
@@ -307,7 +312,9 @@ def main():
         print('\n同条件 ' + ' '.join(f'{k}={v}' for k, v in zip(keys, config)))
         values = defaultdict(list)
         for (revision, role), runs in variants.items():
-            if conditions['surface'] != 'window':
+            if conditions['density'] == json.dumps('hex+midpoints 0.78m'):
+                label = '加密站位诊断'
+            elif conditions['surface'] != 'window':
                 label = '离屏诊断'
             elif conditions['diagnostic_flags'] != 'none':
                 label = '专项窗口诊断'
