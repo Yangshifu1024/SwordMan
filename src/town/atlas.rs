@@ -246,6 +246,8 @@ impl FieldLabels {
     }
 }
 
+type StemFilter = (With<Stem>, Without<Stop>, Without<Border>);
+
 pub(super) fn landscape(
     player: Single<(&Hero, &Visit, &Character), With<LocalPlayer>>,
     mut layout: Local<FieldLabels>,
@@ -253,7 +255,7 @@ pub(super) fn landscape(
     panels: Res<crate::panels::Panels>,
     mut labels: Query<(&Stop, &mut Text, &mut Node)>,
     mut sides: Query<(&Border, &mut Node), Without<Stop>>,
-    mut stems: Query<&mut Node, (With<Stem>, Without<Stop>, Without<Border>)>,
+    mut stems: Query<&mut Node, StemFilter>,
 ) {
     let (cam, tr) = *camera;
     let (hero, player, actor) = player.into_inner();

@@ -366,6 +366,145 @@ fn apply_graphics(
     }
 }
 
+// Drive the same controls as the player. Never load or save personal settings here.
+fn preview_inputs(
+    mut frame: Local<usize>,
+    (mut keys, mut mouse, mut window): (
+        ResMut<ButtonInput<KeyCode>>,
+        ResMut<ButtonInput<MouseButton>>,
+        Single<&mut Window>,
+    ),
+    buttons: Query<(&menu::Action, &UiGlobalTransform)>,
+    (mut cmd, pending, mut exit): (
+        Commands,
+        Query<(), With<bevy::render::view::screenshot::Screenshot>>,
+        MessageWriter<AppExit>,
+    ),
+    (active, arenas): (Res<Settings>, Res<Arenas>),
+    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    mut frozen: Local<Option<(Vec3, Vec<Vec3>)>>,
+) {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    use menu::Action::*;
+    let (hero, visit) = player.into_inner();
+    let arena = arenas.get(visit.scene);
+    let i = *frame;
+    *frame += 1;
+    // A preview can run while the desktop is covered or unfocused.
+    window.focused = true;
+    *keys = default();
+    *mouse = default();
+    let key = match i {
+        45 | 149 | 184 => Some(KeyCode::Escape),
+        53 => Some(KeyCode::KeyO),
+        57 => Some(KeyCode::KeyU),
+        60 => Some(KeyCode::KeyY),
+        63 => Some(KeyCode::KeyI),
+        64 | 161 => Some(KeyCode::Tab),
+        169 => Some(KeyCode::ArrowRight),
+        140 => {
+            keys.press(KeyCode::ControlLeft);
+            Some(KeyCode::KeyQ)
+        }
+        _ => None,
+    };
+    if let Some(k) = key {
+        keys.press(k);
+    }
+    let click = match i {
+        52 => Some(Bind(19)),
+        54 => Some(Bind(5)),
+        58 => Some(Bind(9)),
+        61 => Some(Bind(18)),
+        68 => Some(Sync(false)),
+        70 => Some(Rate(60)),
+        72 => Some(Show(false)),
+        74 => Some(Preset(Quality::MEDIUM)),
+        76 => Some(Apply),
+        105 => Some(Preset(Quality::LOW)),
+        107 => Some(Rate(120)),
+        109 => Some(Apply),
+        124 => Some(Sync(true)),
+        126 => Some(Preset(Quality::HIGH)),
+        128 => Some(Shadow(Shadows::Low)),
+        130 => Some(Show(true)),
+        132 => Some(Rate(90)),
+        134 => Some(Apply),
+        163 => Some(Reset),
+        165 => Some(Mute(0)),
+        167 => Some(Volume(1)),
+        171 => Some(Mute(3)),
+        173 => Some(Apply),
+        _ => None,
+    };
+    if let Some(action) = click {
+        let (_, transform) = buttons.iter().find(|(a, _)| **a == action).unwrap();
+        window.set_physical_cursor_position(Some(transform.translation.as_dvec2()));
+        mouse.press(MouseButton::Left);
+    }
+    if i == 48 {
+        *frozen = Some((hero.feet(1.), arena.mobs.iter().map(|m| m.pos).collect()));
+    }
+    if matches!(i, 94 | 122 | 159 | 180) {
+        let (h, mobs) = frozen.as_ref().unwrap();
+        assert_eq!(*h, hero.feet(1.));
+        assert_eq!(*mobs, arena.mobs.iter().map(|m| m.pos).collect::<Vec<_>>());
+        eprintln!("Applied {i}: {active:?}");
+        assert_eq!(active.keys[5], KeyCode::KeyU);
+        assert_eq!(active.extra[1], KeyCode::KeyY);
+        assert_eq!(active.extra[10], KeyCode::KeyI);
+        assert_eq!(active.extra[11], KeyCode::KeyO);
+        assert_eq!(
+            active.fps_limit,
+            match i {
+                94 => 60,
+                122 => 120,
+                _ => 90,
+            }
+        );
+        assert_eq!(active.show_fps, i >= 159);
+        assert_eq!(active.vsync, i >= 159);
+        if i == 180 {
+            assert_eq!(active.volumes, [0, 55, 45, 0]);
+        }
+        assert_eq!(
+            *active,
+            Settings::load(Path::new("target/settings-preview/settings-v1.json")).unwrap()
+        );
+        assert_eq!(
+            active.quality,
+            match i {
+                94 => Quality::MEDIUM,
+                122 => Quality::LOW,
+                _ => Quality {
+                    aa: Aa::Msaa4,
+                    shadows: Shadows::Low
+                },
+            }
+        );
+    }
+    let name = match i {
+        51 => "controls",
+        56 => "bind",
+        66 => "graphics",
+        94 => "medium",
+        122 => "low",
+        144 => "quit",
+        159 => "custom",
+        180 => "audio",
+        198 => "resume",
+        _ => {
+            if i > 200 && pending.is_empty() {
+                exit.write(AppExit::Success);
+            }
+            return;
+        }
+    };
+    std::fs::create_dir_all("target/settings-preview").unwrap();
+    cmd.spawn(Screenshot::primary_window())
+        .observe(save_to_disk(format!("target/settings-preview/{name}.png")));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,140 +651,4 @@ mod tests {
         }
         fs::remove_file(path).unwrap();
     }
-}
-
-// Drive the same controls as the player. Never load or save personal settings here.
-fn preview_inputs(
-    mut frame: Local<usize>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut mouse: ResMut<ButtonInput<MouseButton>>,
-    buttons: Query<(&menu::Action, &UiGlobalTransform)>,
-    mut window: Single<&mut Window>,
-    mut cmd: Commands,
-    pending: Query<(), With<bevy::render::view::screenshot::Screenshot>>,
-    mut exit: MessageWriter<AppExit>,
-    active: Res<Settings>,
-    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
-    arenas: Res<Arenas>,
-    mut frozen: Local<Option<(Vec3, Vec<Vec3>)>>,
-) {
-    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-    use menu::Action::*;
-    let (hero, visit) = player.into_inner();
-    let arena = arenas.get(visit.scene);
-    let i = *frame;
-    *frame += 1;
-    // A preview can run while the desktop is covered or unfocused.
-    window.focused = true;
-    *keys = default();
-    *mouse = default();
-    let key = match i {
-        45 | 149 | 184 => Some(KeyCode::Escape),
-        53 => Some(KeyCode::KeyO),
-        57 => Some(KeyCode::KeyU),
-        60 => Some(KeyCode::KeyY),
-        63 => Some(KeyCode::KeyI),
-        64 | 161 => Some(KeyCode::Tab),
-        169 => Some(KeyCode::ArrowRight),
-        140 => {
-            keys.press(KeyCode::ControlLeft);
-            Some(KeyCode::KeyQ)
-        }
-        _ => None,
-    };
-    if let Some(k) = key {
-        keys.press(k);
-    }
-    let click = match i {
-        52 => Some(Bind(19)),
-        54 => Some(Bind(5)),
-        58 => Some(Bind(9)),
-        61 => Some(Bind(18)),
-        68 => Some(Sync(false)),
-        70 => Some(Rate(60)),
-        72 => Some(Show(false)),
-        74 => Some(Preset(Quality::MEDIUM)),
-        76 => Some(Apply),
-        105 => Some(Preset(Quality::LOW)),
-        107 => Some(Rate(120)),
-        109 => Some(Apply),
-        124 => Some(Sync(true)),
-        126 => Some(Preset(Quality::HIGH)),
-        128 => Some(Shadow(Shadows::Low)),
-        130 => Some(Show(true)),
-        132 => Some(Rate(90)),
-        134 => Some(Apply),
-        163 => Some(Reset),
-        165 => Some(Mute(0)),
-        167 => Some(Volume(1)),
-        171 => Some(Mute(3)),
-        173 => Some(Apply),
-        _ => None,
-    };
-    if let Some(action) = click {
-        let (_, transform) = buttons.iter().find(|(a, _)| **a == action).unwrap();
-        window.set_physical_cursor_position(Some(transform.translation.as_dvec2()));
-        mouse.press(MouseButton::Left);
-    }
-    if i == 48 {
-        *frozen = Some((hero.feet(1.), arena.mobs.iter().map(|m| m.pos).collect()));
-    }
-    if matches!(i, 94 | 122 | 159 | 180) {
-        let (h, mobs) = frozen.as_ref().unwrap();
-        assert_eq!(*h, hero.feet(1.));
-        assert_eq!(*mobs, arena.mobs.iter().map(|m| m.pos).collect::<Vec<_>>());
-        eprintln!("Applied {i}: {active:?}");
-        assert_eq!(active.keys[5], KeyCode::KeyU);
-        assert_eq!(active.extra[1], KeyCode::KeyY);
-        assert_eq!(active.extra[10], KeyCode::KeyI);
-        assert_eq!(active.extra[11], KeyCode::KeyO);
-        assert_eq!(
-            active.fps_limit,
-            match i {
-                94 => 60,
-                122 => 120,
-                _ => 90,
-            }
-        );
-        assert_eq!(active.show_fps, i >= 159);
-        assert_eq!(active.vsync, i >= 159);
-        if i == 180 {
-            assert_eq!(active.volumes, [0, 55, 45, 0]);
-        }
-        assert_eq!(
-            *active,
-            Settings::load(Path::new("target/settings-preview/settings-v1.json")).unwrap()
-        );
-        assert_eq!(
-            active.quality,
-            match i {
-                94 => Quality::MEDIUM,
-                122 => Quality::LOW,
-                _ => Quality {
-                    aa: Aa::Msaa4,
-                    shadows: Shadows::Low
-                },
-            }
-        );
-    }
-    let name = match i {
-        51 => "controls",
-        56 => "bind",
-        66 => "graphics",
-        94 => "medium",
-        122 => "low",
-        144 => "quit",
-        159 => "custom",
-        180 => "audio",
-        198 => "resume",
-        _ => {
-            if i > 200 && pending.is_empty() {
-                exit.write(AppExit::Success);
-            }
-            return;
-        }
-    };
-    std::fs::create_dir_all("target/settings-preview").unwrap();
-    cmd.spawn(Screenshot::primary_window())
-        .observe(save_to_disk(format!("target/settings-preview/{name}.png")));
 }

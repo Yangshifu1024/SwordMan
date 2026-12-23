@@ -352,8 +352,7 @@ fn draw(
     time: Res<Time<Fixed>>,
     grips: Query<&GlobalTransform, With<Grip>>,
     batch: Single<(&Mesh3d, &mut Visibility, &mut Trail)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut brush: Local<Paint>,
+    (mut meshes, mut brush): (ResMut<Assets<Mesh>>, Local<Paint>),
 ) {
     let (mesh, mut vis, mut trail) = batch.into_inner();
     let (hero, visit, journal, progress) = player.into_inner();

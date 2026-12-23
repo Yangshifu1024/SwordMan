@@ -35,10 +35,7 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
     let amount_w = 27. + 10. * coins.len() as f32;
     let coin = 800. - amount_w;
     ui.right(
-        coin - 275.,
-        21.,
-        240.,
-        34.,
+        [coin - 275., 21., 240., 34.],
         16.,
         PAPER,
         format!("{}   Lv.{}", p.name, p.progress.level),
@@ -46,10 +43,7 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
     ui.rect(coin - 18., 28., 1., 19., LINE);
     ui.item(coin, 23., 28., Item::Gold);
     ui.right(
-        coin + 33.,
-        21.,
-        amount_w,
-        34.,
+        [coin + 33., 21., amount_w, 34.],
         16.,
         GOLD,
         format!("{coins} 金"),
@@ -57,17 +51,14 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
 
     let npc = d.npc;
     ui.image(28., 84., 256., 270., ui.portrait(npc, p.city));
-    ui.gradient(28., 310., 256., 45., DARK.with_alpha(0.), DARK, true);
+    ui.gradient([28., 310., 256., 45.], DARK.with_alpha(0.), DARK, true);
     ui.rect(28., 354., 256., 70., DARK);
     ui.frame(28., 84., 256., 340., LINE);
     ui.rect(48., 367., 54., 1., GOLD);
     ui.diamond(102., 367., 4., GOLD);
     ui.text(47., 376., 24., PAPER, npc.at(p.city).0);
     ui.right(
-        145.,
-        372.,
-        120.,
-        35.,
+        [145., 372., 120., 35.],
         15.,
         JADE,
         format!("Lv.{}", npc.level_at(p.city)),
@@ -77,10 +68,7 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
     ui.frame(47., 84., 24., ribbon_h - 3., GOLD.with_alpha(0.62));
     for (i, c) in npc.at(p.city).2.chars().enumerate() {
         ui.center(
-            44.,
-            93. + 20. * i as f32,
-            30.,
-            20.,
+            [44., 93. + 20. * i as f32, 30., 20.],
             15.,
             PAPER,
             c.to_string(),
@@ -91,7 +79,7 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
     let caption = match d.screen(p) {
         Screen::Options { rows, selected } => {
             ui.text(LEFT + 2., 86., 19., PAPER, d.greeting(p));
-            ui.gradient(LEFT, 117., W, 1., GOLD, LINE, false);
+            ui.gradient([LEFT, 117., W, 1.], GOLD, LINE, false);
             let step = match rows.len() {
                 0..=4 => 59.,
                 5 => 48.,
@@ -120,10 +108,12 @@ pub(super) fn render(ui: &mut Canvas, d: &Dialogue, p: &Profile, status: &str, f
             // Leave a margin even for error messages from the local filesystem.
             let label = notice_line(line);
             ui.center(
-                LEFT + 8.,
-                399. - step * n as f32 * 0.5 + step * i as f32,
-                W - 16.,
-                step,
+                [
+                    LEFT + 8.,
+                    399. - step * n as f32 * 0.5 + step * i as f32,
+                    W - 16.,
+                    step,
+                ],
                 14.,
                 if i == 0 || failed { color } else { GOLD },
                 label,
@@ -166,7 +156,7 @@ fn row(ui: &mut Canvas, line: &Line, y: f32, h: f32, selected: Option<bool>) {
     let active = selected == Some(true);
     let mid = y + h * 0.5;
     if active {
-        ui.gradient(LEFT, y, W, h, ACTIVE, Color::srgb_u8(22, 65, 69), false);
+        ui.gradient([LEFT, y, W, h], ACTIVE, Color::srgb_u8(22, 65, 69), false);
         ui.frame(LEFT, y, W, h, JADE.with_alpha(0.62));
         ui.rect(LEFT, y, 3., h, GOLD);
     } else if selected.is_some() {
@@ -213,10 +203,7 @@ fn row(ui: &mut Canvas, line: &Line, y: f32, h: f32, selected: Option<bool>) {
         &line.label,
     );
     ui.right(
-        LEFT + 60.,
-        y,
-        W - 78.,
-        h,
+        [LEFT + 60., y, W - 78., h],
         value_size,
         color(line.tone),
         &line.value,
@@ -228,10 +215,7 @@ fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
     let mut y = 132.;
     ui.text(LEFT, 85., 21., PAPER, &offer.title.label);
     ui.right(
-        LEFT + 250.,
-        84.,
-        W - 252.,
-        32.,
+        [LEFT + 250., 84., W - 252., 32.],
         16.,
         color(offer.title.tone),
         &offer.title.value,
@@ -272,10 +256,7 @@ fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
                     (*label).into()
                 };
                 ui.center(
-                    x,
-                    y,
-                    108.,
-                    34.,
+                    [x, y, 108., 34.],
                     15.,
                     if chosen { PAPER } else { MUTED },
                     text,
@@ -315,7 +296,7 @@ fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
         } else {
             let alert = quote.rows.iter().any(|line| line.tone == Tone::Alert);
             let color = if alert { RED } else { JADE };
-            ui.gradient(LEFT, y + 3., W, 27., color.with_alpha(0.12), INK, false);
+            ui.gradient([LEFT, y + 3., W, 27.], color.with_alpha(0.12), INK, false);
             ui.diamond(LEFT + 15., y + 16., 6., color);
             ui.text(LEFT + 30., y + 7., 15., PAPER, &quote.note);
         }

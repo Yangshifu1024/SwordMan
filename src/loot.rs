@@ -161,19 +161,21 @@ fn fallen<'a>(mobs: &'a [Demon], kills: &[MobId]) -> impl Iterator<Item = &'a De
     })
 }
 
+type LootRecipient<'a> = (
+    &'a Character,
+    &'a mut Visit,
+    &'a mut Hero,
+    &'a mut Progress,
+    &'a mut Quests,
+    &'a mut Bag,
+    &'a mut Journal,
+    Option<&'a mut Pilot>,
+);
+
 pub fn settle(
     input: Res<InputQueue>,
     arenas: Res<crate::scene::Arenas>,
-    mut actors: Query<(
-        &Character,
-        &mut Visit,
-        &mut Hero,
-        &mut Progress,
-        &mut Quests,
-        &mut Bag,
-        &mut Journal,
-        Option<&mut Pilot>,
-    )>,
+    mut actors: Query<LootRecipient>,
 ) {
     if input.paused {
         return;

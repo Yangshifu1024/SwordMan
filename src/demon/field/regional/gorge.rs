@@ -1,6 +1,7 @@
 //! Dark carved stone, violet ink and pale lantern paper. The ink hound has
 //! swept plumes rather than the boar's solid arch of bristles.
 use super::*;
+use crate::court::geometry::mm;
 
 const INK_BLUE: u32 = 0x25213e;
 const STONE: u32 = 0x625879;
@@ -132,7 +133,7 @@ pub(super) fn spirit(s: &mut Stonework, part: Part) {
                 let dir = crate::court::geometry::polar(i as f32 * std::f32::consts::FRAC_PI_4);
                 let center = dir * 0.434 + Vec3::Y * 0.564;
                 shaft(s, dir * 0.344 + Vec3::Y * 0.177, center, 0.03, 0.035, INK);
-                shaft(s, center, dir * 0.318 + Vec3::Y * 0.91, 0.035, 0.027, INK);
+                shaft(s, center, dir * mm(318) + Vec3::Y * 0.91, 0.035, 0.027, INK);
             }
             let socket = vec3(0.411, 0.578, 0.);
             shaft(

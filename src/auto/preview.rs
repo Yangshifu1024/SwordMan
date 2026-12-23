@@ -31,16 +31,20 @@ pub(crate) fn install(app: &mut App) {
 
 fn drive(
     mut frame: Local<usize>,
-    mut commands: Commands,
-    mut window: Single<&mut Window>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    (mut window, mut keys, mut mouse): (
+        Single<&mut Window>,
+        ResMut<ButtonInput<KeyCode>>,
+        ResMut<ButtonInput<MouseButton>>,
+    ),
     settings: Res<Settings>,
     mut arenas: ResMut<Arenas>,
     actor: Single<(&mut Hero, &mut Visit, &mut Bag, &mut Progress, &Pilot), With<LocalPlayer>>,
     buttons: Query<(&Action, &UiGlobalTransform)>,
-    pending: Query<(), With<Screenshot>>,
-    mut exit: MessageWriter<AppExit>,
+    (mut commands, pending, mut exit): (
+        Commands,
+        Query<(), With<Screenshot>>,
+        MessageWriter<AppExit>,
+    ),
 ) {
     let (mut hero, mut visit, mut bag, mut progress, pilot) = actor.into_inner();
     let i = *frame;

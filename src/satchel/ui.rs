@@ -5,7 +5,7 @@ use crate::{
     progression::{Progress, Stats},
     quests::{Quest, Quests, Stage},
 };
-use bevy::ui::FocusPolicy;
+use bevy::{ecs::system::SystemParam, ui::FocusPolicy};
 
 const INK: Color = Color::srgb_u8(10, 30, 40);
 const TILE: Color = Color::srgb_u8(23, 54, 64);
@@ -503,38 +503,47 @@ fn filter_hint(bag: &Bag, index: usize) -> String {
     format!("{}    ·    被{blocked}规则过滤", item.name())
 }
 
+#[derive(SystemParam)]
+struct BagWidgets<'w, 's> {
+    book: Single<'w, 's, &'static mut UiTransform, With<Book>>,
+    sheet: Single<'w, 's, &'static mut Node, With<Sheet>>,
+    pages: Query<'w, 's, (&'static Page, &'static mut Node), Without<Sheet>>,
+    controls: Query<
+        'w,
+        's,
+        (
+            &'static Action,
+            &'static RelativeCursorPosition,
+            &'static mut BackgroundColor,
+            &'static mut BorderColor,
+        ),
+    >,
+    captions: Query<'w, 's, (&'static Caption, &'static mut Text, &'static mut TextColor)>,
+    icons: Query<'w, 's, (&'static Icon, &'static mut ImageNode)>,
+}
+
 fn draw(
     settings: Res<crate::settings::Settings>,
     panels: Res<Panels>,
     state: Res<Selection>,
     local: Single<(&Bag, &Progress, &Hero, &Quests), With<LocalPlayer>>,
     window: Single<&Window>,
-    mut book: Single<&mut UiTransform, With<Book>>,
     art: Res<icons::Icons>,
-    mut sheet: Single<&mut Node, With<Sheet>>,
-    mut pages: Query<(&Page, &mut Node), Without<Sheet>>,
-    mut controls: Query<(
-        &Action,
-        &RelativeCursorPosition,
-        &mut BackgroundColor,
-        &mut BorderColor,
-    )>,
-    mut captions: Query<(&Caption, &mut Text, &mut TextColor)>,
-    mut icons: Query<(&Icon, &mut ImageNode)>,
+    mut ui: BagWidgets,
 ) {
     let opened = panels.bag_open();
     let visible = |yes| if yes { Display::Flex } else { Display::None };
-    if sheet.display != visible(opened) {
-        sheet.display = visible(opened);
+    if ui.sheet.display != visible(opened) {
+        ui.sheet.display = visible(opened);
     }
     if !opened {
         return;
     }
     let scale = book_scale(window.resolution.size());
-    if book.scale.x != scale {
-        book.scale = Vec2::splat(scale);
+    if ui.book.scale.x != scale {
+        ui.book.scale = Vec2::splat(scale);
     }
-    for (page, mut node) in &mut pages {
+    for (page, mut node) in &mut ui.pages {
         let display = visible(page.0 == state.filtering);
         if node.display != display {
             node.display = display;
@@ -552,7 +561,7 @@ fn draw(
     let item = selected.map(|s| s.item);
     let locked = item.is_some_and(|i| bag.locked.contains(&i));
     let medicine = item.is_some_and(|i| i.category() == Category::Consumable);
-    for (action, hover, mut surface, mut edge) in &mut controls {
+    for (action, hover, mut surface, mut edge) in &mut ui.controls {
         let (lit, focus, disabled) = match *action {
             Action::Category(i) => (i == state.tab, false, false),
             Action::Filters(active) => (state.filtering == active, false, false),
@@ -590,7 +599,7 @@ fn draw(
         edge.set_if_neq(BorderColor::all(border));
         surface.set_if_neq(BackgroundColor(color));
     }
-    for (icon, mut image) in &mut icons {
+    for (icon, mut image) in &mut ui.icons {
         let entry = match *icon {
             Icon::Cell(i) => slots[i].map(|s| s.item),
             Icon::Selected => item,
@@ -608,7 +617,7 @@ fn draw(
             image.image = art.0[&entry].clone();
         }
     }
-    for (caption, mut text, mut color) in &mut captions {
+    for (caption, mut text, mut color) in &mut ui.captions {
         use KeyCode::*;
         let mut tint = color.0;
         let value = match *caption {

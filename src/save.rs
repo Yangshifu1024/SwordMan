@@ -195,21 +195,20 @@ pub fn install(app: &mut App) {
         .add_systems(Last, checkpoint.run_if(not(resource_exists::<Login>)));
 }
 
+type RestorePlayer<'a> = (
+    &'a mut Character,
+    &'a mut Hero,
+    &'a mut Visit,
+    &'a mut Progress,
+    &'a mut crate::inventory::Bag,
+    &'a mut crate::quests::Quests,
+    &'a mut crate::auto::Pilot,
+);
+
 fn restore(
     mut session: ResMut<Session>,
     mut panels: ResMut<Panels>,
-    actor: Single<
-        (
-            &mut Character,
-            &mut Hero,
-            &mut Visit,
-            &mut Progress,
-            &mut crate::inventory::Bag,
-            &mut crate::quests::Quests,
-            &mut crate::auto::Pilot,
-        ),
-        With<LocalPlayer>,
-    >,
+    actor: Single<RestorePlayer, With<LocalPlayer>>,
 ) {
     if session.active || session.name.is_none() {
         return;
@@ -241,23 +240,21 @@ fn restore(
     session.active = true;
 }
 
+type CheckpointPlayer<'a> = (
+    &'a Character,
+    &'a Hero,
+    &'a Visit,
+    &'a Progress,
+    &'a crate::inventory::Bag,
+    &'a crate::quests::Quests,
+    &'a mut crate::auto::Pilot,
+);
+
 fn checkpoint(
     mut session: ResMut<Session>,
     mut panels: ResMut<Panels>,
-    actor: Single<
-        (
-            &Character,
-            &Hero,
-            &Visit,
-            &Progress,
-            &crate::inventory::Bag,
-            &crate::quests::Quests,
-            &mut crate::auto::Pilot,
-        ),
-        With<LocalPlayer>,
-    >,
-    time: Res<Time<Real>>,
-    mut last: Local<f64>,
+    actor: Single<CheckpointPlayer, With<LocalPlayer>>,
+    (time, mut last): (Res<Time<Real>>, Local<f64>),
     mut queue: Option<ResMut<crate::input::InputQueue>>,
     mut halt: Option<ResMut<crate::auto::Halt>>,
     mut exit: MessageReader<AppExit>,
@@ -320,14 +317,12 @@ fn checkpoint(
 }
 
 fn preview(
-    mut frame: Local<u32>,
-    boot: Option<Res<crate::loading::Loading>>,
-    login: Option<Res<Login>>,
+    (mut frame, mut quitting): (Local<u32>, Local<bool>),
+    (boot, login): (Option<Res<crate::loading::Loading>>, Option<Res<Login>>),
     mut keys: ResMut<ButtonInput<KeyCode>>,
     session: Res<Session>,
     mut cmd: Commands,
     pending: Query<(), With<Screenshot>>,
-    mut quitting: Local<bool>,
     mut window: Single<&mut Window>,
 ) {
     use KeyCode::*;

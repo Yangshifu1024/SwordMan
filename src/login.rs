@@ -195,30 +195,35 @@ impl Login {
 #[derive(Component)]
 struct Screen(Vec2);
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct LoginInput<'w, 's> {
+    focus: ResMut<'w, InputFocus>,
+    field: Single<'w, 's, (Entity, &'static mut EditableText), With<ui::NameField>>,
+    controls: Query<'w, 's, (&'static Control, &'static RelativeCursorPosition)>,
+    ime: MessageReader<'w, 's, Ime>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    window: Single<'w, 's, &'static Window>,
+    recording: Option<Res<'w, crate::demo::Recording>>,
+}
+
 fn interact(
     mut cmd: Commands,
     mut state: ResMut<Login>,
     mut session: ResMut<Session>,
-    mut focus: ResMut<InputFocus>,
-    field: Single<(Entity, &mut EditableText), With<ui::NameField>>,
+    mut input: LoginInput,
     screen: Single<Entity, With<Screen>>,
-    controls: Query<(&Control, &RelativeCursorPosition)>,
-    mut ime: MessageReader<Ime>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    window: Single<&Window>,
-    recording: Option<Res<crate::demo::Recording>>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let (entity, mut text) = field.into_inner();
+    let (entity, mut text) = input.field.into_inner();
     // The commit and the Enter used to choose a candidate can arrive in
     // either order. is_composing() alone is already false after the commit.
     let mut composing = text.is_composing();
-    for event in ime.read() {
+    for event in input.ime.read() {
         composing |= matches!(event, Ime::Commit { .. } | Ime::Preedit { .. });
     }
-    if !window.focused && recording.is_none() {
+    if !input.window.focused && input.recording.is_none() {
         return;
     }
     if state.mode.editing() && state.quit_from.is_none() {
@@ -229,8 +234,9 @@ fn interact(
         }
     }
 
-    let clicked = if mouse.just_pressed(MouseButton::Left) {
-        controls
+    let clicked = if input.mouse.just_pressed(MouseButton::Left) {
+        input
+            .controls
             .iter()
             .find(|(c, pos)| pos.cursor_over && state.controls().contains(c))
             .map(|(c, _)| *c)
@@ -238,7 +244,7 @@ fn interact(
         None
     };
     use Control::*;
-    match state.action(&keys, composing, clicked) {
+    match state.action(&input.keys, composing, clicked) {
         Some(Exit) => {
             exit.write(AppExit::Success);
             return;
@@ -287,7 +293,7 @@ fn interact(
                     state.sync(&session);
                 }
                 Ok(()) => {
-                    focus.clear();
+                    input.focus.clear();
                     cmd.entity(*screen).despawn();
                     cmd.remove_resource::<Login>();
                     return;
@@ -297,11 +303,11 @@ fn interact(
         None => {}
     }
     if state.focus == Field {
-        if focus.get() != Some(entity) {
-            focus.set(entity, FocusCause::Navigated);
+        if input.focus.get() != Some(entity) {
+            input.focus.set(entity, FocusCause::Navigated);
         }
-    } else if focus.get() == Some(entity) {
-        focus.clear();
+    } else if input.focus.get() == Some(entity) {
+        input.focus.clear();
     }
 }
 

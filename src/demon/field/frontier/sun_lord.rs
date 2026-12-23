@@ -2,7 +2,7 @@
 //! wheel on the torso and the small seal on the free hand, so their
 //! silhouettes stay separate even while the blade sweeps across the front.
 use super::*;
-use crate::wild::species::Area;
+use crate::{court::geometry::mm, wild::species::Area};
 
 const LAPIS: u32 = 0x163454;
 const TURQUOISE: u32 = 0x0b7979;
@@ -132,7 +132,7 @@ pub(super) fn draw(s: &mut Stonework, part: Part) {
         }
         Part::Arm(_) => {
             let seal = GRIP + Vec3::Y * 0.267;
-            hoop(s, seal, Vec3::Y, Vec3::Z, 0.318, 0.083, GOLD);
+            hoop(s, seal, Vec3::Y, Vec3::Z, mm(318), 0.083, GOLD);
             shaft(s, seal - Vec3::Y * 0.298, seal, 0.051, 0.054, TURQUOISE);
             shaft(
                 s,

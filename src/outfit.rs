@@ -189,19 +189,20 @@ pub fn install(app: &mut App) {
     app.add_systems(Update, (equip, drift).chain());
 }
 
+type EquipmentSlot<'a> = (
+    Entity,
+    &'a Slot,
+    &'a mut Transform,
+    Option<&'a ChildOf>,
+    Option<&'a Worn>,
+    Option<&'a RenderLayers>,
+);
+
 fn equip(
     mut cmd: Commands,
     player: Single<(&Progress, &Bag), With<LocalPlayer>>,
-    mut slots: Query<(
-        Entity,
-        &Slot,
-        &mut Transform,
-        Option<&ChildOf>,
-        Option<&Worn>,
-        Option<&RenderLayers>,
-    )>,
-    children: Query<&Children>,
-    names: Query<&Name>,
+    mut slots: Query<EquipmentSlot>,
+    (children, names): (Query<&Children>, Query<&Name>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut wardrobe: Local<Wardrobe>,

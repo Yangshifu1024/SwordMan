@@ -384,8 +384,7 @@ pub(super) fn spawn(
 }
 
 pub(super) fn draw(
-    login: Res<Login>,
-    session: Res<Session>,
+    (login, session): (Res<Login>, Res<Session>),
     window: Single<&Window>,
     screen: Single<(&Screen, &mut ImageNode)>,
     field: Single<&EditableText, With<NameField>>,

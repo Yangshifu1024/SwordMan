@@ -16,6 +16,7 @@ use crate::{
 };
 use bevy::{
     asset::RenderAssetUsages,
+    ecs::system::SystemParam,
     image::{CompressedImageFormats, ImageFormat, ImageSampler, ImageType},
     prelude::*,
     ui::{AngularColorStop, ConicGradient},
@@ -373,26 +374,29 @@ fn mask(fraction: f32) -> BackgroundGradient {
     .into()
 }
 
+type HudPlayer<'a> = (
+    &'a Character,
+    &'a Hero,
+    &'a Visit,
+    &'a Progress,
+    &'a Bag,
+    &'a Journal,
+    &'a crate::quests::Quests,
+);
+
+#[derive(SystemParam)]
+struct ActionBar<'w, 's> {
+    symbols: Query<'w, 's, (&'static Symbol, &'static mut ImageNode)>,
+    slots: Query<'w, 's, (&'static Slot, &'static mut BorderColor)>,
+    shades: Query<'w, 's, (&'static Shade, &'static mut BackgroundGradient)>,
+}
+
 fn update(
-    icons: Res<Emblems>,
-    medicines: Res<MedicineIcons>,
-    mut symbols: Query<(&Symbol, &mut ImageNode)>,
-    player: Single<
-        (
-            &Character,
-            &Hero,
-            &Visit,
-            &Progress,
-            &Bag,
-            &Journal,
-            &crate::quests::Quests,
-        ),
-        With<LocalPlayer>,
-    >,
+    (icons, medicines): (Res<Emblems>, Res<MedicineIcons>),
+    mut bar: ActionBar,
+    player: Single<HudPlayer, With<LocalPlayer>>,
     arenas: Res<Arenas>,
     settings: Res<Settings>,
-    mut slots: Query<(&Slot, &mut BorderColor)>,
-    mut shades: Query<(&Shade, &mut BackgroundGradient)>,
     mut meters: Query<(&Meter, &mut Node), Without<Field>>,
     mut fields: Query<(&Field, &mut Text, &mut Node, &mut TextColor, &mut TextFont)>,
 ) {
@@ -444,7 +448,7 @@ fn update(
             node.width = percent(100. * f);
         }
     }
-    for (Symbol(i), mut img) in &mut symbols {
+    for (Symbol(i), mut img) in &mut bar.symbols {
         let handle = if *i == 4 {
             &medicines.0[&bag.quick]
         } else {
@@ -462,7 +466,7 @@ fn update(
             img.color = tint;
         }
     }
-    for (Slot(i), mut border) in &mut slots {
+    for (Slot(i), mut border) in &mut bar.slots {
         border.set_if_neq(BorderColor::all(if *i == 0 && chain {
             GOLD
         } else if disabled(*i) {
@@ -471,7 +475,7 @@ fn update(
             Color::srgb_u8(58, 106, 104)
         }));
     }
-    for (Shade(i), mut shade) in &mut shades {
+    for (Shade(i), mut shade) in &mut bar.shades {
         let f = match *i {
             5 => cast,
             4 => cooldown(*i) as f32 / MEDICINE_TICKS as f32,

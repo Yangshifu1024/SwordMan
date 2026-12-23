@@ -205,20 +205,19 @@ pub struct ClientState<'w, 's> {
     recording: Option<Res<'w, Recording>>,
 }
 
+type InputActor<'a> = (
+    Entity,
+    &'a Character,
+    &'a InputCursor,
+    &'a mut Visit,
+    Option<&'a mut Pilot>,
+);
+
 pub fn read_keys(
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<Settings>,
     mut client: ClientState,
-    local: Single<
-        (
-            Entity,
-            &Character,
-            &InputCursor,
-            &mut Visit,
-            Option<&mut Pilot>,
-        ),
-        With<LocalPlayer>,
-    >,
+    local: Single<InputActor<'_>, With<LocalPlayer>>,
     mut heroes: Query<&mut Hero>,
     mut keyboard: Local<Keyboard>,
     mut queue: ResMut<InputQueue>,

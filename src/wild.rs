@@ -590,9 +590,11 @@ mod tests {
         }
         let center = Region::Chama.origin().xz() + STATION;
         let mut previous = 0;
-        for pair in full.mobs[CAPACITY_LIMIT..].chunks_exact(2) {
-            let d = pair[0].pos.xz() - center;
-            let opposite = pair[1].pos.xz() - center;
+        let (pairs, rest) = full.mobs[CAPACITY_LIMIT..].as_chunks::<2>();
+        assert!(rest.is_empty());
+        for [a, b] in pairs {
+            let d = a.pos.xz() - center;
+            let opposite = b.pos.xz() - center;
             assert!((d + opposite).length() < 0.0001);
             let x = (d.x / 0.39).round() as i32;
             let row = (d.y / (0.39 * 3_f32.sqrt())).round() as i32;

@@ -56,7 +56,7 @@ fn show(
         return;
     }
     let (name, actors, level) = GROUPS[n / 75 % GROUPS.len()];
-    if n % 75 == 0 {
+    if n.is_multiple_of(75) {
         if n / 75 == GROUPS.len() {
             settings.quality = Quality {
                 aa: Aa::Off,

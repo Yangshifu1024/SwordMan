@@ -54,7 +54,7 @@ fn write_error(error: io::Error) -> String {
 
 impl Store for FileStore {
     fn load(&self, id: CharacterId) -> Result<Option<Record>, String> {
-        let bytes = match read(&self.path(id)) {
+        let bytes = match read(self.path(id).as_path()) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("角色存档读取失败（{e}）")),

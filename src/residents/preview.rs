@@ -26,8 +26,7 @@ fn advance(
     player: Single<(&mut Hero, &mut Visit), With<LocalPlayer>>,
     mut actors: Query<(&Resident, &mut Transform)>,
     mut parts: Query<(&mut Transform, &mut Visibility), Without<Resident>>,
-    pending: Query<(), With<Screenshot>>,
-    mut exit: MessageWriter<AppExit>,
+    (pending, mut exit): (Query<(), With<Screenshot>>, MessageWriter<AppExit>),
 ) {
     let (mut hero, mut visit) = player.into_inner();
     let shot = *frame / 12;

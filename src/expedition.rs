@@ -270,14 +270,12 @@ pub fn install(app: &mut App) {
 }
 fn advance(
     tour: Res<Tour>,
-    mut frame: Local<u32>,
-    mut warning: Local<Option<u32>>,
+    (mut frame, mut warning): (Local<u32>, Local<Option<u32>>),
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut cmd: Commands,
     mut arenas: ResMut<Arenas>,
     local: Single<(&mut Hero, &mut Visit, &mut Progress), With<LocalPlayer>>,
-    pending: Query<(), With<Screenshot>>,
-    mut exit: MessageWriter<AppExit>,
+    (pending, mut exit): (Query<(), With<Screenshot>>, MessageWriter<AppExit>),
 ) {
     let (mut h, mut v, mut p) = local.into_inner();
     *frame += 1;

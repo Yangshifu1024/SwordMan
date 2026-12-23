@@ -4,6 +4,7 @@ mod landscape;
 use crate::view::WorldCamera;
 use bevy::{
     camera::visibility::NoFrustumCulling,
+    ecs::system::SystemParam,
     light::NotShadowCaster,
     mesh::PrimitiveTopology,
     prelude::*,
@@ -120,39 +121,56 @@ fn report(mut main: ResMut<MainWorld>, cache: Res<PipelineCache>) {
     boot.rendered(cache.pipelines().count(), ready);
 }
 
+#[derive(SystemParam)]
+struct WarmScene<'w, 's> {
+    assets: Res<'w, AssetServer>,
+    meshes: Query<'w, 's, &'static Mesh3d>,
+    probes: Query<'w, 's, Entity, With<WarmEffect>>,
+    grip: Query<'w, 's, (), With<crate::feedback::Grip>>,
+    world: Single<
+        'w,
+        's,
+        (
+            &'static mut Camera,
+            &'static bevy::camera::visibility::VisibleEntities,
+        ),
+        With<WorldCamera>,
+    >,
+}
+
+#[derive(SystemParam)]
+struct LoadingScreen<'w, 's> {
+    camera: Query<'w, 's, Entity, With<Camera2d>>,
+    cover: Single<'w, 's, Entity, With<Cover>>,
+    bar: Single<'w, 's, &'static mut Node, With<Fill>>,
+    label: Single<'w, 's, (&'static mut Text, &'static Status)>,
+}
+
 fn advance(
     mut cmd: Commands,
     mut boot: ResMut<Loading>,
-    assets: Res<AssetServer>,
-    meshes: Query<&Mesh3d>,
-    probes: Query<Entity, With<WarmEffect>>,
-    grip: Query<(), With<crate::feedback::Grip>>,
-    camera: Query<Entity, With<Camera2d>>,
-    mut world: Single<(&mut Camera, &bevy::camera::visibility::VisibleEntities), With<WorldCamera>>,
+    mut scene: WarmScene,
     mut clock: ResMut<Time<Virtual>>,
-    cover: Single<Entity, With<Cover>>,
-    mut bar: Single<&mut Node, With<Fill>>,
-    mut label: Single<(&mut Text, &Status)>,
-    keys: Res<ButtonInput<KeyCode>>,
-    login: Option<Res<crate::login::Login>>,
+    mut screen: LoadingScreen,
+    (keys, login): (Res<ButtonInput<KeyCode>>, Option<Res<crate::login::Login>>),
     mut exit: MessageWriter<AppExit>,
 ) {
-    let (world, visible) = &mut *world;
+    let (world, visible) = &mut *scene.world;
     let world_visible = visible
         .iter(std::any::TypeId::of::<Mesh3d>())
-        .any(|id| !probes.contains(*id));
-    let models = !grip.is_empty()
-        && meshes
-            .iter()
-            .all(|mesh| mesh.0.path().is_none() || assets.is_loaded_with_dependencies(mesh.0.id()));
-    let (text, Status(zh)) = &mut *label;
+        .any(|id| !scene.probes.contains(*id));
+    let models = !scene.grip.is_empty()
+        && scene.meshes.iter().all(|mesh| {
+            mesh.0.path().is_none() || scene.assets.is_loaded_with_dependencies(mesh.0.id())
+        });
+    let (text, Status(zh)) = &mut *screen.label;
     let mut update = |cn: &str, en: &str, pct: f32| {
         let caption = if *zh { cn } else { en };
         if text.0 != caption {
             text.0 = caption.to_owned();
         }
-        if bar.width != percent(pct) {
-            bar.width = percent(pct);
+        if screen.bar.width != percent(pct) {
+            screen.bar.width = percent(pct);
         }
     };
     if boot.launch.elapsed().as_secs() >= 30
@@ -179,7 +197,7 @@ fn advance(
         if !models || boot.stable < 2 {
             return;
         }
-        cmd.entity(camera.single().unwrap()).despawn();
+        cmd.entity(screen.camera.single().unwrap()).despawn();
         world.is_active = true;
         boot.scene = true;
         boot.stable = 0;
@@ -213,10 +231,10 @@ fn advance(
             boot.frames,
             boot.pipelines
         );
-        for probe in &probes {
+        for probe in &scene.probes {
             cmd.entity(probe).despawn();
         }
-        cmd.entity(*cover).despawn();
+        cmd.entity(*screen.cover).despawn();
         cmd.remove_resource::<Loading>();
         clock.unpause();
     }

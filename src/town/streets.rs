@@ -288,7 +288,7 @@ impl Town {
         ] {
             s.taper(y(h), y(h + b), r, k, 8, tint);
         }
-        if i % 3 == 0 {
+        if i.is_multiple_of(3) {
             s.taper(y(1.48), y(1.79), 0.49, 0.052, 10, 0xd79b4d);
         } else {
             s.taper(y(1.46), y(1.71), 0.14, 0.1, 7, DARK);

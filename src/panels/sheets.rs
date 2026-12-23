@@ -26,10 +26,7 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         format!("Lv.{}   ·   巅峰  {}", progress.level, progress.prestige),
     );
     ui.right(
-        604.,
-        22.,
-        226.,
-        36.,
+        [604., 22., 226., 36.],
         16.,
         GOLD,
         format!("随身银钱     {}  金", p.bag.gold),
@@ -37,10 +34,7 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
     ui.model(28., 86., 314.);
     ui.rect(28., 400., 314., 22., DARK);
     ui.center(
-        28.,
-        400.,
-        314.,
-        22.,
+        [28., 400., 314., 22.],
         13.,
         MUTED,
         "←     按住左键拖动旋转     →",
@@ -48,7 +42,7 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
     ui.frame(28., 86., 314., 336., LINE);
     ui.rect(41., 86., 28., 58., Color::srgb_u8(152, 54, 36));
     ui.frame(44., 89., 22., 52., Color::srgb_u8(239, 156, 113));
-    ui.center(41., 88., 28., 54., 17., PAPER, "剑\n客");
+    ui.center([41., 88., 28., 54.], 17., PAPER, "剑\n客");
     for (n, product) in SEALS
         .into_iter()
         .filter(|k| p.bag.unlocked.contains(k))
@@ -77,7 +71,12 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
     {
         let y = 86. + j as f32 * 46.;
         ui.text(x, y, 16., PAPER, title);
-        ui.right(567., y, 267., 20., 16., color, format!("{now}   /   {max}"));
+        ui.right(
+            [567., y, 267., 20.],
+            16.,
+            color,
+            format!("{now}   /   {max}"),
+        );
         ui.bar(x, y + 26., 468., 6., now as f32 / max as f32, color);
     }
     for (i, (id, name, value)) in [
@@ -95,10 +94,10 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         let y = 181. + (i / 3) as f32 * 46.;
         ui.image(x, y + 6., 30., 30., ui.glyph(id));
         ui.text(x + 36., y + 12., 14., MUTED, name);
-        ui.right(x + 81., y, 66., 42., 16., PAPER, value);
+        ui.right([x + 81., y, 66., 42.], 16., PAPER, value);
         ui.rect(x, y + 42., 147., 1., LINE);
     }
-    ui.gradient(x, 292., 470., 72., PANEL, INK, false);
+    ui.gradient([x, 292., 470., 72.], PANEL, INK, false);
     ui.image(
         x + 10.,
         298.,
@@ -135,10 +134,7 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         format!("{}  点可用", progress.points()),
     );
     ui.right(
-        550.,
-        386.,
-        280.,
-        29.,
+        [550., 386., 280., 29.],
         16.,
         PAPER,
         format!(
@@ -182,19 +178,13 @@ pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, fa
         .join(" ");
     ui.title(&heading, "四篇十六门");
     ui.right(
-        405.,
-        22.,
-        245.,
-        34.,
+        [405., 22., 245., 34.],
         16.,
         MUTED,
         format!("已修   {} 点", p.spent()),
     );
     ui.right(
-        652.,
-        21.,
-        178.,
-        35.,
+        [652., 21., 178., 35.],
         18.,
         GOLD,
         format!("可用   {} 点", p.points()),
@@ -205,10 +195,7 @@ pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, fa
         ui.frame(28., y, 35., 76., LINE);
         let mut name = def.chapters[j].chars();
         ui.center(
-            28.,
-            y,
-            35.,
-            76.,
+            [28., y, 35., 76.],
             17.,
             TRIM[j],
             format!("{}\n{}", name.next().unwrap(), name.next().unwrap()),
@@ -230,19 +217,13 @@ pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, fa
         ui.frame(x, y, 121., 76., if marked { GOLD } else { LINE });
         ui.image(x + 9., y + 6., 35., 35., ui.glyph(i));
         ui.right(
-            x + 44.,
-            y + 9.,
-            65.,
-            26.,
+            [x + 44., y + 9., 65., 26.],
             14.,
             color,
             format!("{rank} / {MAX_RANK}"),
         );
         ui.center(
-            x,
-            y + 38.,
-            121.,
-            28.,
+            [x, y + 38., 121., 28.],
             15.,
             if marked { PAPER } else { color },
             name,
@@ -258,16 +239,13 @@ pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, fa
         ui.hit(x, y, 121., 76., Action::Train(i));
     }
     let x = 594.;
-    ui.gradient(x, 88., 242., 331., PANEL, INK, true);
+    ui.gradient([x, 88., 242., 331.], PANEL, INK, true);
     ui.frame(x, 88., 242., 331., LINE);
     ui.image(x + 79., 98., 84., 84., ui.glyph(sel));
-    ui.center(x, 184., 242., 32., 23., PAPER, def.qigong[sel]);
+    ui.center([x, 184., 242., 32.], 23., PAPER, def.qigong[sel]);
     let rank = p.qigong[sel];
     ui.center(
-        x,
-        222.,
-        242.,
-        21.,
+        [x, 222., 242., 21.],
         14.,
         TRIM[sel / 4],
         format!("{}篇    ·    第 {} 重", def.chapters[sel / 4], rank),
@@ -281,7 +259,7 @@ pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, fa
             if i < rank { GOLD } else { LINE },
         );
     }
-    ui.center(x, 275., 242., 25., 15., MUTED, def.traits[sel]);
+    ui.center([x, 275., 242., 25.], 15., MUTED, def.traits[sel]);
     let mut next = p.clone();
     let preview = if rank == MAX_RANK {
         format!("{}    已满", effect(sel, profile.school.stats(p)))
@@ -293,16 +271,13 @@ pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, fa
             effect(sel, profile.school.stats(&next))
         )
     };
-    ui.center(x, 306., 242., 27., 19., JADE, preview);
+    ui.center([x, 306., 242., 27.], 19., JADE, preview);
     if p.points() > 0 && rank < MAX_RANK {
         ui.primary(x + 20., 356., 202., "Enter   修炼一重  ·  1 点");
     } else {
         ui.rect(x + 20., 356., 202., 38., PANEL);
         ui.center(
-            x + 20.,
-            356.,
-            202.,
-            38.,
+            [x + 20., 356., 202., 38.],
             15.,
             MUTED,
             if rank == MAX_RANK {
@@ -347,10 +322,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         .count();
     ui.title("江 湖 委 托", p.city.title());
     ui.right(
-        380.,
-        22.,
-        450.,
-        32.,
+        [380., 22., 450., 32.],
         16.,
         GOLD,
         format!(
@@ -392,8 +364,8 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
             if focused { PAPER } else { MUTED },
             d.name,
         );
-        ui.right(185., y, 57., 49., 13., MUTED, format!("Lv.{}", d.level));
-        ui.right(250., y, 60., 49., 14., color, tag);
+        ui.right([185., y, 57., 49.], 13., MUTED, format!("Lv.{}", d.level));
+        ui.right([250., y, 60., 49.], 14., color, tag);
         ui.hit(28., y, 298., 49., Action::Inspect(i));
     }
     let d = selected.details();
@@ -402,10 +374,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
     ui.rect(x, 88., 490., 329., INK);
     ui.scene(x, 88., 490., 85., Rect::new(235., 317., 1085., 465.));
     ui.gradient(
-        x,
-        88.,
-        490.,
-        85.,
+        [x, 88., 490., 85.],
         DARK,
         Color::srgba_u8(17, 40, 45, 28),
         false,
@@ -415,7 +384,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
     if tracked == Some(selected) {
         ui.rect(711., 104., 102., 27., INK.with_alpha(0.84));
         ui.frame(711., 104., 102., 27., GOLD);
-        ui.center(711., 104., 102., 27., 14., GOLD, "正在追踪");
+        ui.center([711., 104., 102., 27.], 14., GOLD, "正在追踪");
     }
     ui.text(
         369.,
@@ -426,10 +395,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
     );
     ui.text(369., 192., 14., MUTED, "委托目标");
     ui.right(
-        554.,
-        184.,
-        260.,
-        31.,
+        [554., 184., 260., 31.],
         14.,
         JADE,
         format!("{}   ·   {}", d.npc.at(p.city).1, d.npc.at(p.city).0),
@@ -441,10 +407,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         _ => 0,
     };
     ui.right(
-        660.,
-        216.,
-        152.,
-        32.,
+        [660., 216., 152., 32.],
         17.,
         GOLD,
         format!("{}  /  {}", count, d.target),
@@ -479,7 +442,7 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
                 ),
                 Ok(()) => ("可领取全部酬谢".into(), JADE),
             };
-        ui.right(508., 331., 304., 26., 14., color, line);
+        ui.right([508., 331., 304., 26.], 14., color, line);
     }
     ui.text(
         369.,

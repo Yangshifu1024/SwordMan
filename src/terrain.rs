@@ -12,7 +12,7 @@ mod structures;
 mod sun;
 
 use crate::{
-    court::geometry::{Stonework, polar},
+    court::geometry::{Stonework, mm, polar},
     scene::Region,
 };
 use avian3d::prelude::*;
@@ -420,7 +420,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
                 Region::Dunes if r < 0.41 => (Cliff, 2.9, 0.82 + rand() * 0.54),
                 Region::Dunes => continue,
                 Region::Sun if r < 0.22 => (SunColumn, 1.64, 1.4 + rand() * 4.2),
-                Region::Sun if r < 0.74 => (Cliff, 3.14, 1.2 + rand() * 2.2),
+                Region::Sun if r < 0.74 => (Cliff, mm(3140), 1.2 + rand() * 2.2),
                 Region::Sun => continue,
                 _ if r < 0.4 => (Rock, 2.8, 1.1 + rand() * 2.),
                 _ if r > 0.88 => (Gold, 0.52, 4.2 + rand()),

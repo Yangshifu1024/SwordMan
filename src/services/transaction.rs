@@ -231,7 +231,6 @@ impl Customer<'_> {
 
     /// A resupply trip has a per-visit cap. A normal Buy order instead requires
     /// the exact requested quantity. No substitution, bundle or sale is allowed.
-
     pub fn restock(&self, session: &Session, medicine: Item, cap: u32) -> Result<Ticket, String> {
         let product = stock(Npc::Herbalist, self.visit.scene)
             .iter()

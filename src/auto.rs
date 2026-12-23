@@ -241,24 +241,23 @@ fn after_combat(mut actor: Query<(&mut Pilot, &mut Hero), With<LocalPlayer>>) {
     }
 }
 
+type ControlledActor<'a> = (
+    &'a mut Pilot,
+    &'a mut Character,
+    &'a InputCursor,
+    &'a mut Visit,
+    &'a mut Hero,
+    &'a mut Progress,
+    &'a mut Quests,
+    &'a mut Bag,
+);
+
 fn control(
     mut queue: ResMut<InputQueue>,
     mut halt: ResMut<Halt>,
     mut arenas: ResMut<Arenas>,
     mut session: Option<ResMut<Session>>,
-    mut actor: Query<
-        (
-            &mut Pilot,
-            &mut Character,
-            &InputCursor,
-            &mut Visit,
-            &mut Hero,
-            &mut Progress,
-            &mut Quests,
-            &mut Bag,
-        ),
-        With<LocalPlayer>,
-    >,
+    mut actor: Query<ControlledActor<'_>, With<LocalPlayer>>,
 ) {
     let Ok((
         mut bot,
@@ -432,10 +431,12 @@ fn control(
 
 #[test]
 fn save_preserves_preferences_and_totals_but_never_restarts_or_doubles_a_run() {
-    let mut p = Pilot::default();
-    p.radius = 32;
-    p.limit = 5;
-    p.manual_ticks = 125;
+    let mut p = Pilot {
+        radius: 32,
+        limit: 5,
+        manual_ticks: 125,
+        ..default()
+    };
     p.toggle();
     p.stats.ticks = 3600;
     p.stats.gold = 120;

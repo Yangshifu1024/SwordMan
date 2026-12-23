@@ -200,8 +200,7 @@ fn bind(
     mut cmd: Commands,
     children: Query<&Children>,
     roots: Query<&Kestrel>,
-    gltfs: Res<Assets<Gltf>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    (gltfs, mut graphs): (Res<Assets<Gltf>>, ResMut<Assets<AnimationGraph>>),
     players: Query<(), With<AnimationPlayer>>,
     joints: Query<(&Name, Option<&AnimationTargetId>)>,
 ) {

@@ -22,7 +22,7 @@ use crate::{
     settings::Menu,
     town::Visit,
 };
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -457,14 +457,16 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
     });
 }
 
+type NoticePart<T> = (With<T>, Without<NoticeHeading>);
+
 fn toast(
     mut panels: ResMut<Panels>,
     time: Res<Time>,
     menu: Res<Menu>,
     local: Single<&Visit, With<LocalPlayer>>,
-    root: Single<&mut Node, (With<Notice>, Without<NoticeHeading>)>,
+    root: Single<&mut Node, NoticePart<Notice>>,
     heading: Single<(&mut Node, &mut Text), With<NoticeHeading>>,
-    body: Single<(&mut Text, &mut TextColor), (With<NoticeBody>, Without<NoticeHeading>)>,
+    body: Single<(&mut Text, &mut TextColor), NoticePart<NoticeBody>>,
 ) {
     // Reading a panel or the map should not consume a level-up notification.
     let hidden = panels.page.is_some() || menu.blocks_game() || local.map;
@@ -520,17 +522,31 @@ struct Sheet {
     failed: bool,
     settings: crate::settings::Settings,
 }
+
+type SheetPlayer<'a> = (
+    &'a Character,
+    &'a Progress,
+    &'a Hero,
+    &'a Bag,
+    &'a Quests,
+    &'a Visit,
+);
+
+#[derive(SystemParam)]
+struct SheetAssets<'w> {
+    ink: Res<'w, crate::hud::Ink>,
+    art: Res<'w, paper::Library>,
+    icons: Res<'w, crate::satchel::icons::Icons>,
+    skills: Res<'w, crate::hud::Emblems>,
+}
+
 fn draw(
     mut cmd: Commands,
-    panels: Res<Panels>,
+    (panels, settings): (Res<Panels>, Res<crate::settings::Settings>),
     window: Single<&Window>,
     root: Single<(Entity, &mut Node), With<Overlay>>,
-    local: Single<(&Character, &Progress, &Hero, &Bag, &Quests, &Visit), With<LocalPlayer>>,
-    settings: Res<crate::settings::Settings>,
-    ink: Res<crate::hud::Ink>,
-    art: Res<paper::Library>,
-    icons: Res<crate::satchel::icons::Icons>,
-    skills: Res<crate::hud::Emblems>,
+    local: Single<SheetPlayer, With<LocalPlayer>>,
+    assets: SheetAssets,
     mut last: Local<Option<Sheet>>,
 ) {
     let (entity, mut node) = root.into_inner();
@@ -576,10 +592,10 @@ fn draw(
             let mut ui = paper::Canvas {
                 children,
                 scale,
-                ink: &ink,
-                art: &art,
-                icons: &icons,
-                skills: &skills,
+                ink: &assets.ink,
+                art: &assets.art,
+                icons: &assets.icons,
+                skills: &assets.skills,
             };
             ui.base();
             match page {

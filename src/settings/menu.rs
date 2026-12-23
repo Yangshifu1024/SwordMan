@@ -230,14 +230,15 @@ impl Menu {
 
 pub(super) fn input(
     mut menu: ResMut<Menu>,
-    mut prefs: ResMut<Settings>,
-    path: Res<Store>,
+    (mut prefs, path): (ResMut<Settings>, Res<Store>),
     mut clock: ResMut<Time<Virtual>>,
     visit: Single<&Visit, With<LocalPlayer>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    (keys, mouse, window): (
+        Res<ButtonInput<KeyCode>>,
+        Res<ButtonInput<MouseButton>>,
+        Single<&Window>,
+    ),
     buttons: Query<(&Action, &RelativeCursorPosition)>,
-    window: Single<&Window>,
     mut exit: MessageWriter<AppExit>,
 ) {
     use KeyCode::*;

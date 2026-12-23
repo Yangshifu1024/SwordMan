@@ -268,12 +268,9 @@ fn audit(mut r: ResMut<Trial>, arenas: Res<Arenas>, hero: Single<&Hero, With<Loc
 
 fn record(
     mut r: ResMut<Trial>,
-    render: Res<RenderTime>,
-    window: Single<&Window>,
-    settings: Res<Settings>,
+    (render, window, settings): (Res<RenderTime>, Single<&Window>, Res<Settings>),
     view: Single<(&Camera, &GlobalTransform, &VisibleEntities), With<WorldCamera>>,
-    handles: Query<&Mesh3d>,
-    meshes: Res<Assets<Mesh>>,
+    (handles, meshes): (Query<&Mesh3d>, Res<Assets<Mesh>>),
     arenas: Res<Arenas>,
     actor: Single<&Hero, With<LocalPlayer>>,
     mut models: VisibleGuards,

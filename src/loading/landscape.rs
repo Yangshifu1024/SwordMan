@@ -26,12 +26,10 @@ impl Art {
             return;
         }
         let (l, r) = (x.clamp(0, W), (x + w).clamp(0, W));
+        let (pixels, _) = self.0.as_chunks_mut::<4>();
+        let color = rgb(c);
         for row in y.max(0)..(y + h).min(H) {
-            for p in self.0[((row * W + l) * 4) as usize..((row * W + r) * 4) as usize]
-                .chunks_exact_mut(4)
-            {
-                p.copy_from_slice(&rgb(c));
-            }
+            pixels[(row * W + l) as usize..(row * W + r) as usize].fill(color);
         }
     }
     fn tri(&mut self, a: Point, b: Point, c: Point, tint: u32) {

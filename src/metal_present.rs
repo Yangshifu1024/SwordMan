@@ -55,12 +55,14 @@ impl Refresh {
     }
 }
 
+type PrimaryHandle<'a> = (Entity, &'a Window, Ref<'a, RawHandleWrapper>);
+
 // Extraction runs between render frames. No outstanding frame can be partway
 // through reading the flag, even when the player toggles VSync or changes focus.
 fn configure(
     _: NonSendMarker,
     mut transaction: ResMut<Transaction>,
-    windows: Extract<Query<(Entity, &Window, Ref<RawHandleWrapper>), With<PrimaryWindow>>>,
+    windows: Extract<Query<PrimaryHandle<'_>, With<PrimaryWindow>>>,
     mut refresh: Local<Refresh>,
     monitors: Extract<Query<&Monitor>>,
 ) {

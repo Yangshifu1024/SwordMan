@@ -273,14 +273,12 @@ impl Selection {
 
 fn input(
     panels: Res<Panels>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     mut selection: ResMut<Selection>,
     mut bag: Single<&mut Bag, With<LocalPlayer>>,
     settings: Res<crate::settings::Settings>,
     controls: Query<(&Action, &RelativeCursorPosition)>,
-    windows: Query<&Window>,
-    recording: Option<Res<crate::demo::Recording>>,
+    (windows, recording): (Query<&Window>, Option<Res<crate::demo::Recording>>),
 ) {
     if !panels.bag_open()
         || keys.just_pressed(settings.extra[5])

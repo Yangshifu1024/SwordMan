@@ -150,9 +150,7 @@ fn drive(
 
 fn sample(
     mut run: ResMut<Run>,
-    render: Res<RenderTime>,
-    window: Single<&Window>,
-    settings: Res<Settings>,
+    (render, window, settings): (Res<RenderTime>, Single<&Window>, Res<Settings>),
     view: Single<(&Camera, &GlobalTransform, &VisibleEntities), With<WorldCamera>>,
     handles: Query<&Mesh3d>,
     meshes: Res<Assets<Mesh>>,

@@ -131,15 +131,11 @@ struct Refresh {
 fn update(
     player: Single<(&Hero, &Visit, &Progress, &Quests), With<LocalPlayer>>,
     arenas: Res<Arenas>,
-    panels: Res<Panels>,
-    menu: Res<Menu>,
-    settings: Res<Settings>,
-    time: Res<Time<Real>>,
+    (panels, menu, settings): (Res<Panels>, Res<Menu>, Res<Settings>),
+    (time, mut refresh): (Res<Time<Real>>, Local<Refresh>),
     mut visible: Single<&mut Visibility, With<Compass>>,
-    mut image_node: Single<&mut ImageNode, With<Chart>>,
+    (mut image_node, mut images): (Single<&mut ImageNode, With<Chart>>, ResMut<Assets<Image>>),
     mut labels: Query<(&Line, &mut Text, &mut TextColor)>,
-    mut images: ResMut<Assets<Image>>,
-    mut refresh: Local<Refresh>,
 ) {
     let (hero, visit, progress, quests) = player.into_inner();
     if visit.map || menu.blocks_game() || panels.blocks() {

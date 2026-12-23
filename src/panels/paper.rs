@@ -102,16 +102,7 @@ impl Canvas<'_, '_> {
             FocusPolicy::Pass,
         ));
     }
-    pub fn gradient(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        from: Color,
-        to: Color,
-        vertical: bool,
-    ) {
+    pub fn gradient(&mut self, [x, y, w, h]: [f32; 4], from: Color, to: Color, vertical: bool) {
         let colors = vec![from.into(), to.into()];
         let g = if vertical {
             LinearGradient::to_bottom(colors)
@@ -175,10 +166,7 @@ impl Canvas<'_, '_> {
     }
     pub fn center(
         &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
+        [x, y, w, h]: [f32; 4],
         size: f32,
         color: Color,
         text: impl Into<String>,
@@ -193,10 +181,7 @@ impl Canvas<'_, '_> {
     }
     pub fn right(
         &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
+        [x, y, w, h]: [f32; 4],
         size: f32,
         color: Color,
         text: impl Into<String>,
@@ -212,7 +197,7 @@ impl Canvas<'_, '_> {
     pub fn key(&mut self, x: f32, y: f32, w: f32, key: &str) {
         self.rect(x, y, w, 22., PANEL);
         self.frame(x, y, w, 22., LINE);
-        self.center(x, y, w, 22., 13., PAPER, key);
+        self.center([x, y, w, 22.], 13., PAPER, key);
     }
     pub fn image(&mut self, x: f32, y: f32, w: f32, h: f32, handle: Handle<Image>) {
         self.children.spawn((
@@ -270,16 +255,13 @@ impl Canvas<'_, '_> {
         self.rect(x, y, w, h, DARK);
         let f = w * value.clamp(0., 1.);
         if f > 0. {
-            self.gradient(x, y, f, h, color.with_alpha(0.56), color, false);
+            self.gradient([x, y, f, h], color.with_alpha(0.56), color, false);
             self.rect(x + f - 1., y, 1., h, PAPER);
         }
     }
     pub fn base(&mut self) {
         self.gradient(
-            0.,
-            0.,
-            864.,
-            500.,
+            [0., 0., 864., 500.],
             Color::srgb_u8(16, 46, 54),
             Color::srgb_u8(7, 25, 33),
             true,
@@ -287,10 +269,7 @@ impl Canvas<'_, '_> {
         // A low, misted mountain ridge and four stepped brass brackets.
         self.scene(0., 0., 864., 69., Rect::new(16., 183., 1118., 271.));
         self.gradient(
-            0.,
-            0.,
-            864.,
-            70.,
+            [0., 0., 864., 70.],
             Color::srgba_u8(8, 38, 44, 153),
             INK,
             true,
@@ -324,10 +303,7 @@ impl Canvas<'_, '_> {
     }
     pub fn primary(&mut self, x: f32, y: f32, w: f32, caption: &str) {
         self.gradient(
-            x,
-            y,
-            w,
-            38.,
+            [x, y, w, 38.],
             Color::srgb_u8(226, 166, 82),
             Color::srgb_u8(255, 226, 163),
             false,
@@ -339,7 +315,7 @@ impl Canvas<'_, '_> {
             32.,
             Color::srgba_u8(103, 61, 28, 145),
         );
-        self.center(x, y, w, 38., 16., DARK, caption);
+        self.center([x, y, w, 38.], 16., DARK, caption);
         self.hit(x, y, w, 38., Action::Key(KeyCode::Enter));
     }
 }

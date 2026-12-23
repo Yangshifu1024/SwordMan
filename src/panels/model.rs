@@ -142,8 +142,7 @@ fn bind(
     mut cmd: Commands,
     children: Query<&Children>,
     roots: Query<&DisplayModel>,
-    gltfs: Res<Assets<Gltf>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    (gltfs, mut graphs): (Res<Assets<Gltf>>, ResMut<Assets<AnimationGraph>>),
     players: Query<(), With<AnimationPlayer>>,
     names: Query<&Name>,
 ) {
@@ -161,17 +160,16 @@ fn bind(
     }
 }
 
+type PreviewCamera = (With<Viewport>, Without<WorldCamera>);
+type PreviewModel = (With<DisplayModel>, Without<Viewport>);
+
 fn display(
-    panels: Res<Panels>,
-    spin: Res<Spin>,
+    (panels, spin): (Res<Panels>, Res<Spin>),
     boot: Option<Res<Loading>>,
     world: Single<&Camera, With<WorldCamera>>,
     progress: Single<&Progress, With<LocalPlayer>>,
-    camera: Single<
-        (&mut Camera, &mut Projection, &mut Transform),
-        (With<Viewport>, Without<WorldCamera>),
-    >,
-    model: Single<(&mut Transform, &mut Visibility), (With<DisplayModel>, Without<Viewport>)>,
+    camera: Single<(&mut Camera, &mut Projection, &mut Transform), PreviewCamera>,
+    model: Single<(&mut Transform, &mut Visibility), PreviewModel>,
     mut idle: Query<(&Idle, &mut AnimationPlayer)>,
 ) {
     let (mut cam, mut projection, mut eye) = camera.into_inner();

@@ -8,6 +8,11 @@ pub(crate) struct Stonework {
     seed: u32,
 }
 
+/// Convert a model dimension in millimetres to world metres.
+pub(crate) const fn mm(millimetres: u16) -> f32 {
+    millimetres as f32 / 1000.
+}
+
 pub(crate) fn polar(angle: f32) -> Vec3 {
     vec3(angle.cos(), 0., angle.sin())
 }
@@ -21,8 +26,9 @@ impl Stonework {
     // mesh bounds include all three corners even when they cross a cell edge.
     pub fn spatial_batches(self, size: f32) -> impl Iterator<Item = Self> {
         let mut cells = std::collections::BTreeMap::new();
-        for (i, p) in self.positions.chunks_exact(3).enumerate() {
-            let [a, b, c] = [p[0].xz(), p[1].xz(), p[2].xz()];
+        let (triangles, _) = self.positions.as_chunks::<3>();
+        for (i, p) in triangles.iter().enumerate() {
+            let [a, b, c] = p.map(|vertex| vertex.xz());
             let span = a.max(b).max(c) - a.min(b).min(c);
             // Long river and road surfaces would inflate a local cell's bounds.
             let key = (span.max_element() <= size * 0.5).then(|| {

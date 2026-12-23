@@ -87,26 +87,38 @@ fn available(v: &Visit, pilot: &Pilot, halt: bool, life: i32) -> bool {
             || pilot.status() != "尚未开启")
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct OverlayContext<'w, 's> {
+    window: Single<'w, 's, &'static Window>,
+    panels: Res<'w, Panels>,
+    menu: Res<'w, Menu>,
+    halt: Res<'w, Halt>,
+    loading: Option<Res<'w, crate::loading::Loading>>,
+    login: Option<Res<'w, crate::login::Login>>,
+}
+
+impl OverlayContext<'_, '_> {
+    fn blocked(&self) -> bool {
+        self.login.is_some()
+            || self.loading.is_some()
+            || self.panels.blocks()
+            || self.menu.blocks_game()
+    }
+}
+
 fn click(
     actor: Single<(&Visit, &Hero, &mut Pilot), With<LocalPlayer>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    window: Single<&Window>,
-    panels: Res<Panels>,
-    menu: Res<Menu>,
-    halt: Res<Halt>,
+    context: OverlayContext,
     mut state: ResMut<State>,
     mut controls: ResMut<Controls>,
     buttons: Query<(&Action, &RelativeCursorPosition)>,
 ) {
-    if !mouse.just_pressed(MouseButton::Left)
-        || !window.focused
-        || menu.blocks_game()
-        || panels.blocks()
-    {
+    if !mouse.just_pressed(MouseButton::Left) || !context.window.focused || context.blocked() {
         return;
     }
     let (v, h, mut pilot) = actor.into_inner();
-    if !available(v, &pilot, halt.0, h.combat.life) {
+    if !available(v, &pilot, context.halt.0, h.combat.life) {
         return;
     }
     for (&action, cursor) in &buttons {
@@ -115,7 +127,7 @@ fn click(
         }
         match action {
             Action::Toggle
-                if halt.0
+                if context.halt.0
                     || pilot.enabled()
                     || matches!(v.scene, Scene::Field(_)) && h.combat.life > 0 =>
             {
@@ -277,13 +289,8 @@ fn net(gold: u64, spent: u64) -> i128 {
 
 fn draw(
     actor: Single<(&Hero, &Visit, &Bag, &Pilot), With<LocalPlayer>>,
-    window: Single<&Window>,
-    panels: Res<Panels>,
-    menu: Res<Menu>,
+    context: OverlayContext,
     settings: Res<Settings>,
-    halt: Res<Halt>,
-    loading: Option<Res<crate::loading::Loading>>,
-    login: Option<Res<crate::login::Login>>,
     mut state: ResMut<State>,
     mut parts: Query<(&Part, &mut Node, &mut UiTransform)>,
     mut labels: Query<(&Caption, &mut Text, &mut TextFont, &mut TextColor)>,
@@ -295,19 +302,15 @@ fn draw(
     )>,
 ) {
     let (h, v, bag, pilot) = *actor;
-    let view = window.resolution.size();
+    let view = context.window.resolution.size();
     let scale = hud::scale(view);
-    let show = scale > 0.
-        && login.is_none()
-        && loading.is_none()
-        && !panels.blocks()
-        && !menu.blocks_game()
-        && available(v, pilot, halt.0, h.combat.life);
+    let show =
+        scale > 0. && !context.blocked() && available(v, pilot, context.halt.0, h.combat.life);
     if state.running != pilot.active {
         state.running = pilot.active;
         state.expanded = false;
     }
-    let has_status = halt.0 || pilot.enabled() || pilot.status() != "尚未开启";
+    let has_status = context.halt.0 || pilot.enabled() || pilot.status() != "尚未开启";
     for (part, mut node, mut transform) in &mut parts {
         let visible = match part {
             Part::Root => {
@@ -343,7 +346,7 @@ fn draw(
             Action::Details => (state.expanded, false),
             Action::Toggle => (
                 pilot.enabled(),
-                !halt.0
+                !context.halt.0
                     && !pilot.enabled()
                     && (h.combat.life == 0 || !matches!(v.scene, Scene::Field(_))),
             ),
@@ -370,7 +373,7 @@ fn draw(
     for (&cap, mut label, mut font, mut tint) in &mut labels {
         let (size, width, value) = match cap {
             Caption::Toggle => {
-                let (caption, color) = if halt.0 {
+                let (caption, color) = if context.halt.0 {
                     ("解除暂停", RED)
                 } else if pilot.enabled() {
                     ("停止挂机", PAPER)

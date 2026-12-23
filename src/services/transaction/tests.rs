@@ -172,12 +172,11 @@ fn lv50_rides_without_quest_clues_keep_the_inn_and_save_only_after_commit() {
         assert_eq!(saved.city, City::Chixia);
         assert_eq!(saved.safe, crate::town::chixia::ARRIVAL.to_array());
         assert_eq!(saved.inn, InnId::RAIN);
-        assert_eq!(
+        assert!(
             c.visit
                 .position(c.hero)
                 .distance(crate::town::chixia::ARRIVAL)
-                < 0.001,
-            true
+                < 0.001
         );
         c.hero
             .reset_to(Hero::in_city(Scene::Chixia, Npc::Inn.position()));

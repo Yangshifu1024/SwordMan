@@ -1,5 +1,6 @@
 //! Boat hooks, reed-fletched bolts and a pair of great scarlet pincers.
 use super::*;
+use crate::court::geometry::mm;
 
 const STRAW: u32 = 0xd8ae68;
 const SHELL: u32 = 0xc84f39;
@@ -39,7 +40,7 @@ pub(super) fn dress(s: &mut Stonework, k: Kind) {
         }
         Claw => {
             // Domed carapace, scalloped edges and raised eyestalks.
-            band(s, 1.007, 0.152, 0.391, 0.318, SHELL);
+            band(s, 1.007, 0.152, 0.391, mm(318), SHELL);
             band(s, 1.156, 0.102, 0.319, 0.157, CORAL);
             let shell = vec3(-0.321, 0.473, 0.);
             shaft(s, shell, shell - Vec3::X * 0.364, 0.52, 0.19, SHELL);

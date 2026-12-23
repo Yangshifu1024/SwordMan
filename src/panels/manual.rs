@@ -74,13 +74,13 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
             SKILL_LEVELS.len() * COLUMNS
         ),
     );
-    ui.right(585., 22., 247., 36., 16., GOLD, next);
+    ui.right([585., 22., 247., 36.], 16., GOLD, next);
     let slots = c.slots();
-    ui.center(26., 79., 59., 24., 14., MUTED, "等级");
+    ui.center([26., 79., 59., 24.], 14., MUTED, "等级");
     for (slot, name) in slots.map(Strike::base_name).into_iter().enumerate() {
         let x = 89. + 147. * slot as f32;
         ui.key(x + 1., 81., 75., &settings.key_label(slot + 5));
-        ui.center(x + 77., 79., 61., 24., 16., ACCENTS[slot], name);
+        ui.center([x + 77., 79., 61., 24.], 16., ACCENTS[slot], name);
     }
     for (tier, &level) in SKILL_LEVELS.iter().enumerate() {
         let at_level = preview(p, tier);
@@ -96,10 +96,10 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
         };
         if current {
             ui.rect(28., y, 3., 41., JADE);
-            ui.center(32., y + 1., 52., 20., 14., JADE, format!("Lv.{level}"));
-            ui.center(32., y + 20., 52., 19., 12., JADE, "当前");
+            ui.center([32., y + 1., 52., 20.], 14., JADE, format!("Lv.{level}"));
+            ui.center([32., y + 20., 52., 19.], 12., JADE, "当前");
         } else {
-            ui.center(26., y, 59., 41., 14., fg, format!("Lv.{level}"));
+            ui.center([26., y, 59., 41.], 14., fg, format!("Lv.{level}"));
         }
         for (slot, kind) in slots.into_iter().enumerate() {
             let x = 89. + 147. * slot as f32;
@@ -121,10 +121,7 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
                 ui.diamond(x + 134., y + 20., 5., GOLD);
             }
             ui.center(
-                x + 39.,
-                y,
-                92.,
-                41.,
+                [x + 39., y, 92., 41.],
                 16.,
                 if selected { GOLD } else { fg },
                 kind.skill(&at_level).name,
@@ -188,7 +185,7 @@ fn detail(ui: &mut Canvas, kind: Strike, p: &Progress, focus: Selection) {
         std::cmp::Ordering::Less => "已习得".into(),
         std::cmp::Ordering::Greater => format!("Lv.{}  解锁", SKILL_LEVELS[tier]),
     };
-    ui.gradient(545., 83., 291., 340., PANEL, DARK, true);
+    ui.gradient([545., 83., 291., 340.], PANEL, DARK, true);
     ui.frame(545., 83., 291., 340., LINE);
     ui.rect(545., 83., 291., 2., color);
     ui.image(

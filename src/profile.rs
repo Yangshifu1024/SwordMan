@@ -259,13 +259,17 @@ fn ui_route_holds_the_character_for_drag_then_releases_before_walking() {
     assert_eq!(switches, [10; 3]);
 }
 
+type PreviewCamera = (With<Camera3d>, Without<WorldCamera>);
+
 fn drive_ui(
     run: Res<Run>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut mouse: ResMut<ButtonInput<MouseButton>>,
-    mut window: Single<&mut Window>,
+    (mut keys, mut mouse, mut window): (
+        ResMut<ButtonInput<KeyCode>>,
+        ResMut<ButtonInput<MouseButton>>,
+        Single<&mut Window>,
+    ),
     mut hero: Single<&mut Hero, With<LocalPlayer>>,
-    target: Single<&RenderTarget, (With<Camera3d>, Without<WorldCamera>)>,
+    target: Single<&RenderTarget, PreviewCamera>,
     areas: Query<(&ComputedNode, &UiGlobalTransform, &ImageNode), With<RelativeCursorPosition>>,
     mut right: Local<bool>,
     mut exit: MessageWriter<AppExit>,
@@ -330,7 +334,7 @@ struct UiAudit {
 fn audit_ui(
     run: Res<Run>,
     panels: Res<crate::panels::Panels>,
-    preview: Single<(&Camera, &Transform), (With<Camera3d>, Without<WorldCamera>)>,
+    preview: Single<(&Camera, &Transform), PreviewCamera>,
     roofs: Query<(&Name, Has<NotShadowCaster>), With<crate::town::occlusion::Cover>>,
     mut audit: Local<UiAudit>,
 ) {

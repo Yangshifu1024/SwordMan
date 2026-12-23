@@ -32,18 +32,21 @@ pub(crate) fn install(app: &mut App) {
         );
 }
 fn drive(
-    mut frame: Local<usize>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut mouse: ResMut<ButtonInput<MouseButton>>,
-    mut window: Single<&mut Window>,
+    (mut frame, mut yaw): (Local<usize>, Local<Option<f32>>),
+    (mut keys, mut mouse, mut window): (
+        ResMut<ButtonInput<KeyCode>>,
+        ResMut<ButtonInput<MouseButton>>,
+        Single<&mut Window>,
+    ),
     area: Query<(&ComputedNode, &UiGlobalTransform), With<SpinArea>>,
     camera: Single<&Camera, With<Viewport>>,
     spin: Res<Spin>,
     player: Single<(&mut Progress, &mut Bag, &Hero), With<LocalPlayer>>,
-    mut yaw: Local<Option<f32>>,
-    mut cmd: Commands,
-    pending: Query<(), With<Screenshot>>,
-    mut exit: MessageWriter<AppExit>,
+    (mut cmd, pending, mut exit): (
+        Commands,
+        Query<(), With<Screenshot>>,
+        MessageWriter<AppExit>,
+    ),
 ) {
     *frame += 1;
     // The last warmup frame still has the render target active.

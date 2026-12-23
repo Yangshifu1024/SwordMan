@@ -313,6 +313,10 @@ pub(super) fn plan(
     None
 }
 
+pub(super) fn clear(scene: Scene, from: Vec2, to: Vec2, mobs: &[Demon]) -> bool {
+    passable(scene, from, to) && buffers(scene, mobs).all(|b| b.permits(from, to))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,8 +561,4 @@ mod tests {
             }
         }
     }
-}
-
-pub(super) fn clear(scene: Scene, from: Vec2, to: Vec2, mobs: &[Demon]) -> bool {
-    passable(scene, from, to) && buffers(scene, mobs).all(|b| b.permits(from, to))
 }

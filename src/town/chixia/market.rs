@@ -1,5 +1,6 @@
 //! Caravan yard, street merchants, dry well and water gauges.
 use super::*;
+use crate::court::geometry::mm;
 use architecture::canopy;
 
 pub(super) fn furnish(t: &mut Town) {
@@ -136,7 +137,7 @@ fn market(t: &mut Town, p: Vec3, i: usize) {
             );
         }
     }
-    canopy(&mut s, y(3.02), 5.21, 3.14);
+    canopy(&mut s, y(3.02), 5.21, mm(3140));
     // Glazed spice jars and a fan of leaves sit just outside the awning.
     let front = if p.z < 0. { 1. } else { -1. };
     for side in [-1., 1.] {
@@ -170,7 +171,7 @@ fn market(t: &mut Town, p: Vec3, i: usize) {
             },
         );
         let back = q - at(0., 0.94);
-        if (i + j) % 2 == 0 {
+        if (i + j).is_multiple_of(2) {
             jar(&mut s, back, 0.77, INDIGO);
         } else {
             s.block(back + y(0.16), vec3(0.64, 0.32, 0.67), LIME);
