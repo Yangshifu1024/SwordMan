@@ -448,7 +448,7 @@ impl Population {
         // Broadcast within a pack only. No transitive alert through neighbours.
         for m in &*mobs {
             let Some(home) = m.home else { continue };
-            if m.hp == 0 {
+            if m.hp == 0 || self.alerts[home.pack] {
                 continue;
             }
             let radius = match m.kind {
@@ -457,7 +457,7 @@ impl Population {
                 | BellCaster => 9.,
                 _ => 5.8,
             };
-            self.alerts[home.pack] |= targets.iter().any(|a| {
+            self.alerts[home.pack] = targets.iter().any(|a| {
                 a.combat.life > 0
                     && home.in_bounds(home.local(a.pos))
                     && (home.chase
@@ -472,16 +472,14 @@ impl Population {
                 continue;
             }
             home.chase = self.alerts[home.pack] && home.in_bounds(home.local(m.pos));
-            let distance_sq = targets
-                .iter()
-                .map(|a| a.pos.xz().distance_squared(m.pos.xz()))
-                .fold(f32::INFINITY, f32::min);
-            if targets
-                .iter()
-                .any(|t| (t.pos - m.pos).xz().abs().cmple(vec2(10., 8.2)).all())
-            {
-                self.visible += 1;
+            let mut distance_sq = f32::INFINITY;
+            let mut visible = false;
+            for target in targets {
+                let delta = (target.pos - m.pos).xz();
+                distance_sq = distance_sq.min(delta.length_squared());
+                visible |= delta.abs().cmple(vec2(10., 8.2)).all();
             }
+            self.visible += usize::from(visible);
             // Pursuits, landings and returns complete at 60 Hz. Idle packs in
             // the middle distance tick at 5 Hz. Distant homes only respawn.
             let full = distance_sq <= 15. * 15.

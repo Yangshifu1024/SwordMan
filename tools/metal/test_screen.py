@@ -7,7 +7,30 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from screen import read_screen
+from screen import Drawing, read_screen
+from cadence import cadence
+
+
+class Cadence(unittest.TestCase):
+    def test_refresh_slack_and_compensation_ignore_ambiguous_and_dropped_draws(self):
+        def draw(t, ready=0.99):
+            return Drawing('complete', 0.98, 0.98, ready, ready, t)
+        rows = [draw(0), draw(1.), draw(1.02, 1.009), draw(1.03),
+                draw(1.05), draw(1.05), draw(1.07, 1.061), draw(1.08)]
+        result = cadence(rows, 1., 1.08, 100, [20000, 10000, 20000, 20000])
+        self.assertEqual(result['late'], 3)
+        self.assertEqual(result['unknown'], 1)
+        self.assertEqual(result['ready_by_refresh'], 1)
+        self.assertEqual(result['followed_by_one'], 1)
+        self.assertEqual(result['slack_us']['p50'], -1000.)
+        with self.assertRaises(ValueError):
+            cadence(rows, 1., 1.08, 100, [20000])
+
+    def test_no_overruns_produces_no_slack_sample(self):
+        rows = [Drawing('complete', 1., 1., 1., 1., t) for t in [1., 1.01]]
+        self.assertIsNone(cadence(rows, 1., 1.02, 144, [10000])['slack_us'])
+        with self.assertRaises(ValueError):
+            cadence(rows, 1., 1.02, None, [10000])
 
 
 class Presentation(unittest.TestCase):

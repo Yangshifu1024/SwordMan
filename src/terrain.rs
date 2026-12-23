@@ -4,6 +4,7 @@ mod canyon;
 mod dunes;
 mod gorge;
 mod ground;
+mod index;
 mod north;
 mod pine;
 mod preparation;
@@ -18,7 +19,7 @@ use crate::{
 };
 use avian3d::prelude::*;
 use bevy::prelude::*;
-use std::{f32::consts::TAU, sync::LazyLock};
+use std::{f32::consts::TAU, sync::OnceLock};
 
 pub fn install(app: &mut App) {
     // Gate proximity controls rendering work only. World queries always see
@@ -474,7 +475,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
 }
 
 struct Geometry {
-    region: Region,
+    index: index::Index,
     lots: Vec<Lot>,
     surfaces: Vec<Lot>,
     waters: Vec<Lot>,
@@ -499,28 +500,28 @@ pub(crate) fn height(region: Region, local: Vec2) -> f32 {
 
 impl Region {
     fn geometry(self) -> &'static Geometry {
-        static MAPS: LazyLock<[Geometry; Region::ALL.len()]> = LazyLock::new(|| {
-            Region::ALL.map(|region| {
-                let lots = landmarks(region);
-                let surfaces = lots
-                    .iter()
-                    .copied()
-                    .filter(|lot| lot.raised_path() || matches!(lot.kind, Steps | Terrace))
-                    .collect();
-                let waters = lots
-                    .iter()
-                    .copied()
-                    .filter(|lot| lot.kind == Water)
-                    .collect();
-                Geometry {
-                    region,
-                    lots,
-                    surfaces,
-                    waters,
-                }
-            })
-        });
-        MAPS.iter().find(|map| map.region == self).unwrap()
+        static MAPS: [OnceLock<Geometry>; Region::ALL.len()] =
+            [const { OnceLock::new() }; Region::ALL.len()];
+        // Region::ALL is in travel order, which need not be enum order.
+        MAPS[self as usize].get_or_init(|| {
+            let lots = landmarks(self);
+            let surfaces = lots
+                .iter()
+                .copied()
+                .filter(|lot| lot.raised_path() || matches!(lot.kind, Steps | Terrace))
+                .collect();
+            let waters = lots
+                .iter()
+                .copied()
+                .filter(|lot| lot.kind == Water)
+                .collect();
+            Geometry {
+                index: index::Index::new(&lots),
+                lots,
+                surfaces,
+                waters,
+            }
+        })
     }
 
     fn lots(self) -> &'static [Lot] {
@@ -530,10 +531,7 @@ impl Region {
     fn open(self, local: Vec2, on_ground: bool) -> bool {
         local.x.abs() <= 104.5
             && (0.5..=239.5).contains(&local.y)
-            && !self
-                .lots()
-                .iter()
-                .any(|p| (on_ground || !p.raised_path()) && p.contains(local, 0.5))
+            && !self.geometry().occupied(local, on_ground)
     }
 
     pub fn walkable(self, local: Vec2) -> bool {
@@ -549,10 +547,7 @@ impl Region {
         // Ignore the shooter's own platform. A player on level ground cannot
         // shoot through a platform, or through the canyon walls on either side.
         let raised = perch(self, from) || perch(self, to);
-        !self
-            .lots()
-            .iter()
-            .any(|p| !(raised && p.raised_path()) && p.blocks_shot(from, to))
+        !self.geometry().blocked(from, to, raised)
     }
 }
 

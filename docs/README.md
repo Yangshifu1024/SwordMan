@@ -7,7 +7,7 @@
 | 查看世界地图、路标和北溟关 | [M15 舆图](m15-report.md) · [M16 北溟关](m16-report.md) · [长枪预研](m16-spear.md) |
 | 试玩赤霞城、配置挂机、查看七图区间收益 | [第二章与挂机](chixia.md) |
 | 查看交付范围和复现方法 | [双城版本交付报告](m14-report.md) |
-| 核对同屏实战测法、逐帧数据与性能瓶颈 | [容量规则](capacity.md) · [前台基准](foreground-capacity.md) · [Metal 呈现与复测](metal-timing.md) |
+| 核对同屏实战测法、逐帧数据与性能瓶颈 | [容量规则](capacity.md) · [前台基准](foreground-capacity.md) · [Metal 呈现与复测](metal-timing.md) · [M16 后性能专项](m16-performance.md) |
 | 查看前十项、M8～M14、自动挂机与承载量专项 | [实施顺序、已确认规则和验收](roadmap-m14.md) |
 | 评审 M15～M18 范围、顺序与验收 | [里程碑与 17 项决策](roadmap-m15-m18.md) · [预研与测算](research-m15-m18.md) |
 | 查看后两章、满级内容和联网封测设计 | [北溟关与天阙城草案](world/chapters-3-4.md) · [单机与 MMORPG 双模式](m18-mmorpg.md) |

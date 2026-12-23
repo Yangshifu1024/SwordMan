@@ -38,6 +38,13 @@ def main():
     assert old.split(head)[1].split(start)[1].split(end)[0] == new.split(head)[1].split(start)[1].split('    if count > CAPACITY_LIMIT')[0]
     assert old.split(end)[1].split('impl Region')[0] == new.split(end)[1].split('impl Region')[0]
     path.write_text(old[:old.index(head)] + new[new.index(head):new.index(end)] + old[old.index(end):])
+    # The original render/HUD pool independently checks the old limit.
+    # Lift only its diagnostic guard so the extra lives get complete models.
+    pool = stage / 'src/demon.rs'
+    source = pool.read_text()
+    guard = 'count <= crate::wild::CAPACITY_LIMIT'
+    assert source.count(guard) == 1
+    pool.write_text(source.replace(guard, 'count <= crate::wild::PRESSURE_LIMIT'))
     print(stage)
 
 

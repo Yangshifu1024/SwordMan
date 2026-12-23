@@ -150,6 +150,15 @@ pub(super) struct Cache {
 }
 
 impl Cache {
+    fn prune(&mut self, cmd: &mut Commands) {
+        // Evict only render trees. Populations, drops, timers and collision persist.
+        while self.recent.len() > 3 {
+            let r = self.recent.pop_back().unwrap();
+            let field = self.fields.remove(&r).unwrap();
+            cmd.entity(field.root).despawn();
+        }
+    }
+
     fn prepare(
         &mut self,
         cmd: &mut Commands,
@@ -221,12 +230,7 @@ pub(super) fn build(
             travel.prepared = Some(scene);
         }
     }
-    // Evict only render trees. Populations, drops, timers and collision persist.
-    while cache.recent.len() > 3 {
-        let r = cache.recent.pop_back().unwrap();
-        let field = cache.fields.remove(&r).unwrap();
-        cmd.entity(field.root).despawn();
-    }
+    cache.prune(&mut cmd);
 }
 
 #[cfg(test)]
@@ -244,6 +248,52 @@ mod tests {
             assert_eq!(
                 nearby(r.city(), approach, false),
                 (r != Region::Gorge).then_some(r)
+            );
+        }
+    }
+
+    #[test]
+    fn revisiting_regions_keeps_only_three_render_trees_and_releases_old_meshes() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>();
+        let mut cache = Cache::default();
+        let mut previous = None;
+        let matte = Handle::default();
+        for (i, r) in Region::ALL
+            .into_iter()
+            .chain([Region::Chama, Region::Palace].into_iter().cycle().take(20))
+            .enumerate()
+        {
+            let old = cache.fields.get(&r).map(|field| field.root);
+            let next = app
+                .world_mut()
+                .resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
+                    let mut cmd = world.commands();
+                    let next = cache.prepare(&mut cmd, &mut meshes, r, &matte, true);
+                    cache.show(&mut cmd, next);
+                    cache.prune(&mut cmd);
+                    next.unwrap()
+                });
+            app.world_mut().flush();
+            app.update();
+            app.update();
+            let world = app.world_mut();
+            if let Some(root) = old {
+                assert_eq!(root, next);
+            }
+            if let Some(last) = previous {
+                assert_eq!(world.get::<Visibility>(last), Some(&Visibility::Hidden));
+            }
+            previous = Some(next);
+            assert_eq!(world.get::<Visibility>(next), Some(&Visibility::Inherited));
+            assert_eq!(cache.fields.len(), 3.min(i + 1));
+            let in_use = world.query::<&Mesh3d>().iter(world).count();
+            assert!(in_use > 0);
+            assert_eq!(
+                in_use,
+                world.resource::<Assets<Mesh>>().len(),
+                "orphaned mesh after {r:?}"
             );
         }
     }

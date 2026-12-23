@@ -53,6 +53,8 @@ def main():
     p.add_argument('--texture', action='store_true')
     p.add_argument('--sync', action='store_true', help='Drain the GPU queue every frame (texture only)')
     p.add_argument('--game-pacing', action='store_true', help='Use the game frame limiter during replay')
+    p.add_argument('--require-foreground', action='store_true',
+                   help='Stop the batch on the first unfocused run, keeping its raw trace')
     p.add_argument('--metal', action='store_true', help='Require a Metal presentation probe build')
     p.add_argument('--coalesced', action='store_true',
                    help='Count equal Metal display timestamps only once')
@@ -61,6 +63,8 @@ def main():
         p.error('expected positive repeats and 0..926 enemies (247..926 for diagnostics only)')
     if args.game_pacing and (args.texture or args.unpaced):
         p.error('--game-pacing requires the regular window loop')
+    if args.require_foreground and (args.texture or args.unpaced or args.no_vsync):
+        p.error('--require-foreground needs the regular window and display settings')
     if args.metal and args.texture:
         p.error('Metal presentation requires a window')
     if args.coalesced and not args.metal:
@@ -124,6 +128,9 @@ def main():
                         rss_bytes=rss, flags=flags)
             meta['display_hz'] = before['hz'] if before else None
             meta['display_checks'] = [before, after]
+            if args.require_foreground and any(row['focused'] != '1' for row in rows):
+                (output / 'metadata.json').write_text(json.dumps(meta, indent=2) + '\n')
+                raise SystemExit(f'Foreground required. Lost focus in {output.name}. Batch stopped.')
             if args.metal:
                 policy = ['--coalesced'] if args.coalesced else []
                 meta.update(json.loads(read(sys.executable, ROOT / 'tools/metal/screen.py',
