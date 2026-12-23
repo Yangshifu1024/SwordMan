@@ -2,6 +2,8 @@
 //! Reuse the Sun run's 60 Hz inputs, attack policy, saved orders and fixture.
 //! Only city walking, menus, loading and rendering are omitted. Inspections,
 //! battles, recalls, pickups and revival use normal commands in both routes.
+mod economy;
+
 use super::{
     sun_campaign::{act, attack, bag, loaded, order, progress, quests, step},
     *,

@@ -262,8 +262,9 @@ impl Audit {
         let rate = xp as f64 * 3600. / elapsed;
         let saved = w.resource::<Session>();
         println!(
-            "auto mode={mode:?} map={:?} start={} level={} ticks={tick} seconds={elapsed:.2} wall={wall:.2} pilot_ticks={} city_ticks={} kills={} elite={} xp={xp} xp_h={rate:.1} gold={} gross={} net={net} spent={} sand={} medicine={medicines} bought={bought} used={used} trips={} hp={} deaths={} gap={gap} revision={} scene={:?} pos={position:?} active={active} halt={halted} status={}",
+            "auto mode={mode:?} map={:?} weapon={} start={} level={} ticks={tick} seconds={elapsed:.2} wall={wall:.2} pilot_ticks={} city_ticks={} kills={} elite={} xp={xp} xp_h={rate:.1} gold={} gross={} net={net} spent={} sand={} medicine={medicines} bought={bought} used={used} trips={} hp={} deaths={} gap={gap} revision={} scene={:?} pos={position:?} active={active} halt={halted} status={}",
             start.region.unwrap(),
+            start.progress.enhancement,
             start.progress.level,
             p.level,
             stats.ticks,
@@ -440,7 +441,8 @@ fn run_from(r: Region, goal: u32, initial: u32, mode: Mode, startup: (Profile, V
             assert_eq!(disk.revision(), w.resource::<Session>().revision());
             assert!(disk.revision() >= revision + pilot.stats.trips);
             println!(
-                "auto-end {mode:?} {r:?} requested={goal} actual={tick} reason={}",
+                "auto-end {mode:?} {r:?} weapon={} requested={goal} actual={tick} reason={}",
+                profile.progress.enhancement,
                 if dead {
                     "败北"
                 } else if stopped {
@@ -462,6 +464,21 @@ fn half_hour_per_region() {
         run(r, WINDOW, 10, Mode::Auto);
     }
     run(Region::Sun, WINDOW, 10, Mode::Control);
+}
+
+#[test]
+#[ignore = "Paired 30-minute Beiming patrols at +50 and each camp's reference enhancement"]
+fn beiming_enhancement_patrols() {
+    for r in Scene::Beiming.gates() {
+        let (reference, anchor, product) = setup(r, 10);
+        let mut low = reference.clone();
+        assert!(reference.progress.enhancement > 50);
+        low.progress.enhancement = 50;
+        low.life = low.progress.stats().max_life;
+        for profile in [low, reference] {
+            run_from(r, WINDOW, 10, Mode::Auto, (profile, anchor, product));
+        }
+    }
 }
 
 #[test]

@@ -4,6 +4,7 @@
 | --- | --- |
 | 查看 v0.2.0 变化、平台支持和升级提示 | [版本说明](releases/v0.2.0.md) · [开发交接](handoff.md) |
 | 构建桌面安装包、验证 WebAssembly 与浏览器存档 | [各平台打包](../packaging/README.md) · [macOS 签名与 Apple 公证](../packaging/macos/README.md) · [Web 编译与实机回归](../packaging/README.md#webassembly) |
+| 核对 M15、M16 完成情况与性能缺口 | [开发总结与北溟收益对照](m15-m16-summary.md) |
 | 查看世界地图、路标和北溟关 | [M15 舆图](m15-report.md) · [M16 北溟关](m16-report.md) · [长枪预研](m16-spear.md) |
 | 试玩赤霞城、配置挂机、查看七图区间收益 | [第二章与挂机](chixia.md) |
 | 查看交付范围和复现方法 | [双城版本交付报告](m14-report.md) |
