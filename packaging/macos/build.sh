@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
+image_path=${1:?Specify the output DMG path}
+identity=${2:-}
+if [[ -n "${GITHUB_ACTIONS:-}" && -z "$identity" ]]; then
+  echo 'A Developer ID Application signing identity is required on GitHub Actions.' >&2
+  exit 1
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stage="$work/volume"
@@ -29,7 +36,11 @@ plutil -lint "$plist"
 
 binary="$app/Contents/MacOS/swordman"
 lipo -verify_arch arm64 "$binary"
-codesign --force --sign - --timestamp=none "$app"
+if [[ -n "$identity" ]]; then
+  codesign --force --sign "$identity" --options runtime --timestamp "$app"
+else
+  codesign --force --sign - --timestamp=none "$app"
+fi
 codesign --verify --strict "$app"
 ln -s /Applications "$stage/Applications"
 
@@ -40,5 +51,9 @@ else
   # Older macOS runners only provide hdiutil for image creation.
   hdiutil create -volname SwordMan -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
 fi
+if [[ -n "$identity" ]]; then
+  codesign --sign "$identity" --timestamp --identifier com.github.yangshifu1024.swordman.dmg "$image"
+  codesign --verify --strict "$image"
+fi
 hdiutil verify "$image"
-mv "$image" "$1"
+mv "$image" "$image_path"

@@ -1,6 +1,6 @@
 # SwordMan 安装包
 
-[标签工作流](../.github/workflows/build-tag.yml) 将 `v1.2.3`、`1.2.3` 和 `v1.2.3-rc.1` 等标签的数字部分作为安装版本号，其他标签沿用 Cargo.toml 版本。完整标签始终用于 GitHub Release。macOS 的构建号和 Debian 包的修订号使用 GitHub 运行编号。
+[标签工作流](../.github/workflows/build-tag.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号和 Debian 包的修订号使用 GitHub 运行编号。
 
 在仓库根目录执行对应平台的命令。下例使用与 [Cargo.toml](../Cargo.toml) 一致的版本号 `0.2.0`。打包只生成文件，不会执行安装。
 
@@ -15,7 +15,9 @@
 
 ## macOS Apple Silicon
 
-脚本使用 `iconutil` 生成图标，组装 `SwordMan.app` 后校验 arm64 架构，并对应用做临时签名和完整性验证。临时签名不提供 Developer ID 身份或 Apple 公证。镜像内包含应用和指向 `/Applications` 的快捷方式。脚本优先用 `diskutil` 创建压缩只读 DMG，旧系统使用 `hdiutil`。
+正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。工作流在单独的构建机上签名和公证 DMG、便携版程序，校验通过后才会发布。
+
+以下命令供本地测试，使用临时签名，不向 Apple 提交公证。脚本使用 `iconutil` 生成图标，组装 `SwordMan.app` 并校验 arm64 架构。镜像内包含应用和指向 `/Applications` 的快捷方式。脚本优先用 `diskutil` 创建压缩只读 DMG，旧系统使用 `hdiutil`。
 
 ```sh
 cargo +stable build --release --locked --bin swordman

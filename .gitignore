@@ -1,2 +1,9 @@
 /target
 .DS_Store
+*.p12
+*.pfx
+*.p8
+*.key
+*.cer
+*.certSigningRequest
+*.keychain-db
