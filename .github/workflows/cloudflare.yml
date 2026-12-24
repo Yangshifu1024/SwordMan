@@ -1,0 +1,55 @@
+name: Deploy SwordMan to Cloudflare
+on:
+  workflow_call:
+    inputs:
+      origin:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  production:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency:
+      group: swordman-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: server
+          path: target/deploy
+          skip-decompress: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: SwordMan-web.zip
+          path: dist
+          skip-decompress: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Validate artifacts and container without production credentials
+        run: |
+          unzip -q dist/SwordMan-web.zip -d target/web
+          chmod +x target/deploy/server
+          npm ci --prefix deploy/cloudflare --ignore-scripts
+          deploy/cloudflare/node_modules/.bin/wrangler deploy --dry-run
+      - name: Check release tag before deploying
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+          test "$current" = "$GITHUB_SHA"
+      - name: Deploy tagged assets and server, verify live health
+        env:
+          SWORDMAN_ORIGIN: ${{ inputs.origin }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: bash deploy/cloudflare/publish.sh

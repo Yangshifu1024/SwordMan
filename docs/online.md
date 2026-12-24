@@ -35,7 +35,7 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 | 控制权 | 选角签发绑定当前会话的 30 秒一次性票据。WebSocket 首帧为 `Join`。角色在线时先确认所见的控制代次。数据库原子消费票据并推进代次，重复票据和旧代次无法接管，旧连接不能继续写入或释放新连接。 |
 | 恢复 | 每秒续租并核对会话、代次和账号状态。异常中断后租期最长 5 秒。查看角色不会变更位置、经验、金币或存档修订号。 |
 
-## GitHub Actions 标签发布到 Cloudflare
+## M18-CF · 通过 GitHub Actions 标签部署到 Cloudflare
 
 生产拓扑由 [wrangler.jsonc](../wrangler.jsonc) 管理。同一域名下，Workers Static Assets 提供 Web，Worker 校验来源后转发 `/api/*`、`/admin`、`/ws` 和 `/healthz` 到一个 [Cloudflare Container](https://developers.cloudflare.com/containers/)。[Durable Object 调度](https://developers.cloudflare.com/containers/configuration/scheduling-policy/)使用固定的一区名称来定位唯一实例。Worker 版本变化后首次访问会替换旧容器，在线玩家需重连。空闲 30 分钟后可休眠。[容器磁盘是临时的](https://developers.cloudflare.com/containers/faq/)，所有持久数据放在外部托管 PostgreSQL。Compose 用于本地或自托管。
 
@@ -45,7 +45,7 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 2. 在 GitHub 仓库 Actions **Variables** 中分别设置 `SWORDMAN_SERVER_HOST`（例如 `swordman.example.workers.dev`，只填主机名）和 `SWORDMAN_SERVER_PORT`（Cloudflare 默认填 `443`）。标签工作流统一校验并生成 HTTPS 地址，Windows、macOS、Linux 编译和部署探测复用同一值。修改需重新构建并发布客户端。如使用自定义域名，先绑定到该 Worker。建议对 `/admin` 和 `/api/admin/*` 同时启用 Cloudflare Access，并限制登录频率。
 3. 建立 GitHub **production** 环境，限制可部署标签并保护版本标签。设置环境 Secrets `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN` 和 `DATABASE_URL`。令牌限目标账号，授权 Worker 部署、Containers 和容器镜像推送。保留[原有桌面签名配置](../packaging/README.md)。数据库 URI 仅在发布步骤写入临时密钥文件并传给 Worker，容器运行时注入，不写进 Web 或镜像。
 4. 在 `main` 确认版本和备份后推送新的版本标签，例如 `git tag -a v0.5.0 -m v0.5.0`、`git push origin v0.5.0`。普通分支推送不部署。[工作流](../.github/workflows/build-tag.yml)沿用 `v*.*.*`，带后缀的版本也可能发布到生产。测试请使用独立环境，避免用生产标签试跑。
-5. 工作流用临时 PostgreSQL 和 Chromium 测试本次 Linux 服务器与 Web 包。桌面、Web 与联机验证成功后发布 GitHub Release，再复用同批产物执行 Wrangler 预检、复核标签指向、串行部署并检查 `/healthz` 与 `/api/mode`。部署失败时 Release 可能已存在，检查 Actions 中的部署结果。首发再用测试玩家验证 WSS 和跨端接管。
+5. 工作流用临时 PostgreSQL 和 Chromium 测试本次 Linux 服务器与 Web 包。桌面、Web 与联机验证成功后发布 GitHub Release，再由[独立部署工作流](../.github/workflows/cloudflare.yml)复用同批产物执行 Wrangler 预检、复核标签指向、串行部署并检查 `/healthz` 与 `/api/mode`。部署失败时 Release 可能已存在，检查 Actions 中的部署结果。首发再用测试玩家验证 WSS 和跨端接管。
 
 回退时先停止新入场、备份当前库，核对旧程序与迁移兼容性，再从可兼容的修复提交发布新标签。回退 Worker 不会回滚数据库。禁止用空库替换线上记录。
 
