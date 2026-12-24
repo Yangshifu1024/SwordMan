@@ -36,19 +36,9 @@ struct Stop {
 }
 
 fn best(camp: Camp, level: u16, north_open: bool, mobs: &[Demon]) -> Option<Stop> {
-    // Chama's packs live directly in Arena::wild. Read the active arena
-    // without allocating any remote encounters or consuming a MobId.
-    let road = mobs.iter().filter_map(|m| {
-        if camp.region != Region::Chama || m.protected_pack() {
-            return None;
-        }
-        let pos = m.home?.destination() - camp.region.origin().xz();
-        (!navigation::protected(Scene::Field(camp.region), pos, mobs)).then_some(Stop {
-            region: camp.region,
-            pos,
-            level: m.level,
-        })
-    });
+    // Recommendations use the same anchors as navigation, including
+    // Chama. Never create remote encounters or consume a MobId for advice.
+    let occupied = navigation::exclusions(Scene::Field(camp.region), mobs);
     let planned = Region::ALL
         .into_iter()
         .filter(|r| r.city().home().coach_level() <= level && (*r != Region::Gorge || north_open))
@@ -72,8 +62,9 @@ fn best(camp: Camp, level: u16, north_open: bool, mobs: &[Demon]) -> Option<Stop
                 });
             original.chain(fresh)
         });
-    road.chain(planned)
+    planned
         .filter(|stop| eligible(level, stop.level))
+        .filter(|stop| stop.region != camp.region || !occupied(stop.pos))
         .min_by_key(|stop| {
             (
                 stop.level.abs_diff(level),
@@ -144,6 +135,27 @@ mod tests {
         assert!(!can_respawn(camp, 10., 106, mobs));
         assert!(can_respawn(camp, 16., 106, mobs));
     }
+    #[test]
+    fn recommended_camps_have_an_eligible_ordinary_patrol() {
+        use crate::wild::sites;
+        for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+            let arena = Arena::wild(r);
+            for site in sites::camps(r)
+                .iter()
+                .filter(|s| !s.elite && !terrain::perch(r, s.center))
+            {
+                let level = crate::wild::formation::level(r, site);
+                let camp = Camp {
+                    region: r,
+                    pos: site.center,
+                };
+                let stop = best(camp, level, true, &arena.mobs).unwrap();
+                assert_eq!((stop.region, stop.pos, stop.level), (r, site.center, level));
+                assert!(can_respawn(camp, 10., level, &arena.mobs));
+            }
+        }
+    }
+
     #[test]
     fn cap_tracks_ordinary_camps_not_the_boss_or_the_region_label() {
         let camp = Camp {

@@ -6,7 +6,7 @@ use sites::Site;
 
 impl Region {
     pub(crate) fn expanded(self) -> bool {
-        self == Self::Chama
+        matches!(self, Self::Chama | Self::Pine | Self::Reed | Self::Gorge)
     }
     pub(crate) fn population(self) -> usize {
         if self.expanded() {

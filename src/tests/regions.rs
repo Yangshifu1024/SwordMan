@@ -523,3 +523,67 @@ fn replacing_an_auto_dose_and_forging_draw_from_the_same_gold() {
     assert_eq!(b.count(b.quick), DOSES);
     assert_eq!(forge(&b, &p), (1, 32, 1));
 }
+
+/// Equal level, starting gear, no enhancement, medicine, consumable bonuses or
+/// pre-spent points. The player closes to J range, holds J and evades long
+/// warnings by jumping. The boss runs production AI and actual damage rules.
+#[test]
+#[ignore = "Timed duels at each released wilderness den"]
+fn field_leader_duels() {
+    for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+        let (kind, level) = r.leader();
+        let p = Progress { level, ..default() };
+        let max = p.stats().max_life;
+        let (mut app, id) = setup(r, p, Bag::default());
+        let mut hero_at_den = Hero::field(r, crate::wild::sites::leader(r) - Vec2::Y * 3.);
+        hero_at_den.combat.life = max;
+        app.world_mut().entity_mut(id).insert((
+            hero_at_den,
+            Visit {
+                scene: Scene::Field(r),
+                ..default()
+            },
+        ));
+        let scene = Scene::Field(r);
+        app.world_mut()
+            .resource_mut::<crate::scene::Arenas>()
+            .get_mut(scene);
+        let mut phase = 0;
+        let mut outcome = "timeout";
+        let mut tick = 0;
+        let mut hp = 0;
+        for t in 1..=60 * 100 {
+            tick = t;
+            let m = mobs(&app).iter().find(|m| m.kind == kind).unwrap();
+            let h = hero(&app);
+            hp = m.hp;
+            if hp == 0 {
+                outcome = "kill";
+                break;
+            }
+            if h.combat.life == 0 {
+                outcome = "defeat";
+                break;
+            }
+            if m.leader_phase() && phase == 0 {
+                phase = t;
+            }
+            let delta = m.pos.xz() - feet(&app).xz();
+            let mut a = Actions {
+                direction: delta.normalize_or_zero().round(),
+                jump: m.windup == 14 && h.grounded,
+                ..default()
+            };
+            if delta.length() < 2.15 {
+                a.slots[0].held = true;
+            }
+            step(&mut app, a, t);
+        }
+        println!(
+            "duel {r:?} Lv.{level} {outcome} ticks={tick} half={phase} hp={hp} player={}/{max}",
+            hero(&app).combat.life
+        );
+        assert!(phase > 0, "{r:?} never reached second phase");
+        assert_eq!(outcome, "kill", "{r:?}");
+    }
+}

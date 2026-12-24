@@ -48,13 +48,14 @@ impl Pilot {
         let radius = f32::from(self.radius);
         let mut action = Actions::default();
         let now = self.stats.ticks;
+        let occupied = navigation::exclusions(scene, mobs);
         let mut available = false;
         let eligible = |m: &&Demon| {
             let ordinary = m.hp > 0
                 && !m.protected_pack()
                 && recommend::eligible(level, m.level)
                 && (m.pos.xz() - origin).distance_squared(camp.pos) <= radius * radius
-                && !navigation::protected(scene, m.pos.xz() - origin, mobs);
+                && !occupied(m.pos.xz() - origin);
             // A temporarily skipped, unreachable target is still in camp.
             available |= ordinary;
             ordinary && !self.skip.is_some_and(|(id, end)| id == m.id() && now < end)
@@ -132,5 +133,50 @@ impl Pilot {
             self.blocked = 0;
         }
         action
+    }
+}
+
+#[test]
+fn guards_and_both_boss_ranks_are_never_patrol_targets() {
+    use crate::{enemy::Arena, wild::sites};
+    for region in Region::ALL.into_iter().filter(|r| r.expanded()) {
+        let mut arena = Arena::wild(region);
+        let anchor = sites::camps(region)
+            .iter()
+            .find(|s| !s.elite)
+            .unwrap()
+            .center;
+        let camp = Camp {
+            region,
+            pos: anchor,
+        };
+        let hero = Hero::field(region, anchor);
+        let mut pilot = Pilot {
+            radius: 10,
+            ..default()
+        };
+        pilot.toggle();
+        // Move one ordinary escort off its static reservation to the current
+        // training camp, as can happen after a player draws it down the road.
+        let guard = arena
+            .mobs
+            .iter_mut()
+            .find(|m| m.protected_pack() && !m.elite())
+            .unwrap();
+        guard.pos = hero.feet(1.);
+        pilot.hunt(camp, anchor, &hero, 1, &arena.mobs);
+        assert!(
+            pilot.target.is_none(),
+            "{region:?}: picked a moving guard or a guarded target"
+        );
+        arena.mobs.retain(|m| !m.protected_pack());
+        pilot.hunt(camp, anchor, &hero, 1, &arena.mobs);
+        assert!(
+            pilot.target.is_some(),
+            "{region:?}: no valid ordinary target"
+        );
+        let mut arena = Arena::wild(region);
+        arena.mobs.retain(|m| m.protected_pack());
+        assert!(!recommend::can_respawn(camp, 400., 1, &arena.mobs));
     }
 }
