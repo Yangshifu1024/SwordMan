@@ -15,7 +15,7 @@
 
 ## macOS Apple Silicon
 
-正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。工作流在单独的构建机上签名应用和 DMG，完成 DMG 的公证、票据装订和验证后才会发布。
+正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。macOS 任务在同一台机器上编译、签名、公证并验证 DMG。证书和 Apple 凭据仅在签名公证步骤注入。工作流在票据装订和验证通过后发布。
 
 以下命令供本地测试，使用临时签名，不向 Apple 提交公证。脚本使用 `iconutil` 生成图标，组装 `SwordMan.app` 并校验 arm64 架构。镜像内包含应用和指向 `/Applications` 的快捷方式。脚本优先用 `diskutil` 创建压缩只读 DMG，旧系统使用 `hdiutil`。
 

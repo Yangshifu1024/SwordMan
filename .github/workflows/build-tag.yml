@@ -60,10 +60,11 @@ jobs:
     with:
       package_version: ${{ needs.version.outputs.number }}
 
-  macos-build:
-    name: Compile macOS arm64
+  macos:
+    name: Build, sign and notarize macOS arm64
     needs: version
     runs-on: macos-latest
+    environment: macos-release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -74,29 +75,7 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           cargo +stable build --release --locked --bin swordman
 
-      # Keep Cargo build scripts off the runner that holds the signing key.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: macos-build-input
-          path: target/release/swordman
-          retention-days: 1
-          if-no-files-found: error
-
-  macos:
-    name: Sign and notarize macOS arm64
-    needs: [version, macos-build]
-    runs-on: macos-latest
-    environment: macos-release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: macos-build-input
-          path: target/release
-
+      # Keep credentials scoped to this step. Compilation and signing share a runner.
       - name: Sign, notarize and verify the macOS disk image
         env:
           PACKAGE_VERSION: ${{ needs.version.outputs.number }}
