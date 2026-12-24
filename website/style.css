@@ -1,0 +1,61 @@
+:root{color-scheme:dark;--gold:#f8cb89;--line:#e1cb9b45;--serif:Georgia,"Songti SC","Noto Serif CJK SC",serif}
+*{box-sizing:border-box}
+body{margin:0;background:#071923;color:#fff4df;font:16px/1.85 system-ui,sans-serif}
+a{color:inherit;text-decoration:none}
+a:hover,small a{color:var(--gold)}
+.wrap{width:min(85%,1200px);margin:auto}
+header{background:linear-gradient(#06162388,transparent 24%,transparent 71%,#071923),url(docs/ui/qingmo-dawn.png) center 43%/cover;display:flex;flex-direction:column;min-height:clamp(610px,54vw,980px)}
+nav,footer,.logo,.eyebrow,h2,.cta{display:flex;align-items:center}
+nav{gap:3vw;height:84px;border-bottom:1px solid var(--line);font-size:15px;text-shadow:0 1px 5px #031523}
+nav.wrap{margin:0 auto}
+.logo{margin-right:auto;font:bold 25px var(--serif);gap:12px}
+.logo img{border-radius:50%;border:1px solid var(--gold)}
+.hero{padding:65px 0 95px;text-shadow:0 2px 12px #061421}
+.eyebrow,h2{color:var(--gold);gap:16px;letter-spacing:.24em;font:600 16px var(--serif)}
+.eyebrow:after,h2:before,h2:after{content:"";width:90px;height:1px;background:linear-gradient(90deg,var(--gold),transparent)}
+h1{font:normal clamp(72px,7.6vw,122px)/1.2 var(--serif);letter-spacing:-.05em;margin:12px 0 22px;display:flex;align-items:center;gap:20px}
+h1 span{font:bold .21em/1.2 var(--serif);writing-mode:vertical-rl;background:#ac3626;border:1px solid #ffd2a3;box-shadow:0 0 0 3px #ac3626;letter-spacing:.1em;padding:4px 1px;transform:rotate(5deg);text-shadow:none}
+.hero p{font:500 clamp(16px,1.38vw,22px)/2 var(--serif);margin:0 0 36px}
+.cta{display:inline-flex;gap:30px;padding:13px 30px;letter-spacing:.14em;font-weight:bold;background:linear-gradient(110deg,#ffe4af,#eeb970);color:#102732;text-shadow:none;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.cta:hover{color:#071923;background:#fff1cc}
+.version{font-size:14px;margin-left:24px;white-space:nowrap}
+section{padding:56px 0 74px}
+h2{white-space:nowrap;justify-content:center;font-size:32px;letter-spacing:.14em;margin:0 0 36px}
+h2:before{transform:rotate(180deg)}
+.gallery,.packages{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+figure{margin:0;color:#b3c6c8}
+figure img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border:1px solid var(--line);cursor:zoom-in}
+figure img:hover,.packages a:hover{border-color:var(--gold)}
+h3{font:600 23px var(--serif);letter-spacing:.08em;margin:20px 0 10px;color:#fff4df}
+#download{background:#0c2430;text-align:center;border-block:1px solid var(--line)}
+#download h2{margin-bottom:12px}
+.packages{grid-template-columns:1fr 1fr;gap:12px;max-width:950px;margin:30px auto}
+.packages a{display:flex;align-items:center;padding:18px 24px;border:1px solid var(--line);gap:14px}
+.packages b{font-size:20px}
+.packages span,small,footer,#download p span{color:#b3c6c8;font-size:14px}
+strong{margin-left:auto;color:var(--gold)}
+footer{justify-content:space-between;padding:28px 0}
+@media(max-width:900px){
+.wrap{width:90%}
+.gallery,.packages{grid-template-columns:1fr;max-width:580px;margin-inline:auto}
+header{background-position:60% center}
+.hero{background:radial-gradient(ellipse at left,#071923ab,transparent 70%)}
+}
+@media(max-width:650px){
+.guide{display:none}
+nav{height:64px;font-size:13px;gap:16px}
+.logo{font-size:18px;gap:6px}
+.logo img{width:27px;height:27px}
+header{min-height:680px;background:linear-gradient(#07192399,transparent 18%,transparent 40%,#071923 68%),url(docs/ui/qingmo-dawn.png) 78% top/auto 480px no-repeat}
+.hero{margin:auto auto 0;padding:0 0 25px;background:none}
+h1{font-size:16vw;gap:14px;margin:12px 0}
+.hero p{font-size:clamp(13px,3.8vw,17px);margin-bottom:24px}
+.cta{padding:12px 18px;gap:12px}
+.version{font-size:12px;margin-left:10px}
+section{padding:42px 0}
+h2{font-size:26px}
+.packages a{padding:14px 10px;gap:8px}
+.packages b{font-size:16px}
+.packages span{font-size:12px}
+#download p span{display:block}
+}
