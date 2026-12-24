@@ -89,7 +89,7 @@
 
 | 改动范围 | 制作与验证入口 |
 | --- | --- |
-| 角色、握姿、武器 | [重建说明](../README.md#sculta) · [骨架与动作烘焙](../tools/bake-kestrel.py) · [握姿检查](../tools/check-grip.py) · [动画播放](../src/view.rs) |
+| 角色、握姿、武器 | [重建说明](development.md#sculta) · [骨架与动作烘焙](../tools/bake-kestrel.py) · [握姿检查](../tools/check-grip.py) · [动画播放](../src/view.rs) |
 | 怪物与 Boss | [分件与绘制](../src/demon.rs) · [追击与受击](../src/enemy.rs) · [攻击范围](../src/combat.rs) |
 | 装备与特效 | [重剑源文件](../art/daybreak.sculta) · [剑光、预警与震地波](../src/feedback.rs) |
 

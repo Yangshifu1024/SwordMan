@@ -100,7 +100,7 @@ M1 验收覆盖 169 项常规与 8 项长时回归。[六项委托联测](../src
 
 ## 4. 美术证据和边界
 
-遵循 [AGENTS.md](../AGENTS.md) 和[美术规范](art-style-guide.md)。[角色](../art/kestrel.sculta)与[重剑](../art/daybreak.sculta)造型源文件与原 13 段动画保持不变。[运行时 GLB](../assets/kestrel.glb) 新增 `Flip`，骨架负责收腿抱剑，渲染时整模绕胶囊中心前翻，位移走原有碰撞检测。甲片、加长的剑体、强化光效和居民由程序分件生成。更改模型源文件时按 [Sculta 制作步骤](../README.md#sculta)重建。
+遵循 [AGENTS.md](../AGENTS.md) 和[美术规范](art-style-guide.md)。[角色](../art/kestrel.sculta)与[重剑](../art/daybreak.sculta)造型源文件与原 13 段动画保持不变。[运行时 GLB](../assets/kestrel.glb) 新增 `Flip`，骨架负责收腿抱剑，渲染时整模绕胶囊中心前翻，位移走原有碰撞检测。甲片、加长的剑体、强化光效和居民由程序分件生成。更改模型源文件时按 [Sculta 制作步骤](development.md#sculta)重建。
 
 | 观察位置 | 实机画面与检查 |
 | --- | --- |
