@@ -15,14 +15,23 @@
   img { width: 96px; border-radius: 22%; }
   h1 { margin: 18px 0 6px; font: bold 32px Georgia, serif; }
   p { color: #c2d7d5; margin: 8px; }
+  [hidden]{display:none!important} #modes{display:flex;gap:15px;flex-wrap:wrap;justify-content:center;margin:20px}
+  #modes a{text-decoration:none;border:1px solid #aa915e;padding:16px 26px;color:#ffe3a8;background:#133a42;font:bold 21px serif;border-radius:6px}
+  #modes a:first-child{background:#19504b;border-color:#79cfb0}
+  #modes a:hover,#modes a:focus{outline:2px solid #a3efce;outline-offset:4px}
+  #modes small{display:block;color:#c7dcd7;font:14px system-ui;margin-top:8px}
 </style>
 <main>
   <canvas id="game" tabindex="0" aria-label="SwordMan"></canvas>
   <section id="cover">
     <img width="96" height="96" alt="">
     <h1>SwordMan</h1>
-    <p id="status">正在载入青墨镇…</p>
-    <progress aria-label="载入进度" max="@BYTES@" value="0"></progress>
+    <nav id="modes">
+      <a href="./online.html">联网江湖<small>封测账号 · 服务器存档</small></a>
+      <a href="./?solo">单机江湖<small>离线游玩 · 本机存档</small></a>
+    </nav>
+    <p id="status">单机与联网角色各自保存，进度互不继承。</p>
+    <progress hidden aria-label="载入进度" max="@BYTES@" value="0"></progress>
     <button hidden>重新载入</button>
     <noscript>请启用 JavaScript 后重新加载。</noscript>
   </section>
@@ -41,20 +50,29 @@
   const status = document.querySelector('#status');
   const game = document.querySelector('#game');
   const bar = document.querySelector('progress');
-  const pack = './@GAME@';
+  const parts = @GAME@;
   const cacheName = 'swordman:' + new URL('./', location.href).href;
   const cache = 'serviceWorker' in navigator && 'caches' in window
     ? caches.open(cacheName).catch(() => null) : Promise.resolve(null);
-  let fresh;
+  const fresh = new Map();
   async function download() {
-    const response = await fetch(pack);
-    if (!response.ok) throw new Error('游戏资源下载失败 ' + response.status);
     const store = await cache;
-    if (store && !await store.match(pack).catch(() => null)) {
-      fresh = response.clone();
-    }
+    const responses = await Promise.all(parts.map(async path => {
+      const r = await fetch(path);
+      if (!r.ok) throw Error('游戏资源下载失败 ' + r.status);
+      if (store && !await store.match(path).catch(() => null)) fresh.set(path, r.clone());
+      return r;
+    }));
+    // Preserve gzip byte order and downstream backpressure.
+    const joined = new TransformStream();
+    (async () => {
+      for (const r of responses) {
+        await r.body.pipeTo(joined.writable, {preventClose: true});
+      }
+      await joined.writable.close();
+    })().catch(() => joined.writable.abort().catch(()=>{}));
     let received = 0;
-    const stream = response.body.pipeThrough(new TransformStream({
+    const stream = joined.readable.pipeThrough(new TransformStream({
       transform(chunk, controller) {
         received += chunk.length;
         bar.value = received;
@@ -69,15 +87,15 @@
   async function enableOffline() {
     const store = await cache;
     if (!store) return;
-    const files = [pack, './@MODULE@', './@ICON@', './index.html'];
+    const files = ['./@MODULE@', './@ICON@', './index.html', ...parts];
     if (!navigator.onLine) return;
     const shell = await fetch('./index.html', {cache: 'no-cache'});
     if (!shell.ok || !(await shell.clone().text()).includes('content="@VERSION@"')) return;
-    if (fresh) await store.put(pack, fresh);
-    for (const path of files.slice(1, 3)) {
+    for (const [path, data] of fresh) await store.put(path, data);
+    for (const path of files.slice(0, 2)) {
       if (!await store.match(path)) await store.add(new Request(path, {cache: 'force-cache'}));
     }
-    if (!await store.match(pack)) return;
+    for (const path of parts) if (!await store.match(path)) return;
     await store.put('./index.html', shell);
     await navigator.serviceWorker.register('./sw.js');
     const keep = new Set(files.map(path => new URL(path, location.href).href));
@@ -86,6 +104,13 @@
     }
   }
 
+  if (new URLSearchParams(location.search).has('solo')) {
+    document.querySelector('#modes').hidden = true;
+    status.textContent = '正在载入青墨镇…';
+    bar.hidden = false;
+    await launch();
+  }
+  async function launch() {
   try {
     if (!document.createElement('canvas').getContext('webgl2')) {
       throw new Error('需要支持 WebGL 2 的浏览器，请开启硬件加速。');
@@ -104,5 +129,6 @@
     const retry = document.querySelector('button');
     retry.hidden = false;
     retry.onclick = () => location.reload();
+  }
   }
 </script>

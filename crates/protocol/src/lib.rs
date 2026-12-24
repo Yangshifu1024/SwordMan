@@ -9,12 +9,15 @@ pub const MAX_BYTES: usize = 4096;
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum Request {
     Hello { version: u16 },
+    Join { version: u16, ticket: String },
     Intent(Intent),
     Ping { nonce: u32 },
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub enum ErrorCode {
+    Expired,
+    Unavailable,
     ExpectedHello,
     Version,
     Malformed,

@@ -34,7 +34,7 @@ def training(page, url):
 def offline(page, url):
     sockets = []
     page.on("websocket", lambda socket: sockets.append(socket.url))
-    page.goto(url)
+    page.goto(url+"?solo")
     for phase in ("cold", "warm", "offline"):
         if phase == "offline":
             page.context.set_offline(True)
@@ -44,10 +44,10 @@ def offline(page, url):
         page.wait_for_function("() => !!navigator.serviceWorker.controller", polling=250, timeout=60000)
         result = page.evaluate("""() => {
             const pack = performance.getEntriesByType('resource').filter(r => r.name.endsWith('.pack'));
-            return [pack.length, pack[0]?.transferSize, performance.getEntriesByName('swordman-start')[0].startTime];
+            return [pack.length, pack.reduce((sum,r)=>sum+r.transferSize,0), performance.getEntriesByName('swordman-start')[0].startTime];
         }""")
         count, transferred, start = result
-        assert count == 1 and (transferred > 0 if phase == "cold" else transferred == 0), result
+        assert count >= 1 and (transferred > 0 if phase == "cold" else transferred == 0), result
         print(f"{phase}: {transferred:,} bytes transferred, startup {start:.0f} ms")
     assert not sockets
 

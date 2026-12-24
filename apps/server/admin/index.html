@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>剑客名册 · SwordMan 管理台</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#173935;--jade:#14695d;--line:#dedfd6;--soft:#707d76;--paper:#f5f4ef;--red:#a54437}
+body{margin:0;background:var(--paper);font:14px/1.6 system-ui,sans-serif;color:var(--ink)}
+[hidden]{display:none!important}
+h1,h2,p{margin:0}h1,h2,.brand{font-family:"Songti SC","Noto Serif CJK SC",serif}
+button,input,select{font:inherit;color:inherit;border:1px solid #d8ddd5;background:white;border-radius:7px;padding:9px 14px}
+button,select{cursor:pointer}button:hover{filter:brightness(.95)}button:disabled{opacity:.45;cursor:default}input:focus,select:focus,button:focus-visible{outline:2px solid #499b8c;outline-offset:2px}
+button.primary{color:white;background:var(--jade);border-color:transparent;font-weight:600}
+.error,.warn{color:var(--red)}.error:empty{display:none}.error{margin-top:12px}
+aside{background:#113631;color:#deede5;position:fixed;inset:0 auto 0 0;width:216px;padding:32px 18px;display:flex;flex-direction:column;overflow:hidden}
+.brand{display:flex;align-items:center;gap:13px;font-weight:bold;font-size:20px;line-height:1.4}
+.brand small{font:10px system-ui;display:block;letter-spacing:2px;color:#b99461}
+.seal{width:39px;height:44px;border:1px solid #d0ad75;display:grid;place-items:center;color:#e7c797;font:25px serif;outline:1px solid #d0ad75;outline-offset:-4px;border-radius:4px}
+aside .brand{margin-left:10px}
+nav{margin-top:53px;display:grid;gap:7px}
+nav button,aside>button{display:flex;align-items:center;gap:14px;background:transparent;border:0;text-align:left;color:#c3d6cd;padding:13px 16px}
+nav button[aria-current=true]{background:#28544c;color:#fee0a8;box-shadow:inset 3px 0 #e6c17b}
+nav button:hover,aside>button:hover{background:#244b43}
+svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linejoin:round;stroke-linecap:round}
+aside .art{width:216px;height:160px;align-self:center;margin-top:auto;opacity:.22;color:#a4c6b2}
+aside>button{border-top:1px solid #ffffff26;border-radius:0}
+main{margin-left:216px;padding:0 clamp(22px,4.4vw,80px) 40px}
+header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{height:76px;border-bottom:1px solid var(--line);color:var(--soft)}
+#operator{font-weight:600;color:var(--ink)}
+.title{margin:32px 0 23px}h1{font-size:29px;letter-spacing:2px}h2{font-size:23px}
+p,small,footer{color:var(--soft)}small,footer,th{font-size:13px}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:26px}
+article,.panel,dialog,.login{background:#fff;border-radius:12px;border:1px solid var(--line);box-shadow:0 2px 4px #203f2c04}
+article{padding:17px 22px;position:relative}
+article b{display:block;font:600 32px/1.4 system-ui;margin-top:5px;font-variant-numeric:tabular-nums}
+article svg{position:absolute;right:18px;top:18px;color:var(--jade)}
+article:nth-child(3) svg{color:#b18c54}article:last-child svg{color:var(--red)}
+.panel{overflow:hidden}.controls{padding:18px 22px}.controls>.row{max-width:100%}.controls input{width:260px;max-width:100%}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}
+td,th{padding:16px 22px;border-bottom:1px solid #ebede7;font-variant-numeric:tabular-nums}
+th{background:#f7f8f4;color:var(--soft);font-weight:500;padding-block:12px}td:first-child{font-weight:600}
+tr:hover{background:#fbfcf9}.badge{display:inline-flex;gap:7px;align-items:center;border-radius:20px;padding:3px 11px;background:#e6f3eb;color:#21745b;font-size:12px}
+.badge:before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
+.badge.off{color:#a14c41;background:#f9eae6}.badge.idle{background:#efefed;color:#6c7770}
+td button{padding:3px 9px;font-size:13px}td button:not(.warn){color:var(--jade)}
+footer{padding:15px 22px}footer button{padding:4px 10px}
+.empty{padding:56px 12px;text-align:center;color:var(--soft);font-weight:400!important}
+#gate{display:grid;min-height:100svh;place-items:center;background:radial-gradient(ellipse at top,#276155,#0d2825)}
+.login,dialog{width:min(396px,92vw);padding:34px;color:var(--ink)}
+.login .brand{margin-bottom:32px}.login .seal{background:var(--ink)}
+label{display:block;margin-top:18px;font-weight:500}label input{width:100%;margin-top:6px}
+.login button{width:100%;margin-top:24px}dialog::backdrop{background:#0a2421a3}dialog p{margin-top:10px}dialog .row{margin-top:24px;justify-content:flex-end}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;padding:10px 24px;border-radius:7px}
+@media(max-width:860px){aside{position:static;width:auto;padding:16px}.art{display:none}aside>button{position:absolute;right:20px;border:0}nav{margin:20px 0 0;display:flex;gap:3px}nav button{padding:9px;gap:6px;flex:1;justify-content:center}main{margin:0;padding:0 16px 20px}#stats{grid-template-columns:1fr 1fr;gap:10px}article{padding:12px 16px}.title{margin:18px 0}header{height:54px}td,th{padding:12px}h1{font-size:25px}}
+</style>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2M16 4a4 4 0 0 1 0 7m3 3q4 1 3 7"/></symbol>
+<symbol id="blade" viewBox="0 0 24 24"><path d="M8 14 19 3l3-1-1 4-11 10M5 11l8 8M3 21l6-6M2 19l3 3"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18m4-13h4m-4 4h4"/></symbol>
+<symbol id="live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M2 12h5l3-5 4 10 3-5h5"/></symbol>
+<symbol id="ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></symbol>
+</svg>
+<div id="gate">
+<form class="login" id="login">
+<div class="brand"><span class="seal">剑</span><div>江湖管理台<small>SWORDMAN</small></div></div>
+<h2>管理员登录</h2><p>仅限封测运营人员</p>
+<label>管理账号<input name="username" required autocomplete="username"></label>
+<label>密码<input type="password" name="password" required autocomplete="current-password"></label>
+<div class="error" role="alert"></div><button class="primary">登录管理台</button>
+</form></div>
+<div id="shell" hidden>
+<aside>
+<div class="brand"><span class="seal">剑</span><div>江湖管理台<small>SWORDMAN</small></div></div>
+<nav>
+<button aria-current="true"><svg><use href="#people"/></svg>账号</button>
+<button><svg><use href="#blade"/></svg>角色</button>
+<button><svg><use href="#book"/></svg>操作记录</button>
+</nav>
+<svg class="art" viewBox="0 0 216 160"><circle cx="138" cy="40" r="21"/><path d="m-10 113 69-81 31 45 13-12 23 33 38-40 56 85M0 133l47-55 16 8 22-22 39 55 30-24 62 50M0 112l25-21 41 28 23-13 47 48M0 153l16-26 14 8 25-8 35 33m20 0 63-46 43 31"/></svg>
+<button id="logout">退出登录</button>
+</aside>
+<main>
+<header><span>封测管理　/　青墨镇一区</span><span>管理员　<span id="operator"></span></span></header>
+<div class="row title"><div><h1 id="title"></h1><p id="subtitle"></p></div><button id="add" class="primary">＋ 发放账号</button></div>
+<div id="stats"></div>
+<div class="panel">
+<div class="row controls"><div class="row"><input id="query" type="search" aria-label="搜索"><select aria-label="状态筛选" id="filter"></select></div><button id="refresh">刷新</button></div>
+<div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+<footer><span id="total"></span><div class="row"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div></footer>
+</div>
+<div id="fail" class="error" role="alert"></div>
+</main></div>
+<dialog id="modal"><form id="edit">
+<h2 id="heading"></h2><p id="detail"></p>
+<fieldset style="border:0;padding:0;margin:0">
+<label>封测账号<input name="username" required autocomplete="off" pattern="[a-zA-Z0-9_-]{3,32}" maxlength="32" placeholder="3–32 位英文、数字、短横线或下划线"></label>
+<label>初始密码<input name="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password" placeholder="至少 12 个字符"></label>
+</fieldset>
+<div class="error" role="alert"></div>
+<div class="row"><button type="button" id="cancel">取消</button><button id="submit" class="primary">确认</button></div>
+</form></dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module">
+const $=s=>document.querySelector(s), text=(s,v)=>$(s).textContent=v;
+const login=$('#login'),modal=$('#modal'),edit=$('#edit'),query=$('#query'),filter=$('#filter');
+const tabs=[...document.querySelectorAll('nav button')];
+let tab=0,page=0,data,target,timer;
+const views=[
+ ['封测账号','管理玩家登录权限与角色状态','搜索账号',['全部状态','已启用','已停用'],['账号','状态','角色数','创建日期 (UTC)','最近登录','操作']],
+ ['角色名册','查看服务器保存的角色和控制状态','搜索角色或账号',['全部状态','在线','离线'],['名号','所属账号','栏位','等级','状态','存档版本','最近变更']],
+ ['操作记录','最近 100 条记录，时间按本机时区显示','搜索操作者、事件或对象',[],['时间','操作者','事件','对象']]
+];
+function lock(){
+ data=null;modal.close();$('#shell').hidden=true;$('#gate').hidden=false;login.reset();
+}
+async function api(path,body){
+ const r=await fetch('/api/admin/'+path,{cache:'no-store',...(body?{method:'POST',headers:{'content-type':'application/json','x-swordman':'1'},body:JSON.stringify(body)}:{})});
+ if(r.status===401&&data)lock();
+ const value=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(value.error||'操作失败，请稍后重试');
+ return value;
+}
+function badge(label,cls=''){
+ const b=document.createElement('span');b.className='badge '+cls;b.textContent=label;return b;
+}
+const time=v=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'尚未登录';
+function draw(){
+ if(!data)return;
+ const {players,roles,events}=data;
+ const [title,subtitle,hint,choices,cols]=views[tab];
+ text('#title',title);text('#subtitle',subtitle);query.placeholder=hint;
+ const counts=[players.length,roles.length,roles.filter(r=>r.online).length,players.filter(r=>!r.enabled).length];
+ $('#stats').innerHTML=['封测账号','角色总数','在线角色','已停用账号'].map((label,i)=>
+  '<article><small>'+label+'</small><b>'+counts[i]+'</b><svg><use href="#'+['people','blade','live','ban'][i]+'"/></svg></article>').join('');
+ const q=query.value.trim().toLowerCase(), f=filter.selectedIndex;
+ const rows=[players,roles,events][tab].filter(r=>
+   [r.username,r.name,r.operator,r.event,r.target].some(v=>v?.toLowerCase().includes(q)) &&
+   (f<=0||Boolean(tab===0?r.enabled:r.online)===(f===1)));
+ const pages=Math.max(1,Math.ceil(rows.length/10));page=Math.min(page,pages-1);
+ const head=$('thead'),body=$('tbody');head.replaceChildren();body.replaceChildren();
+ const tr=head.insertRow();cols.forEach(c=>{const th=document.createElement('th');th.textContent=c;tr.append(th)});
+ if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=cols.length;cell.className='empty';cell.textContent=q||f>0?'没有匹配的记录':['还没有封测账号，点击「发放账号」开始。','玩家创建角色后会显示在此处。','暂无操作记录'][tab]}
+ for(const r of rows.slice(page*10,page*10+10)){
+   const row=body.insertRow();
+   let cells;
+   if(tab===0){
+     const btn=document.createElement('button');btn.className=r.enabled?'warn':'';btn.textContent=r.enabled?'停用':'恢复';btn.onclick=()=>open(r);
+     cells=[r.username,r.enabled?badge('已启用'):badge('已停用','off'),r.roles+(r.online?' · '+r.online+' 在线':''),r.created,time(r.login),btn];
+   }else if(tab===1)cells=[r.name,r.username,r.slot,'Lv.'+r.level,r.online?badge('在线'):badge('离线','idle'),r.revision,time(r.updated)];
+   else cells=[time(r.at),r.operator,r.event,r.target];
+   cells.forEach(value=>row.insertCell().append(value));
+ }
+ text('#total','共 '+rows.length+' 条');text('#page',(page+1)+' / '+pages);
+ $('#prev').disabled=!page;$('#next').disabled=page+1>=pages;
+}
+function select(i){
+ tab=i;page=0;query.value='';filter.hidden=i===2;
+ filter.replaceChildren(...views[i][3].map(s=>new Option(s)));
+ tabs.forEach((b,j)=>b.setAttribute('aria-current',i===j));draw();
+}
+async function refresh(initial=false){
+ text('#fail','');
+ try{data=await api('overview');text('#operator',data.username);$('#gate').hidden=true;$('#shell').hidden=false;draw()}
+ catch(e){if(initial===true&&e.message==="请重新登录")return;text($('#gate').hidden?'#fail':'#login .error',e.message)}
+}
+login.onsubmit=async e=>{
+ e.preventDefault();const btn=$('#login button');btn.disabled=true;
+ try{await api('login',Object.fromEntries(new FormData(login)));login.reset();select(0);await refresh()}
+ catch(err){text('#login .error',err.message)}finally{btn.disabled=false}
+};
+function open(row){
+ target=row;edit.reset();text('#edit .error','');const fs=$('fieldset');fs.hidden=fs.disabled=!!row;
+ const title=!row?'发放账号':row.enabled?'停用账号':'恢复账号';
+ text('#heading',title);text('#submit',title);
+ text('#detail',!row?'请通过安全渠道将账号与初始密码交给玩家。':row.enabled?'停用 '+row.username+' 后将撤销全部会话并断开角色，存档保留。':'允许 '+row.username+' 重新登录，原有会话仍然失效。');
+ modal.showModal();
+}
+edit.onsubmit=async e=>{
+ e.preventDefault();const btn=$('#submit');btn.disabled=true;
+ try{
+   if(target)await api('status',{id:target.id,enabled:!target.enabled});
+   else await api('accounts',Object.fromEntries(new FormData(edit)));
+   modal.close();if(!target)select(0);await refresh();
+   text('#toast',target?'账号状态已更新':'封测账号已发放');$('#toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#toast').hidden=true,2400);
+ }catch(err){text('#edit .error',err.message)}finally{btn.disabled=false}
+};
+modal.onclose=()=>edit.reset();$('#cancel').onclick=()=>modal.close();$('#add').onclick=()=>open(null);
+tabs.forEach((btn,i)=>btn.onclick=()=>select(i));
+query.oninput=filter.onchange=()=>{page=0;draw()};$('#prev').onclick=()=>{page--;draw()};$('#next').onclick=()=>{page++;draw()};
+$('#refresh').onclick=refresh;$('#logout').onclick=async()=>{try{await api('logout',{});lock()}catch(e){text('#fail',e.message)}};
+select(0);refresh(true);
+</script>
+</html>

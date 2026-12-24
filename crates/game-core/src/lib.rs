@@ -65,6 +65,13 @@ pub struct TrainingPose {
 }
 
 impl TrainingPose {
+    pub fn restore(x: i32, z: i32) -> Self {
+        Self {
+            position: Vec2::new(x as f32, z as f32) / 1000.,
+            ..Self::default()
+        }
+    }
+
     pub fn step(&mut self, tick: u32, input: Actions) {
         let heading = input.heading();
         let limit = Vec2::splat(LIMIT_MM as f32 / 1000.);
@@ -101,4 +108,28 @@ fn diagonal_speed_and_bounds() {
     }
     assert_eq!(pose.millimetres(), [LIMIT_MM, 0, LIMIT_MM]);
     assert!(!pose.running);
+}
+
+// Matches the prototype's Unified_Ideograph plus ideographic zero.
+// Include supplementary planes (e.g. 𠮷), but exclude punctuation and radicals.
+fn allowed(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c as u32,
+        0x3007 | 0x3400..=0x4dbf | 0x4e00..=0x9fff |
+        0xfa0e..=0xfa0f | 0xfa11 | 0xfa13..=0xfa14 | 0xfa1f | 0xfa21 |
+        0xfa23..=0xfa24 | 0xfa27..=0xfa29 |
+        0x20000..=0x2a6df | 0x2a700..=0x2b739 | 0x2b740..=0x2b81d |
+        0x2b820..=0x2cea1 | 0x2ceb0..=0x2ebe0 | 0x2ebf0..=0x2ee5d |
+        0x30000..=0x3134a | 0x31350..=0x323af | 0x323b0..=0x33479)
+}
+
+pub fn validate_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    match name.chars().count() {
+        0 => Err("请先留下你的江湖名号。".into()),
+        n if n > 8 => Err(format!("名号最多 8 个字，请删去 {} 个字。", n - 8)),
+        _ if name.chars().any(char::is_whitespace) => Err("名号中间不能留空。".into()),
+        _ if !name.chars().all(allowed) => Err("请只使用汉字、英文字母或数字。".into()),
+        _ => Ok(name.to_owned()),
+    }
 }

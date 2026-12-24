@@ -24,29 +24,130 @@
   output { display: block; color: #a2c5c3; font: 14px monospace; padding: 9px 0; text-align: center }
   button { background: #194749; border: 1px solid #b5955e; color: inherit; padding: 7px 18px; cursor: pointer }
   button:hover,button:focus-visible { background: #256062 }
+  [hidden]{display:none!important}
+  input,select{padding:11px 14px;background:#081e25;border:1px solid #42645f;color:#f6e7c9;font:inherit;width:100%;border-radius:4px}
+  input:focus,select:focus,button:focus-visible{outline:2px solid #82d7bd;outline-offset:2px}
+  form{display:grid;gap:16px;margin-top:20px}label{display:grid;gap:5px;font-size:14px;color:#b4d6ce}
+  #lobby{border:1px solid #806e4e;padding:clamp(16px,5vw,36px);background:#0a2329;box-shadow:0 20px 70px #0003;margin-top:22px}
+  button{border-radius:4px}button:disabled{opacity:.45}
+  #roles{display:grid;gap:12px;margin:20px 0}
+  #roles button{text-align:left;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:16px;background:#123538}
+  #roles button:hover{background:#1f504b}
+  #roles b{font:bold 21px serif}button span{color:#bee4d5;font-size:14px}
+  #notice{color:#ffcb95}#notice:empty{display:none}
+  #new{border-top:1px solid #40605a;padding-top:16px}
+  dialog{color:#ffe3ac;background:#0e3134;border:1px solid #bd9a61;padding:26px;max-width:min(360px,90vw)}
+  dialog::backdrop{background:#06151bcb}dialog footer{margin-top:22px}
 </style>
 <main>
-  <header><small>SwordMan　/　联机测试</small><a href="./">进入单机</a></header>
+  <header><small>SwordMan　/　联网江湖</small><a href="./">返回首页</a></header>
+  <div id="lobby">
+    <h1>青墨镇 · 一区</h1>
+    <form id="login" hidden>
+      <p>登录封测账号进入演武场。联网角色从一级开始，进度由服务器保存。</p>
+      <label>封测账号<input name="username" required autocomplete="username"></label>
+      <label>密码<input name="password" type="password" required autocomplete="current-password"></label>
+      <button>登录江湖</button>
+    </form>
+    <div id="pick" hidden>
+      <aside><span id="user"></span><button id="logout">退出账号</button></aside>
+      <p>选择角色进入演武场</p><div id="roles"></div>
+      <form id="new">
+        <label>新角色名号<input name="name" required placeholder="1–8 个汉字、英文字母或数字"></label>
+        <button>创建角色</button>
+      </form>
+    </div>
+    <p id="notice" role="status">正在连接角色服务…</p>
+    <button hidden id="retry">重试</button>
+  </div>
+  <dialog><h1>接管角色？</h1><p>角色正在其他客户端使用。接管后，原客户端会断开，已保存进度保留。</p>
+  <form method="dialog"><footer><button value="cancel">取消</button><button value="ok">确认接管</button></footer></form></dialog>
+  <div id="arena" hidden>
   <h1>演武场</h1>
   <p>按住 WASD 或方向键移动。每格两米，光点显示服务器确认的位置。</p>
   <aside><span id="status" role="status">正在加载…</span><span id="latency"></span></aside>
   <div id="court"><i id="actor" hidden></i></div>
   <output>等待服务器快照</output>
-  <footer><p>临时角色，重连后重置。单机存档独立保留。</p><button disabled>连接</button></footer>
+  <footer><p><span id="identity"></span></p><button id="switch" disabled>连接</button></footer>
+<button hidden id="back">返回角色选择</button></div>
 </main>
 <script type="module">
   const status = document.querySelector('#status');
   const latency = document.querySelector('#latency');
   const actor = document.querySelector('#actor');
   const output = document.querySelector('output');
-  const button = document.querySelector('button');
+  const $ = s=>document.querySelector(s);
+  const button = $('#switch');
+  const lobby=$('#lobby'), arena=$('#arena'), login=$('#login'), pick=$('#pick'), notice=$('#notice'), create=$('#new');
+  let Link, selected, current, freeSlot, pending=false;
+  async function api(route, body) {
+    const response=await fetch('./api/'+route,{cache:'no-store',...(body?{method:'POST',headers:{'x-swordman':'1','content-type':'application/json'},body:JSON.stringify(body)}:{})});
+    const value=await response.json().catch(()=>({}));
+    if(!response.ok){
+      if(response.status===401){pick.hidden=true;login.hidden=false}
+      throw Error(value.error||'服务暂不可用');
+    }
+    return value;
+  }
+  async function task(work){
+    if(pending)return;
+    pending=true;notice.textContent='';$('#retry').hidden=true;
+    try{await work()}catch(e){
+      lobby.hidden=false;arena.hidden=true;notice.textContent=e.message;
+      $('#retry').hidden=!login.hidden;
+    }finally{pending=false}
+  }
+  async function roster(){
+    const rows=await api('characters');
+    const list=$('#roles');list.replaceChildren();
+    for(const row of rows){
+      const b=document.createElement('button'),title=document.createElement('b'),desc=document.createElement('span');
+      title.textContent=row.name+' · Lv.'+row.level;
+      desc.textContent='栏位 '+row.slot+'　'+(row.online?'在线 · 接管':'进入演武场');
+      b.append(title,desc);b.onclick=()=>task(()=>enter(row));list.append(b);
+    }
+    freeSlot=[1,2,3].find(i=>!rows.some(r=>r.slot===i));
+    create.hidden=!freeSlot;login.hidden=true;pick.hidden=false;
+  }
+  async function showUser(user){
+    $('#user').textContent=user.username;login.hidden=true;await roster();
+  }
+  async function home(){
+    arena.hidden=true;lobby.hidden=false;pick.hidden=true;
+    const mode=await api('mode');
+    if(mode.persistent===false){connect(null);return}
+    if(mode.persistent!==true)throw Error('未连接到游戏服务。');
+    try{await showUser(await api('me'))}catch(e){if(login.hidden)throw e}
+  }
+  login.onsubmit=e=>{e.preventDefault();task(async()=>{
+    const user=await api('login',Object.fromEntries(new FormData(login)));login.reset();await showUser(user)
+  })};
+  create.onsubmit=e=>{e.preventDefault();task(async()=>{
+    await api('characters',{slot:freeSlot,name:create.elements.name.value});create.reset();await roster()
+  })};
+  $('#logout').onclick=()=>task(async()=>{await api('logout',{});pick.hidden=true;login.hidden=false});
+  $('#retry').onclick=()=>task(home);
+  async function enter(row, automatic=false){
+    selected=row;let pass=await api('play',{id:row.id});
+    if(pass.confirm!=null){
+      if(automatic)throw Error('角色仍在线，请确认接管或稍后重试。');
+      const dialog=$('dialog');dialog.returnValue='';dialog.showModal();
+      await new Promise(resolve=>dialog.onclose=resolve);
+      if(dialog.returnValue!=='ok')return;
+      pass=await api('play',{id:row.id,confirm:pass.confirm});
+    }
+    if(!pass.ticket)throw Error('控制端已变更，请重新选择角色。');
+    connect(pass.ticket,automatic);
+  }
+  $('#back').onclick=()=>{selected=null;current?.close();current=null;task(home)};
+
   const keys = new Set();
   const directions = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight'];
   const down = (a,b) => Number(keys.has(a) || keys.has(b));
   let update = () => {};
   for (const type of ['keydown', 'keyup']) {
     addEventListener(type, e => {
-      if (!directions.includes(e.code) || e.repeat) return;
+      if (arena.hidden || !directions.includes(e.code) || e.repeat) return;
       e.preventDefault();
       if (type === 'keydown') keys.add(e.code);
       else keys.delete(e.code);
@@ -57,10 +158,14 @@
   addEventListener('blur', release);
   document.addEventListener('visibilitychange', release);
 
-  function connect(Link) {
+  function connect(ticket,automatic=false) {
+    lobby.hidden=true;arena.hidden=false;keys.clear();
+    $('#identity').textContent=selected?selected.name+' · Lv.'+selected.level+'　服务器存档':'临时角色，重连后重置';
+    $('#back').hidden=!selected;
     const url = new URL('./ws', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(url);
+    current=ws;
     const link = new Link();
     let ready = false, moving = false, error = '';
     let last = performance.now(), pingAt = 0, nonce = 0, measured = 0;
@@ -71,9 +176,9 @@
     button.disabled = false;
     button.textContent = '断开';
     button.onclick = () => ws.close();
-    ws.onopen = () => ws.send(link.hello());
+    ws.onopen = () => ws.send(ticket?link.join(ticket):link.hello());
     ws.onmessage = event => {
-      if (ws.readyState !== WebSocket.OPEN) return;
+      if (current!==ws || ws.readyState !== WebSocket.OPEN) return;
       try { link.receive(event.data); }
       catch (reason) { error = String(reason); ws.close(); return; }
       last = performance.now();
@@ -110,25 +215,33 @@
         ws.send(link.ping(++nonce));
       }
     }, 100);
-    ws.onclose = () => {
+    ws.onclose = event => {
       clearInterval(timer);
+      link.free();
+      if(current!==ws)return;
+      current=null;
       update = () => {};
       keys.clear();
-      link.free();
       actor.hidden = true;
       latency.textContent = '';
       status.textContent = error || (ready ? '已断开' : '无法连接演武场，请检查服务器');
       button.textContent = '重新连接';
-      button.onclick = () => connect(Link);
+      button.onclick = () => selected?task(()=>enter(selected)):connect(null);
+      if (selected && ready && !error && !automatic && event.code===1006) {
+        status.textContent='连接中断，正在重连…';
+        const lastRole=selected;
+        setTimeout(()=>{if(selected===lastRole&&!current)task(()=>enter(selected,true))},1500);
+      }
     };
   }
 
+  addEventListener('pagehide', () => current?.close());
   try {
-    const {default: init, Link} = await import('./@LINK@');
-    await init({module_or_path: './@WIRE@'});
-    connect(Link);
+    const module = await import('./@LINK@');
+    Link=module.Link;await module.default({module_or_path: './@WIRE@'});
+    await task(home);
   } catch (reason) {
-    status.textContent = '联机组件载入失败，请刷新页面。';
+    notice.textContent = '联机组件载入失败，请刷新页面。';
     console.error(reason);
   }
 </script>

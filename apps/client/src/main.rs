@@ -29,6 +29,8 @@ mod loot;
 mod metal_present;
 mod movement;
 mod nameplates;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_online;
 mod outfit;
 mod pacing;
 mod panels;
@@ -61,6 +63,11 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args().any(|arg| arg == "--online") {
+        native_online::run(native_online::origin());
+        return;
+    }
     let launched = web_time::Instant::now();
     // The browser has no CLI. Exclude native recording and profiling systems
     // from the linked WebAssembly module, including their embedded fixtures.

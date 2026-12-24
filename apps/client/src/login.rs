@@ -24,29 +24,7 @@ pub fn install(app: &mut App) {
         );
 }
 
-// Matches the prototype's Unified_Ideograph plus ideographic zero.
-// Include supplementary planes (e.g. 𠮷), but exclude punctuation and radicals.
-fn allowed(c: char) -> bool {
-    c.is_ascii_alphanumeric()
-        || matches!(c as u32,
-        0x3007 | 0x3400..=0x4dbf | 0x4e00..=0x9fff |
-        0xfa0e..=0xfa0f | 0xfa11 | 0xfa13..=0xfa14 | 0xfa1f | 0xfa21 |
-        0xfa23..=0xfa24 | 0xfa27..=0xfa29 |
-        0x20000..=0x2a6df | 0x2a700..=0x2b739 | 0x2b740..=0x2b81d |
-        0x2b820..=0x2cea1 | 0x2ceb0..=0x2ebe0 | 0x2ebf0..=0x2ee5d |
-        0x30000..=0x3134a | 0x31350..=0x323af | 0x323b0..=0x33479)
-}
-
-pub fn validate_name(name: &str) -> Result<String, String> {
-    let name = name.trim();
-    match name.chars().count() {
-        0 => Err("请先留下你的江湖名号。".into()),
-        n if n > 8 => Err(format!("名号最多 8 个字，请删去 {} 个字。", n - 8)),
-        _ if name.chars().any(char::is_whitespace) => Err("名号中间不能留空。".into()),
-        _ if !name.chars().all(allowed) => Err("请只使用汉字、英文字母或数字。".into()),
-        _ => Ok(name.to_owned()),
-    }
-}
+pub use game_core::validate_name;
 
 fn suggestion(current: &str, saved: Option<&str>, seed: usize) -> &'static str {
     const NAMES: [&str; 10] = [
@@ -224,6 +202,19 @@ fn interact(
         composing |= matches!(event, Ime::Commit { .. } | Ime::Preedit { .. });
     }
     if !input.window.focused && input.recording.is_none() {
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if input.keys.just_pressed(KeyCode::F8) && !composing && state.quit_from.is_none() {
+        // Run the online client without the local profile and simulation plugins.
+        match std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).arg("--online").spawn())
+        {
+            Ok(_) => {
+                exit.write(AppExit::Success);
+            }
+            Err(_) => state.error = Some("无法启动联网江湖".into()),
+        }
         return;
     }
     if state.mode.editing() && state.quit_from.is_none() {

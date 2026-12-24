@@ -1,4 +1,10 @@
-//! Headless transport. No filesystem saves, graphics or account authority.
+//! Headless transport and persistent play. No access to client saves.
+mod admin;
+mod auth;
+mod characters;
+mod routes;
+use characters::Lease;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 mod session;
 
 use axum::{
@@ -30,18 +36,67 @@ use tokio::{
 };
 
 struct Hub {
+    db: Option<PgPool>,
     next: AtomicU32,
     slots: Arc<Semaphore>,
 }
 
+pub async fn connect(url: &str) -> Result<PgPool, Box<dyn std::error::Error>> {
+    let db = PgPoolOptions::new()
+        .max_connections(12)
+        .acquire_timeout(Duration::from_secs(4))
+        .connect(url)
+        .await?;
+    sqlx::migrate!().run(&db).await?;
+    Ok(db)
+}
+
+pub async fn bootstrap(db: &PgPool, username: String, password: String) -> Result<(), String> {
+    auth::Accounts::new(db.clone())
+        .bootstrap(auth::Credentials { username, password })
+        .await
+        .map_err(|e| e.1)
+}
+
 pub fn router() -> Router {
-    Router::new()
-        .route("/healthz", get(async || "ok"))
+    application(None)
+}
+
+pub fn application(db: Option<PgPool>) -> Router {
+    let persistent = db.is_some();
+    let probe = db.clone();
+    let app = Router::new()
+        .route(
+            "/healthz",
+            get(move || async move {
+                if let Some(db) = probe
+                    && sqlx::query("SELECT 1").execute(&db).await.is_err()
+                {
+                    return (StatusCode::SERVICE_UNAVAILABLE, "unavailable");
+                }
+                (StatusCode::OK, "ok")
+            }),
+        )
+        .route(
+            "/api/mode",
+            get(move || async move {
+                (
+                    [("cache-control", "no-store")],
+                    axum::Json(serde_json::json!({"persistent":persistent})),
+                )
+            }),
+        )
         .route("/ws", get(upgrade))
         .with_state(Arc::new(Hub {
+            db: db.clone(),
             next: AtomicU32::new(1),
             slots: Arc::new(Semaphore::new(128)),
-        }))
+        }));
+    if let Some(db) = db {
+        app.merge(routes::api(auth::Accounts::new(db)))
+    } else {
+        app
+    }
 }
 
 async fn upgrade(
@@ -74,7 +129,8 @@ async fn upgrade(
         .max_message_size(MAX_BYTES)
         .max_frame_size(MAX_BYTES)
         .on_upgrade(move |mut socket| async move {
-            if let Err(code) = run(&mut socket, epoch).await {
+            let token = auth::from_cookie(&headers, false);
+            if let Err(code) = run(&mut socket, epoch, hub.db.as_ref(), token).await {
                 send(&mut socket, Reply::Error { code }).await;
                 let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
             }
@@ -103,19 +159,48 @@ fn decode(message: Message) -> Result<Request, ErrorCode> {
     serde_json::from_str(&text).map_err(|_| ErrorCode::Malformed)
 }
 
-async fn run(socket: &mut WebSocket, epoch: u32) -> Result<(), ErrorCode> {
+async fn run(
+    socket: &mut WebSocket,
+    epoch: u32,
+    db: Option<&PgPool>,
+    token: Option<Vec<u8>>,
+) -> Result<(), ErrorCode> {
     let first = timeout(Duration::from_secs(5), socket.recv())
         .await
         .map_err(|_| ErrorCode::Timeout)?;
     let Some(Ok(message)) = first else {
         return Ok(());
     };
-    match decode(message)? {
-        Request::Hello { version: VERSION } => (),
-        Request::Hello { .. } => return Err(ErrorCode::Version),
+    let (mut session, mut lease) = match (decode(message)?, db) {
+        (Request::Hello { version: VERSION }, None) => (Session::new(epoch), None),
+        (
+            Request::Join {
+                version: VERSION,
+                ticket,
+            },
+            Some(db),
+        ) => {
+            let (lease, session) = Lease::acquire(db, &ticket, token).await?;
+            (session, Some(lease))
+        }
+        (Request::Hello { version } | Request::Join { version, .. }, _) if version != VERSION => {
+            return Err(ErrorCode::Version);
+        }
+        (Request::Hello { .. } | Request::Join { .. }, _) => return Err(ErrorCode::Expired),
         _ => return Err(ErrorCode::ExpectedHello),
+    };
+    let result = play(socket, &mut session, &mut lease).await;
+    if let Some(lease) = lease {
+        lease.release().await;
     }
-    let mut session = Session::new(epoch);
+    result
+}
+
+async fn play(
+    socket: &mut WebSocket,
+    session: &mut Session,
+    lease: &mut Option<Lease>,
+) -> Result<(), ErrorCode> {
     if !send(socket, session.welcome()).await {
         return Ok(());
     }
@@ -146,7 +231,7 @@ async fn run(socket: &mut WebSocket, epoch: u32) -> Result<(), ErrorCode> {
                 }
                 last = Instant::now();
                 match decode(message)? {
-                    Request::Hello {..} => return Err(ErrorCode::ExpectedHello),
+                    Request::Join {..} | Request::Hello {..} => return Err(ErrorCode::ExpectedHello),
                     Request::Ping {nonce} => Some(Reply::Pong {nonce}),
                     Request::Intent(intent) => {
                         session.submit(intent)?;
@@ -155,6 +240,11 @@ async fn run(socket: &mut WebSocket, epoch: u32) -> Result<(), ErrorCode> {
                 }
             }
         };
+        if let (Some(lease), Some(Reply::Snapshot { tick, actors, .. })) =
+            (lease.as_mut(), reply.as_ref())
+        {
+            lease.checkpoint(*tick, actors[0].millimetres).await?;
+        }
         if let Some(reply) = reply
             && !send(socket, reply).await
         {

@@ -33,6 +33,13 @@ impl Link {
         encode(Request::Hello { version: VERSION })
     }
 
+    pub fn join(&self, ticket: String) -> String {
+        encode(Request::Join {
+            version: VERSION,
+            ticket,
+        })
+    }
+
     pub fn ping(&self, nonce: u32) -> String {
         encode(Request::Ping { nonce })
     }
@@ -116,6 +123,12 @@ impl Link {
                 self.z = z;
             }
             Reply::Pong { nonce } if self.epoch != 0 => self.pong = nonce,
+            Reply::Error {
+                code: protocol::ErrorCode::Expired,
+            } => return Err("连接已失效或角色已被接管，请重新选择角色。".into()),
+            Reply::Error {
+                code: protocol::ErrorCode::Unavailable,
+            } => return Err("角色服务暂不可用，请稍后重试。".into()),
             Reply::Error { code } => return Err(format!("服务器拒绝请求（{code:?}）")),
             _ => return Err("会话或协议版本不匹配".into()),
         }

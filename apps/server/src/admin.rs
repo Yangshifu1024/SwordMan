@@ -1,0 +1,133 @@
+use crate::auth::{self, Accounts, Credentials, Result, bad};
+use axum::{Json, extract::State, http::HeaderMap, response::Html};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub async fn page() -> Html<&'static str> {
+    Html(include_str!("../admin/index.html"))
+}
+
+pub async fn add(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Json(c): Json<Credentials>,
+) -> Result<Json<Value>> {
+    let (admin, _) = state.user(&headers, true).await?;
+    let (name, hash) = state.prepare(c).await?;
+    let mut tx = state.db.begin().await?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO accounts(username,password_hash) VALUES($1,$2) RETURNING id",
+    )
+    .bind(name)
+    .bind(hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    auth::audit(&mut tx, admin, "发放账号", id).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"id":id.to_string()})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Status {
+    id: String,
+    enabled: bool,
+}
+pub async fn change(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Json(form): Json<Status>,
+) -> Result<Json<Value>> {
+    let (admin, _) = state.user(&headers, true).await?;
+    let id = form.id.parse::<i64>().map_err(|_| bad("无效账号"))?;
+    let mut tx = state.db.begin().await?;
+    let changed =
+        sqlx::query("UPDATE accounts SET enabled=$2 WHERE id=$1 AND enabled<>$2 AND NOT is_admin")
+            .bind(id)
+            .bind(form.enabled)
+            .execute(&mut *tx)
+            .await?;
+    if changed.rows_affected() != 1 {
+        return Err(bad("账号状态已变更，请刷新后重试"));
+    }
+    if !form.enabled {
+        sqlx::query("DELETE FROM sessions WHERE account=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    auth::audit(
+        &mut tx,
+        admin,
+        if form.enabled {
+            "恢复账号"
+        } else {
+            "停用账号"
+        },
+        id,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Player {
+    id: String,
+    username: String,
+    enabled: bool,
+    created: String,
+    login: Option<String>,
+    roles: i64,
+    online: i64,
+}
+#[derive(Serialize, sqlx::FromRow)]
+struct Role {
+    username: String,
+    name: String,
+    level: i32,
+    slot: i16,
+    revision: String,
+    online: bool,
+    updated: String,
+}
+#[derive(Serialize, sqlx::FromRow)]
+struct Event {
+    at: String,
+    operator: String,
+    event: String,
+    target: String,
+}
+
+pub async fn overview(State(state): State<Accounts>, headers: HeaderMap) -> Result<Json<Value>> {
+    let (_, name) = state.user(&headers, true).await?;
+    let players = sqlx::query_as::<_, Player>(
+        "SELECT a.id::text,username,enabled,
+        to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS created,
+        to_char(last_login AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS login,
+        count(c.id) roles,
+        count(c.id) FILTER(WHERE controller IS NOT NULL AND lease_until>now()) online
+        FROM accounts a LEFT JOIN characters c ON c.account=a.id
+        WHERE NOT is_admin GROUP BY a.id ORDER BY a.id DESC",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let roles = sqlx::query_as::<_, Role>(
+        "SELECT username,name,level,slot,revision::text,
+        controller IS NOT NULL AND lease_until>now() AS online,
+        to_char(updated AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated
+        FROM characters c JOIN accounts a ON c.account=a.id ORDER BY updated DESC",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let events = sqlx::query_as::<_, Event>(
+        "SELECT to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at,
+        a.username operator,event,b.username target FROM audit t JOIN accounts a ON t.operator=a.id
+        JOIN accounts b ON t.target=b.id ORDER BY t.id DESC LIMIT 100",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(
+        json!({"username":name,"players":players,"roles":roles,"events":events}),
+    ))
+}

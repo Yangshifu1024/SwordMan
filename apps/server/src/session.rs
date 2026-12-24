@@ -1,4 +1,4 @@
-//! One temporary training instance per connection. Only the clock steps it.
+//! One isolated training instance per connection. Only the clock steps it.
 use game_core::{Actions, CharacterId, TICK_HZ, TrainingPose};
 use protocol::{Binding, ErrorCode, Intent, Pose, Reply, VERSION};
 
@@ -25,8 +25,15 @@ impl Session {
         }
     }
 
+    pub fn restore(epoch: u32, actor: u64, x: i32, z: i32) -> Self {
+        let mut session = Self::new(epoch);
+        session.binding.actor = CharacterId(actor);
+        session.pose = TrainingPose::restore(x, z);
+        session
+    }
+
     fn instance(&self) -> String {
-        format!("training-{}", self.binding.epoch)
+        format!("training-{}-{}", self.binding.actor.0, self.binding.epoch)
     }
 
     pub fn welcome(&self) -> Reply {

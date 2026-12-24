@@ -1,0 +1,145 @@
+"""Run only against a disposable test database. Creates a player and a character."""
+import os
+import secrets
+from playwright.sync_api import sync_playwright, expect
+
+url = os.environ.get("TEST_ORIGIN", "http://127.0.0.1:8080")
+username = "test_" + secrets.token_hex(4)
+password = secrets.token_urlsafe(20)
+role = secrets.token_hex(4)
+
+
+def fill(page, selector, user, secret):
+    form = page.locator(selector)
+    form.locator('[name=username]').fill(user)
+    form.locator('[name=password]').fill(secret)
+    form.locator("button").last.click()
+
+
+def player():
+    page = browser.new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url + "/online.html")
+    fill(page, "#login", username, password)
+    expect(page.locator("#pick")).to_be_visible()
+    return page
+
+
+def api(page, route, body=None, *, csrf=True, status=200):
+    # Use the browser cookie jar, including Secure cookies on the loopback origin.
+    result, data = page.evaluate("""async ([route, body, csrf]) => {
+        const headers = {'content-type': 'application/json'};
+        if (csrf) headers['x-swordman'] = '1';
+        const r = await fetch('/api/' + route, body ? {
+            method:'POST', headers, body:JSON.stringify(body)
+        } : {});
+        return [r.status, await r.json().catch(() => null)];
+    }""", [route, body, csrf])
+    assert result == status, (route, result, status)
+    return data
+
+
+def admission(page, character):
+    return api(page, "play", {"id": character})["ticket"]
+
+
+def join(page, ticket):
+    return page.evaluate("""ticket => new Promise((resolve, reject) => {
+        const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
+        const timeout = setTimeout(() => reject(Error('join timed out')), 6000);
+        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:1, ticket}));
+        ws.onmessage = ({data}) => {
+            clearTimeout(timeout);
+            const reply = JSON.parse(data);
+            ws.close();
+            resolve(reply.code || reply.kind);
+        };
+        ws.onerror = () => reject(Error('socket failed'));
+    })""", ticket)
+
+
+def wait_for_release(page):
+    page.wait_for_function("""async () => !(await (await fetch('/api/characters')).json())[0].online""",
+                           polling=100, timeout=7000)
+
+
+def enter(page):
+    page.locator("#roles button").first.click()
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+    errors = []
+    admin = browser.new_page()
+    admin.on("pageerror", lambda e: errors.append(str(e)))
+    admin.goto(url + "/admin")
+    fill(admin, "#login", os.environ["TEST_ADMIN"], os.environ["TEST_PASSWORD"])
+    admin.locator("#add").click()
+    fill(admin, "#edit", username, password)
+    row = admin.locator("tbody tr").filter(has_text=username)
+    expect(row).to_be_visible()
+    first = player()
+    api(first, "admin/overview", status=401)
+    api(first, "characters", {"slot": 1, "name": role}, csrf=False, status=403)
+    api(first, "characters", {"slot": 1, "name": role, "gold": 10000}, status=422)
+    first.locator("#new input").fill(role)
+    first.locator("#new button").click()
+    expect(first.locator("#roles")).to_contain_text("Lv.1")
+    actor = api(first, "characters")[0]
+    assert (actor["level"], actor["xp"], actor["gold"]) == (1, "0", "0")
+    api(first, "characters", {"slot": 1, "name": "占位"}, status=409)
+    api(first, "characters", {"slot": 2, "name": role.upper()}, status=409)
+    api(first, "characters", {"slot": 4, "name": role}, status=400)
+    char = actor["id"]
+    ticket = admission(first, char)
+    stale = admission(first, char)
+    assert join(admin, ticket) == "Expired"  # Another cookie cannot consume this ticket.
+    assert join(first, ticket) == "Welcome"
+    assert join(first, ticket) == "Expired"
+    assert join(first, stale) == "Expired"
+    wait_for_release(first)
+    enter(first)
+    expect(first.locator("#actor")).to_be_visible()
+    first.keyboard.down("d")
+    first.wait_for_function("parseFloat(document.querySelector('#actor').style.left)>55")
+    first.keyboard.up("d")
+    first.wait_for_timeout(400)
+    position = first.locator("#actor").evaluate("el => el.style.left")
+    second = player()
+    enter(second)
+    second.get_by_text("取消", exact=True).click()
+    expect(first.locator("#actor")).to_be_visible()
+    enter(second)
+    second.get_by_text("确认接管", exact=True).click()
+    expect(second.locator("#actor")).to_be_visible()
+    expect(first.locator("#actor")).to_be_hidden()
+    assert second.locator("#actor").evaluate("el=>el.style.left") == position
+    second.reload()
+    expect(second.locator("#roles")).to_contain_text(role)
+    wait_for_release(second)
+    enter(second)
+    expect(second.locator("#actor")).to_be_visible()
+    assert second.locator("#actor").evaluate("el=>el.style.left") == position
+    admin.locator("#refresh").click()
+    expect(row).to_contain_text("在线")
+    if os.getenv("ADMIN_SCREEN"):
+        admin.screenshot(path=os.environ["ADMIN_SCREEN"])
+    row.get_by_text("停用", exact=True).click()
+    admin.locator("#submit").click()
+    expect(row).to_contain_text("已停用")
+    expect(second.locator("#actor")).to_be_hidden()
+    api(second, "characters", status=401)
+    row.get_by_text("恢复", exact=True).click()
+    admin.locator("#submit").click()
+    expect(row).to_contain_text("已启用")
+    api(first, "me", status=401)
+    third = player()
+    expect(third.locator("#roles")).to_contain_text(role)
+    third.locator("#logout").click()
+    expect(third.locator("#login")).to_be_visible()
+    api(third, "me", status=401)
+    admin.get_by_text("操作记录", exact=True).click()
+    expect(admin.locator("tbody")).to_contain_text("停用账号")
+    assert not errors, errors
+    print("PASS: operator, sessions, character creation, movement, takeover, refresh and revocation")
+    browser.close()
