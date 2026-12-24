@@ -1,0 +1,6 @@
+FROM debian:trixie-slim
+COPY --chmod=755 target/deploy/server /usr/local/bin/server
+ENV SWORDMAN_BIND=0.0.0.0:8080
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/server"]

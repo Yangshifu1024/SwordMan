@@ -65,7 +65,7 @@ use bevy::prelude::*;
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::args().any(|arg| arg == "--online") {
-        native_online::run(native_online::origin());
+        native_online::run();
         return;
     }
     let launched = web_time::Instant::now();

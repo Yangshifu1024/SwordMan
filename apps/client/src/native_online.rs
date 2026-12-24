@@ -13,17 +13,12 @@ use tungstenite::{
     stream::MaybeTlsStream,
 };
 
-pub fn origin() -> String {
-    std::env::var("SWORDMAN_ORIGIN")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .or_else(|| {
-            option_env!("SWORDMAN_ORIGIN")
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-        })
-        .unwrap_or_else(|| "http://127.0.0.1:8080".into())
-}
+// The distribution workflow binds the endpoint at build time. Never read a
+// runtime setting, command line address or environment override for credentials.
+const ORIGIN: &str = match option_env!("SWORDMAN_ORIGIN") {
+    Some(value) => value,
+    None => "",
+};
 
 fn valid_origin(value: &str) -> bool {
     let Ok(uri) = value.parse::<tungstenite::http::Uri>() else {
@@ -42,14 +37,12 @@ fn valid_origin(value: &str) -> bool {
     }
 }
 
-pub fn run(addr: String) {
-    let url = addr.trim_end_matches('/').to_string();
+pub fn run() {
     let (tx, rx) = mpsc::channel();
     let (feedback, letters) = mpsc::channel();
     let motion = Arc::new(Mutex::new(Motion::default()));
     let shared = motion.clone();
-    let server = url.clone();
-    std::thread::spawn(move || worker(server, rx, feedback, shared));
+    std::thread::spawn(move || worker(rx, feedback, shared));
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -61,7 +54,6 @@ pub fn run(addr: String) {
         }))
         .insert_resource(ClearColor(Color::srgb_u8(9, 30, 36)))
         .insert_resource(Panel {
-            server: url,
             tx,
             inbox: Mutex::new(letters),
             motion,
@@ -70,7 +62,11 @@ pub fn run(addr: String) {
             password: String::new(),
             name: String::new(),
             roles: vec![],
-            notice: String::new(),
+            notice: if valid_origin(ORIGIN) {
+                String::new()
+            } else {
+                "此版本未接入联网服务，请使用正式客户端。".into()
+            },
         })
         .add_systems(Startup, setup)
         .add_systems(Update, update)
@@ -102,16 +98,15 @@ type Shared = Arc<Mutex<Motion>>;
 type Result<T> = std::result::Result<T, String>;
 
 struct Api {
-    origin: String,
     agent: ureq::Agent,
     cookie: String,
 }
 impl Api {
     fn request(&mut self, route: &str, body: Option<Value>) -> Result<Value> {
-        if !valid_origin(&self.origin) {
-            return Err("请指定 HTTPS 服务器地址或本机回环地址".into());
+        if !valid_origin(ORIGIN) {
+            return Err("此版本未接入联网服务，请使用正式客户端。".into());
         }
-        let url = format!("{}/api/{route}", self.origin);
+        let url = format!("{ORIGIN}/api/{route}");
         let mut r = if let Some(data) = body {
             self.agent
                 .post(&url)
@@ -178,7 +173,7 @@ impl Api {
         ))
     }
     fn play(&self, ticket: &str, out: &mpsc::Sender<Event>, motion: &Shared) -> Result<()> {
-        let mut req = format!("{}/ws", self.origin.replacen("http", "ws", 1))
+        let mut req = format!("{}/ws", ORIGIN.replacen("http", "ws", 1))
             .into_client_request()
             .map_err(|_| "服务地址错误")?;
         req.headers_mut()
@@ -255,14 +250,13 @@ impl Api {
     }
 }
 
-fn worker(origin: String, rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, motion: Shared) {
+fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, motion: Shared) {
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(15)))
         .build();
     let mut api = Api {
-        origin,
         agent: config.into(),
         cookie: String::new(),
     };
@@ -297,7 +291,6 @@ enum Step {
 }
 #[derive(Resource)]
 struct Panel {
-    server: String,
     tx: mpsc::Sender<Command>,
     inbox: Mutex<mpsc::Receiver<Event>>,
     motion: Shared,
@@ -443,7 +436,7 @@ impl Panel {
         if !self.notice.is_empty() {
             body += &format!("\n\n{}", self.notice);
         }
-        format!("剑　／　联网江湖\n{}\n\n{body}", self.server)
+        format!("剑　／　联网江湖\n\n{body}")
     }
 }
 

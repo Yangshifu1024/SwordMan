@@ -1,6 +1,6 @@
 # M18.0 · 双模式接口约定
 
-[双模式差异表](m18-mmorpg.md#modes)作为首轮规则。目前提供离线游戏与[临时联机演武场](m18-2.md)。下表描述完整网络版目标，账号、持久化、接管和多人世界仍待实现。
+[双模式差异表](m18-mmorpg.md#modes)作为首轮规则。[M18.2-C](online.md) 已接入账号、角色、位置持久化与控制权接管。下表中单机一列仅用于过渡期回归，完整网络版验收后移除。多人世界与战斗仍待实现。
 
 | 边界 | 单机 | 联网约定 |
 | --- | --- | --- |
@@ -15,7 +15,7 @@
 
 | 方向 | 消息 | 关键字段与规则 |
 | --- | --- | --- |
-| 上行 | Hello / Resume | 版本、一次性会话票据、最近确认步。服务端校验版本与会话，禁止同时控制 |
+| 上行 | Join / Hello | 版本、一次性会话票据、最近确认步。服务端校验版本与会话，禁止同时控制 |
 | 上行 | Create / Select | 名字或账号下的槽位、大区，接管需确认。无角色资料上传 |
 | 下行 | Welcome / Expired | 角色摘要、控制代次 epoch、分区和实例、完整初始状态。新代次废止旧端 |
 | 上行 | Intent | 每代从 1 递增的 sequence、两轴各 -1 到 1、三位技能按下和保持掩码、跳跃、用药和交互。禁止强制重开、伤害和坐标。代次由服务器递增，序号溢出前换代 |
@@ -24,4 +24,4 @@
 | 下行 | Receipt / Delta | 请求号、修订号、是否提交及权威变更。按角色和请求号去重，超时查询结果 |
 | 双向 | Ping / Pong | 连接保活、估算往返时间。可替换快照只排最新帧，积压超限断线重同步，事务结果持久保存 |
 
-用 `cargo test -p client isolation::tests` 验证同名同槽隔离和独立升级。用 `cargo test -p protocol -p server` 验证非法字段、旧代次、重复输入和真实连接。演武场仅开放 Hello、Welcome、移动 Intent、Snapshot、Ping、Pong 和 Error。
+用 `cargo test -p client isolation::tests` 验证同名同槽隔离和独立升级。用 `cargo test -p protocol -p server` 验证非法字段、旧代次、重复输入和真实连接。持久服用一次性票据 Join，回环临时服使用 Hello。演武场其余消息为 Welcome、移动 Intent、Snapshot、Ping、Pong 和 Error。

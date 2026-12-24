@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       number: ${{ steps.tag.outputs.number }}
+      origin: ${{ steps.endpoint.outputs.origin }}
     steps:
       - id: tag
         shell: bash
@@ -24,6 +25,16 @@ jobs:
             exit 1
           fi
           echo "number=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Validate native server address and port
+        id: endpoint
+        env:
+          SWORDMAN_SERVER_HOST: ${{ vars.SWORDMAN_SERVER_HOST }}
+          SWORDMAN_SERVER_PORT: ${{ vars.SWORDMAN_SERVER_PORT }}
+        run: node .github/scripts/server-origin.mjs
 
   windows:
     name: Build Windows x64 installer
@@ -35,6 +46,8 @@ jobs:
           persist-credentials: false
 
       - name: Build Windows binary with icon
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           if ($LASTEXITCODE) { throw 'Rust installation failed' }
@@ -59,6 +72,7 @@ jobs:
     uses: ./.github/workflows/linux.yml
     with:
       package_version: ${{ needs.version.outputs.number }}
+      server_origin: ${{ needs.version.outputs.origin }}
 
   macos:
     name: Build, sign and notarize macOS arm64
@@ -71,6 +85,8 @@ jobs:
           persist-credentials: false
 
       - name: Build macOS binary
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           cargo +stable build --release --locked --bin swordman
@@ -98,7 +114,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [windows, linux, macos, web]
+    needs: [windows, linux, macos, web, verify-online]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -144,3 +160,98 @@ jobs:
             gh release create --verify-tag --generate-notes --title "SwordMan $GITHUB_REF_NAME" \
               -- "$GITHUB_REF_NAME" "${assets[@]}"
           fi
+
+  verify-online:
+    name: Test online build with PostgreSQL
+    needs: web
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: swordman_ci
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 4s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: SwordMan-web.zip
+          path: dist
+          skip-decompress: true
+      - name: Build headless Linux server
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable test --locked -p server -p protocol -p game-core
+          cargo +stable build --release --locked -p server
+          unzip -q dist/SwordMan-web.zip -d target/web
+          python3 -m venv "$RUNNER_TEMP/online-test"
+          "$RUNNER_TEMP/online-test/bin/python" -m pip install playwright
+          "$RUNNER_TEMP/online-test/bin/python" -m playwright install --with-deps chromium
+      - name: Test login, takeover and revocation
+        env:
+          DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1/swordman_ci
+          SWORDMAN_WEB_ROOT: target/web
+          TEST_ADMIN: keeper
+        run: |
+          export TEST_PASSWORD="$(openssl rand -hex 24)"
+          printf '%s\n' "$TEST_PASSWORD" | target/release/server bootstrap-admin "$TEST_ADMIN"
+          target/release/server &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 8 --retry-all-errors -fsS http://127.0.0.1:8080/healthz
+          "$RUNNER_TEMP/online-test/bin/python" tools/check-online.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/release/server
+          archive: false
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy game to Cloudflare
+    needs: [version, release, verify-online]
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency:
+      group: swordman-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: server
+          path: target/deploy
+          skip-decompress: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: SwordMan-web.zip
+          path: dist
+          skip-decompress: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Validate artifacts and container without production credentials
+        run: |
+          unzip -q dist/SwordMan-web.zip -d target/web
+          chmod +x target/deploy/server
+          npm ci --prefix deploy/cloudflare --ignore-scripts
+          deploy/cloudflare/node_modules/.bin/wrangler deploy --dry-run
+      - name: Check release tag before deploying
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+          test "$current" = "$GITHUB_SHA"
+      - name: Deploy tagged assets and server, verify live health
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: bash deploy/cloudflare/publish.sh

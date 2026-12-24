@@ -6,6 +6,9 @@ on:
       package_version:
         type: string
         required: true
+      server_origin:
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -20,6 +23,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate native server address and port
+        id: endpoint
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SWORDMAN_SERVER_HOST: ${{ vars.SWORDMAN_SERVER_HOST }}
+          SWORDMAN_SERVER_PORT: ${{ vars.SWORDMAN_SERVER_PORT }}
+        run: node .github/scripts/server-origin.mjs
+
       - name: Install Linux build and packaging dependencies
         run: |
           sudo apt-get update
@@ -28,6 +39,8 @@ jobs:
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 rpm rpm2cpio cpio binutils
 
       - name: Build Linux binary
+        env:
+          SWORDMAN_ORIGIN: ${{ inputs.server_origin || steps.endpoint.outputs.origin }}
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           cargo +stable build --release --locked --bin swordman

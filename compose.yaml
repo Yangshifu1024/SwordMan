@@ -1,0 +1,31 @@
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: swordman
+      POSTGRES_USER: swordman
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Provide a URL-safe POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "swordman", "-d", "swordman"]
+      interval: 3s
+      retries: 15
+    restart: unless-stopped
+  server:
+    build:
+      context: .
+      target: ${SERVER_TARGET:-source}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://swordman:${POSTGRES_PASSWORD}@db:5432/swordman
+      SWORDMAN_WEB_ROOT: /web
+    volumes:
+      - ./target/web:/web:ro
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    restart: unless-stopped
+volumes:
+  pgdata:

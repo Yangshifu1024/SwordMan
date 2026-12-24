@@ -2,6 +2,8 @@
 
 [标签工作流](../.github/workflows/build-tag.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
 
+标签发布会先以临时 PostgreSQL 跑联机回归，发布 GitHub Release 后再部署 Cloudflare。桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
+
 在仓库根目录执行对应平台的命令。下例沿用已发布版本 `0.4.0`。打包开发版时使用工作区 [Cargo.toml](../Cargo.toml) 的版本号。打包只生成文件，不会执行安装。
 
 ## Windows x64
@@ -45,7 +47,7 @@ rpm -qpR target/SwordMan-linux-x86_64.rpm
 
 ## WebAssembly
 
-在 macOS 或 Linux 上使用 Rust stable、与 Cargo.lock 匹配的 wasm-bindgen CLI 和 Python 3.10 以上版本。运行以下命令后访问 [本地游戏](http://127.0.0.1:8000/)。部署时解压 `target/SwordMan-web.zip`，将整个目录部署到同一路径。游戏主体已压成 `.wasm.pack`，静态服务器应按普通二进制文件发送，勿手动标注 `Content-Encoding: gzip`。页面在支持 WebGL 2 和 DecompressionStream 的现代浏览器上流式解压和编译。带内容指纹的文件可以长期缓存，`index.html` 与 `sw.js` 应每次重新验证。
+在 macOS 或 Linux 上使用 Rust stable、与 Cargo.lock 匹配的 wasm-bindgen CLI 和 Python 3.10 以上版本。运行以下命令后访问 [本地游戏](http://127.0.0.1:8000/)。部署时解压 `target/SwordMan-web.zip`，将整个目录部署到同一路径。过渡期单机主体压缩后按 16 MiB 分片为 `.wasm.pack`，静态服务器应按普通二进制文件发送，勿手动标注 `Content-Encoding: gzip`。页面在支持 WebGL 2 和 DecompressionStream 的现代浏览器上流式解压和编译。带内容指纹的文件可以长期缓存，`index.html` 与 `sw.js` 应每次重新验证。
 
 ```sh
 rustup target add --toolchain stable wasm32-unknown-unknown
@@ -54,7 +56,7 @@ bash packaging/web/build.sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
 ```
 
-打包脚本只编译游戏入口。改动平台相关代码时，可用以下命令同时检查 Web 游戏和测试代码。第二条命令会编译并链接测试用的 WASM 文件，跳过执行。
+打包脚本分别编译单机与联机入口。纯静态站点仅能玩单机，联网需要同源服务端。改动平台相关代码时，可用以下命令同时检查 Web 游戏和测试代码。第二条命令会编译并链接测试用的 WASM 文件，跳过执行。
 
 ```sh
 cargo +stable clippy --locked --target wasm32-unknown-unknown --all-targets --all-features -- -D warnings
