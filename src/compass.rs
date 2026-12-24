@@ -165,6 +165,22 @@ struct Refresh {
     next: f64,
     image: Option<Handle<Image>>,
     pixels: Vec<u8>,
+    ground: Vec<u8>,
+    centre: Option<(Scene, Vec2)>,
+}
+
+impl Refresh {
+    // Terrain and roads depend only on this exact view. Enemies, gates,
+    // quest targets and the player's heading are always painted on top.
+    fn chart(&mut self, scene: Scene, focus: Vec2) -> Map<'_> {
+        if self.centre != Some((scene, focus)) {
+            self.ground.resize(WIDTH * HEIGHT * 4, 0);
+            Map::new(&mut self.ground, scene, focus).ground();
+            self.centre = Some((scene, focus));
+        }
+        self.pixels.clone_from(&self.ground);
+        Map::new(&mut self.pixels, scene, focus)
+    }
 }
 
 fn update(
@@ -247,9 +263,8 @@ fn update(
         color.set_if_neq(TextColor(tint));
     }
 
-    refresh.pixels.resize(WIDTH * HEIGHT * 4, 0);
-    let mut map = Map::new(&mut refresh.pixels, scene, focus);
-    map.paint(
+    let mut map = refresh.chart(scene, focus);
+    map.markers(
         arena,
         hero.combat.face,
         panels.mark.filter(|r| r.city().home() == scene.home()),
@@ -507,14 +522,7 @@ impl<'a> Map<'a> {
         }
     }
 
-    fn paint(
-        &mut self,
-        arena: &Arena,
-        face: Vec2,
-        mark: Option<Region>,
-        destination: Option<Npc>,
-        north_open: bool,
-    ) {
+    fn ground(&mut self) {
         for y in 0..HEIGHT as i32 {
             for x in 0..WIDTH as i32 {
                 let local = self.focus + (vec2(x as f32, y as f32) - CENTER) / self.scale;
@@ -541,6 +549,16 @@ impl<'a> Map<'a> {
                 self.diamond(p, 2, DARK);
             }
         }
+    }
+
+    fn markers(
+        &mut self,
+        arena: &Arena,
+        face: Vec2,
+        mark: Option<Region>,
+        destination: Option<Npc>,
+        north_open: bool,
+    ) {
         for mob in &arena.mobs {
             if mob.hp <= 0 {
                 continue;
@@ -685,6 +703,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chart_cache_clears_overlays_and_tracks_view_changes() {
+        let mut cache = Refresh::default();
+        for (scene, focus) in [
+            (Scene::Town, Vec2::ZERO),
+            (Scene::Town, Vec2::ZERO),
+            (Scene::Town, Vec2::X),
+            (Scene::Field(Region::Chama), Vec2::X),
+        ] {
+            let mut expected = vec![0; WIDTH * HEIGHT * 4];
+            Map::new(&mut expected, scene, focus).ground();
+            let mut map = cache.chart(scene, focus);
+            assert_eq!(map.pixels, expected);
+            map.player(Vec2::X);
+        }
+    }
+
+    #[test]
     fn leader_chart_hides_unexplored_dens_and_rounds_the_last_tick_up() {
         use crate::{
             save::Profile,
@@ -815,7 +850,8 @@ mod tests {
         }
         let mut data = vec![0; WIDTH * HEIGHT * 4];
         let mut chart = Map::new(&mut data, scene, focus);
-        chart.paint(&arena, Vec2::Y, None, None, false);
+        chart.ground();
+        chart.markers(&arena, Vec2::Y, None, None, false);
         let point = chart.point(at).as_uvec2();
         let pixel = (point.y as usize * WIDTH + point.x as usize + 4) * 4;
         assert_eq!(
@@ -824,7 +860,8 @@ mod tests {
         );
         assert!(!has_color(&data, DECK));
         let mut bridge = Map::new(&mut data, scene, vec2(56., 112.));
-        bridge.paint(&arena, Vec2::Y, None, None, false);
+        bridge.ground();
+        bridge.markers(&arena, Vec2::Y, None, None, false);
         assert!(has_color(&data, DECK));
     }
 
@@ -838,15 +875,18 @@ mod tests {
             }
         }
         let mut court = Map::new(&mut data, Scene::Court(1), Vec2::ZERO);
-        court.paint(&arena, Vec2::X, None, None, false);
+        court.ground();
+        court.markers(&arena, Vec2::X, None, None, false);
         assert!(has_color(&data, 0xff7760));
         assert!(!has_color(&data, 0xff4a54));
         let mut town = Map::new(&mut data, Scene::Town, town::SPAWN);
-        town.paint(&Arena::default(), -Vec2::Y, None, Some(Npc::Ink), false);
+        town.ground();
+        town.markers(&Arena::default(), -Vec2::Y, None, Some(Npc::Ink), false);
         assert!(!has_color(&data, 0xff7760));
         assert!(has_color(&data, DONE));
         let mut field = Map::new(&mut data, Scene::Field(Region::Chama), vec2(0., 30.));
-        field.paint(&Arena::default(), Vec2::Y, None, None, false);
+        field.ground();
+        field.markers(&Arena::default(), Vec2::Y, None, None, false);
         assert!(!has_color(&data, DONE));
         assert!(has_color(&data, BRASS));
     }

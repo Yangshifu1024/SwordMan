@@ -61,16 +61,21 @@ use bevy::prelude::*;
 
 fn main() {
     let launched = web_time::Instant::now();
-    let tour = std::env::args()
-        .skip(1)
-        .any(|a| matches!(a.as_str(), "--tour" | "tour"));
-    let flip_demo = std::env::args().any(|a| a == "--flip-demo");
-    let demo = flip_demo || std::env::args().any(|a| a == "--demo");
-    let battle_demo = std::env::args().any(|a| a == "--battle-demo");
-    let practice = std::env::args().any(|a| a == "--practice");
-    let battle = std::env::args().any(|a| a == "--battle");
-    let skills = std::env::args().any(|a| a == "--skills-preview");
-    let background = std::env::args().any(|a| a == "--auto-background");
+    // The browser has no CLI. Exclude native recording and profiling systems
+    // from the linked WebAssembly module, including their embedded fixtures.
+    let native = !cfg!(target_arch = "wasm32");
+    let flag = |name: &str| native && std::env::args().any(|arg| arg == name);
+    let tour = native
+        && std::env::args()
+            .skip(1)
+            .any(|a| matches!(a.as_str(), "--tour" | "tour"));
+    let flip_demo = flag("--flip-demo");
+    let demo = flip_demo || flag("--demo");
+    let battle_demo = flag("--battle-demo");
+    let practice = flag("--practice");
+    let battle = flag("--battle");
+    let skills = flag("--skills-preview");
+    let background = flag("--auto-background");
     let mut app = App::new();
     app.add_plugins((
         DefaultPlugins
@@ -91,13 +96,9 @@ fn main() {
                     } else {
                         "SwordMan   /   青墨镇 · 赤霞城 · 北溟关 · 天阙城".into()
                     },
-                    resolution: if std::env::args().any(|a| a == "--service-preview")
-                        && std::env::args().any(|a| a == "--narrow")
-                    {
+                    resolution: if flag("--service-preview") && flag("--narrow") {
                         (800, 600)
-                    } else if std::env::args().any(|a| a == "--service-preview")
-                        && std::env::args().any(|a| a == "--wide")
-                    {
+                    } else if flag("--service-preview") && flag("--wide") {
                         (1512, 648)
                     } else if demo || battle_demo {
                         (800, 450)
@@ -153,18 +154,18 @@ fn main() {
     } else if !demo && !practice && !skills {
         input::start_in_town(&mut app);
     }
-    let profile = std::env::args().any(|a| a == "--profile");
-    let journey = std::env::args().any(|a| a == "--journey-preview");
-    let field = expedition::requested();
-    let residents = std::env::args().any(|a| a == "--residents-preview");
-    let service = std::env::args().any(|a| a == "--service-preview" || a == "--city-preview");
-    let wardrobe = std::env::args().any(|a| a == "--wardrobe-preview");
-    let character = std::env::args().any(|a| a == "--character-preview");
-    let king = std::env::args().any(|a| a == "--king-preview");
-    let bestiary = std::env::args().any(|a| a == "--bestiary-preview");
-    let benchmark = std::env::args().any(|a| a == "--field-profile");
-    let auto_preview = std::env::args().any(|a| a == "--auto-preview");
-    let load = capacity::requested();
+    let profile = flag("--profile");
+    let journey = flag("--journey-preview");
+    let field = native && expedition::requested();
+    let residents = flag("--residents-preview");
+    let service = flag("--service-preview") || flag("--city-preview");
+    let wardrobe = flag("--wardrobe-preview");
+    let character = flag("--character-preview");
+    let king = flag("--king-preview");
+    let bestiary = flag("--bestiary-preview");
+    let benchmark = flag("--field-profile");
+    let auto_preview = flag("--auto-preview");
+    let load = native.then(capacity::requested).flatten();
     let warm = load.is_some()
         || background
         || auto_preview
@@ -179,32 +180,23 @@ fn main() {
         || benchmark
         || wardrobe
         || character;
-    let scripted = warm
-        || demo
-        || battle_demo
-        || std::env::args().any(|a| matches!(a.as_str(), "--town-preview" | "--preview"));
-    let loading_preview = std::env::args().any(|a| a == "--loading-preview");
-    let login_preview = std::env::args().any(|a| a == "--login-preview");
-    let settings_preview = std::env::args().any(|a| a == "--settings-preview");
+    let scripted = warm || demo || battle_demo || flag("--town-preview") || flag("--preview");
+    let loading_preview = flag("--loading-preview");
+    let login_preview = flag("--login-preview");
+    let settings_preview = flag("--settings-preview");
     let preview = scripted || loading_preview || login_preview || settings_preview;
     if tour && (scripted || battle || practice || login_preview || settings_preview) {
         eprintln!("地图巡览请单独使用 --tour，不能同时启用演示、演武或性能采样。");
         return;
     }
-    if load.is_none()
-        && !background
-        && preview
-        && !profile
-        && !benchmark
-        && std::env::args().any(|a| a == "--offscreen")
-    {
+    if load.is_none() && !background && preview && !profile && !benchmark && flag("--offscreen") {
         capture::install(&mut app);
     }
     settings::install(&mut app, scripted, tour);
     if !scripted || warm {
         loading::install(&mut app, launched);
     }
-    if !demo && !battle_demo && !std::env::args().any(|a| a == "--continuous") {
+    if !demo && !battle_demo && !flag("--continuous") {
         pacing::install(&mut app);
     }
     if tour {
@@ -223,47 +215,49 @@ fn main() {
     nameplates::install(&mut app);
     chime::install(&mut app);
     auto::install(&mut app);
-    if let Some(n) = load {
-        capacity::install(&mut app, n);
-    } else if background {
-        auto::background::install(&mut app);
-    } else if auto_preview {
-        auto::preview::install(&mut app);
-    } else if king {
-        enemy::boss::preview::install(&mut app);
-    } else if skills {
-        skills_preview::install(&mut app);
-    } else if bestiary {
-        bestiary::install(&mut app);
-    } else if benchmark {
-        field_profile::install(&mut app);
-    } else if character {
-        panels::model_preview::install(&mut app);
-    } else if wardrobe {
-        wardrobe_preview::install(&mut app);
-    } else if service {
-        save::service_preview(&mut app);
-    } else if residents {
-        residents::preview::install(&mut app);
-    } else if field {
-        expedition::install(&mut app);
-    } else if journey {
-        demo::journey(&mut app);
-    } else if profile {
-        profile::install(&mut app, launched);
-    } else if demo || battle_demo {
-        let mode = if battle_demo {
-            demo::Recording::Battle
-        } else if flip_demo {
-            demo::Recording::Flip
-        } else {
-            demo::Recording::Movement
-        };
-        demo::install(&mut app, mode);
-    } else if std::env::args().any(|a| a == "--town-preview") {
-        demo::tour(&mut app);
-    } else if std::env::args().any(|a| a == "--preview") {
-        app.add_systems(Update, demo::preview);
+    if native {
+        if let Some(n) = load {
+            capacity::install(&mut app, n);
+        } else if background {
+            auto::background::install(&mut app);
+        } else if auto_preview {
+            auto::preview::install(&mut app);
+        } else if king {
+            enemy::boss::preview::install(&mut app);
+        } else if skills {
+            skills_preview::install(&mut app);
+        } else if bestiary {
+            bestiary::install(&mut app);
+        } else if benchmark {
+            field_profile::install(&mut app);
+        } else if character {
+            panels::model_preview::install(&mut app);
+        } else if wardrobe {
+            wardrobe_preview::install(&mut app);
+        } else if service {
+            save::service_preview(&mut app);
+        } else if residents {
+            residents::preview::install(&mut app);
+        } else if field {
+            expedition::install(&mut app);
+        } else if journey {
+            demo::journey(&mut app);
+        } else if profile {
+            profile::install(&mut app, launched);
+        } else if demo || battle_demo {
+            let mode = if battle_demo {
+                demo::Recording::Battle
+            } else if flip_demo {
+                demo::Recording::Flip
+            } else {
+                demo::Recording::Movement
+            };
+            demo::install(&mut app, mode);
+        } else if flag("--town-preview") {
+            demo::tour(&mut app);
+        } else if flag("--preview") {
+            app.add_systems(Update, demo::preview);
+        }
     }
     app.run();
 }

@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
+<meta name="build" content="@VERSION@">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SwordMan · 青墨镇、赤霞城、北溟关与天阙城</title>
 <link rel="icon" href="data:,">
@@ -9,6 +10,8 @@
   main { width: min(100vw, 177.78dvh); aspect-ratio: 16 / 9; position: relative; }
   canvas { display: block; outline: none; width: 100%; height: 100%; }
   section { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; background: radial-gradient(ellipse at center, #113746, #08151d 74%); }
+  progress { width: min(300px, 72vw); accent-color: #68dfcd; }
+  button { color: inherit; background: #113746; border: 1px solid #bc995e; padding: 6px 18px; cursor: pointer; }
   img { width: 96px; border-radius: 22%; }
   h1 { margin: 18px 0 6px; font: bold 32px Georgia, serif; }
   p { color: #c2d7d5; margin: 8px; }
@@ -19,6 +22,8 @@
     <img width="96" height="96" alt="">
     <h1>SwordMan</h1>
     <p id="status">正在载入青墨镇…</p>
+    <progress aria-label="载入进度" max="@BYTES@" value="0"></progress>
+    <button hidden>重新载入</button>
     <noscript>请启用 JavaScript 后重新加载。</noscript>
   </section>
 </main>
@@ -26,7 +31,7 @@
   // Browsers may request the favicon again when the game changes the title.
   // Share one document-lifetime URL with the cover, even after going offline.
   const logo = document.querySelector('#cover img');
-  fetch('./icon.png').then(async response => {
+  fetch('./@ICON@').then(async response => {
     if (!response.ok) return;
     const icon = URL.createObjectURL(await response.blob());
     logo.src = icon;
@@ -35,17 +40,69 @@
 
   const status = document.querySelector('#status');
   const game = document.querySelector('#game');
+  const bar = document.querySelector('progress');
+  const pack = './@GAME@';
+  const cacheName = 'swordman:' + new URL('./', location.href).href;
+  const cache = 'serviceWorker' in navigator && 'caches' in window
+    ? caches.open(cacheName).catch(() => null) : Promise.resolve(null);
+  let fresh;
+  async function download() {
+    const response = await fetch(pack);
+    if (!response.ok) throw new Error('游戏资源下载失败 ' + response.status);
+    const store = await cache;
+    if (store && !await store.match(pack).catch(() => null)) {
+      fresh = response.clone();
+    }
+    let received = 0;
+    const stream = response.body.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        received += chunk.length;
+        bar.value = received;
+        status.textContent = received >= bar.max ? '正在启动游戏…' :
+          '正在载入青墨镇 ' + Math.floor(100 * received / bar.max) + '%';
+        controller.enqueue(chunk);
+      }
+    })).pipeThrough(new DecompressionStream('gzip'));
+    return new Response(stream, {headers: {'Content-Type': 'application/wasm'}});
+  }
+
+  async function enableOffline() {
+    const store = await cache;
+    if (!store) return;
+    const files = [pack, './@MODULE@', './@ICON@', './index.html'];
+    if (!navigator.onLine) return;
+    const shell = await fetch('./index.html', {cache: 'no-cache'});
+    if (!shell.ok || !(await shell.clone().text()).includes('content="@VERSION@"')) return;
+    if (fresh) await store.put(pack, fresh);
+    for (const path of files.slice(1, 3)) {
+      if (!await store.match(path)) await store.add(new Request(path, {cache: 'force-cache'}));
+    }
+    if (!await store.match(pack)) return;
+    await store.put('./index.html', shell);
+    await navigator.serviceWorker.register('./sw.js');
+    const keep = new Set(files.map(path => new URL(path, location.href).href));
+    for (const request of await store.keys()) {
+      if (!keep.has(request.url)) await store.delete(request);
+    }
+  }
+
   try {
     if (!document.createElement('canvas').getContext('webgl2')) {
       throw new Error('需要支持 WebGL 2 的浏览器，请开启硬件加速。');
     }
-    const { default: init } = await import('./swordman.js');
-    await init();
+    if (!window.DecompressionStream) throw new Error('请使用支持流式解压的新版浏览器。');
+    const [module, response] = await Promise.all([import('./@MODULE@'), download()]);
+    await module.default({module_or_path: response});
+    performance.mark('swordman-start');
     document.querySelector('#cover').remove();
     game.focus();
+    enableOffline().catch(error => console.warn('离线缓存不可用', error));
   } catch (error) {
     console.error(error);
     status.textContent = '载入失败。' + error.message;
+    bar.hidden = true;
+    const retry = document.querySelector('button');
+    retry.hidden = false;
+    retry.onclick = () => location.reload();
   }
 </script>
-</html>

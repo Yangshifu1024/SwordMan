@@ -45,7 +45,7 @@ rpm -qpR target/SwordMan-linux-x86_64.rpm
 
 ## WebAssembly
 
-在 macOS 或 Linux 上使用 Rust stable、与 Cargo.lock 匹配的 wasm-bindgen CLI、zip 和 unzip。运行以下命令后访问 [本地游戏](http://127.0.0.1:8000/)。部署时解压 `target/SwordMan-web.zip`，让服务器以 `application/wasm` 提供 `.wasm`，建议开启 HTTP 压缩。
+在 macOS 或 Linux 上使用 Rust stable、与 Cargo.lock 匹配的 wasm-bindgen CLI 和 Python 3.10 以上版本。运行以下命令后访问 [本地游戏](http://127.0.0.1:8000/)。部署时解压 `target/SwordMan-web.zip`，将整个目录部署到同一路径。游戏主体已压成 `.wasm.pack`，静态服务器应按普通二进制文件发送，勿手动标注 `Content-Encoding: gzip`。页面在支持 WebGL 2 和 DecompressionStream 的现代浏览器上流式解压和编译。带内容指纹的文件可以长期缓存，`index.html` 与 `sw.js` 应每次重新验证。
 
 ```sh
 rustup target add --toolchain stable wasm32-unknown-unknown
@@ -60,6 +60,8 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
 cargo +stable clippy --locked --target wasm32-unknown-unknown --all-targets --all-features -- -D warnings
 cargo +stable test --locked --release --target wasm32-unknown-unknown --no-run
 ```
+
+HTTPS 或本机回环地址允许 Service Worker。首次成功启动并完成缓存后，断网刷新仍可游玩。更新先启动新版再切换离线入口，缓存仅包含游戏文件。站点存储被清理或空间不足时需要联网重载。
 
 浏览器回归时，使用临时浏览器配置创建角色。进入青墨镇后移动几步，等至少 3 秒让角色存档，再修改帧率上限并应用。刷新页面后继续游戏，核对角色名、位置和帧率设置。登录页出现时后台仍可能在预热。
 
