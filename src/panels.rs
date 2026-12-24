@@ -483,7 +483,15 @@ fn toast(
     if !show {
         return;
     }
-    let near_boss = matches!(local.scene,crate::scene::Scene::Field(r) if r.boss_home().is_some_and(|center| center.distance_squared(local.position(hero))<26.*26.));
+    // Reserve the same space for both boss bars. A den discovery notice
+    // can remain on screen as the leader engages and the bar fades in.
+    let near_boss = if let crate::scene::Scene::Field(r) = local.scene {
+        let p = local.position(hero);
+        let close = |center: Vec2| center.distance_squared(p) < 26. * 26.;
+        close(crate::wild::sites::leader(r)) || r.boss_home().is_some_and(close)
+    } else {
+        false
+    };
     let top = percent(if near_boss { 22. } else { 14. });
     if root.top != top {
         root.top = top;
