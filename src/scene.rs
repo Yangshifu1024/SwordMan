@@ -355,7 +355,7 @@ fn resume_wait(arena: &mut Arena, wait: u16) {
 
 #[test]
 fn restoring_a_preloaded_leader_touches_only_its_home_and_counts_each_step_once() {
-    for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+    for r in Region::ALL {
         let mut arenas = Arenas::default();
         let scene = Scene::Field(r);
         let a = arenas.get_mut(scene);

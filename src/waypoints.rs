@@ -114,7 +114,7 @@ impl Discovery {
     }
 
     fn explore(&mut self, r: Region, position: Vec2) -> bool {
-        if !r.expanded() || self.territories.contains(&r) {
+        if self.territories.contains(&r) {
             return false;
         }
         let den = crate::wild::sites::leader(r);
@@ -184,7 +184,7 @@ impl Travel {
         }
     }
     pub(crate) fn knows_territory(&self, r: Region) -> bool {
-        r.expanded() && self.discovery.territories.contains(&r)
+        self.discovery.territories.contains(&r)
     }
     pub fn blocked(&self, s: Scene) -> Option<&'static str> {
         if Point::at(s).is_none() {
@@ -500,11 +500,10 @@ mod tests {
             assert!(Discovery::tour().territories.contains(&r));
             discovery.arrive(Scene::Field(r), false);
             assert!(!discovery.explore(r, r.entry()));
-            if r.expanded() {
-                let den = crate::wild::sites::leader(r);
-                assert!(discovery.explore(r, den));
-                assert!(!discovery.explore(r, den));
-            }
+
+            let den = crate::wild::sites::leader(r);
+            assert!(discovery.explore(r, den));
+            assert!(!discovery.explore(r, den));
         }
         assert!(discovery.valid() && discovery.markers.is_empty());
         let restored: Discovery =

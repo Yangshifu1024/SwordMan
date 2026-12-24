@@ -5,17 +5,9 @@ use crate::inventory::EnemyRank;
 use sites::Site;
 
 impl Region {
-    pub(crate) fn expanded(self) -> bool {
-        self.city() != crate::scene::Scene::Beiming
-    }
     pub(crate) fn population(self) -> usize {
-        if self.expanded() {
-            sites::camps(self).len() * 8 + 1 + usize::from(self.boss_home().is_some())
-        } else {
-            crate::terrain::camps(self).map_or(93, |v| v.iter().map(|c| c.count).sum())
-        }
+        sites::camps(self).len() * 8 + 1 + usize::from(self.boss_home().is_some())
     }
-
     pub(crate) const fn leader(self) -> (Kind, u16) {
         match self {
             Self::Chama => (MoonWolf, 14),

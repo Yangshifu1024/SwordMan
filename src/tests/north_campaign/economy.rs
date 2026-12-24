@@ -13,6 +13,7 @@ const DOSES: u32 = 10;
 
 struct Detour {
     fork: usize,
+    post: Vec2,
     path: Vec<Vec2>,
     departed: Option<u32>,
     trips: Vec<u32>,
@@ -36,6 +37,7 @@ impl Detour {
             .collect();
         Self {
             fork,
+            post: r.origin().xz() + *outward.last().unwrap(),
             path,
             departed: None,
             trips: vec![],
@@ -129,14 +131,24 @@ fn sample(r: Region, hunt_elite: bool) {
             act(Travel::Interact)
         } else {
             if hunt_elite {
+                // Other elite camps can be alive during this officer's
+                // cooldown. Track the post reached by the actual detour.
                 let elite = mobs(&app)
                     .iter()
-                    .find(|m| m.kind.rank() == EnemyRank::Elite)
-                    .unwrap();
+                    .find(|m| {
+                        m.kind.rank() == EnemyRank::Elite
+                            && m.home.is_some_and(|h| h.destination() == side.post)
+                    })
+                    .expect("no officer assigned to the detour");
                 if elite.hp > 0
                     && let Some(death) = elite_death.take()
                 {
-                    respawns.push(tick - 1 - death);
+                    let elapsed = tick - 1 - death;
+                    assert!(
+                        elapsed >= 60 * 60,
+                        "{r:?} premature elite respawn at {elapsed}"
+                    );
+                    respawns.push(elapsed);
                 }
                 side.route(
                     &mut patrol,
@@ -164,6 +176,7 @@ fn sample(r: Region, hunt_elite: bool) {
                     EnemyRank::Enhanced => kills[1] += 1,
                     EnemyRank::Elite => {
                         assert!(side.departed.is_some());
+                        assert_eq!(m.home.unwrap().destination(), side.post);
                         kills[2] += 1;
                         elite_death = Some(tick);
                     }

@@ -530,7 +530,7 @@ fn replacing_an_auto_dose_and_forging_draw_from_the_same_gold() {
 #[test]
 #[ignore = "Timed duels at each released wilderness den"]
 fn field_leader_duels() {
-    for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+    for r in Region::ALL {
         let (kind, level) = r.leader();
         let p = Progress { level, ..default() };
         let max = p.stats().max_life;

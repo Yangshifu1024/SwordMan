@@ -139,7 +139,7 @@ impl Pilot {
 #[test]
 fn guards_and_both_boss_ranks_are_never_patrol_targets() {
     use crate::{enemy::Arena, wild::sites};
-    for region in Region::ALL.into_iter().filter(|r| r.expanded()) {
+    for region in Region::ALL {
         let mut arena = Arena::wild(region);
         let anchor = sites::camps(region)
             .iter()

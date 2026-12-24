@@ -5,6 +5,7 @@ use crate::{
     scene::Region,
 };
 use bevy::prelude::*;
+#[cfg(test)]
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -216,6 +217,7 @@ impl Home {
                 .all(|m| m.hp == 0 || self.local(m.pos).distance_squared(point) >= 1.5)
     }
 
+    #[cfg(test)]
     fn choose(self, actors: &[Target<'_>], mobs: &[Demon], phase: f32) -> Option<Vec2> {
         // A blocked point stays pending. Never replace another life or warp a
         // player just to satisfy the nominal population count.
@@ -239,12 +241,10 @@ pub struct Population {
 
 impl Arena {
     pub fn wild(region: Region) -> Self {
-        if region.expanded() {
-            return formation::populate(region);
-        }
-        Self::legacy(region)
+        formation::populate(region)
     }
 
+    #[cfg(test)]
     fn legacy(region: Region) -> Self {
         let mut arena = Arena::default();
         let mut alerts = Vec::new();
@@ -483,14 +483,8 @@ impl Population {
             }
             home.wait -= 1;
             if home.wait == 0 {
-                let phase = self.random() as f32 / u32::MAX as f32 * TAU;
-                let spawn = if home.leader || self.region.expanded() {
-                    home.valid(home.pos, targets, mobs).then_some(home.pos)
-                } else {
-                    home.choose(targets, mobs, phase)
-                };
-                if let Some(point) = spawn {
-                    mobs[i] = home.spawn(point, m.kind, m.level, 18);
+                if home.valid(home.pos, targets, mobs) {
+                    mobs[i] = home.spawn(home.pos, m.kind, m.level, 18);
                     continue;
                 }
                 home.wait = 60;

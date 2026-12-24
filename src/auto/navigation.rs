@@ -118,9 +118,7 @@ fn buffers(scene: Scene, mobs: &[Demon]) -> impl Iterator<Item = Buffer> + '_ {
         _ => None,
     };
     let origin = scene.origin().xz();
-    let fixed = if let Scene::Field(r) = scene
-        && r.expanded()
-    {
+    let fixed = if let Scene::Field(r) = scene {
         Some(r)
     } else {
         None
@@ -395,33 +393,14 @@ pub(super) fn clear(scene: Scene, from: Vec2, to: Vec2, mobs: &[Demon]) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{enemy::Arena, inventory::EnemyRank, quests::Npc};
+    use crate::{enemy::Arena, quests::Npc};
 
-    fn ordinary(r: Region, mobs: &[Demon]) -> Vec<Vec2> {
-        if r.expanded() {
-            wild::sites::camps(r)
-                .iter()
-                .filter(|s| !s.elite)
-                .map(|s| s.center)
-                .collect()
-        } else if let Some(camps) = terrain::camps(r) {
-            camps
-                .iter()
-                .filter(|c| {
-                    c.kinds
-                        .iter()
-                        .any(|k| matches!(k.rank(), EnemyRank::Normal | EnemyRank::Enhanced))
-                })
-                .map(|c| c.center)
-                .collect()
-        } else {
-            // The original trade road owns its pack spawns in Arena::wild.
-            mobs.iter()
-                .filter(|m| !m.elite())
-                .map(|m| m.pos.xz() - r.origin().xz())
-                .filter(|&p| !protected(Scene::Field(r), p, mobs))
-                .collect()
-        }
+    fn ordinary(r: Region) -> Vec<Vec2> {
+        wild::sites::camps(r)
+            .iter()
+            .filter(|s| !s.elite)
+            .map(|s| s.center)
+            .collect()
     }
 
     fn check(scene: Scene, from: Vec2, goal: Vec2, mobs: &[Demon]) -> Route {
@@ -442,7 +421,7 @@ mod tests {
         for region in Region::ALL {
             let scene = Scene::Field(region);
             let mobs = Arena::wild(region).mobs;
-            let camps = ordinary(region, &mobs);
+            let camps = ordinary(region);
             assert!(!camps.is_empty());
             for p in camps {
                 check(scene, region.entry(), p, &mobs);
@@ -453,9 +432,7 @@ mod tests {
                 assert!(plan(scene, region.entry(), p, 1., &mobs).is_none());
                 // A dead officer and all seven dead escorts still reserve the
                 // camp. Natural respawns must never strand a returning pilot.
-                if region.expanded() {
-                    assert!(protected(scene, p, &[]), "{region:?} {:?}", m.kind);
-                }
+                assert!(protected(scene, p, &[]), "{region:?} {:?}", m.kind);
             }
             let shop = Npc::Herbalist.position();
             check(region.city(), region.gate(), shop, &[]);
@@ -607,7 +584,7 @@ mod tests {
         let mut sequence = 0;
         for r in Region::ALL {
             let mobs = Arena::wild(r).mobs;
-            let far = ordinary(r, &mobs)
+            let far = ordinary(r)
                 .into_iter()
                 .max_by(|a, b| a.y.total_cmp(&b.y))
                 .unwrap();

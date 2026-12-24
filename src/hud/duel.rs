@@ -331,7 +331,7 @@ fn threat_gauge_uses_the_committed_move_even_when_life_crosses_a_phase() {
 
 #[test]
 fn a_field_leader_requires_engagement_and_does_not_mask_the_chapter_boss() {
-    for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+    for r in Region::ALL {
         let mut arena = crate::enemy::Arena::wild(r);
         let index = arena.mobs.iter().position(|m| m.kind.is_leader()).unwrap();
         let feet = arena.mobs[index].pos;

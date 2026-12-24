@@ -43,24 +43,14 @@ fn best(camp: Camp, level: u16, north_open: bool, mobs: &[Demon]) -> Option<Stop
         .into_iter()
         .filter(|r| r.city().home().coach_level() <= level && (*r != Region::Gorge || north_open))
         .flat_map(|region| {
-            let original = terrain::camps(region)
-                .unwrap_or_default()
+            crate::wild::sites::camps(region)
                 .iter()
-                .filter(move |c| !region.expanded() && ordinary(c))
-                .map(move |c| Stop {
-                    region,
-                    pos: c.center,
-                    level: c.level,
-                });
-            let fresh = crate::wild::sites::camps(region)
-                .iter()
-                .filter(move |s| region.expanded() && !s.elite && !terrain::perch(region, s.center))
+                .filter(move |s| !s.elite && !terrain::perch(region, s.center))
                 .map(move |s| Stop {
                     region,
                     pos: s.center,
                     level: crate::wild::formation::level(region, s),
-                });
-            original.chain(fresh)
+                })
         });
     planned
         .filter(|stop| eligible(level, stop.level))
@@ -138,7 +128,7 @@ mod tests {
     #[test]
     fn recommended_camps_have_an_eligible_ordinary_patrol() {
         use crate::wild::sites;
-        for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+        for r in Region::ALL {
             let arena = Arena::wild(r);
             for site in sites::camps(r)
                 .iter()

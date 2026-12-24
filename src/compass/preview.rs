@@ -46,11 +46,7 @@ fn show(
     pending: Query<(), With<Screenshot>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let Some(region) = Region::ALL
-        .into_iter()
-        .filter(|r| r.expanded())
-        .nth(*frame / 48)
-    else {
+    let Some(region) = Region::ALL.into_iter().nth(*frame / 48) else {
         if pending.is_empty() {
             exit.write(AppExit::Success);
         }

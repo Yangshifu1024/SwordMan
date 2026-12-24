@@ -668,7 +668,7 @@ mod tests {
             ..default()
         });
         let mut arenas = Arenas::default();
-        for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+        for r in Region::ALL {
             let scene = Scene::Field(r);
             assert!(Territory::known(scene, &Travel::default(), &arenas).is_none());
             let (kind, level) = r.leader();

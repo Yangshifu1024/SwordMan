@@ -723,11 +723,9 @@ fn leader_waits_survive_exit_reload_and_paused_world_without_loading_fields() {
     arenas.restore_leaders(&saved.leader_waits);
     assert_eq!(arenas.leader_waits(), remaining);
     for (&r, &wait) in &remaining {
-        if r.expanded() {
-            let arena = arenas.get_mut(Scene::Field(r));
-            let m = arena.mobs.iter().find(|m| m.kind.is_leader()).unwrap();
-            assert_eq!((m.hp, m.fallen, m.home.unwrap().wait), (0, 0, wait));
-        }
+        let arena = arenas.get_mut(Scene::Field(r));
+        let m = arena.mobs.iter().find(|m| m.kind.is_leader()).unwrap();
+        assert_eq!((m.hp, m.fallen, m.home.unwrap().wait), (0, 0, wait));
     }
     std::fs::remove_dir_all(folder).unwrap();
 }
