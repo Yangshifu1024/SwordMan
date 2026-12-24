@@ -2,9 +2,9 @@
 
 SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作游戏。为剑客取名，携双手重剑「破晓」从听雨客栈出发。去西北的青岚庭试剑，或从南门进入茶马古道，沿着失踪商队的线索追查沉砚峡的钟声。
 
-**开发版**　按 M 打开区域图，Tab 查看[山河舆图](docs/m15-report.md)。Lv.100 可乘驿车进入[北溟关](docs/m16-report.md)，调查失联的驿信或直接探索五张野外。下方 v0.2.0 下载仍是双城版。
+**第三章**　按 M 打开区域图，Tab 查看[山河舆图](docs/m15-report.md)。Lv.100 可乘驿车进入[北溟关](docs/m16-report.md)，调查失联的驿信或直接探索五张野外。十二张野外地图各有一位[独立首领](docs/world/field-art.md)，可以绕开，也可以随时回来挑战。
 
-**[下载 v0.2.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.2.0)** · [更新说明](docs/releases/v0.2.0.md) · [八方向三段跳演示](docs/world/screens/triple-jump.mp4)
+**[下载 v0.3.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.3.0)** · [更新说明](docs/releases/v0.3.0.md) · [八方向三段跳演示](docs/world/screens/triple-jump.mp4)
 
 ![听雨客栈前的出生点](docs/world/screens/arrival.png)
 
@@ -12,21 +12,21 @@ SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作�
 
 ## 安装
 
-在下表中按平台选择一个 v0.2.0 文件。其他版本见 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 的 **Assets**。
+在下表中按平台选择一个 v0.3.0 文件。其他版本见 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 的 **Assets**。
 
 | 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-windows-x86_64-setup.exe) |
-| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-macos-arm64.dmg) |
-| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-linux-amd64.deb) |
-| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-linux-x86_64.rpm) |
-| [Web 版](#web-版) · 支持 WebGL 2 的桌面浏览器 | [SwordMan-web.zip](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.2.0/SwordMan-web.zip) |
+| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-windows-x86_64-setup.exe) |
+| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-macos-arm64.dmg) |
+| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-linux-amd64.deb) |
+| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-linux-x86_64.rpm) |
+| [Web 版](#web-版) · 支持 WebGL 2 的桌面浏览器 | [SwordMan-web.zip](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-web.zip) |
 
 - **Windows**　安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。安装包尚未配置发行签名，系统可能提示无法验证发布者。
 - **macOS**　双击 DMG，将 `SwordMan.app` 拖到同一窗口中的“应用程序”文件夹。复制完成后推出磁盘映像，从“应用程序”启动游戏。升级时先退出旧版，再替换原应用。发布前会对应用和 DMG 进行 Developer ID 签名，并在 DMG 通过 Apple 公证后附上公证票据。
 - **Linux**　在下载目录用系统包管理器安装。Ubuntu 用户运行 `sudo apt install ./SwordMan-linux-amd64.deb`，Fedora 用户运行 `sudo dnf install ./SwordMan-linux-x86_64.rpm`。安装后可从应用菜单启动。
 
-从 v0.1.0 升级桌面版时，角色和设置沿用原目录。需要备份时，复制[设置目录](#暂停和设置)下的 `character-1.json` 与 `settings-v1.json`。
+**升级前先备份。** 桌面版退出游戏后，将[设置目录](#暂停和设置)下的 `character-1.json` 与 `settings-v1.json` 复制到其他目录。v0.3.0 能读取 v0.2.0 的角色。新版保存后，旧版无法读取升级后的角色文件。旧档只恢复有记录的到访地点，野外路标和首领领地需亲自发现。
 
 ## Web 版
 
@@ -59,7 +59,7 @@ cargo run --release --locked -- tour
 ./target/release/swordman --tour
 ```
 
-每次巡览从青墨镇砚心坪传送点开始，角色 Lv.200、巅峰 0、满气血，装备与气功保留初始配置。三城十二野共 15 个传送点全部点亮，沉砚峡北闸已解锁。三处演武场仍从对应城镇进入，天阙城尚未开放。
+每次巡览从青墨镇砚心坪传送点开始，角色 Lv.200、巅峰 0、满气血，装备与气功保留初始配置。三城十二野共 15 个传送点和 12 处首领领地全部点亮，沉砚峡北闸已解锁。三处演武场仍从对应城镇进入，天阙城尚未开放。
 
 巡览时可从任意位置传送到其他已开放的地图，空中、出招中或被怪物追击时也能传送。默认按 **M** 打开区域地图，**Tab** 切到山河舆图，用方向键选点，按两次 **Enter** 确认。演武场内按 **M** 直接打开山河舆图。传送成功会中止当前招式、回城读条和挂机，保留气血和技能冷却。普通游戏仍需靠近已开通的驿站或路标并连续脱战五秒。
 
@@ -199,7 +199,7 @@ cargo run --release --locked -- --flip-demo
 
 ## 推送标签构建
 
-推送 `v0.2.0` 这类版本标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）和 WebAssembly。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](packaging/macos/README.md)。DMG 未通过验证时，工作流会停止发布。
+推送 `v0.3.0` 这类版本标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）和 WebAssembly。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](packaging/macos/README.md)。DMG 未通过验证时，工作流会停止发布。
 
 四个桌面安装包（EXE、DMG、DEB、RPM）和一个 Web 站点压缩包全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将五个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 
@@ -239,10 +239,16 @@ cargo run --release --locked
 ~/.local/share/sculta-0.4.6/node_modules/.bin/sculta eval --strict --scene --out assets/daybreak.glb < art/daybreak.sculta
 ```
 
-## 第二章与自动挂机
+## 第二章、第三章与自动挂机
 
 Lv.50 后找青墨镇书吏许知白乘车，不要求完成委托。赤霞城西、东、北三门分别通往赤岩峡道、流沙古道和日轮遗址。找驿丞沈驿交信，跟随六项委托追查断水案。登记地点仍由客栈决定。
 
-在野外选择练级点，按 B 设置快捷药、自动服药阈值与拾取过滤。点左上角设置选择巡猎半径和每趟购买上限，按 H 开始。自动服药关闭时不买药。开启后可以切到后台。按 H 停机，或移动、出招接管。关闭游戏、电脑挂起与败北均停止。详情见[双城与挂机验收](docs/chixia.md)。
+Lv.100 后可从青墨镇或赤霞城乘驿车前往北溟关。在归雁驿接取「空袋来信」，先查寒松林车辙或冰镜湖铜印都可以。调查和击杀从接取委托后开始计数。也可直接前往五张野外地图练级。
 
-两章流程、提交和验收结果见[双城版本交付报告](docs/m14-report.md)。[同屏实战容量专项](docs/capacity.md)附带性能对照及原始数据，区分失焦窗口、离屏渲染与前台实战。[前台容量报告](docs/foreground-capacity.md)记录早期基线和高密度压测，最新的应用帧间隔和实际上屏时间见 [Metal 呈现与前台容量复测](docs/metal-timing.md)。
+走到野外路标 3 米内可开通传送点。靠近起点、停止挂机并连续脱战 5 秒，按 **M**、**Tab** 切到山河舆图，选中已开通的目的地，按两次 **Enter** 即可免费传送。传送保留客栈绑定。
+
+每处营地有八只怪物。走到野外首领领地中心 16 米内且视线畅通即可发现领地。首领半血时变招，已出现的预警仍有效。击败后可在地图查看剩余重生时间，换图继续计时，退出游戏后暂停。三个章末挑战都可单独重开。
+
+挂机会绕开精英及其护卫、野外首领和章末首领。在野外选择练级点，按 B 设置快捷药、自动服药阈值与拾取过滤。点左上角设置选择巡猎半径和每趟购买上限，按 H 开始。自动服药关闭时不买药。开启后可以切到后台。按 H 停机，或移动、出招接管。关闭游戏、电脑挂起与败北均停止。详情见[双城与挂机验收](docs/chixia.md)。
+
+两章流程、提交和验收结果见[双城版本交付报告](docs/m14-report.md)。[同屏实战容量专项](docs/capacity.md)附带性能对照及原始数据，区分失焦窗口、离屏渲染与前台实战。[前台容量报告](docs/foreground-capacity.md)记录早期基线和高密度压测，[Metal 呈现与前台容量复测](docs/metal-timing.md)记录上屏计时方法。[十二野区交付报告](docs/world/field-report.md)汇总本版布点、战斗、收益与前台性能。

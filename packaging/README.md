@@ -2,7 +2,7 @@
 
 [标签工作流](../.github/workflows/build-tag.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
 
-在仓库根目录执行对应平台的命令。下例使用与 [Cargo.toml](../Cargo.toml) 一致的版本号 `0.2.0`。打包只生成文件，不会执行安装。
+在仓库根目录执行对应平台的命令。下例使用与 [Cargo.toml](../Cargo.toml) 一致的版本号 `0.3.0`。打包只生成文件，不会执行安装。
 
 ## Windows x64
 
@@ -10,7 +10,7 @@
 
 ```powershell
 ./packaging/windows/build.ps1
-& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=0.2.0 /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
+& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=0.3.0 /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
 ```
 
 ## macOS Apple Silicon
@@ -21,7 +21,7 @@
 
 ```sh
 cargo +stable build --release --locked --bin swordman
-PACKAGE_VERSION=0.2.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.dmg
+PACKAGE_VERSION=0.3.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.dmg
 hdiutil verify target/SwordMan-macos-arm64.dmg
 ```
 
@@ -36,8 +36,8 @@ hdiutil verify target/SwordMan-macos-arm64.dmg
 ```sh
 cargo +stable build --release --locked --bin swordman
 desktop-file-validate packaging/linux/swordman.desktop
-PACKAGE_VERSION=0.2.0 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
-PACKAGE_VERSION=0.2.0 bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
+PACKAGE_VERSION=0.3.0 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
+PACKAGE_VERSION=0.3.0 bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
 dpkg-deb --contents target/SwordMan-linux-amd64.deb
 rpm -qpl target/SwordMan-linux-x86_64.rpm
 rpm -qpR target/SwordMan-linux-x86_64.rpm
