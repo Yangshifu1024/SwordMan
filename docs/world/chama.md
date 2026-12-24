@@ -2,7 +2,7 @@
 
 **青墨镇南门外 · 第一张野外地图 · 地形与场景原稿**
 
-> [现行布点](../../src/wild.rs)为 84 普通、6 强化、3 精英，共 93 只。图中 16 个敌人标记是早期示意，保留地形、分岔和遭遇构图。[扩容样板](field-expansion.md#chama)计划 36 组共 288 只，另设啸月苍狼，尚未实装。参见[刷新规则](../game-design.md#spawns)、[断辕坡](screens/wolves.png)、[响石桥北岸](screens/archer.png)和[续航与性能实测](../field-balance.md)。
+> [现行布点](survey.md)为 259 普通、20 强化、9 精英，加啸月苍狼共 289 只。图中 16 个敌人标记保留早期地形、分岔和遭遇构图。[各区编制](field-expansion.md#chama)共 36 组。参见[刷新规则](../game-design.md#spawns)、[断辕坡](screens/wolves.png)、[响石桥北岸](screens/archer.png)和[续航与性能实测](../field-balance.md)。
 
 [青墨镇原始规划](qingmo.md#第一章与周边地图)记载，船工认出归帆埠的空船昨夜替南路商队运过货。隼从南门循车辙追出去，想问清船上那根钟槌从哪儿来。玩家可以直接出镇，抵达驿站后也能听到完整的线索。
 
