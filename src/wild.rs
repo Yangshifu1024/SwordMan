@@ -63,7 +63,38 @@ pub enum Kind {
     BellCaster,
     BronzeGiant,
     Puppeteer,
+    HookArmor,
+    RedArmor,
+    FrostFang,
+    NetGuard,
+    PackFang,
+    Lieutenant,
+    StoneGuard,
+    MoonWolf,
+    RockBoar,
+    FloodDragon,
+    InkApe,
+    RedBlade,
+    SandScorpion,
+    SunLion,
+    SnowBear,
+    IceTurtle,
+    IronGiant,
+    SnowApe,
+    FrostSword,
+    CoalDeputy,
+    ReefDeputy,
+    CliffDeputy,
+    DuneDeputy,
+    SealDeputy,
+    BoughDeputy,
+    HookDeputy,
+    ChainDeputy,
+    BannerDeputy,
+    BronzeDeputy,
 }
+pub(crate) mod formation;
+pub(crate) mod sites;
 pub(crate) mod species;
 use Kind::*;
 
@@ -81,12 +112,14 @@ impl Kind {
 #[derive(Clone, Copy)]
 pub(crate) struct Home {
     region: Region,
-    pos: Vec2,
+    pub(crate) pos: Vec2,
     pack: usize,
     zone: u8,
-    chase: bool,
+    pub(crate) chase: bool,
+    pub(crate) guarded: bool,
+    leader: bool,
     pub active: bool,
-    wait: u16,
+    pub(crate) wait: u16,
 }
 
 impl Home {
@@ -112,6 +145,10 @@ impl Home {
     fn in_bounds(self, local: Vec2) -> bool {
         if local.y < 18. || local.distance_squared(self.pos) > 18. * 18. {
             return false;
+        }
+        if self.leader {
+            return local.distance_squared(self.pos) <= 14. * 14.
+                && crate::terrain::same_bank(self.region, self.pos, local);
         }
         if matches!(self.region, Region::Reed | Region::Lake) {
             return crate::terrain::same_bank(self.region, self.pos, local);
@@ -157,7 +194,7 @@ impl Home {
         }
         m.level = level;
         m.armor = i32::from(level)
-            + if matches!(kind, Armored | Stele) {
+            + if matches!(kind, Armored | Stele | HookArmor | RedArmor | NetGuard) {
                 18
             } else {
                 0
@@ -182,6 +219,9 @@ impl Home {
     fn choose(self, actors: &[Target<'_>], mobs: &[Demon], phase: f32) -> Option<Vec2> {
         // A blocked point stays pending. Never replace another life or warp a
         // player just to satisfy the nominal population count.
+        if self.leader || self.region.expanded() {
+            return self.valid(self.pos, actors, mobs).then_some(self.pos);
+        }
         (0..25)
             .map(|i| {
                 let radius = 1.45 * ((i + 7) / 8) as f32;
@@ -202,6 +242,13 @@ pub struct Population {
 
 impl Arena {
     pub fn wild(region: Region) -> Self {
+        if region.expanded() {
+            return formation::populate(region);
+        }
+        Self::legacy(region)
+    }
+
+    fn legacy(region: Region) -> Self {
         let mut arena = Arena::default();
         let mut alerts = Vec::new();
         let mut pack = |zone: u8, x: f32, z: f32, level: u16, count: usize, kinds: &[Kind]| {
@@ -220,6 +267,8 @@ impl Arena {
                     pack: group,
                     zone,
                     chase: false,
+                    guarded: false,
+                    leader: false,
                     active: false,
                     wait: 0,
                 };
@@ -359,6 +408,8 @@ pub(crate) fn capacity(count: usize) -> Arena {
             pack: 0,
             zone: 7,
             chase: false,
+            guarded: false,
+            leader: false,
             active: false,
             wait: 0,
         };
@@ -404,6 +455,13 @@ impl Arena {
 
     pub fn vacant_tick(&mut self) {
         if let Some(pop) = &mut self.wild {
+            if let Some(m) = self
+                .mobs
+                .iter_mut()
+                .find(|m| m.kind.is_leader() && m.hp > 0 && m.home.is_some_and(|h| h.chase))
+            {
+                m.disengage();
+            }
             pop.respawn(&mut self.mobs, &[]);
         }
     }
@@ -471,7 +529,12 @@ impl Population {
                 home.active = m.fallen > 0;
                 continue;
             }
+            let pursuing = home.chase;
             home.chase = self.alerts[home.pack] && home.in_bounds(home.local(m.pos));
+            if home.leader && pursuing && !home.chase {
+                m.disengage();
+            }
+            let home = m.home.as_mut().unwrap();
             let mut distance_sq = f32::INFINITY;
             let mut visible = false;
             for target in targets {
@@ -496,6 +559,10 @@ impl Population {
 }
 
 impl Demon {
+    pub(crate) fn protected_pack(&self) -> bool {
+        self.elite() || self.home.is_some_and(|h| h.guarded)
+    }
+
     pub(crate) fn can_target(&self, pos: Vec3) -> bool {
         self.home.is_none_or(|h| h.accepts(pos))
     }
@@ -533,6 +600,7 @@ impl Demon {
             Guard if self.elite() => 15,
             Guard => 10,
             _ if self.kind.is_boss() => 40 + 3 * i32::from(self.level),
+            _ if self.kind.is_leader() => 22 + 2 * i32::from(self.level),
             _ if self.elite() => 12 + 2 * i32::from(self.level),
             _ => 5 + i32::from(self.level),
         }
@@ -852,3 +920,5 @@ mod tests {
 mod baseline;
 #[cfg(test)]
 mod survey;
+#[cfg(test)]
+mod site_checks;

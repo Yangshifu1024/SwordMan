@@ -25,6 +25,33 @@ pub(super) fn counts(arena: &Arena) -> [usize; 5] {
 #[test]
 fn release_population_by_region_and_rank() {
     for (region, expected) in Region::ALL.into_iter().zip(BEFORE) {
-        assert_eq!(counts(&Arena::wild(region)), expected, "{region:?}");
+        assert_eq!(counts(&Arena::legacy(region)), expected, "{region:?}");
     }
+}
+
+#[test]
+fn full_formations_meet_each_rank_budget_independently() {
+    let expected = [
+        [259, 20, 9, 1, 0],
+        [165, 96, 3, 1, 0],
+        [265, 12, 3, 1, 0],
+        [173, 66, 9, 1, 1],
+        [249, 12, 3, 1, 0],
+        [141, 160, 3, 1, 0],
+        [143, 102, 3, 1, 1],
+        [293, 16, 3, 1, 0],
+        [282, 11, 3, 1, 0],
+        [199, 102, 3, 1, 0],
+        [205, 120, 3, 1, 0],
+        [175, 102, 3, 1, 1],
+    ];
+    let mut total = 0;
+    for ((r, after), before) in Region::ALL.into_iter().zip(expected).zip(BEFORE) {
+        let a = formation::populate(r);
+        assert_eq!(counts(&a), after, "{r:?}");
+        assert!((0..3).all(|i| after[i] >= before[i] * 3));
+        assert_eq!(sites::camps(r).len() * 8, after[..3].iter().sum::<usize>());
+        total += a.mobs.len();
+    }
+    assert_eq!(total, 3431);
 }

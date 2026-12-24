@@ -64,14 +64,12 @@ pub(crate) fn pool_size() -> usize {
         count <= crate::wild::PRESSURE_LIMIT,
         "not enough free station cells"
     );
-    // Chama still uses its original 93 hand-placed homes. Each other
-    // field can reuse the same pool, but every home needs its own slot,
-    // including the lone elites listed after the ordinary patrols.
+    // Fields share one model, nameplate and damage-number pool. Include both
+    // types of boss and every point that may respawn, even off camera.
     crate::scene::Region::ALL
         .into_iter()
-        .filter_map(crate::terrain::camps)
-        .map(|camps| camps.iter().map(|c| c.count).sum::<usize>())
-        .fold(count.max(93), usize::max)
+        .map(crate::scene::Region::population)
+        .fold(count, usize::max)
 }
 
 #[test]
@@ -306,7 +304,15 @@ fn spawn(
     let mut models = models.to_vec();
     for k in Kind::FIELD {
         debug_assert_eq!(models.len(), k as usize + 1);
-        models.push(PARTS.map(|part| meshes.add(shared_mesh(field::make(k, part)))));
+        // Deputies carry their own back pennant. Reuse the original four
+        // limb meshes, including the weapons and their attachment points.
+        if k.base() != k {
+            let mut variant = models[k.base() as usize + 1].clone();
+            variant[0] = meshes.add(shared_mesh(field::make(k, Part::Body)));
+            models.push(variant);
+        } else {
+            models.push(PARTS.map(|part| meshes.add(shared_mesh(field::make(k, part)))));
+        }
     }
     let armour = Armour(std::array::from_fn(|tick| {
         let flash = (tick as f32 / 10.).powi(2);
@@ -409,7 +415,7 @@ fn animate(
         } else {
             1 + m.kind as usize
         };
-        let pose = (!m.kind.is_boss()).then_some(Pose {
+        let pose = (!m.kind.is_boss() && !m.kind.is_leader()).then_some(Pose {
             model: kind,
             grounded: m.grounded,
             overhead: m.overhead,
@@ -531,9 +537,9 @@ fn animate(
                 ),
                 Part::Arm(s) => (
                     vec3(0., 0.99 + bob, s * 0.425),
-                    if m.kind == ReedBow && s > 0. {
+                    if m.kind.base() == ReedBow && s > 0. {
                         -0.24 * (1. - lift) - 0.09 * walk + 0.21 * strike
-                    } else if m.kind == Claw {
+                    } else if m.kind.base() == Claw {
                         0.22 + 0.85 * lift - 1.18 * strike - 0.17 * s * walk
                     } else if m.kind == InkSpirit {
                         -0.1 + 0.64 * lift - 0.35 * strike

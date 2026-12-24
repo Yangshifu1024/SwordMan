@@ -224,12 +224,18 @@ impl Default for Scene {
 pub struct Arenas {
     next: u64,
     rooms: BTreeMap<Scene, Arena>,
+    // Only for maps not yet instantiated after login. Once a field is loaded
+    // its leader's Home owns the timer, including when the player leaves.
+    dormant: LeaderWaits,
 }
+
+pub(crate) type LeaderWaits = BTreeMap<Region, u16>;
 
 impl Default for Arenas {
     fn default() -> Self {
         Self {
             next: 1,
+            dormant: default(),
             rooms: BTreeMap::from([
                 (Scene::Town, Arena::default()),
                 (Scene::Chixia, Arena::default()),
@@ -247,12 +253,57 @@ impl Arenas {
 
     pub fn get_mut(&mut self, scene: Scene) -> &mut Arena {
         self.rooms.entry(scene).or_insert_with(|| match scene {
-            Scene::Field(r) => Arena::wild(r),
+            Scene::Field(r) => {
+                let mut arena = Arena::wild(r);
+                if let Some(wait) = self.dormant.remove(&r) {
+                    resume_wait(&mut arena, wait);
+                }
+                arena
+            }
             _ => default(),
         })
     }
 
+    pub(crate) fn restore_leaders(&mut self, waits: &LeaderWaits) {
+        self.dormant.clone_from(waits);
+        for (&scene, arena) in &mut self.rooms {
+            if let Scene::Field(r) = scene
+                && let Some(wait) = self.dormant.remove(&r)
+            {
+                resume_wait(arena, wait);
+            }
+        }
+    }
+
+    pub(crate) fn leader_wait(&self, r: Region) -> u16 {
+        if let Some(&wait) = self.dormant.get(&r) {
+            return wait;
+        }
+        self.rooms
+            .get(&Scene::Field(r))
+            .and_then(|a| a.mobs.iter().find(|m| m.kind.is_leader() && m.hp == 0))
+            .and_then(|m| m.home)
+            .map_or(0, |home| home.wait)
+    }
+
+    pub(crate) fn leader_waits(&self) -> LeaderWaits {
+        Region::ALL
+            .into_iter()
+            .filter_map(|r| {
+                let wait = self.leader_wait(r);
+                (wait > 0).then_some((r, wait))
+            })
+            .collect()
+    }
+
     pub fn vacant(&mut self, occupied: impl Fn(Scene) -> bool) {
+        // Players entering a field this step will tick it in Arena::advance.
+        self.dormant.retain(|&r, wait| {
+            if !occupied(Scene::Field(r)) {
+                *wait -= 1;
+            }
+            *wait > 0
+        });
         for (&scene, arena) in &mut self.rooms {
             if matches!(scene, Scene::Field(_)) && !occupied(scene) {
                 arena.vacant_tick();
@@ -286,5 +337,52 @@ impl Arenas {
     pub fn retain_occupied(&mut self, occupied: impl Fn(Scene) -> bool) {
         self.rooms
             .retain(|&scene, _| !matches!(scene, Scene::Court(_)) || occupied(scene));
+    }
+}
+
+fn resume_wait(arena: &mut Arena, wait: u16) {
+    if let Some(m) = arena.mobs.iter_mut().find(|m| m.kind.is_leader())
+        && let Some(home) = &mut m.home
+    {
+        // Suppress the initial spawn without playing death or emitting a kill.
+        m.hp = 0;
+        m.fallen = 0;
+        home.active = false;
+        home.chase = false;
+        home.wait = wait;
+    }
+}
+
+#[test]
+fn restoring_a_preloaded_leader_touches_only_its_home_and_counts_each_step_once() {
+    for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+        let mut arenas = Arenas::default();
+        let scene = Scene::Field(r);
+        let a = arenas.get_mut(scene);
+        a.mobs.reverse();
+        let other_lives = |arena: &Arena| {
+            arena
+                .mobs
+                .iter()
+                .filter(|m| !m.kind.is_leader())
+                .map(|m| (m.id(), m.hp))
+                .collect::<Vec<_>>()
+        };
+        let original = other_lives(a);
+        let old = a.mobs.iter().find(|m| m.kind.is_leader()).unwrap().id();
+        arenas.restore_leaders(&LeaderWaits::from([(r, 3)]));
+        assert_eq!(arenas.leader_wait(r), 3);
+        arenas.vacant(|s| s == scene);
+        assert_eq!(arenas.leader_wait(r), 3);
+        for left in (0..3).rev() {
+            arenas.vacant(|_| false);
+            assert_eq!(arenas.leader_wait(r), left);
+        }
+        let a = arenas.get(scene);
+        let leader = a.mobs.iter().find(|m| m.kind.is_leader()).unwrap();
+        assert_ne!(leader.id(), old);
+        assert_eq!(leader.hp, leader.max);
+        assert_eq!(other_lives(a), original);
+        assert!(arenas.leader_waits().is_empty());
     }
 }

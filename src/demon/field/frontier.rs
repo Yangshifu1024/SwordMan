@@ -63,7 +63,7 @@ pub(in crate::demon) fn pose(
         hit,
         flash,
     };
-    match m.kind {
+    match m.kind.base() {
         CliffBlade | CliffDart | CliffChief => canyon::pose(m, part, motion),
         SandRam | Blowgun | DuneChief => dunes::pose(m, part, motion),
         BronzeGuard | SunMirror | SealKeeper => sun::pose(m, part, motion),

@@ -5,6 +5,7 @@ use crate::{
     movement::Hero,
     panels::Panels,
     progression::Progress,
+    scene::{Arenas, LeaderWaits},
     storage::{FileStore, Store},
     town::{SPAWN, Visit},
 };
@@ -20,6 +21,9 @@ const LOCAL: CharacterId = CharacterId(1);
 #[serde(default)]
 pub struct Profile {
     pub(crate) discovery: crate::waypoints::Discovery,
+    /// Remaining fixed simulation steps, never a wall-clock deadline.
+    #[serde(skip_serializing_if = "LeaderWaits::is_empty")]
+    pub(crate) leader_waits: LeaderWaits,
     pub(crate) auto: crate::auto::History,
     pub id: CharacterId,
     pub name: String,
@@ -39,6 +43,7 @@ impl Default for Profile {
     fn default() -> Self {
         Self {
             discovery: default(),
+            leader_waits: default(),
             auto: default(),
             id: LOCAL,
             name: String::new(),
@@ -60,6 +65,17 @@ impl Profile {
         self.progress.validate()?;
         self.bag.validate()?;
         self.quests.validate()?;
+        let (_, max_seconds) = crate::inventory::EnemyRank::Leader
+            .encounter()
+            .respawn_seconds
+            .expect("field leaders respawn naturally");
+        if self
+            .leader_waits
+            .values()
+            .any(|&ticks| !(1..=max_seconds * 60).contains(&ticks))
+        {
+            return Err("野外首领重生时间无效".into());
+        }
         if !self.name.is_empty() && validate_name(&self.name)? != self.name {
             return Err("名号含多余空格".into());
         }
@@ -246,6 +262,7 @@ type RestorePlayer<'a> = (
 
 fn restore(
     mut session: ResMut<Session>,
+    mut arenas: ResMut<Arenas>,
     mut panels: ResMut<Panels>,
     travel: Option<ResMut<crate::waypoints::Travel>>,
     actor: Single<RestorePlayer, With<LocalPlayer>>,
@@ -255,6 +272,7 @@ fn restore(
     }
     let (mut c, mut h, mut v, mut p, mut bag, mut q, mut pilot) = actor.into_inner();
     let data = &session.data;
+    arenas.restore_leaders(&data.leader_waits);
     if let Some(mut travel) = travel {
         travel.restore(data);
     }
@@ -300,8 +318,9 @@ fn checkpoint(
     (time, mut last): (Res<Time<Real>>, Local<f64>),
     mut queue: Option<ResMut<crate::input::InputQueue>>,
     mut halt: Option<ResMut<crate::auto::Halt>>,
-    (travel, mut exit): (
+    (travel, arenas, mut exit): (
         Option<Res<crate::waypoints::Travel>>,
+        Res<Arenas>,
         MessageReader<AppExit>,
     ),
 ) {
@@ -329,6 +348,7 @@ fn checkpoint(
     }
     *last = now;
     let mut next = session.data.clone();
+    next.leader_waits = arenas.leader_waits();
     if let Some(t) = travel {
         next.discovery = t.discovery.clone();
     }
@@ -641,6 +661,75 @@ fn service_keys(
         assert_eq!(saved.bag, *b);
         exit.write(AppExit::Success);
     }
+}
+
+#[test]
+fn legacy_profiles_do_not_discover_or_defeat_leaders_and_invalid_waits_are_rejected() {
+    let mut data: Profile = serde_json::from_str(r#"{"id":1,"region":"Chama"}"#).unwrap();
+    assert!(data.leader_waits.is_empty());
+    assert_eq!(data.discovery, crate::waypoints::Discovery::default());
+    let mut session = Session::default();
+    for ticks in [0, 18001, u16::MAX] {
+        data.leader_waits.insert(crate::scene::Region::Chama, ticks);
+        assert!(session.write(data.clone()).is_err());
+        assert_eq!(session.revision(), 0);
+    }
+    data.leader_waits.insert(crate::scene::Region::Chama, 18000);
+    session.write(data).unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn leader_waits_survive_exit_reload_and_paused_world_without_loading_fields() {
+    use crate::scene::{Region, Scene};
+    let folder = std::env::temp_dir().join(format!("swordman-leader-{}", std::process::id()));
+    let mut session = Session::open(folder.clone());
+    session.enter("知春").unwrap();
+    let mut data = session.snapshot();
+    data.leader_waits = Region::ALL.into_iter().rev().zip(1..).collect();
+    session.write(data.clone()).unwrap();
+    let mut app = crate::tests::simulation();
+    app.init_resource::<Panels>();
+    install_session(&mut app, Session::open(folder.clone()));
+    app.world_mut()
+        .spawn((LocalPlayer, Character::swordsman(LOCAL, "", WeaponId(1))));
+    app.finish();
+    app.cleanup();
+    app.update();
+    let clock = |app: &App| app.world().resource::<Arenas>().leader_waits();
+    assert_eq!(clock(&app), data.leader_waits);
+    app.world_mut()
+        .resource_mut::<crate::input::InputQueue>()
+        .paused = true;
+    for _ in 0..6 {
+        app.update();
+    }
+    assert_eq!(clock(&app), data.leader_waits);
+    app.world_mut()
+        .resource_mut::<crate::input::InputQueue>()
+        .paused = false;
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    let remaining = clock(&app);
+    assert_eq!(remaining.len(), Region::ALL.len() - 1);
+    for (&r, &wait) in &remaining {
+        assert_eq!(wait + 1, data.leader_waits[&r]);
+    }
+    let saved = Session::open(folder.clone()).snapshot();
+    assert_eq!(saved.leader_waits, remaining);
+    assert_eq!(saved.progress, data.progress);
+    assert_eq!(saved.bag, data.bag);
+    let mut arenas = Arenas::default();
+    arenas.restore_leaders(&saved.leader_waits);
+    assert_eq!(arenas.leader_waits(), remaining);
+    for (&r, &wait) in &remaining {
+        if r.expanded() {
+            let arena = arenas.get_mut(Scene::Field(r));
+            let m = arena.mobs.iter().find(|m| m.kind.is_leader()).unwrap();
+            assert_eq!((m.hp, m.fallen, m.home.unwrap().wait), (0, 0, wait));
+        }
+    }
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

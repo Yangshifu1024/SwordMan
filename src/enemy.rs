@@ -1,5 +1,6 @@
 //! Independent foot positions for chasing, platform traversal and knock-up arcs.
 pub(crate) mod boss;
+mod leader;
 mod separation;
 use crate::{
     character::CharacterId,
@@ -168,6 +169,7 @@ pub struct Demon {
     pub level: u16,
     pub(crate) home: Option<Home>,
     pub(crate) overhead: bool,
+    hunt: leader::Hunt,
     pub(crate) sequence: boss::Sequence,
     pub pos: Vec3,
     pub previous: Vec3,
@@ -207,6 +209,7 @@ impl Demon {
             level: 1,
             home: None,
             overhead: false,
+            hunt: default(),
             sequence: default(),
             pos,
             previous: pos,
@@ -242,11 +245,17 @@ impl Demon {
     }
     pub fn elite(&self) -> bool {
         use crate::inventory::EnemyRank;
-        self.elite || matches!(self.kind.rank(), EnemyRank::Elite | EnemyRank::Boss)
+        self.elite
+            || matches!(
+                self.kind.rank(),
+                EnemyRank::Elite | EnemyRank::Leader | EnemyRank::Boss
+            )
     }
     pub fn scale(&self) -> f32 {
         if self.kind.is_boss() {
             1.36
+        } else if self.kind.is_leader() {
+            1.32
         } else if self.elite() {
             1.18
         } else {
@@ -303,7 +312,10 @@ impl Demon {
         self.vel.y = (self.vel.y - 0.5).max(-20.);
         // The colonel follows through the committed lane. Both advances
         // use the normal world sweep and stop short of the warned endpoint.
-        if self.kind == Kind::BannerChief && self.grounded && self.slash > 0 {
+        if self.grounded
+            && self.slash > 0
+            && (self.kind.base() == Kind::BannerChief || self.charges_forward())
+        {
             let speed = (self.strike_point - self.pos.xz())
                 .dot(self.face)
                 .clamp(0., 0.26)
@@ -336,6 +348,8 @@ impl Demon {
             self.face = to;
             if self.kind.is_boss() {
                 self.plan_boss();
+            } else if self.kind.is_leader() {
+                self.plan_leader();
             }
             if distance < self.reach() - 0.23
                 && self.attack_height(target.pos).abs() < 0.86
@@ -343,9 +357,11 @@ impl Demon {
             {
                 if self.kind.is_boss() {
                     self.commit_boss();
+                } else if self.kind.is_leader() {
+                    self.commit_leader();
                 } else {
                     self.overhead = !self.overhead;
-                    if self.kind == Kind::HookElder {
+                    if self.kind.base() == Kind::HookElder {
                         self.face =
                             Vec2::from_angle(if self.overhead { 0.24 } else { -0.24 }).rotate(to);
                     }
@@ -426,9 +442,10 @@ impl Demon {
             }
         }
         if self.overhead
+            && !self.kind.is_leader()
             && self.attack().braced
             && !matches!(
-                self.kind,
+                self.kind.base(),
                 Kind::HookElder | Kind::ChainChief | Kind::BannerChief
             )
         {
@@ -457,6 +474,11 @@ impl Demon {
     }
 
     pub fn hit(&mut self, kind: Strike, origin: Vec3, facing: Vec2, amount: i32, path: bool) {
+        let amount = if self.shielding() {
+            (amount * 2 / 3).max(1)
+        } else {
+            amount
+        };
         self.damage = self.hp.min(amount);
         self.hp -= self.damage;
         self.number_time = 20;
@@ -468,10 +490,20 @@ impl Demon {
             self.windup_target = None;
             self.slash = 0;
             self.fallen = 20;
+            if self.kind.is_leader()
+                && let Some(home) = &mut self.home
+                && home.wait == 0
+            {
+                // Set immediately so even a same-tick snapshot sees this kill.
+                let roll = (self.id.0 as u32).wrapping_mul(0x9e37_79b9).rotate_left(11);
+                home.wait = self.kind.rank().encounter().delay(roll);
+                home.chase = false;
+            }
             return;
         }
         let armored = self.attack().braced && (1..=14).contains(&self.windup);
-        if path
+        if self.kind.is_leader()
+            || path
             || armored
             || self.elite() && matches!(kind, Strike::Light | Strike::Return | Strike::Dash)
         {

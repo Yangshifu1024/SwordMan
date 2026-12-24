@@ -214,7 +214,7 @@ fn ram(s: &mut Stonework, part: Part) {
 }
 
 pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
-    match (m.kind, part) {
+    match (m.kind.base(), part) {
         (SandRam, Part::Body) => Some(pivot(
             vec3(0.08 * f.hit, 0.57 + f.bob, 0.),
             0.15 * f.flash - 0.243 * f.lift - 0.46 * f.hit,

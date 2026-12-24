@@ -48,7 +48,7 @@ impl Attack {
 impl Kind {
     // The render cache follows the enum's order. All non-court entries need
     // five rigid meshes, including those first encountered after travelling.
-    pub const FIELD: [Kind; 53] = [
+    pub const FIELD: [Kind; 82] = [
         Wolf,
         Fox,
         Bandit,
@@ -102,10 +102,68 @@ impl Kind {
         BellCaster,
         BronzeGiant,
         Puppeteer,
+        HookArmor,
+        RedArmor,
+        FrostFang,
+        NetGuard,
+        PackFang,
+        Lieutenant,
+        StoneGuard,
+        MoonWolf,
+        RockBoar,
+        FloodDragon,
+        InkApe,
+        RedBlade,
+        SandScorpion,
+        SunLion,
+        SnowBear,
+        IceTurtle,
+        IronGiant,
+        SnowApe,
+        FrostSword,
+        CoalDeputy,
+        ReefDeputy,
+        CliffDeputy,
+        DuneDeputy,
+        SealDeputy,
+        BoughDeputy,
+        HookDeputy,
+        ChainDeputy,
+        BannerDeputy,
+        BronzeDeputy,
     ];
 
     pub const fn name(self) -> &'static str {
         match self {
+            HookArmor => "披甲钩匪",
+            RedArmor => "赤甲刀卫",
+            FrostFang => "霜背巨狼",
+            NetGuard => "铁网渔卫",
+            PackFang => "牙狼先锋",
+            Lieutenant => "山寨副手",
+            StoneGuard => "墨甲碑卒",
+            MoonWolf => "啸月苍狼",
+            RockBoar => "撼岳獠王",
+            FloodDragon => "覆舟蛟",
+            InkApe => "吞墨石魈",
+            RedBlade => "断崖狂刀",
+            SandScorpion => "吞沙巨蝎",
+            SunLion => "赤曜铜狮",
+            SnowBear => "雪鬃熊王",
+            IceTurtle => "寒潭玄鼋",
+            IronGiant => "熔铁巨傀",
+            SnowApe => "踏雪白猿",
+            FrostSword => "玄霜剑傀",
+            CoalDeputy => "炭窑副寨主",
+            ReefDeputy => "浪里钩手",
+            CliffDeputy => "赤崖副将",
+            DuneDeputy => "逐沙刀卫",
+            SealDeputy => "铜闸掌旗",
+            BoughDeputy => "霜林斧卫",
+            HookDeputy => "冰湖钩卫",
+            ChainDeputy => "炉前铁卫",
+            BannerDeputy => "踏雪旗官",
+            BronzeDeputy => "寒殿铜卫",
             Guard => "演武守卫",
             BronzeGuard => "铜枢卫",
             SunMirror => "镜轮傀儡",
@@ -167,11 +225,33 @@ impl Kind {
         matches!(self.rank(), EnemyRank::Boss)
     }
 
+    pub const fn is_leader(self) -> bool {
+        matches!(self.rank(), EnemyRank::Leader)
+    }
+    pub const fn base(self) -> Self {
+        match self {
+            CoalDeputy => AxeChief,
+            ReefDeputy => Claw,
+            CliffDeputy => CliffChief,
+            DuneDeputy => DuneChief,
+            SealDeputy => SealKeeper,
+            BoughDeputy => BoughAxe,
+            HookDeputy => HookElder,
+            ChainDeputy => ChainChief,
+            BannerDeputy => BannerChief,
+            BronzeDeputy => BronzeGiant,
+            _ => self,
+        }
+    }
     pub const fn rank(self) -> EnemyRank {
         match self {
-            Armored | Beast | Tusk | Stele | SandRam | SunMirror | MineBeast | Ibex | Golem => {
-                EnemyRank::Enhanced
-            }
+            MoonWolf | RockBoar | FloodDragon | InkApe | RedBlade | SandScorpion | SunLion
+            | SnowBear | IceTurtle | IronGiant | SnowApe | FrostSword => EnemyRank::Leader,
+            PackFang | Lieutenant | StoneGuard | CoalDeputy | ReefDeputy | CliffDeputy
+            | DuneDeputy | SealDeputy | BoughDeputy | HookDeputy | ChainDeputy | BannerDeputy
+            | BronzeDeputy => EnemyRank::Elite,
+            HookArmor | RedArmor | FrostFang | NetGuard | Armored | Beast | Tusk | Stele
+            | SandRam | SunMirror | MineBeast | Ibex | Golem => EnemyRank::Enhanced,
             WolfKing | Chief | Iron | AxeChief | Claw | Warden | CliffChief | DuneChief
             | SealKeeper | BoughAxe | HookElder | ChainChief | BannerChief | BronzeGiant => {
                 EnemyRank::Elite
@@ -185,7 +265,20 @@ impl Kind {
 impl Demon {
     /// Both the 3D bar and the projected label clear helmets and carried gear.
     pub fn bar_height(&self) -> f32 {
-        let h = match self.kind {
+        let h = match self.kind.base() {
+            MoonWolf => 2.05,
+            RockBoar => 2.1,
+            FloodDragon => 2.2,
+            InkApe => 2.45,
+            RedBlade => 2.65,
+            SandScorpion => 2.32,
+            SunLion => 2.4,
+            SnowBear => 2.43,
+            IceTurtle => 1.85,
+            IronGiant => 2.8,
+            SnowApe => 2.6,
+            FrostSword => 2.72,
+            HookArmor | RedArmor | NetGuard | StoneGuard | Lieutenant => 2.35,
             AxeChief => 2.63,
             ReedBow => 2.19,
             Claw => 2.11,
@@ -217,7 +310,20 @@ impl Demon {
     pub(crate) fn attack(&self) -> Attack {
         use Area::*;
         let scale = self.scale();
-        match self.kind {
+        match self.kind.base() {
+            HookArmor => Attack::new(Sector(112.), 2.35, 33, 48).braced(),
+            RedArmor => Attack::new(Sector(139.), 2.34, 35, 45).braced(),
+            FrostFang => Attack::new(Lane(0.68), 3.05, 30, 46),
+            NetGuard => Attack::new(Sector(152.), 2.52, 36, 50).braced(),
+            PackFang => Attack::new(Lane(0.66), 3.18, 30, 50),
+            Lieutenant => Attack::new(Sector(147.), 2.48, 36, 54).braced(),
+            StoneGuard => Attack::new(Sector(167.), 2.85, 45, 57).braced(),
+            MoonWolf | RockBoar | FloodDragon | InkApe | RedBlade | SandScorpion | SunLion
+            | SnowBear | IceTurtle | IronGiant | SnowApe | FrostSword => self.leader_attack(),
+            CoalDeputy | ReefDeputy | CliffDeputy | DuneDeputy | SealDeputy | BoughDeputy
+            | HookDeputy | ChainDeputy | BannerDeputy | BronzeDeputy => {
+                unreachable!("resolved deputy")
+            }
             CliffBlade => Attack::new(Sector(126.), 1.94, 23, 39),
             CliffDart => Attack::new(Lane(0.39), 8.8, 47, 55).projectile(),
             CliffChief => Attack::new(

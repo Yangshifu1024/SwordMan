@@ -86,6 +86,8 @@ pub(crate) struct Discovery {
     cities: BTreeSet<City>,
     visited: BTreeSet<Region>,
     markers: BTreeSet<Region>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    territories: BTreeSet<Region>,
 }
 impl Discovery {
     pub(crate) fn tour() -> Self {
@@ -93,6 +95,7 @@ impl Discovery {
         for point in Point::all() {
             discovery.arrive(point.scene, true);
         }
+        discovery.territories.extend(Region::ALL);
         discovery
     }
 
@@ -107,7 +110,17 @@ impl Discovery {
         }
     }
     pub fn valid(&self) -> bool {
-        self.markers.is_subset(&self.visited)
+        self.markers.is_subset(&self.visited) && self.territories.is_subset(&self.visited)
+    }
+
+    fn explore(&mut self, r: Region, position: Vec2) -> bool {
+        if !r.expanded() || self.territories.contains(&r) {
+            return false;
+        }
+        let den = crate::wild::sites::leader(r);
+        position.distance_squared(den) <= 16. * 16.
+            && r.clear_line(position, den)
+            && self.territories.insert(r)
     }
 }
 
@@ -284,6 +297,13 @@ fn observe(
     {
         panels.notify(format!("路标已开通    {}", point.name));
     }
+    if let Scene::Field(r) = v.scene
+        && h.combat.life > 0
+        && travel.discovery.explore(r, v.position(h))
+    {
+        let (kind, level) = r.leader();
+        panels.notify(format!("发现领地    {}  Lv.{level}", kind.name()));
+    }
     travel.level = p.level;
     travel.north = q.north_open();
     travel.source = near.then_some(v.scene);
@@ -363,6 +383,7 @@ fn transfer(
     }
     if let Some(session) = session.as_deref_mut() {
         let mut next = crate::services::snapshot(c, &h, &v, p, b, q, Some(session));
+        next.leader_waits = arenas.leader_waits();
         next.discovery = t.discovery.clone();
         next.auto = pilot.history();
         next.city = city;
@@ -457,6 +478,7 @@ mod tests {
             travel.restore(&p);
             assert!(travel.known(r.city()));
             assert!(travel.visited(Scene::Field(r)));
+            assert!(!travel.discovery.territories.contains(&r));
             for other in Region::ALL {
                 assert!(!travel.known(Scene::Field(other)))
             }
@@ -467,6 +489,24 @@ mod tests {
             assert!(travel.known(Scene::Field(r)));
             assert_eq!(travel.discovery.markers.len(), 1);
         }
+    }
+    #[test]
+    fn entering_a_den_discovers_it_once_independently_of_the_road_marker() {
+        let mut discovery = Discovery::default();
+        for r in Region::ALL {
+            assert!(Discovery::tour().territories.contains(&r));
+            discovery.arrive(Scene::Field(r), false);
+            assert!(!discovery.explore(r, r.entry()));
+            if r.expanded() {
+                let den = crate::wild::sites::leader(r);
+                assert!(discovery.explore(r, den));
+                assert!(!discovery.explore(r, den));
+            }
+        }
+        assert!(discovery.valid() && discovery.markers.is_empty());
+        let restored: Discovery =
+            serde_json::from_value(serde_json::to_value(&discovery).unwrap()).unwrap();
+        assert_eq!(restored, discovery);
     }
     #[test]
     fn all_points_land_on_clear_approaches() {

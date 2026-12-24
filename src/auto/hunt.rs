@@ -51,8 +51,7 @@ impl Pilot {
         let mut available = false;
         let eligible = |m: &&Demon| {
             let ordinary = m.hp > 0
-                && !m.elite()
-                && !m.kind.is_boss()
+                && !m.protected_pack()
                 && recommend::eligible(level, m.level)
                 && (m.pos.xz() - origin).distance_squared(camp.pos) <= radius * radius
                 && !navigation::protected(scene, m.pos.xz() - origin, mobs);

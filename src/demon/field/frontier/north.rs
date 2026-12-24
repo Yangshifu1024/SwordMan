@@ -350,7 +350,7 @@ pub(in crate::demon) fn frame(stage: u8) -> Mesh {
 }
 
 pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
-    let k = m.kind;
+    let k = m.kind.base();
     match k {
         FrostWolf | Otter | MineBeast | Ibex => return beasts::pose(m, part, f),
         Puppeteer => return Some(puppeteer::pose(m, part, f)),

@@ -118,13 +118,39 @@ fn buffers(scene: Scene, mobs: &[Demon]) -> impl Iterator<Item = Buffer> + '_ {
         _ => None,
     };
     let origin = scene.origin().xz();
+    let fixed = if let Scene::Field(r) = scene
+        && r.expanded()
+    {
+        Some(r)
+    } else {
+        None
+    };
     special
         .into_iter()
         .chain(seal)
         .map(|(pos, radius)| Buffer { pos, radius })
+        .chain(fixed.map(|r| Buffer {
+            pos: wild::sites::leader(r),
+            radius: 15.,
+        }))
+        // Even a temporarily empty officer slot remains dangerous. The
+        // buffer includes its outermost guards and their ranged alert.
+        .chain(fixed.into_iter().flat_map(|r| {
+            wild::sites::camps(r)
+                .iter()
+                .filter(|s| s.elite)
+                .map(|s| Buffer {
+                    pos: s.center,
+                    radius: 14.,
+                })
+        }))
         .chain(
             mobs.iter()
-                .filter(|m| m.hp > 0 && m.elite())
+                .filter(|m| {
+                    m.hp > 0
+                        && m.protected_pack()
+                        && (!m.home.is_some_and(|h| h.guarded) || m.home.is_some_and(|h| h.chase))
+                })
                 .map(move |m| Buffer {
                     pos: m.pos.xz() - origin,
                     radius: 6.8,

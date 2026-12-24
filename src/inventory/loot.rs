@@ -6,13 +6,6 @@ pub enum EnemyRank {
     Normal,
     Enhanced,
     Elite,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Chapter one has three elites and no separate leader spawn"
-        )
-    )]
     Leader,
     Boss,
 }

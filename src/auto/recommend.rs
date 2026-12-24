@@ -14,7 +14,7 @@ pub(super) fn eligible(hero: u16, enemy: u16) -> bool {
 pub(super) fn can_respawn(camp: Camp, radius: f32, level: u16, mobs: &[Demon]) -> bool {
     let anchor = camp.pos + camp.region.origin().xz();
     mobs.iter().any(|m| {
-        !m.elite()
+        !m.protected_pack()
             && eligible(level, m.level)
             && m.home
                 .is_some_and(|home| home.destination().distance_squared(anchor) <= radius * radius)
@@ -39,7 +39,7 @@ fn best(camp: Camp, level: u16, north_open: bool, mobs: &[Demon]) -> Option<Stop
     // Chama's packs live directly in Arena::wild. Read the active arena
     // without allocating any remote encounters or consuming a MobId.
     let road = mobs.iter().filter_map(|m| {
-        if camp.region != Region::Chama || m.elite() {
+        if camp.region != Region::Chama || m.protected_pack() {
             return None;
         }
         let pos = m.home?.destination() - camp.region.origin().xz();
@@ -53,15 +53,24 @@ fn best(camp: Camp, level: u16, north_open: bool, mobs: &[Demon]) -> Option<Stop
         .into_iter()
         .filter(|r| r.city().home().coach_level() <= level && (*r != Region::Gorge || north_open))
         .flat_map(|region| {
-            terrain::camps(region)
+            let original = terrain::camps(region)
                 .unwrap_or_default()
                 .iter()
-                .filter(|c| ordinary(c))
+                .filter(move |c| !region.expanded() && ordinary(c))
                 .map(move |c| Stop {
                     region,
                     pos: c.center,
                     level: c.level,
-                })
+                });
+            let fresh = crate::wild::sites::camps(region)
+                .iter()
+                .filter(move |s| region.expanded() && !s.elite && !terrain::perch(region, s.center))
+                .map(move |s| Stop {
+                    region,
+                    pos: s.center,
+                    level: crate::wild::formation::level(region, s),
+                });
+            original.chain(fresh)
         });
     road.chain(planned)
         .filter(|stop| eligible(level, stop.level))

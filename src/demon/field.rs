@@ -25,6 +25,26 @@ pub fn beast(k: Kind) -> bool {
 
 pub fn make(k: Kind, part: Part) -> Mesh {
     let mut s = Stonework::default();
+    if k.base() != k && matches!(part, Part::Body) {
+        // The non-quest officer's single indigo pennant points out to the
+        // unarmed side, clear of the eyes and weapon in the overhead view.
+        let foot = vec3(-0.26, 0.28, -0.22);
+        let tip = vec3(-0.52, 1.38, -0.84);
+        regional::shaft(&mut s, foot, tip, 0.047, 0.032, GOLD);
+        let fold = tip + vec3(-0.35, -0.19, -0.05);
+        regional::shaft(&mut s, tip, fold, 0.132, 0.152, 0x355489);
+        for d in [-1., 1.] {
+            regional::shaft(
+                &mut s,
+                fold,
+                fold + vec3(-0.32, d * 0.17, -0.03),
+                0.093,
+                0.014,
+                0x8de9df,
+            );
+        }
+    }
+    let k = k.base();
     if k == Boss {
         king::draw(&mut s, part);
         return s.finish();

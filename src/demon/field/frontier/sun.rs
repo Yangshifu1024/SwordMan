@@ -246,7 +246,7 @@ pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
     let Part::Arm(side) = part else {
         return None;
     };
-    let (roll, yaw) = match m.kind {
+    let (roll, yaw) = match m.kind.base() {
         BronzeGuard => (
             0.21 + 0.531 * f.lift - 0.72 * f.hit,
             side * (0.611 * f.hit - 0.573 * f.lift),

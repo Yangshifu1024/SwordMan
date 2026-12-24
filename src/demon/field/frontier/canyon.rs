@@ -172,7 +172,7 @@ pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
     let Part::Arm(side) = part else {
         return None;
     };
-    let (roll, yaw) = match m.kind {
+    let (roll, yaw) = match m.kind.base() {
         CliffBlade => (
             0.11 + 0.79 * f.lift - 1.24 * f.hit,
             side * (0.62 * f.lift - 0.73 * f.hit),

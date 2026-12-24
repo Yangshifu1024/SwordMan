@@ -328,6 +328,7 @@ impl Customer<'_> {
             _ => None,
         };
         if let Some(s) = session {
+            staged.leader_waits = arenas.leader_waits();
             s.write(staged.clone())?;
         }
         if let Effect::Save(message) = &mut effect
