@@ -30,6 +30,8 @@ const MINUTE: u32 = 60 * SECOND;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Route {
     Hunt,
+    // Four-chapter baseline takes the ordinary loop and skips the gate boss.
+    Bypass,
     Mixed,
     Smoke,
 }
@@ -169,6 +171,10 @@ fn desired(app: &App, route: Route) -> Region {
 
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
 struct Account {
+    opening_xp: u64,
+    opening_gold: u64,
+    opening_sand: u32,
+    opening_drugs: [u32; 2],
     xp: [u64; 4],
     kills: [u32; 4],
     claims: u32,
@@ -232,7 +238,7 @@ impl Account {
     }
 
     fn claim(&mut self, app: &mut App, s: &mut Session, route: Route, tick: u32) {
-        if route == Route::Hunt {
+        if matches!(route, Route::Hunt | Route::Bypass) {
             return;
         }
         for task in Quest::at(Chixia) {
@@ -313,6 +319,7 @@ impl Account {
     fn done(&self, app: &App, route: Route) -> bool {
         match route {
             Route::Smoke => self.kills[0] >= 6,
+            Route::Bypass => progress(app).level >= 100,
             Route::Hunt => progress(app).level >= 100 && self.kills[3] > 0,
             Route::Mixed => progress(app).level >= 100 && quests(app).water_restored(),
         }
@@ -336,13 +343,16 @@ impl Account {
         let earned = (50..p.level)
             .map(|level| Progress { level, ..default() }.needed())
             .sum::<u64>()
-            + p.xp;
+            + p.xp
+            - self.opening_xp;
         assert_eq!(earned, self.xp.iter().sum::<u64>() + self.task_xp);
-        let looted_gold = b.gold + self.smith + self.pharmacy - GOLD - self.task_gold - self.sale;
-        let looted_sand = b.count(Item::Sand) + self.spent_sand - SAND;
+        let looted_gold =
+            b.gold + self.smith + self.pharmacy - self.opening_gold - self.task_gold - self.sale;
+        let looted_sand = b.count(Item::Sand) + self.spent_sand - self.opening_sand;
         let held = [b.count(Item::LargePill), b.count(Item::JadePill)];
-        let picked: [u32; 2] =
-            std::array::from_fn(|i| held[i] + self.used[i] - self.purchased[i] - self.gifted[i]);
+        let picked: [u32; 2] = std::array::from_fn(|i| {
+            held[i] + self.used[i] - self.purchased[i] - self.gifted[i] - self.opening_drugs[i]
+        });
         let seconds = tick as f64 / SECOND as f64;
         let segment = (tick - previous) as f64 / SECOND as f64;
         println!(
@@ -379,14 +389,14 @@ struct Patrol {
     level: u16,
     first: usize,
     last: usize,
-    boss_dead: bool,
+    skip_boss: bool,
     since: u32,
 }
 
 impl Patrol {
-    fn steer(&mut self, r: Region, level: u16, boss_dead: bool, local: Vec2, tick: u32) -> Actions {
+    fn steer(&mut self, r: Region, level: u16, skip_boss: bool, local: Vec2, tick: u32) -> Actions {
         let road = terrain::routes(r)[0].0;
-        if self.level != level || self.boss_dead != boss_dead {
+        if self.level != level || self.skip_boss != skip_boss {
             let band = match r {
                 Region::Canyon if level < 56 => 51..=53,
                 Region::Canyon => 53..=64,
@@ -394,13 +404,13 @@ impl Patrol {
                 Region::Dunes => 72..=81,
                 Region::Sun if level < 88 => 80..=87,
                 Region::Sun if level < 95 => 87..=94,
-                Region::Sun if level >= 99 && !boss_dead => 94..=100,
+                Region::Sun if level >= 99 && !skip_boss => 94..=100,
                 Region::Sun => 90..=98,
                 _ => unreachable!(),
             };
             (self.first, self.last) = regions::camp_span(r, band);
             self.level = level;
-            self.boss_dead = boss_dead;
+            self.skip_boss = skip_boss;
         }
         let mut d = road[self.next] - local;
         if d.length_squared() < 1.5 * 1.5 {
@@ -467,7 +477,13 @@ impl Patrol {
         if !uphill && account.returning(app, r, route) {
             return act(Travel::ReturnToInn);
         }
-        self.steer(r, progress(app).level, account.kills[3] > 0, local, tick)
+        self.steer(
+            r,
+            progress(app).level,
+            route == Route::Bypass || account.kills[3] > 0,
+            local,
+            tick,
+        )
     }
 }
 
@@ -515,7 +531,7 @@ pub(super) fn step(app: &mut App, tick: u32, actions: Actions, full_updates: boo
     }
 }
 
-fn finish(app: &App, s: &mut Session, route: Route, account: Account) -> Profile {
+fn finish(app: &App, s: &mut Session, route: Route, account: Account, continuous: bool) -> Profile {
     let id = local_entity(app);
     let saved = crate::services::snapshot(
         app.world().get::<Character>(id).unwrap(),
@@ -539,13 +555,14 @@ fn finish(app: &App, s: &mut Session, route: Route, account: Account) -> Profile
     assert!(
         Quest::ALL
             .iter()
-            .all(|&task| q.stage(task, p.level) != Stage::Done)
+            .all(|&task| (q.stage(task, p.level) == Stage::Done)
+                == (continuous && route == Route::Mixed))
     );
     if route == Route::Smoke {
         assert_eq!(account.claims, 1);
     } else {
         assert!(p.level >= 100);
-        assert_eq!(account.kills[3], 1);
+        assert_eq!(account.kills[3], u32::from(route != Route::Bypass));
         assert!(account.field.iter().all(|t| *t > 0));
         assert!(account.purchased.iter().all(|n| *n > 0));
         let mixed = route == Route::Mixed;
@@ -564,8 +581,51 @@ fn finish(app: &App, s: &mut Session, route: Route, account: Account) -> Profile
 type Sample = (Scene, Vec3, i32, u16, usize, u64, u64);
 
 fn run(route: Route, full_updates: bool) -> (Account, u32, Profile, Vec<Sample>) {
+    run_from(route, full_updates, setup(full_updates), 0)
+}
+pub(super) fn second(mixed: bool) -> (Profile, u32) {
+    let (mut app, ticks) = if mixed {
+        super::campaign::fresh()
+    } else {
+        super::journey::fresh()
+    };
+    let id = local_entity(&app);
+    // Reload the first chapter at its recorded safe spot, preserving all rewards.
+    let saved = crate::services::snapshot(
+        app.world().get::<Character>(id).unwrap(),
+        hero(&app),
+        visit(&app),
+        progress(&app),
+        bag(&app),
+        quests(&app),
+        None,
+    );
+    let mut h = Hero::in_city(saved.city.scene(), saved.safe.into());
+    h.combat.life = saved.life;
+    app.world_mut()
+        .entity_mut(id)
+        .insert((h, Visit::in_city(saved.city)));
+    app.world_mut()
+        .get_mut::<Bag>(id)
+        .unwrap()
+        .filter
+        .blocked_items
+        .insert(Item::RareGear);
+    let (_, duration, saved, _) = run_from(
+        if mixed { Route::Mixed } else { Route::Bypass },
+        false,
+        app,
+        ticks,
+    );
+    (saved, ticks + duration)
+}
+fn run_from(
+    route: Route,
+    full_updates: bool,
+    mut app: App,
+    offset: u32,
+) -> (Account, u32, Profile, Vec<Sample>) {
     let mut trace = Vec::new();
-    let mut app = setup(full_updates);
     let folder = std::env::temp_dir().join(format!(
         "swordman-sun-{route:?}-{full_updates}-{}",
         std::process::id()
@@ -573,7 +633,13 @@ fn run(route: Route, full_updates: bool) -> (Account, u32, Profile, Vec<Sample>)
     std::fs::create_dir(&folder).unwrap();
     let mut s = Session::open(folder.clone());
     s.enter("隼").unwrap();
-    let mut account = Account::default();
+    let mut account = Account {
+        opening_xp: progress(&app).xp,
+        opening_gold: bag(&app).gold,
+        opening_sand: bag(&app).count(Item::Sand),
+        opening_drugs: [Item::LargePill, Item::JadePill].map(|i| bag(&app).count(i)),
+        ..default()
+    };
     let mut seen = HashSet::new();
     let mut patrol = Patrol::default();
     let start = app.world().resource::<Time<Fixed>>().elapsed();
@@ -610,7 +676,7 @@ fn run(route: Route, full_updates: bool) -> (Account, u32, Profile, Vec<Sample>)
                         previous,
                         clock.elapsed().as_secs_f32(),
                     );
-                    let saved = finish(&app, &mut s, route, account);
+                    let saved = finish(&app, &mut s, route, account, offset != 0);
                     std::fs::remove_dir_all(folder).unwrap();
                     return (account, duration, saved, trace);
                 }
@@ -638,7 +704,7 @@ fn run(route: Route, full_updates: bool) -> (Account, u32, Profile, Vec<Sample>)
             Scene::Field(r) => patrol.hunt(&app, r, route, tick, &account),
             _ => unreachable!(),
         };
-        step(&mut app, tick, actions, full_updates);
+        step(&mut app, tick + offset, actions, full_updates);
         if scene == Scene::Chixia {
             assert!(matches!(visit(&app).scene, Scene::Field(_)));
         }

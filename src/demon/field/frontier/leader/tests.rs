@@ -41,7 +41,7 @@ fn leaders_have_distinct_closed_parts_and_a_second_silhouette() {
             }
         }
     }
-    assert_eq!(bodies.len(), 31);
+    assert_eq!(bodies.len(), 2 * crate::scene::Region::ALL.len() + 7);
 }
 
 #[test]

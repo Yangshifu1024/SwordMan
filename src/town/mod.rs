@@ -8,6 +8,7 @@ mod landscape;
 mod layers;
 mod models;
 pub(crate) mod occlusion;
+pub(crate) mod tianque;
 use models::Model;
 use occlusion::Cover;
 pub(crate) mod props;
@@ -281,7 +282,9 @@ pub const SITES: [Site; 16] = [
     ),
 ];
 pub fn sites(scene: Scene) -> &'static [Site; 16] {
-    if scene == Scene::Beiming {
+    if scene == Scene::Tianque {
+        &tianque::SITES
+    } else if scene == Scene::Beiming {
         &beiming::SITES
     } else if scene == Scene::Chixia {
         &chixia::SITES
@@ -394,6 +397,7 @@ pub fn build(
         (Scene::Town, Town::landscape()),
         (Scene::Chixia, chixia::layout()),
         (Scene::Beiming, beiming::layout()),
+        (Scene::Tianque, tianque::layout()),
     ] {
         let origin = scene.origin();
         spawn_blocks(&mut cmd, &town, origin);
@@ -464,10 +468,12 @@ pub(crate) fn navigation_blocks(scene: Scene) -> &'static [(Vec3, Vec3, f32)] {
     static EAST: OnceLock<Blocks> = OnceLock::new();
     static WEST: OnceLock<Blocks> = OnceLock::new();
     static NORTH: OnceLock<Blocks> = OnceLock::new();
+    static SKY: OnceLock<Blocks> = OnceLock::new();
     match scene {
         Scene::Town => EAST.get_or_init(|| Town::landscape().blocks),
         Scene::Chixia => WEST.get_or_init(|| chixia::layout().blocks),
         Scene::Beiming => NORTH.get_or_init(|| beiming::layout().blocks),
+        Scene::Tianque => SKY.get_or_init(|| tianque::layout().blocks),
         _ => &[],
     }
 }
@@ -544,4 +550,5 @@ pub(crate) fn test_colliders(mut cmd: Commands) {
     spawn_blocks(&mut cmd, &Town::landscape(), ORIGIN);
     spawn_blocks(&mut cmd, &chixia::layout(), Scene::Chixia.origin());
     spawn_blocks(&mut cmd, &beiming::layout(), Scene::Beiming.origin());
+    spawn_blocks(&mut cmd, &tianque::layout(), Scene::Tianque.origin());
 }

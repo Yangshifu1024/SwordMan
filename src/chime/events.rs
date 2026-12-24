@@ -20,10 +20,11 @@ fn footstep(scene: Scene) -> Cue {
     match scene {
         Scene::Field(Frost | Lake | Ridge) => Cue::StepSnow,
         Scene::Field(Chama | Pine | Reed | Dunes | Canyon) => Cue::StepEarth,
-        Scene::Field(Gorge | Mine | Sun | Palace)
+        Scene::Field(Gorge | Mine | Sun | Palace | Skyway | Stars | Tombs | Citadel | Empyrean)
         | Scene::Town
         | Scene::Chixia
         | Scene::Beiming
+        | Scene::Tianque
         | Scene::Court(_) => Cue::StepStone,
     }
 }

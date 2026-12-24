@@ -32,7 +32,7 @@ fn point(i: usize) -> IVec2 {
 fn open(scene: Scene, p: Vec2) -> bool {
     match scene {
         Scene::Field(r) => r.walkable(p),
-        Scene::Town | Scene::Chixia | Scene::Beiming => {
+        Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => {
             (p - vec2(4., 3.)).abs().cmplt(vec2(83., 61.)).all()
                 && !town::navigation_blocks(scene)
                     .iter()
@@ -110,6 +110,7 @@ fn buffers(scene: Scene, mobs: &[Demon]) -> impl Iterator<Item = Buffer> + '_ {
         Scene::Field(Region::Gorge) => Some((wild::BOSS_HOME, 15.)),
         Scene::Field(Region::Sun) => Some((wild::SUN_HOME, 15.)),
         Scene::Field(Region::Palace) => Some((wild::PALACE_HOME, 15.)),
+        Scene::Field(Region::Empyrean) => Some((wild::BALANCE_HOME, 15.)),
         _ => None,
     };
     let seal = match scene {

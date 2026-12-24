@@ -369,6 +369,19 @@ pub fn consume(
         if cmd.actions.travel == Some(Travel::Interact)
             && hero.combat.life > 0
             && hero.grounded
+            && visit.scene.home() == crate::scene::City::Tianque
+            && let Some(msg) = q.inspect_sky(
+                match visit.scene {
+                    crate::scene::Scene::Field(r) => Some(r),
+                    _ => None,
+                },
+                visit.position(&hero),
+            )
+        {
+            hero.recall.notice = Some(msg);
+        } else if cmd.actions.travel == Some(Travel::Interact)
+            && hero.combat.life > 0
+            && hero.grounded
             && visit.scene.home() == crate::scene::City::Beiming
             && let Some(msg) = q.investigate(
                 match visit.scene {

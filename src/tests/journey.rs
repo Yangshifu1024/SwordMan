@@ -292,6 +292,9 @@ fn fixed_journey_matches_full_updates_through_first_loot() {
 #[test]
 #[ignore = "Continuous pure hunting to Lv.50 with real field combat, drops and travel"]
 fn pure_hunt_to_level_50() {
+    drop(fresh());
+}
+pub(super) fn fresh() -> (App, u32) {
     let mut app = setup();
     let player = local_entity(&app);
     let mut patrol = Patrol::default();
@@ -398,4 +401,5 @@ fn pure_hunt_to_level_50() {
     );
     assert!(!app.world().get::<Quests>(player).unwrap().north_open());
     assert!(totals.returns >= 2);
+    (app, totals.ticks as u32)
 }

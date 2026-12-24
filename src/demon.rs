@@ -170,6 +170,7 @@ struct ModelsByKind {
     // Stage one is the regular Puppeteer model. Both later shoulder
     // assemblies are built alongside it, never at a health threshold.
     bells: [Handle<Mesh>; 2],
+    dials: [Handle<Mesh>; 2],
     // A second back/torso silhouette for each field leader. No new geometry,
     // material or pipeline is allocated when the player crosses half life.
     awakened: Vec<Option<Handle<Mesh>>>,
@@ -366,6 +367,7 @@ fn spawn(
         })
     });
     cmd.insert_resource(ModelsByKind {
+        dials: [2, 3].map(|stage| meshes.add(shared_mesh(field::frontier::sky::frame(stage)))),
         awakened,
         glints,
         parts: models,
@@ -490,6 +492,8 @@ fn animate(
                 models.awakened[kind]
                     .as_ref()
                     .expect("missing field leader")
+            } else if m.kind == Arbiter && matches!(part, Part::Body) && m.boss_phase() > 1 {
+                &models.dials[usize::from(m.boss_phase() - 2)]
             } else if m.kind == Puppeteer && matches!(part, Part::Body) && m.boss_phase() > 1 {
                 &models.bells[usize::from(m.boss_phase() - 2)]
             } else {

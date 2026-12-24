@@ -13,7 +13,16 @@ impl Quests {
                 self.iron_down || self.rescued || progressed(Wolves) || progressed(Cargo)
             }
             // These maps did not exist in saves predating discovery.
-            Region::Frost | Region::Lake | Region::Mine | Region::Ridge | Region::Palace => false,
+            Region::Frost
+            | Region::Lake
+            | Region::Mine
+            | Region::Ridge
+            | Region::Palace
+            | Region::Skyway
+            | Region::Stars
+            | Region::Tombs
+            | Region::Citadel
+            | Region::Empyrean => false,
             Region::Pine => progressed(Pine),
             Region::Reed => progressed(Reed),
             Region::Gorge => progressed(Gorge),

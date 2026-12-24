@@ -573,6 +573,14 @@ fn update(
             Field::Guide
                 if c.life > 0
                     && h.grounded
+                    && v.scene.home() == crate::scene::City::Tianque
+                    && let Some(hint) = quests.sky_prompt(region, v.position(h)) =>
+            {
+                format!("{}    {hint}", key(10))
+            }
+            Field::Guide
+                if c.life > 0
+                    && h.grounded
                     && v.scene.home() == crate::scene::City::Beiming
                     && let Some(hint) = quests.investigation_prompt(region, v.position(h)) =>
             {

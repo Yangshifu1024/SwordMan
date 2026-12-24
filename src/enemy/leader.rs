@@ -132,6 +132,41 @@ impl Demon {
                 shot(1.26, 7.8, 74),
                 slam(2.38, 49),
             ],
+            CloudEagle => [
+                rush(0.71, 5.1, 39),
+                slam(1.53, 53),
+                slash(208., 3.2, 41),
+                wave(2.25, 6., 73),
+                rush(0.93, 5.6, 43),
+            ],
+            AstralDrake => [
+                slash(155., 3.6, 43),
+                rush(0.82, 5.24, 37),
+                wave(2.1, 6., 72),
+                slam(2.03, 63),
+                slash(235., 3.8, 44),
+            ],
+            SwordGhost => [
+                slash(214., 3.28, 42),
+                shot(0.73, 7.53, 47),
+                slam(1.6, 46),
+                rush(0.72, 5.7, 59),
+                wave(1.83, 6., 61),
+            ],
+            Censor => [
+                slam(1.81, 54),
+                slash(162., 3.4, 49),
+                rush(0.95, 5., 42),
+                wave(1.74, crate::court::geometry::mm(6280), 68),
+                slam(2.12, 48),
+            ],
+            SunCrane => [
+                wave(1.98, 6.15, 57),
+                shot(0.76, 7.91, 49),
+                rush(1., 5., 44),
+                slash(222., 3.9, 45),
+                wave(2.3, 6.78, 64),
+            ],
             _ => unreachable!("only field leaders have a hunt pattern"),
         }[self.hunt.step as usize];
         if self.hunt.step == 3 {
@@ -182,6 +217,11 @@ impl Demon {
             IronGiant => ["重锤落", "铁钳横扫", "炉火喷涌", "过载连击", "熔铁落锤"],
             SnowApe => ["横扫千军", "跃山棍", "回马棍", "踏雪连环", "折身追棍"],
             FrostSword => ["寒锋斩", "逐影刺", "剑阵落", "万刃归匣", "开匣变阵"],
+            CloudEagle => ["掠空", "落羽", "展翅", "卷云", "破霄"],
+            AstralDrake => ["摆尾", "穿星", "环月", "星落", "回翼"],
+            SwordGhost => ["扫墓", "御剑", "剑坠", "逐风", "剑潮"],
+            Censor => ["落印", "鸣堂", "奔雷", "戒环", "惊木"],
+            SunCrane => ["天光", "鹤唳", "飞渡", "振翅", "日轮"],
             _ => return "",
         };
         names[self.hunt.step as usize]

@@ -26,6 +26,9 @@ impl Quests {
 
     pub(crate) fn briefing(&self, quest: Quest, level: u16) -> String {
         use Quest::*;
+        if quest.city() == super::City::Tianque {
+            return self.sky_briefing(quest, level);
+        }
         if quest.city() == super::City::Beiming {
             return self.beiming_briefing(quest, level);
         }
@@ -57,6 +60,14 @@ impl Quests {
 
     pub(crate) fn reply(&self, quest: Quest) -> &'static str {
         match quest {
+            Quest::Receipt => "旧签盖着十年前的印，账页却是上月才裁的。",
+            Quest::LastLetter => "这封报平安的信，比叛逃名册还晚三日。",
+            Quest::StarDial => "星盘逆拨一周，恰好回到旧历上的签发日。",
+            Quest::LostNames => "用剑灰扑过纸面，守关将士的姓名又显出来了。",
+            Quest::Ledgers => "同日两册，一封要守关，一封却命他们撤离。",
+            Quest::RedSeal => "朱批掩住的是天衡失修的奏报。守军替人背了十年罪名。",
+            Quest::Covenant => "盟书原文尚在。仪盘转定时避开剑路，外环散后立刻退出。",
+            Quest::SkyGate => "守关人已复名。这次我亲手送信，让他们的家人听见天门重开的钟声。",
             Quest::EmptyBags => "林里的车辙，湖底的印模，哪头先查都成。",
             Quest::SnowTracks => "猎棚的灯亮了。车轴干净得很，驿车出关时是空的。",
             Quest::MirrorSeal => "铜羽朝向铸反了！顾砧认得这块印模的来路。",

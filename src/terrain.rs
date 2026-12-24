@@ -7,6 +7,7 @@ mod ground;
 mod index;
 mod north;
 mod pine;
+mod plateau;
 mod preparation;
 mod reed;
 mod scenery;
@@ -133,6 +134,11 @@ fn plan(region: Region) -> Option<&'static Plan> {
         Region::Mine => Some(&north::QUARRY),
         Region::Ridge => Some(&north::SUMMIT),
         Region::Palace => Some(&north::TEMPLE),
+        Region::Skyway => Some(&plateau::SKYWAY),
+        Region::Stars => Some(&plateau::STARS),
+        Region::Tombs => Some(&plateau::TOMBS),
+        Region::Citadel => Some(&plateau::CITADEL),
+        Region::Empyrean => Some(&plateau::EMPYREAN),
         Region::Chama => None,
     }
 }
@@ -285,6 +291,7 @@ fn channel(region: Region) -> Option<Channel> {
         }),
         Region::Reed => Some(reed::RIVER),
         Region::Lake => Some(north::MELT),
+        Region::Skyway | Region::Stars | Region::Empyrean => Some(plateau::GAP),
         _ => None,
     }
 }
@@ -324,6 +331,7 @@ fn clearing(region: Region, p: Vec2) -> bool {
         Region::Gorge => gorge::clearing(p),
         Region::Sun => sun::clearing(p),
         Region::Palace => p.distance_squared(crate::wild::PALACE_HOME) < 24. * 24.,
+        Region::Empyrean => p.distance_squared(crate::wild::BALANCE_HOME) < 24. * 24.,
         Region::Canyon => canyon::firing_lane(p),
         _ => false,
     }
@@ -407,6 +415,10 @@ fn landmarks(region: Region) -> Vec<Lot> {
         Region::Canyon => canyon::landmarks(&mut add),
         Region::Dunes => dunes::landmarks(&mut add),
         Region::Sun => sun::landmarks(&mut add),
+        Region::Skyway | Region::Stars | Region::Tombs | Region::Citadel | Region::Empyrean => {
+            plateau::landmarks(region, &mut add);
+            return lots;
+        }
         Region::Frost | Region::Lake | Region::Mine | Region::Ridge | Region::Palace => {
             north::landmarks(region, &mut add)
         }
@@ -662,6 +674,11 @@ mod tests {
             Region::Mine,
             Region::Ridge,
             Region::Palace,
+            Region::Skyway,
+            Region::Stars,
+            Region::Tombs,
+            Region::Citadel,
+            Region::Empyrean,
         ] {
             let plan = plan(r).unwrap();
             let main = plan.roads[0].0;

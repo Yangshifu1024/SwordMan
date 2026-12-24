@@ -304,3 +304,42 @@ fn frost_defeat_and_exit_restore_local_safety_without_rebinding_or_clearing_mail
             .known(Scene::Field(field))
     );
 }
+
+#[test]
+fn tianque_without_previous_contracts_and_independent_inn() {
+    let mut r = Run::new("sky", 150);
+    r.ride(City::Tianque);
+    assert_eq!(r.relog().inn, InnId::RAIN);
+    assert_eq!(quests(&r.app).stage(Quest::Receipt, 150), Stage::Active(0));
+    r.stand(vec2(-14., -4.));
+    r.send(Actions::default());
+    assert!(hero(&r.app).grounded);
+    for expected in [Stage::Active(1), Stage::Deliver] {
+        r.send(act(Travel::Interact));
+        assert_eq!(
+            quests(&r.app).stage(Quest::Receipt, 150),
+            expected,
+            "pos={:?} grounded={} notice={:?}",
+            visit(&r.app).position(hero(&r.app)),
+            hero(&r.app).grounded,
+            hero(&r.app).recall.notice
+        );
+    }
+    r.service(Some(Npc::Clerk), Order::Claim(Quest::Receipt));
+    r.service(Some(Npc::Inn), Order::Bind);
+    r.service(Some(Npc::Herbalist), Order::Buy(Product::RevivePill, 1));
+    r.stand(town::COURT);
+    for (command, n) in [(Travel::Practice, 0), (Travel::Interact, 4)] {
+        r.send(act(command));
+        let room = visit(&r.app).scene;
+        assert!(matches!(room, Scene::Court(_)));
+        assert_eq!(r.app.world().resource::<Arenas>().get(room).mobs.len(), n);
+        r.send(act(Travel::ReturnToTown));
+        r.at(City::Tianque, town::COURT);
+    }
+    r.ride(City::Qingmo);
+    r.recall(InnId::CLOUD);
+    let saved = r.relog();
+    assert_eq!(saved.city, City::Tianque);
+    assert_eq!(saved.quests.stage(Quest::Receipt, 150), Stage::Done);
+}

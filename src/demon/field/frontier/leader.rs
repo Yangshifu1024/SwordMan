@@ -22,6 +22,9 @@ pub(in crate::demon) fn awakened(kind: Kind) -> Mesh {
 
 pub(super) fn draw(s: &mut Stonework, k: Kind, part: Part, awake: bool) -> bool {
     match k {
+        CloudEagle | AstralDrake | SwordGhost | Censor | SunCrane => {
+            return super::sky::draw(s, k, part, if awake { 2 } else { 1 });
+        }
         MoonWolf | RockBoar | FloodDragon | SnowBear | IceTurtle | SunLion => {
             beasts::beast(s, k, part, awake)
         }

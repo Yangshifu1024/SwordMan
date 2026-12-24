@@ -744,7 +744,22 @@ pub(super) fn draw(npc: Npc, city: City) -> Image {
     } else {
         horizon(&mut c, npc);
     }
-    let (coat, trim) = if west {
+    let (coat, trim) = if city == City::Tianque {
+        c.facet(
+            0x42667f,
+            &[
+                (0, 80),
+                (58, 26),
+                (125, 83),
+                (195, 19),
+                (255, 79),
+                (255, 118),
+                (0, 118),
+            ],
+        );
+        c.facet(0xecc987, &[(0, 79), (58, 20), (125, 80), (58, 31)]);
+        (crate::residents::sky_dye(npc), 0xffdf9a)
+    } else if west {
         // Light catches the windward facets of the western mesa.
         c.facet(
             0xb8623c,

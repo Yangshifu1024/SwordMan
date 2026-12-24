@@ -45,6 +45,9 @@ pub(crate) fn leader(r: Region) -> Vec2 {
         Region::Mine => vec2(-65.5, 200.5),
         Region::Ridge => vec2(47.5, 169.5),
         Region::Palace => vec2(-73.5, 148.5),
+        Region::Skyway | Region::Stars | Region::Tombs | Region::Citadel | Region::Empyrean => {
+            vec2(-82., 167.)
+        }
     }
 }
 
@@ -62,6 +65,8 @@ pub(crate) fn camps(r: Region) -> &'static [Site] {
         Region::Mine => &MINE,
         Region::Ridge => &RIDGE,
         Region::Palace => &PALACE,
+        Region::Skyway | Region::Tombs => &EAST_COURT,
+        Region::Stars | Region::Citadel | Region::Empyrean => &WEST_COURT,
     }
 }
 
@@ -539,3 +544,49 @@ const PALACE: [Site; 35] = [
     site(33, 5, false, 88, 170, [(4, 0), (3, 3), (0, 4), (-3, 3), (-4, 0), (-3, -3), (2, 0), (-2, 0)]),
     site(34, 5, true, 0, 177, [(0, 0), (4, 0), (3, 3), (0, 4), (-3, 3), (-4, 0), (-3, -3), (0, -4)]),
 ];
+
+// Mirrored paths through the fourth chapter. Leave the north-west and
+// south-west approaches to the den clear of every ordinary pursuit.
+const EAST_COURT: [Site; 31] = sky_camps(54);
+const WEST_COURT: [Site; 31] = sky_camps(-54);
+const fn sky_camps(side: i16) -> [Site; 31] {
+    let ring = [
+        (4, 0),
+        (3, 3),
+        (0, 4),
+        (-3, 3),
+        (-4, 0),
+        (-3, -3),
+        (0, -4),
+        (3, -3),
+    ];
+    let mut result = [site(0, 0, false, 0, 0, ring); 31];
+    let mut i = 0;
+    let rows = [36, 62, 86, 122, 152, 185];
+    let mut row = 0;
+    while row < rows.len() {
+        let z = rows[row];
+        let mut col = 0;
+        while col < 5 {
+            let x = [-54, -24, 0, 24, 54][col];
+            let officer = z == 152 && x == side;
+            let mut offsets = ring;
+            if officer {
+                offsets[0] = (0, 0);
+            }
+            result[i] = site(
+                i as u16,
+                (row / 2 * 2 + if x > 0 { 1 } else { 0 }) as u8,
+                officer,
+                x,
+                z,
+                offsets,
+            );
+            i += 1;
+            col += 1;
+        }
+        row += 1;
+    }
+    result[i] = site(i as u16, 1, false, 84, 62, ring);
+    result
+}

@@ -22,6 +22,11 @@ impl Region {
             Self::Mine => (IronGiant, 134),
             Self::Ridge => (SnowApe, 144),
             Self::Palace => (FrostSword, 149),
+            Self::Skyway => (CloudEagle, 164),
+            Self::Stars => (AstralDrake, 174),
+            Self::Tombs => (SwordGhost, 184),
+            Self::Citadel => (Censor, 194),
+            Self::Empyrean => (SunCrane, 199),
         }
     }
 
@@ -40,6 +45,11 @@ impl Region {
             Self::Mine => (MineBeast, 102, ChainDeputy),
             Self::Ridge => (Ibex, 120, BannerDeputy),
             Self::Palace => (Golem, 102, BronzeDeputy),
+            Self::Skyway => (CragApe, 48, RopeDart),
+            Self::Stars => (WingLizard, 48, TwinKites),
+            Self::Tombs => (BladeDoll, 48, TabletSlave),
+            Self::Citadel => (RedMask, 48, Judge),
+            Self::Empyrean => (GlassLion, 48, MirrorBearer),
         }
     }
 }

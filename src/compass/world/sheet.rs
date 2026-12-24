@@ -33,16 +33,6 @@ impl View {
             for point in Point::all() {
                 self.node(ui, travel, &point);
             }
-            for (i, future) in [(2, "北溟关    Lv.101–150"), (3, "天阙城    Lv.151–200")]
-            {
-                if Point::all().any(|p| usize::from(p.chapter) == i + 1) {
-                    continue;
-                }
-                let Vec2 { x, y } = landscape::TOWNS[i] + vec2(28., 79.);
-                ui.rect(x - 84., y - 26., 168., 52., DARK.with_alpha(0.76));
-                ui.center([x - 84., y - 26., 168., 28.], 15., PAPER, future);
-                ui.center([x - 84., y, 168., 22.], 13., MUTED, "尚未开放");
-            }
             self.details(ui, travel, &p);
             ui.text(28., 455., 14., RED, "◆ 当前位置");
             ui.text(120., 455., 14., JADE, "已开通");
@@ -191,6 +181,9 @@ impl View {
         ui.rect(614., 79., 222., 348., DARK);
         ui.text(628., 89., 13., MUTED, city.title());
         ui.text(628., 112., 23., PAPER, name(p.scene));
+        if p.scene == Scene::Field(Region::Empyrean) {
+            ui.text(758., 120., 14., JADE, "野外");
+        }
         ui.text(628., 151., 15., GOLD, p.name);
         ui.text(628., 175., 14., JADE, state);
         ui.rect(628., 204., 194., 1., LINE);

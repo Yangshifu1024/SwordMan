@@ -26,6 +26,7 @@ impl InnId {
     pub const RAIN: Self = Self(1);
     pub const SUN: Self = Self(101);
     pub const SNOW: Self = Self(201);
+    pub const CLOUD: Self = Self(301);
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

@@ -22,6 +22,30 @@ fn ease(t: f32) -> f32 {
 }
 
 pub(in crate::demon) fn pose(m: &Demon, part: Part, step: f32, breath: f32) -> Transform {
+    if super::super::sky::belongs(m.kind) {
+        let hit = m.slash as f32 / 10.;
+        let lift = if m.windup > 0 {
+            1. - m.windup as f32 / m.charge() as f32
+        } else {
+            0.
+        };
+        return super::super::sky::pose(
+            m,
+            part,
+            super::super::Motion {
+                step,
+                bob: breath * 0.03,
+                lift,
+                hit,
+                flash: m.flash as f32 / 10.,
+            },
+            if m.hp <= 0 {
+                1. - m.fallen as f32 / 20.
+            } else {
+                0.
+            },
+        );
+    }
     let k = m.kind;
     let area = m.attack().area;
     let sweep = matches!(area, Area::Sector(_));

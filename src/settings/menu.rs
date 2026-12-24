@@ -229,17 +229,19 @@ impl Menu {
     }
 }
 
+type MenuInput<'w, 's> = (
+    Res<'w, ButtonInput<KeyCode>>,
+    Option<Res<'w, crate::input::Controls>>,
+    Res<'w, ButtonInput<MouseButton>>,
+    Single<'w, 's, &'static Window>,
+);
+
 pub(super) fn input(
     mut menu: ResMut<Menu>,
     (mut prefs, path): (ResMut<Settings>, Option<Res<Store>>),
     mut clock: ResMut<Time<Virtual>>,
     visit: Single<&Visit, With<LocalPlayer>>,
-    (keys, controls, mouse, window): (
-        Res<ButtonInput<KeyCode>>,
-        Option<Res<crate::input::Controls>>,
-        Res<ButtonInput<MouseButton>>,
-        Single<&Window>,
-    ),
+    (keys, controls, mouse, window): MenuInput,
     buttons: Query<(&Action, &RelativeCursorPosition)>,
     mut exit: MessageWriter<AppExit>,
 ) {

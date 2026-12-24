@@ -380,7 +380,7 @@ impl Ledger {
 // allocation IDs and deliberately differ between independent simulations.
 type Frame = (Scene, Vec3, i32, u16, usize, Progress, Bag, Quests);
 
-fn run(goal: u16, full_updates: bool) -> Vec<Frame> {
+fn run(goal: u16, full_updates: bool) -> (Vec<Frame>, App, u32) {
     let mut app = simulation();
     if !full_updates {
         app.edit_schedule(FixedUpdate, |schedule| {
@@ -540,7 +540,7 @@ fn run(goal: u16, full_updates: bool) -> Vec<Frame> {
             p.validate().unwrap();
             app.world().get::<Bag>(player).unwrap().validate().unwrap();
             std::fs::remove_dir_all(folder).unwrap();
-            return frames;
+            return (frames, app, tick);
         }
     }
     panic!("campaign did not reach Lv.{goal}");
@@ -548,8 +548,8 @@ fn run(goal: u16, full_updates: bool) -> Vec<Frame> {
 
 #[test]
 fn fixed_campaign_matches_full_updates_through_wolf_bounty_and_reentry() {
-    let reference = run(3, true);
-    let fixed = run(3, false);
+    let reference = run(3, true).0;
+    let fixed = run(3, false).0;
     assert_eq!(reference.len(), fixed.len());
     for (tick, (a, b)) in reference.iter().zip(&fixed).enumerate() {
         assert_eq!(a, b, "first divergent campaign tick {}", tick + 1);
@@ -559,5 +559,10 @@ fn fixed_campaign_matches_full_updates_through_wolf_bounty_and_reentry() {
 #[test]
 #[ignore = "Fresh character to Lv.50, all six chapter-one commissions"]
 fn campaign_50() {
-    run(50, false);
+    drop(run(50, false));
+}
+
+pub(super) fn fresh() -> (App, u32) {
+    let (_, app, tick) = run(50, false);
+    (app, tick)
 }

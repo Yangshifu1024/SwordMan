@@ -41,12 +41,14 @@ impl Point {
             City::Qingmo => 1,
             City::Chixia => 2,
             City::Beiming => 3,
+            City::Tianque => 4,
         };
         let (pos, name, grade) = match scene {
             Scene::Court(_) => return None,
             Scene::Town => (city.arrival(), "砚心坪", (1, 50)),
             Scene::Chixia => (city.arrival(), "赤霞驿", (51, 100)),
             Scene::Beiming => (city.arrival(), "归雁驿", (101, 150)),
+            Scene::Tianque => (city.arrival(), "迎云驿", (151, 200)),
             Scene::Field(r) => {
                 // Inside the trailhead, past the return gate and outside all pursuit
                 // volumes (which start at 18 m). Arriving at the gate alone is insufficient.
@@ -63,6 +65,11 @@ impl Point {
                     Region::Mine => "旧矿门",
                     Region::Ridge => "雪岭南坡",
                     Region::Palace => "关隧石灯",
+                    Region::Skyway => "云栈茶棚",
+                    Region::Stars => "落星台",
+                    Region::Tombs => "祭剑亭",
+                    Region::Citadel => "值夜房",
+                    Region::Empyrean => "观云台",
                 };
                 (vec2(0., 13.), name, r.levels())
             }

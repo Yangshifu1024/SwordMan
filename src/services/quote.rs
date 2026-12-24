@@ -197,6 +197,11 @@ impl Dialogue {
                     Region::Mine => "西北矿道",
                     Region::Ridge => "北坡",
                     Region::Palace => "东北关隧",
+                    Region::Skyway => "西栈门",
+                    Region::Stars => "东索桥",
+                    Region::Tombs => "北陵门",
+                    Region::Citadel => "东北廊",
+                    Region::Empyrean => "北天门",
                 };
                 let (low, high) = region.levels();
                 let mut levels = format!("Lv.{low}～{high}");

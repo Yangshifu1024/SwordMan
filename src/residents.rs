@@ -42,7 +42,7 @@ pub fn nearby(hero: &Hero, visit: &Visit) -> Option<Npc> {
     }
     let p = hero.feet(1.);
     match visit.scene {
-        Scene::Town | Scene::Chixia | Scene::Beiming => {
+        Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => {
             let local = visit.position(hero);
             Npc::ALL
                 .into_iter()
@@ -242,7 +242,7 @@ fn animate(
                 });
         }
         let ready = match visit.scene {
-            Scene::Town | Scene::Chixia | Scene::Beiming => {
+            Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => {
                 quests.ready_at(visit.scene.home(), resident.npc).is_some()
             }
             Scene::Field(Region::Chama) => resident.npc == Npc::Driver && quests.can_rescue(),
@@ -285,6 +285,22 @@ fn y(h: f32) -> Vec3 {
 fn model(npc: Npc) -> gesture::Rig {
     caravan(npc, City::Qingmo)
 }
+pub(crate) fn sky_dye(npc: Npc) -> u32 {
+    use Npc::*;
+    match npc {
+        Inn => 0x954761,
+        Clerk => 0x416e88,
+        Keeper => 0x455475,
+        Coach => 0x394166,
+        Smith => 0x7a3621,
+        Granny => 0x704d8c,
+        Ink => 0x366e74,
+        Herbalist => 0x348679,
+        Trader => 0x9c4138,
+        Boatman => 0x394083,
+        Driver => 0x965a46,
+    }
+}
 pub(crate) fn desert_dye(npc: Npc) -> u32 {
     use Npc::*;
     match npc {
@@ -318,7 +334,22 @@ fn caravan(npc: Npc, city: City) -> gesture::Rig {
         Boatman => (0x286388, 0xa9d2c6, 0x342d32, 1.05),
         Driver => (0x784132, 0xe0b163, 0x493329, 1.05),
     };
-    let (cloth, trim) = if city == City::Chixia {
+    let (cloth, trim) = if city == City::Tianque {
+        let dye = sky_dye(npc);
+        for d in [-1., 1.] {
+            s.block(
+                vec3(d * 0.19 * bulk, 1.35, -0.14),
+                vec3(0.26, 0.12, 0.24),
+                0xecc987,
+            );
+            s.block(
+                vec3(d * 0.17 * bulk, 1.10, -0.21),
+                vec3(0.12, 0.46, 0.08),
+                dye,
+            );
+        }
+        (dye, 0xffdf9a)
+    } else if city == City::Chixia {
         let dye = desert_dye(npc);
         // A desert travel mantle with a gold clasp and two long shaded tails.
         for side in [-1., 1.] {

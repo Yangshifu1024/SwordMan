@@ -5,6 +5,7 @@ mod chixia;
 mod journal;
 mod legacy;
 mod story;
+mod tianque;
 use crate::{
     inventory::{Bag, Item, Stack},
     progression::Progress,
@@ -62,6 +63,9 @@ impl Npc {
     }
     pub fn at(self, city: crate::scene::City) -> (&'static str, &'static str, &'static str) {
         use Npc::*;
+        if city == City::Tianque {
+            return tianque::identity(self);
+        }
         if city == City::Beiming {
             return beiming::identity(self);
         }
@@ -88,6 +92,7 @@ impl Npc {
                 City::Qingmo => 0,
                 City::Chixia => 50,
                 City::Beiming => 100,
+                City::Tianque => 150,
             }
     }
     pub fn name(self) -> &'static str {
@@ -141,6 +146,14 @@ pub enum Quest {
     FalseOrder,
     BronzeBells,
     NorthernFire,
+    Receipt,
+    LastLetter,
+    StarDial,
+    LostNames,
+    Ledgers,
+    RedSeal,
+    Covenant,
+    SkyGate,
 }
 
 /// A chapter can present any number of tasks, with stable IDs independent
@@ -197,6 +210,7 @@ impl Quest {
         Chapter(match city {
             City::Qingmo => &Self::ALL,
             City::Beiming => beiming::QUESTS,
+            City::Tianque => tianque::QUESTS,
             City::Chixia => &[
                 Self::Letter,
                 Self::Cart,
@@ -223,6 +237,14 @@ impl Quest {
             | Self::FalseOrder
             | Self::BronzeBells
             | Self::NorthernFire => City::Beiming,
+            Self::Receipt
+            | Self::LastLetter
+            | Self::StarDial
+            | Self::LostNames
+            | Self::Ledgers
+            | Self::RedSeal
+            | Self::Covenant
+            | Self::SkyGate => City::Tianque,
         }
     }
     fn prerequisites(self) -> &'static [Quest] {
@@ -235,6 +257,12 @@ impl Quest {
             FalseOrder => &[Beacons],
             BronzeBells => &[FalseOrder],
             NorthernFire => &[BronzeBells],
+            LastLetter | StarDial => &[Receipt],
+            LostNames => &[LastLetter, StarDial],
+            Ledgers => &[LostNames],
+            RedSeal => &[Ledgers],
+            Covenant => &[RedSeal],
+            SkyGate => &[Covenant],
             Cart => &[Letter],
             WaterMap => &[Cart],
             Oasis => &[WaterMap],
@@ -253,6 +281,14 @@ impl Quest {
             | Self::FalseOrder
             | Self::BronzeBells
             | Self::NorthernFire => return beiming::details(self),
+            Self::Receipt
+            | Self::LastLetter
+            | Self::StarDial
+            | Self::LostNames
+            | Self::Ledgers
+            | Self::RedSeal
+            | Self::Covenant
+            | Self::SkyGate => return tianque::details(self),
             Self::Wolves => (
                 "古道狼患",
                 1,
@@ -426,6 +462,10 @@ pub struct Quests {
     iron_down: bool,
     rescued: bool,
     sun_defeated: bool,
+    /// Only verified observations and the final victory can predate a contract.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    archive: BTreeMap<Quest, u16>,
+    arbiter_defeated: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -450,6 +490,19 @@ impl Quests {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.rescued && !self.iron_down
+            || self.archive.iter().any(|(&q, &n)| {
+                q.city() != City::Tianque
+                    || q == Quest::RedSeal
+                    || n == 0
+                    || n > q.details().inspections
+                    || self.active.contains_key(&q)
+                    || self.claimed.contains(&q)
+            })
+            || (self.claimed.contains(&Quest::SkyGate) && !self.arbiter_defeated)
+            || self
+                .active
+                .get(&Quest::SkyGate)
+                .is_some_and(|&n| n != u16::from(self.arbiter_defeated))
             || !self.tracking.valid()
             || self.active.get(&Quest::Letter).is_some_and(|&n| n != 1)
             || self.claimed.contains(&Quest::Sun) && !self.sun_defeated
@@ -465,7 +518,8 @@ impl Quests {
                 !self.active.contains_key(&q)
                     || step == 0
                     || step > q.details().inspections
-                    || (q == Quest::FalseOrder && self.active.get(&q) != Some(&1))
+                    || (matches!(q, Quest::FalseOrder | Quest::RedSeal)
+                        && self.active.get(&q) != Some(&1))
             })
             || self
                 .claimed
@@ -536,9 +590,13 @@ impl Quests {
                     Quest::Letter => true,
                     Quest::Caravan => self.rescued,
                     Quest::Sun => self.sun_defeated,
+                    Quest::SkyGate => self.arbiter_defeated,
                     _ => false,
                 };
                 self.active.insert(q, u16::from(met));
+                if let Some(step) = self.archive.remove(&q) {
+                    self.inspected.insert(q, step);
+                }
                 first.get_or_insert(q);
             }
         }
@@ -585,6 +643,15 @@ impl Quests {
             (Region::Ridge, Kind::BannerChief) => self.add(Quest::FalseOrder, 1),
             (Region::Palace, Kind::BronzeGiant) => self.add(Quest::BronzeBells, 1),
             (Region::Palace, Kind::Puppeteer) => self.add(Quest::NorthernFire, 1),
+            (Region::Skyway, Kind::CliffSaber) => self.add(Quest::LastLetter, 1),
+            (Region::Stars, Kind::StarSand) => self.add(Quest::StarDial, 1),
+            (Region::Tombs, Kind::TabletSlave) => self.add(Quest::LostNames, 1),
+            (Region::Citadel, Kind::Judge) => self.add(Quest::RedSeal, 1),
+            (Region::Empyrean, Kind::MirrorBearer) => self.add(Quest::Covenant, 1),
+            (Region::Empyrean, Kind::Arbiter) => {
+                self.arbiter_defeated = true;
+                self.add(Quest::SkyGate, 1);
+            }
             (Region::Chama, Kind::Wolf) => self.add(Quest::Wolves, 1),
             (Region::Chama, Kind::Iron) => self.iron_down = true,
             (Region::Pine, _) => self.add(Quest::Pine, 1),
@@ -730,6 +797,9 @@ impl Quests {
         if self.claimed.contains(&q) {
             return "已完成".into();
         }
+        if q.city() == City::Tianque {
+            return self.sky_status(q, level);
+        }
         if q.city() == City::Beiming {
             return self.beiming_status(q, level);
         }
@@ -784,6 +854,9 @@ impl Quests {
         match self.current_at(city) {
             Some(q) => Some((q.name(), self.status(q, level))),
             None if self.tracking.muted(city) => None,
+            None if city == City::Tianque => {
+                Some(("第四章委托已全部完成", "天阙城 · 守关人复名".into()))
+            }
             None if city == City::Beiming => {
                 Some(("第三章委托已全部完成", "北溟关 · 军驿复通".into()))
             }

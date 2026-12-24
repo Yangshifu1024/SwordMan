@@ -154,11 +154,12 @@ impl Paint {
         &mut self,
         center: Vec3,
         m: &crate::enemy::Demon,
+        face: Vec2,
         width: f32,
         terrain: Option<crate::scene::Region>,
     ) {
-        let tangent = flat(m.face.perp()) * width;
-        let line = flat(m.face) * m.reach();
+        let tangent = flat(face.perp()) * width;
+        let line = flat(face) * m.reach();
         let progress = 1. - m.windup as f32 / m.charge() as f32;
         let col = if m.slash > 0 { ORANGE } else { RED };
         let floor = |d: f32, side: f32| {
@@ -189,8 +190,8 @@ impl Paint {
             self.tri(
                 [
                     bolt,
-                    bolt - flat(m.face) * 0.62 - tangent * 0.16,
-                    bolt - flat(m.face) * 0.62 + tangent * 0.16,
+                    bolt - flat(face) * 0.62 - tangent * 0.16,
+                    bolt - flat(face) * 0.62 + tangent * 0.16,
                 ],
                 GOLD,
             );
@@ -413,6 +414,29 @@ fn draw(
                     brush.arc(at, Vec2::X, 360., radius, 0., fade(col, 0.18));
                     brush.arc(at, Vec2::X, 360., radius * t, 0., fade(col, 0.35));
                     brush.arc(at, Vec2::X, 360., radius, radius - 0.07, ORANGE);
+                    if m.kind == crate::wild::Kind::Judge {
+                        for i in 0..8 {
+                            let dir = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 8.);
+                            let center = at + flat(dir) * radius * 0.74 + Vec3::Y * 0.008;
+                            let across = flat(dir.perp()) * 0.34;
+                            let along = flat(dir) * 0.31;
+                            let elapsed = t * 9. - i as f32;
+                            let glow = if (0. ..1.6).contains(&elapsed) {
+                                GOLD
+                            } else {
+                                fade(ORANGE, 0.24)
+                            };
+                            brush.quad(
+                                [
+                                    center - along - across,
+                                    center - along + across,
+                                    center + along + across,
+                                    center + along - across,
+                                ],
+                                glow,
+                            );
+                        }
+                    }
                     let bell = at + Vec3::Y * (1. - t) * 2.7;
                     brush.arc(bell, Vec2::X, 360., 0.23, 0.14, GOLD);
                 } else if let Some(core) = m.safe_core() {
@@ -455,7 +479,9 @@ fn draw(
                         }
                         _ => None,
                     };
-                    brush.lane(center, m, width, terrain);
+                    for dir in m.lane_directions() {
+                        brush.lane(center, m, dir, width, terrain);
+                    }
                 } else {
                     brush.arc(center, m.face, m.threat(), r, 0., fade(col, 0.2));
                     brush.arc(center, m.face, m.threat(), r * t, 0., fade(col, 0.36));

@@ -568,7 +568,9 @@ fn fields_keep_town_framing_across_travel_and_map_toggles() {
             ..default()
         });
         player.get_mut::<Hero>().unwrap().reset_to(match scene {
-            Scene::Town | Scene::Chixia | Scene::Beiming => Hero::in_city(scene, SPAWN),
+            Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => {
+                Hero::in_city(scene, SPAWN)
+            }
             Scene::Field(r) => Hero::field(r, r.entry()),
             Scene::Court(_) => Hero::default(),
         });

@@ -4,13 +4,14 @@ use crate::{character::CharacterId, save::Profile, scene::City};
 use bevy::prelude::Vec2;
 
 impl City {
-    pub(crate) const ALL: [Self; 3] = [Self::Qingmo, Self::Chixia, Self::Beiming];
+    pub(crate) const ALL: [Self; 4] = [Self::Qingmo, Self::Chixia, Self::Beiming, Self::Tianque];
 
     pub(crate) fn coach_level(self) -> u16 {
         match self {
             Self::Qingmo => 1,
             Self::Chixia => 50,
             Self::Beiming => 100,
+            Self::Tianque => 150,
         }
     }
 
@@ -19,6 +20,7 @@ impl City {
             // Both historic towns use the same local meters beside the clerk.
             Self::Qingmo | Self::Chixia => crate::town::chixia::ARRIVAL,
             Self::Beiming => crate::town::beiming::ARRIVAL,
+            Self::Tianque => crate::town::tianque::ARRIVAL,
         }
     }
 }

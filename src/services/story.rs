@@ -5,6 +5,9 @@ use crate::quests::Stage;
 
 impl Dialogue {
     pub(crate) fn greeting(&self, p: &Profile) -> &'static str {
+        if p.city == crate::scene::City::Tianque {
+            return p.quests.sky_greeting(self.npc);
+        }
         if p.city == crate::scene::City::Beiming {
             return p.quests.beiming_greeting(self.npc);
         }
@@ -49,6 +52,9 @@ impl Dialogue {
     }
 
     pub(super) fn subject(&self, p: &Profile) -> &'static str {
+        if p.city == crate::scene::City::Tianque {
+            return "打听宗门旧案";
+        }
         if p.city == crate::scene::City::Beiming {
             return p.quests.beiming_subject(self.npc);
         }
@@ -77,6 +83,9 @@ impl Dialogue {
     }
 
     pub(super) fn talk(&self, p: &Profile) -> String {
+        if p.city == crate::scene::City::Tianque {
+            return p.quests.sky_talk(self.npc, p.progress.level);
+        }
         if p.city == crate::scene::City::Beiming {
             return p.quests.beiming_talk(self.npc, p.progress.level);
         }

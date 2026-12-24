@@ -93,6 +93,32 @@ pub enum Kind {
     ChainDeputy,
     BannerDeputy,
     BronzeDeputy,
+    CragApe,
+    CliffSaber,
+    StoneSlinger,
+    RopeDart,
+    CloudEagle,
+    WingLizard,
+    RopeGuard,
+    StarSand,
+    TwinKites,
+    AstralDrake,
+    BladeDoll,
+    CryptGuard,
+    SwordBox,
+    TabletSlave,
+    SwordGhost,
+    RedMask,
+    Ruler,
+    Lamplighter,
+    Judge,
+    Censor,
+    GlassLion,
+    CloudLance,
+    Reflection,
+    MirrorBearer,
+    SunCrane,
+    Arbiter,
 }
 pub(crate) mod formation;
 pub(crate) mod sites;
@@ -153,6 +179,13 @@ impl Home {
         }
         if matches!(self.region, Region::Reed | Region::Lake) {
             return crate::terrain::same_bank(self.region, self.pos, local);
+        }
+        if matches!(
+            self.region,
+            Region::Skyway | Region::Stars | Region::Empyrean
+        ) && !crate::terrain::same_bank(self.region, self.pos, local)
+        {
+            return false;
         }
         if let Some(center) = self.region.boss_home() {
             // A pack pursuing a player down the pass must break off at
@@ -333,6 +366,7 @@ impl Arena {
 pub const BOSS_HOME: Vec2 = Vec2::new(6., 222.);
 pub const SUN_HOME: Vec2 = Vec2::new(0., 222.);
 pub const PALACE_HOME: Vec2 = Vec2::new(0., 222.);
+pub const BALANCE_HOME: Vec2 = Vec2::new(0., 222.);
 
 pub(crate) const STATION: Vec2 = Vec2::new(5., 199.);
 // 7 rows of 17 and 8 staggered rows of 16, less the player's cell.
@@ -435,6 +469,7 @@ impl Region {
             Self::Gorge => Some(BOSS_HOME),
             Self::Sun => Some(SUN_HOME),
             Self::Palace => Some(PALACE_HOME),
+            Self::Empyrean => Some(BALANCE_HOME),
             _ => None,
         }
     }
@@ -892,19 +927,26 @@ mod tests {
 
     #[test]
     fn a_boss_requires_an_explicit_restart_and_cannot_be_reset_while_alive() {
-        let mut arena = Arena::wild(Region::Gorge);
-        assert!(!arena.reset_boss());
-        let boss = arena.mobs.last_mut().unwrap();
-        assert_eq!(boss.kind, Boss);
-        let old = boss.id();
-        boss.hp = 0;
-        for _ in 0..18_001 {
-            arena.vacant_tick();
+        for (r, kind) in [
+            (Region::Gorge, Boss),
+            (Region::Sun, SunLord),
+            (Region::Palace, Puppeteer),
+            (Region::Empyrean, Arbiter),
+        ] {
+            let mut arena = Arena::wild(r);
+            assert!(!arena.reset_boss());
+            let boss = arena.mobs.last_mut().unwrap();
+            assert_eq!(boss.kind, kind);
+            let old = boss.id();
+            boss.hp = 0;
+            for _ in 0..18_001 {
+                arena.vacant_tick();
+            }
+            assert_eq!(arena.mobs.last().unwrap().hp, 0);
+            assert!(arena.reset_boss());
+            assert_ne!(arena.mobs.last().unwrap().id(), old);
+            assert!(!arena.reset_boss());
         }
-        assert_eq!(arena.mobs.last().unwrap().hp, 0);
-        assert!(arena.reset_boss());
-        assert_ne!(arena.mobs.last().unwrap().id(), old);
-        assert!(!arena.reset_boss());
     }
 }
 

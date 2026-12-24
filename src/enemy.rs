@@ -361,7 +361,7 @@ impl Demon {
                     self.commit_leader();
                 } else {
                     self.overhead = !self.overhead;
-                    if self.kind.base() == Kind::HookElder {
+                    if matches!(self.kind.base(), Kind::HookElder | Kind::TwinKites) {
                         self.face =
                             Vec2::from_angle(if self.overhead { 0.24 } else { -0.24 }).rotate(to);
                     }
@@ -404,6 +404,19 @@ impl Demon {
         }
     }
 
+    // The preview and strike iterate the same locked directions. A target
+    // standing in the overlap of the two kites is still struck only once.
+    pub(crate) fn lane_directions(&self) -> impl Iterator<Item = Vec2> {
+        let other = match self.kind {
+            Kind::MirrorBearer => Some(-self.face),
+            Kind::TwinKites => {
+                Some(Vec2::from_angle(if self.overhead { -0.48 } else { 0.48 }).rotate(self.face))
+            }
+            _ => None,
+        };
+        std::iter::once(self.face).chain(other)
+    }
+
     fn advance_windup(&mut self, targets: &mut [Target<'_>]) {
         // A telegraphed swing keeps its facing and victim, even if a closer
         // character arrives. Losing that victim makes this swing miss.
@@ -427,7 +440,8 @@ impl Demon {
             } else if let Some(core) = self.safe_core() {
                 (core..=self.reach()).contains(&diff.xz().length())
             } else if let Some(width) = self.line_width() {
-                in_line(diff.xz(), self.face * self.reach(), width)
+                self.lane_directions()
+                    .any(|dir| in_line(diff.xz(), dir * self.reach(), width))
             } else {
                 in_sector(diff.xz(), self.face, self.reach(), self.threat())
             };
@@ -555,6 +569,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reflected_lanes_hit_the_second_ray_and_keep_the_perpendicular_gap_open() {
+        for kind in [Kind::MirrorBearer, Kind::TwinKites] {
+            for hit in [false, true] {
+                let mut m = Demon::new(0., 0., 100, 0);
+                m.kind = kind;
+                let mut c = Combat::default();
+                let life = c.life;
+                m.advance(&mut [target(1, 3., &mut c)], Vec2::ZERO);
+                let dirs: Vec<_> = m.lane_directions().collect();
+                assert_eq!(dirs.len(), 2);
+                let goal = if hit { dirs[1] } else { Vec2::Y } * 3.8;
+                assert!(!in_line(goal, dirs[0] * m.reach(), m.line_width().unwrap()));
+                for _ in 0..m.charge() {
+                    let mut t = target(1, goal.x, &mut c);
+                    t.pos.z = goal.y;
+                    m.advance(&mut [t], Vec2::ZERO);
+                    assert_eq!(m.lane_directions().collect::<Vec<_>>(), dirs);
+                }
+                assert_eq!(c.life < life, hit, "{kind:?}");
+            }
+        }
+    }
     #[test]
     fn northerners_commit_the_bell_flag_and_shield_before_impact() {
         let mut m = Demon::new(0., 0., 100, 0);

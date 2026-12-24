@@ -35,6 +35,9 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
         Region::Mine => ([0x8a7973, 0x8c7b78, 0x827474], 0x485567, 0x433d47),
         Region::Ridge => ([0x8e9ab3, 0x8394a9, 0x8399b0], 0xb5c9d7, 0x6a7492),
         Region::Palace => ([0x486379, 0x496779, 0x426275], 0x978c76, 0x37424d),
+        Region::Skyway | Region::Stars | Region::Tombs | Region::Citadel | Region::Empyrean => {
+            ([0xddd5b4, 0xe3d9c8, 0xd1caa6], 0x9a774f, 0xb99365)
+        }
         Region::Chama => ([0xd6ad73, 0xe1b97f, 0xdab37a], 0xb9a264, 0xb68854),
         Region::Pine => ([0x948458, 0xa08e65, 0xa4916c], 0x7e8652, 0x736142),
         Region::Reed => ([0xa7b290, 0xb4ba9c, 0xb8b899], 0x869e78, 0x7f906b),
@@ -86,7 +89,12 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
                 }
                 for side in [-1., 1.] {
                     let p = point(side * (rim + 0.5 + s.random()));
-                    if on_quay(region, p.xz()) || clearing(region, p.xz()) {
+                    if on_quay(region, p.xz())
+                        || clearing(region, p.xz())
+                        || (region.city() == crate::scene::Scene::Tianque
+                            && channel(region)
+                                .is_some_and(|g| (g.north - 1. ..=g.south + 1.).contains(&p.z)))
+                    {
                         continue;
                     }
                     if j % 2 == 0 {
@@ -179,6 +187,11 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         Region::Mine => ([0x454252, 0x494655, 0x4c495a], [0x437c87, 0x589b9d]),
         Region::Ridge => ([0xabb9d3, 0xafc3d0, 0xb0c4d1], [0x596388, 0x777795]),
         Region::Palace => ([0x263951, 0x2c4459, 0x283e58], [0x617d93, 0x6acbce]),
+        Region::Skyway => ([0x62847a, 0x738f74, 0x709483], [0x4f8786, 0xf0d682]),
+        Region::Stars => ([0x52778e, 0x648899, 0x5b8095], [0x50b9be, 0xf4be61]),
+        Region::Tombs => ([0x4a5263, 0x494d59, 0x555767], [0x9a9ba4, 0xb08962]),
+        Region::Citadel => ([0x995650, 0x995c56, 0x874b49], [0xc9913a, 0xeeb886]),
+        Region::Empyrean => ([0x3b6773, 0x3a7877, 0x416778], [0x63bca9, 0xe9d0b4]),
         Region::Chama => ([0x8da459, 0x99ae61, 0x8ca05e], [0x83a046, 0xc6cb5c]),
         Region::Pine => ([0x496d4e, 0x527954, 0x547250], [0x609146, 0x93ac48]),
         Region::Reed => ([0x789978, 0x80a181, 0x8baf87], [0x8ab766, 0xc1cb80]),
@@ -292,6 +305,9 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         Region::Canyon => canyon::ground(s),
         Region::Dunes => dunes::ground(s),
         Region::Sun => sun::ground(s),
+        Region::Skyway | Region::Stars | Region::Tombs | Region::Citadel | Region::Empyrean => {
+            plateau::draw(s, region)
+        }
         Region::Frost | Region::Lake | Region::Mine | Region::Ridge | Region::Palace => {
             north::ground(s, region)
         }

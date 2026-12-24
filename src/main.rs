@@ -86,7 +86,7 @@ fn main() {
                     title: if tour {
                         "SwordMan   /   地图巡览 · 临时角色".into()
                     } else {
-                        "SwordMan   /   青墨镇 · 赤霞城 · 北溟关".into()
+                        "SwordMan   /   青墨镇 · 赤霞城 · 北溟关 · 天阙城".into()
                     },
                     resolution: if std::env::args().any(|a| a == "--service-preview")
                         && std::env::args().any(|a| a == "--narrow")

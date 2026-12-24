@@ -48,7 +48,7 @@ impl Attack {
 impl Kind {
     // The render cache follows the enum's order. All non-court entries need
     // five rigid meshes, including those first encountered after travelling.
-    pub const FIELD: [Kind; 82] = [
+    pub const FIELD: [Kind; 108] = [
         Wolf,
         Fox,
         Bandit,
@@ -131,6 +131,32 @@ impl Kind {
         ChainDeputy,
         BannerDeputy,
         BronzeDeputy,
+        CragApe,
+        CliffSaber,
+        StoneSlinger,
+        RopeDart,
+        CloudEagle,
+        WingLizard,
+        RopeGuard,
+        StarSand,
+        TwinKites,
+        AstralDrake,
+        BladeDoll,
+        CryptGuard,
+        SwordBox,
+        TabletSlave,
+        SwordGhost,
+        RedMask,
+        Ruler,
+        Lamplighter,
+        Judge,
+        Censor,
+        GlassLion,
+        CloudLance,
+        Reflection,
+        MirrorBearer,
+        SunCrane,
+        Arbiter,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -190,6 +216,33 @@ impl Kind {
             BellCaster => "悬铃使",
             BronzeGiant => "镇门铜人",
             Puppeteer => "守关偃师",
+            CragApe => "山猿",
+            CliffSaber => "栈道刀客",
+            StoneSlinger => "飞石童子",
+            RopeDart => "索桥镖师",
+            CloudEagle => "破云金雕",
+            WingLizard => "翼蜥",
+            RopeGuard => "悬索卫",
+            StarSand => "星砂使",
+            TwinKites => "驭索双使",
+            AstralDrake => "衔星翼龙",
+            BladeDoll => "断剑傀",
+            CryptGuard => "守冢人",
+            SwordBox => "剑匣客",
+            TabletSlave => "负碑剑奴",
+            SwordGhost => "百刃剑魂",
+            RedMask => "朱面卫",
+            Ruler => "执尺官",
+            Lamplighter => "灯阵师",
+            Judge => "掌刑判官",
+            Censor => "九霄狴犴",
+            GlassLion => "琉璃狮",
+            CloudLance => "云铠卫",
+            Reflection => "照影师",
+            MirrorBearer => "执镜人",
+            SunCrane => "负日玄鹤",
+            Arbiter => "天衡执令使",
+
             SandRam => "盘角沙羚",
             Blowgun => "绿洲吹箭客",
             DuneChief => "逐沙双月将",
@@ -246,17 +299,21 @@ impl Kind {
     pub const fn rank(self) -> EnemyRank {
         match self {
             MoonWolf | RockBoar | FloodDragon | InkApe | RedBlade | SandScorpion | SunLion
-            | SnowBear | IceTurtle | IronGiant | SnowApe | FrostSword => EnemyRank::Leader,
+            | SnowBear | IceTurtle | IronGiant | SnowApe | FrostSword | CloudEagle
+            | AstralDrake | SwordGhost | Censor | SunCrane => EnemyRank::Leader,
             PackFang | Lieutenant | StoneGuard | CoalDeputy | ReefDeputy | CliffDeputy
             | DuneDeputy | SealDeputy | BoughDeputy | HookDeputy | ChainDeputy | BannerDeputy
-            | BronzeDeputy => EnemyRank::Elite,
+            | BronzeDeputy | RopeDart | TwinKites | TabletSlave | Judge | MirrorBearer => {
+                EnemyRank::Elite
+            }
             HookArmor | RedArmor | FrostFang | NetGuard | Armored | Beast | Tusk | Stele
-            | SandRam | SunMirror | MineBeast | Ibex | Golem => EnemyRank::Enhanced,
+            | SandRam | SunMirror | MineBeast | Ibex | Golem | CragApe | WingLizard | BladeDoll
+            | RedMask | GlassLion => EnemyRank::Enhanced,
             WolfKing | Chief | Iron | AxeChief | Claw | Warden | CliffChief | DuneChief
             | SealKeeper | BoughAxe | HookElder | ChainChief | BannerChief | BronzeGiant => {
                 EnemyRank::Elite
             }
-            Boss | SunLord | Puppeteer => EnemyRank::Boss,
+            Boss | SunLord | Puppeteer | Arbiter => EnemyRank::Boss,
             _ => EnemyRank::Normal,
         }
     }
@@ -301,6 +358,12 @@ impl Demon {
             BoughAxe | HookElder | ChainChief | BronzeGiant => 2.53,
             Pikeman | FlagGuard | BannerChief | BellCaster => 2.65,
             Puppeteer => 2.98,
+            Arbiter => 3.2,
+            CloudEagle | AstralDrake | SwordGhost | Censor | SunCrane => 2.97,
+            RopeDart | TwinKites | TabletSlave | Judge | MirrorBearer => 2.65,
+            CragApe | CliffSaber | StoneSlinger | WingLizard | RopeGuard | StarSand | BladeDoll
+            | CryptGuard | SwordBox | RedMask | Ruler | Lamplighter | GlassLion | CloudLance
+            | Reflection => 2.28,
             Lumberjack | Needler | IceThief | Netter | Pickaxe | Riveter | IceGuard | Golem => 2.15,
             _ => 1.86,
         };
@@ -319,7 +382,8 @@ impl Demon {
             Lieutenant => Attack::new(Sector(147.), 2.48, 36, 54).braced(),
             StoneGuard => Attack::new(Sector(167.), 2.85, 45, 57).braced(),
             MoonWolf | RockBoar | FloodDragon | InkApe | RedBlade | SandScorpion | SunLion
-            | SnowBear | IceTurtle | IronGiant | SnowApe | FrostSword => self.leader_attack(),
+            | SnowBear | IceTurtle | IronGiant | SnowApe | FrostSword | CloudEagle
+            | AstralDrake | SwordGhost | Censor | SunCrane => self.leader_attack(),
             CoalDeputy | ReefDeputy | CliffDeputy | DuneDeputy | SealDeputy | BoughDeputy
             | HookDeputy | ChainDeputy | BannerDeputy | BronzeDeputy => {
                 unreachable!("resolved deputy")
@@ -363,7 +427,27 @@ impl Demon {
                 53,
             )
             .braced(),
-            SunLord | Puppeteer => self.sequence.pattern.attack(),
+            SunLord | Puppeteer | Arbiter => self.sequence.pattern.attack(),
+            CragApe => Attack::new(Drop(1.42), 4.45, 42, 51),
+            CliffSaber => Attack::new(Sector(115.), 2.33, 26, 45),
+            StoneSlinger => Attack::new(Lane(0.42), 7.65, 39, 61).projectile(),
+            RopeDart => Attack::new(Lane(0.91), 5.2, 52, 70),
+            WingLizard => Attack::new(Lane(0.72), 3.75, 33, 49),
+            RopeGuard => Attack::new(Lane(0.55), 3.23, 32, 49),
+            StarSand => Attack::new(Drop(1.53), 7.45, 48, 68),
+            TwinKites => Attack::new(Lane(1.16), 4.78, 48, 59).braced(),
+            BladeDoll => Attack::new(Sector(212.), 2.36, 35, 55).braced(),
+            CryptGuard => Attack::new(Lane(0.59), 3.28, 32, 47),
+            SwordBox => Attack::new(Lane(0.86), 7.8, 49, 68).projectile(),
+            TabletSlave => Attack::new(Lane(1.22), 4.58, 57, 73).braced(),
+            RedMask => Attack::new(Sector(142.), 2.49, 35, 48).braced(),
+            Ruler => Attack::new(Lane(0.45), 2.66, 29, 32),
+            Lamplighter => Attack::new(Drop(1.65), 7.9, 51, 66),
+            Judge => Attack::new(Drop(2.14), 6.54, 60, 71).braced(),
+            GlassLion => Attack::new(Drop(1.71), 4.3, 42, 57),
+            CloudLance => Attack::new(Lane(0.66), 3.67, 40, 52),
+            Reflection => Attack::new(Lane(0.54), 8.36, 46, 60).projectile(),
+            MirrorBearer => Attack::new(Lane(1.), 5.6, 51, 63).braced(),
             FrostWolf => Attack::new(Lane(0.55), 2.65, 21, 40),
             Lumberjack => Attack::new(Sector(146.), 2.13, 30, 42),
             Needler => Attack::new(Lane(0.32), 6.4, 32, 48).projectile(),
@@ -511,6 +595,9 @@ fn registered_attacks_match_their_ground_telegraph_and_role() {
                         | Riveter
                         | FlagGuard
                         | BellCaster
+                        | StoneSlinger
+                        | SwordBox
+                        | Reflection
                 )
             );
             match spec.area {

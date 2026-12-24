@@ -168,3 +168,24 @@ mod tests {
         assert!(hint(camp, 96, false, &[]).contains("日轮遗址"));
     }
 }
+
+#[test]
+fn training_reaches_the_cap_without_contracts_or_protected_packs() {
+    let mut stop = Camp {
+        region: Region::Palace,
+        pos: Vec2::ZERO,
+    };
+    for level in 96..=200 {
+        let at = best(stop, level, false, &[]).expect("reachable patrol");
+        assert!(at.region.city().home().coach_level() <= level);
+        assert!(eligible(level, at.level));
+        assert!(eligible(level, level - 10) && !eligible(level, level - 11));
+        if level == 200 {
+            assert_eq!((at.region, at.level), (Region::Empyrean, 200));
+        }
+        stop = Camp {
+            region: at.region,
+            pos: at.pos,
+        };
+    }
+}

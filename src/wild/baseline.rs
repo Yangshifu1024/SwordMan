@@ -55,3 +55,18 @@ fn full_formations_meet_each_rank_budget_independently() {
     }
     assert_eq!(total, 3431);
 }
+
+#[test]
+fn chapter_four_has_five_complete_rosters_and_one_final_boss() {
+    let mut total = 0;
+    for r in crate::scene::Scene::Tianque.gates() {
+        let arena = formation::populate(r);
+        assert_eq!(
+            counts(&arena),
+            [199, 48, 1, 1, usize::from(r == Region::Empyrean)],
+            "{r:?}"
+        );
+        total += arena.mobs.len();
+    }
+    assert_eq!(total, 1246);
+}

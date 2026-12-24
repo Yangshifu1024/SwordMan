@@ -28,6 +28,32 @@ struct Tour {
     shots: &'static [(u32, &'static str)],
 }
 
+const SKY: Tour = Tour {
+    cuts: &[
+        (38, Skyway, -24., 103., 151),
+        (54, Stars, 24., 122., 168),
+        (70, Tombs, 54., 152., 185),
+        (86, Citadel, -54., 152., 195),
+        (102, Empyrean, 0., 185., 200),
+        (118, Empyrean, -1., 224., 200),
+    ],
+    buttons: &[
+        (10, 10, KeyCode::KeyM),
+        (18, 18, KeyCode::Tab),
+        (27, 27, KeyCode::KeyM),
+    ],
+    shots: &[
+        (8, "sky-town"),
+        (15, "sky-town-map"),
+        (24, "sky-world-map"),
+        (46, "sky-bridge"),
+        (62, "sky-stars"),
+        (78, "sky-tombs"),
+        (94, "sky-citadel"),
+        (110, "sky-mirror"),
+        (126, "sky-boss"),
+    ],
+};
 const FIELD: Tour = Tour {
     cuts: &[
         (1, Chama, -20., 49., 1),
@@ -261,6 +287,7 @@ fn route(flag: &str) -> Option<Tour> {
                 (86, "world-arrive"),
             ],
         }),
+        "--sky-preview" => Some(SKY),
         "--field-preview" => Some(FIELD),
         "--pine-preview" => Some(RIDGE),
         "--reed-preview" => Some(MARSH),
@@ -314,6 +341,15 @@ fn advance(
     frame.0 += 1;
     let n = frame.0;
     keys.reset_all();
+    if n == 1 && tour.cuts[0].1 == Skyway {
+        v.scene = Scene::Tianque;
+        *p = Progress {
+            level: 150,
+            ..default()
+        };
+        h.reset_to(Hero::in_city(v.scene, crate::town::tianque::ARRIVAL));
+        h.combat.life = p.stats().max_life;
+    }
     for &(start, r, x, z, level) in tour.cuts {
         if n == start {
             v.scene = Scene::Field(r);
@@ -402,6 +438,7 @@ fn advance(
                 cmd.spawn(Screenshot::primary_window())
                     .observe(save_to_disk(match r {
                         Sun => "target/sun-warning.png",
+                        Empyrean => "target/sky-warning.png",
                         Palace => "target/north-palace-warning.png",
                         _ => "target/gorge-warning.png",
                     }));
@@ -427,6 +464,7 @@ fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
         RED_CANYON,
         DUNE_ROAD,
         SUN_COURT,
+        SKY,
         north::TOUR,
     ] {
         let first_field = tour.cuts.first().unwrap().0;
@@ -434,6 +472,8 @@ fn landmark_scripts_start_on_walkable_ground_and_leave_time_for_capture() {
             first_field,
             if tour.cuts[0].1 == Frost {
                 north::FIRST_FIELD
+            } else if tour.cuts[0].1 == Skyway {
+                38
             } else {
                 1
             }

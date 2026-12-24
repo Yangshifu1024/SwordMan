@@ -497,12 +497,26 @@ pub(super) fn draw(s: &mut Stonework, lot: Lot, region: Region) {
         Region::Mine => 0xb67937,
         Region::Ridge => 0x9e3655,
         Region::Palace => 0x4a90ac,
+        Region::Skyway => 0x247568,
+        Region::Stars => 0x53397a,
+        Region::Tombs => 0x453358,
+        Region::Citadel => 0x9e2142,
+        Region::Empyrean => 0x2c798b,
     };
     match lot.kind {
+        Crystal | Tablet | Wall | Pillar
+            if matches!(
+                region,
+                Region::Stars | Region::Tombs | Region::Citadel | Region::Empyrean
+            ) =>
+        {
+            plateau::monument(s, region, p, w, h)
+        }
         SnowFir | IceShard | Brazier | MineLift | BronzeBells | Watchtower => {
             north::draw(s, lot, region)
         }
         Water if region == Region::Dunes => dunes::pool(s, p, w, d),
+        Water if region.city() == crate::scene::Scene::Tianque => plateau::clouds(s, p, w, d),
         Water => river(s, p, w, d),
         Palm => dunes::palm(s, p, h),
         Sluice => sun::sluice(s, p, w, d, h),

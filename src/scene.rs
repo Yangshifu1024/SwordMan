@@ -9,6 +9,7 @@ pub enum Scene {
     Town,
     Chixia,
     Beiming,
+    Tianque,
     Field(Region),
     Court(u64),
 }
@@ -40,6 +41,11 @@ pub enum Region {
     Mine,
     Ridge,
     Palace,
+    Skyway,
+    Stars,
+    Tombs,
+    Citadel,
+    Empyrean,
 }
 /// Persistent home of a safe point, independent of both the temporary
 /// instance a player is visiting and the inn bound to their recall.
@@ -60,6 +66,7 @@ pub enum City {
     Qingmo,
     Chixia,
     Beiming,
+    Tianque,
 }
 impl City {
     pub fn scene(self) -> Scene {
@@ -67,6 +74,7 @@ impl City {
             Self::Qingmo => Scene::Town,
             Self::Chixia => Scene::Chixia,
             Self::Beiming => Scene::Beiming,
+            Self::Tianque => Scene::Tianque,
         }
     }
     pub fn name(self) -> &'static str {
@@ -74,6 +82,7 @@ impl City {
             Self::Qingmo => "青墨镇",
             Self::Chixia => "赤霞城",
             Self::Beiming => "北溟关",
+            Self::Tianque => "天阙城",
         }
     }
     pub fn title(self) -> &'static str {
@@ -81,6 +90,7 @@ impl City {
             Self::Qingmo => "第一章　·　青墨镇",
             Self::Chixia => "第二章　·　赤霞城",
             Self::Beiming => "第三章　·　北溟关",
+            Self::Tianque => "第四章　·　天阙城",
         }
     }
     pub fn inn(self) -> crate::character::InnId {
@@ -89,18 +99,23 @@ impl City {
             Self::Qingmo => InnId::RAIN,
             Self::Chixia => InnId::SUN,
             Self::Beiming => InnId::SNOW,
+            Self::Tianque => InnId::CLOUD,
         }
     }
 }
 impl Scene {
     pub fn is_city(self) -> bool {
-        matches!(self, Self::Town | Self::Chixia | Self::Beiming)
+        matches!(
+            self,
+            Self::Town | Self::Chixia | Self::Beiming | Self::Tianque
+        )
     }
     pub fn origin(self) -> Vec3 {
         match self {
             Self::Town => crate::town::ORIGIN,
             Self::Chixia => vec3(768., 0., 0.),
             Self::Beiming => vec3(1536., 0., 0.),
+            Self::Tianque => vec3(2304., 0., 0.),
             Self::Court(_) => Vec3::ZERO,
             Self::Field(r) => r.origin(),
         }
@@ -109,6 +124,7 @@ impl Scene {
         match self {
             Self::Chixia => City::Chixia,
             Self::Beiming => City::Beiming,
+            Self::Tianque => City::Tianque,
             Self::Field(r) => r.city().home(),
             _ => City::Qingmo,
         }
@@ -126,9 +142,12 @@ impl Region {
             Self::Chama | Self::Pine | Self::Reed | Self::Gorge => Scene::Town,
             Self::Canyon | Self::Dunes | Self::Sun => Scene::Chixia,
             Self::Frost | Self::Lake | Self::Mine | Self::Ridge | Self::Palace => Scene::Beiming,
+            Self::Skyway | Self::Stars | Self::Tombs | Self::Citadel | Self::Empyrean => {
+                Scene::Tianque
+            }
         }
     }
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 17] = [
         Self::Chama,
         Self::Pine,
         Self::Reed,
@@ -141,6 +160,11 @@ impl Region {
         Self::Mine,
         Self::Ridge,
         Self::Palace,
+        Self::Skyway,
+        Self::Stars,
+        Self::Tombs,
+        Self::Citadel,
+        Self::Empyrean,
     ];
     pub fn origin(self) -> Vec3 {
         match self {
@@ -156,6 +180,11 @@ impl Region {
             Self::Mine => vec3(1280., 0., -440.),
             Self::Ridge => vec3(1536., 0., -350.),
             Self::Palace => vec3(1792., 0., -440.),
+            Self::Skyway => vec3(2048., 0., -135.),
+            Self::Stars => vec3(2560., 0., -135.),
+            Self::Tombs => vec3(2048., 0., -440.),
+            Self::Citadel => vec3(2560., 0., -440.),
+            Self::Empyrean => vec3(2304., 0., -350.),
         }
     }
     pub fn entry(self) -> Vec2 {
@@ -175,6 +204,11 @@ impl Region {
             Self::Mine => "断剑矿窟",
             Self::Ridge => "伏龙雪岭",
             Self::Palace => "玄冰地宫",
+            Self::Skyway => "云栈古道",
+            Self::Stars => "悬星群岛",
+            Self::Tombs => "万剑冢",
+            Self::Citadel => "九霄禁庭",
+            Self::Empyrean => "天外秘境",
         }
     }
     pub fn levels(self) -> (u16, u16) {
@@ -191,6 +225,11 @@ impl Region {
             Self::Mine => (120, 135),
             Self::Ridge => (130, 145),
             Self::Palace => (140, 150),
+            Self::Skyway => (151, 165),
+            Self::Stars => (160, 175),
+            Self::Tombs => (170, 185),
+            Self::Citadel => (180, 195),
+            Self::Empyrean => (190, 200),
         }
     }
     pub fn gate(self) -> Vec2 {
@@ -207,6 +246,11 @@ impl Region {
             Self::Mine => vec2(-55., -40.),
             Self::Ridge => vec2(0., -46.),
             Self::Palace => vec2(51., -43.),
+            Self::Skyway => vec2(-69., 0.),
+            Self::Stars => vec2(77., 0.),
+            Self::Tombs => vec2(-55., -40.),
+            Self::Citadel => vec2(51., -43.),
+            Self::Empyrean => vec2(0., -46.),
         }
     }
     #[cfg(test)]
@@ -240,6 +284,7 @@ impl Default for Arenas {
                 (Scene::Town, Arena::default()),
                 (Scene::Chixia, Arena::default()),
                 (Scene::Beiming, Arena::default()),
+                (Scene::Tianque, Arena::default()),
                 (Scene::default(), Arena::default()),
             ]),
         }

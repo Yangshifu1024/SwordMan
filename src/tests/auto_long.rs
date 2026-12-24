@@ -124,6 +124,11 @@ pub(super) fn setup(r: Region, initial: u32) -> (Profile, Vec2, Product) {
         Mine => (128, 95, 128),
         Ridge => (137, 97, 137),
         Palace => (145, 100, 145),
+        Skyway => (158, 100, 158),
+        Stars => (168, 100, 168),
+        Tombs => (178, 100, 178),
+        Citadel => (188, 100, 188),
+        Empyrean => (195, 100, 195),
     };
     let anchor = if r == Chama {
         vec2(7., 104.)
@@ -152,6 +157,10 @@ pub(super) fn setup(r: Region, initial: u32) -> (Profile, Vec2, Product) {
         (4, MAX_RANK),
         (1, MAX_RANK),
         (2, MAX_RANK),
+        (3, MAX_RANK),
+        (7, MAX_RANK),
+        (9, MAX_RANK),
+        (10, MAX_RANK),
     ] {
         while p.points() > 0 && p.qigong[i] < cap {
             p.train(i).unwrap();
@@ -584,4 +593,12 @@ fn patrol_gorge_west() {
 #[ignore = "P6 matched quarry junction, 108000 fixed ticks"]
 fn patrol_gorge_quarry() {
     sample_anchor(Region::Gorge, Some(vec2(-24., 141.)));
+}
+
+#[test]
+#[ignore = "Five half-hour patrols at the fourth chapter's ordinary camps"]
+fn tianque_patrols() {
+    for r in Scene::Tianque.gates() {
+        run(r, WINDOW, 10, Mode::Auto);
+    }
 }

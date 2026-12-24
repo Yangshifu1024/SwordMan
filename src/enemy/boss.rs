@@ -22,6 +22,11 @@ pub(crate) enum Pattern {
     BellRight,
     Wheel,
     Outside,
+    Decree,
+    ScaleLeft,
+    ScaleRight,
+    OuterSky,
+    InnerSky,
 }
 
 #[derive(Default)]
@@ -50,12 +55,22 @@ impl Pattern {
             Self::BellRight => Attack::new(Lane(0.95), 5.45, 40, 72),
             Self::Wheel => Attack::new(Sector(360.), 3.42, 60, 18),
             Self::Outside => Attack::new(Ring(2.24), 6.85, 65, 109),
+            Self::Decree => Attack::new(Sector(154.), 3.84, 53, 76),
+            Self::ScaleLeft => Attack::new(Lane(0.85), 5.81, 51, 18),
+            Self::ScaleRight => Attack::new(Lane(0.85), 5.81, 48, 79),
+            Self::OuterSky => Attack::new(Ring(2.54), 6.6, 68, 21),
+            Self::InnerSky => Attack::new(Sector(360.), 3.29, 66, 102),
         }
         .braced()
     }
     pub fn cue(self) -> &'static str {
         match self {
             Self::Sweep => "横扫",
+            Self::Decree => "令剑 · 绕背",
+            Self::ScaleLeft => "天衡 · 避左线",
+            Self::ScaleRight => "地衡 · 避右线",
+            Self::OuterSky => "外环 · 近身",
+            Self::InnerSky => "内环 · 退开",
             Self::FlagLine => "铜旗 · 侧闪反击",
             Self::BellLeft => "左铃 · 换边",
             Self::BellRight => "右铃 · 换边",
@@ -97,6 +112,9 @@ impl Demon {
             (Kind::Puppeteer, 1) => &[FlagLine],
             (Kind::Puppeteer, 2) => &[BellLeft, BellRight],
             (Kind::Puppeteer, _) => &[Wheel, Outside],
+            (Kind::Arbiter, 1) => &[Decree],
+            (Kind::Arbiter, 2) => &[ScaleLeft, ScaleRight],
+            (Kind::Arbiter, _) => &[OuterSky, InnerSky],
             (Kind::SunLord, 2) => &[Wave, Ray, Gate],
             (Kind::SunLord, _) => &[Ratchet, Seal, Wave, Gate],
             (_, 1) => &[Split, Sweep],
@@ -107,8 +125,12 @@ impl Demon {
     }
     pub(crate) fn commit_boss(&mut self) {
         match self.sequence.pattern {
-            Pattern::BellLeft => self.face = Vec2::from_angle(0.24).rotate(self.face),
-            Pattern::BellRight => self.face = Vec2::from_angle(-0.24).rotate(self.face),
+            Pattern::BellLeft | Pattern::ScaleLeft => {
+                self.face = Vec2::from_angle(0.24).rotate(self.face)
+            }
+            Pattern::BellRight | Pattern::ScaleRight => {
+                self.face = Vec2::from_angle(-0.24).rotate(self.face)
+            }
             _ => {}
         }
         self.sequence.cursor = self.sequence.cursor.wrapping_add(1);
@@ -150,6 +172,42 @@ mod tests {
                 let safe = match pattern {
                     Wheel => Vec2::X * 4.,
                     Outside => Vec2::X,
+                    _ => Vec2::Y * 2.,
+                };
+                let before = c.life;
+                b.hp = 1;
+                for _ in 0..b.charge() {
+                    frame(&mut b, &mut c, safe);
+                    assert_eq!(b.face, face);
+                    assert_eq!(b.sequence.pattern, pattern);
+                }
+                assert_eq!(c.life, before);
+                assert!(b.rest >= pattern.attack().recovery);
+                b.hp = life;
+            }
+        }
+    }
+    #[test]
+    fn arbiter_keeps_committed_areas_and_has_walkable_gaps() {
+        use Pattern::*;
+        for (life, plan) in [
+            (3600, &[Decree][..]),
+            (1900, &[ScaleLeft, ScaleRight][..]),
+            (900, &[OuterSky, InnerSky][..]),
+        ] {
+            let (mut b, mut c) = duel(200);
+            b.kind = Kind::Arbiter;
+            b.hp = life;
+            b.level = 200;
+            for &pattern in plan {
+                for _ in 0..=b.rest {
+                    frame(&mut b, &mut c, Vec2::X * 2.5);
+                }
+                assert_eq!(b.sequence.pattern, pattern);
+                let face = b.face;
+                let safe = match pattern {
+                    InnerSky => Vec2::X * 4.,
+                    OuterSky => Vec2::X,
                     _ => Vec2::Y * 2.,
                 };
                 let before = c.life;

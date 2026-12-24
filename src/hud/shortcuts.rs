@@ -158,15 +158,13 @@ type ButtonHit<'a> = (
 );
 
 pub(super) fn pointer(
-    window: Single<&Window>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    (window, mouse): (Single<&Window>, Res<ButtonInput<MouseButton>>),
     settings: Res<crate::settings::Settings>,
     mut controls: ResMut<Controls>,
     mut buttons: Query<ButtonHit>,
     actions: Query<(&super::Slot, &RelativeCursorPosition)>,
     local: Single<(&Visit, &Hero), With<LocalPlayer>>,
-    panels: Res<crate::panels::Panels>,
-    menu: Res<crate::settings::Menu>,
+    (panels, menu): (Res<crate::panels::Panels>, Res<crate::settings::Menu>),
 ) {
     let enabled = window.focused && !menu.blocks_game() && !panels.blocks();
     let (visit, hero) = *local;
