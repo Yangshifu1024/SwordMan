@@ -76,6 +76,9 @@ impl Session {
     pub fn location_label(&self) -> &'static str {
         crate::town::nearest_in(self.data.city.scene(), self.data.safe.into()).name
     }
+    pub fn ledger(&self) -> &crate::endgame::Ledger {
+        &self.data.endgame
+    }
     pub fn snapshot(&self) -> Profile {
         self.data.clone()
     }
@@ -254,8 +257,10 @@ fn checkpoint(
     let (c, h, v, p, bag, q, mut pilot) = actor.into_inner();
     let now = time.elapsed_secs_f64();
     let due = now - *last >= 3. || !exit.is_empty();
-    let city_changed =
-        !matches!(v.scene, crate::scene::Scene::Court(_)) && v.scene.home() != session.data.city;
+    let city_changed = !matches!(
+        v.scene,
+        crate::scene::Scene::Court(_) | crate::scene::Scene::Trial(..)
+    ) && v.scene.home() != session.data.city;
     if !due
         && !city_changed
         && (session.error.is_some()
@@ -289,11 +294,20 @@ fn checkpoint(
     if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
         next.safe = v.position(h).to_array();
         next.city = v.scene.home();
+    } else if let crate::scene::Scene::Trial(..) = v.scene
+        && let Some(run) = &arenas.get(v.scene).trial
+    {
+        next.city = v.home();
+        next.safe = run.home.to_array();
     } else if city_changed {
         next.city = v.scene.home();
         next.safe = SPAWN.to_array();
     }
-    if !matches!(v.scene, crate::scene::Scene::Court(_)) && h.combat.life > 0 {
+    if !matches!(
+        v.scene,
+        crate::scene::Scene::Court(_) | crate::scene::Scene::Trial(..)
+    ) && h.combat.life > 0
+    {
         next.life = h.combat.life
     }
     next.life = next.life.min(next.school.stats(p).max_life);

@@ -322,7 +322,7 @@ fn gate(s: &mut Stonework) {
     }
 }
 
-fn lantern(s: &mut Stonework, p: Vec3, scale: f32) {
+pub(crate) fn lantern(s: &mut Stonework, p: Vec3, scale: f32) {
     let point = |y| p + Vec3::Y * y * scale;
     for (y, h, r, tint) in [
         (0.35, 0.41, 0.022, WOOD),
@@ -336,7 +336,7 @@ fn lantern(s: &mut Stonework, p: Vec3, scale: f32) {
     }
 }
 
-fn maple(s: &mut Stonework, base: Vec3, height: f32) {
+pub(crate) fn maple(s: &mut Stonework, base: Vec3, height: f32) {
     let p = base + Vec3::Y * height;
     let fork = base + Vec3::Y * height * 0.56 + Vec3::X * 0.24;
     s.taper(base, fork, 0.48, 0.23, 8, 0x503331);
@@ -406,7 +406,7 @@ fn surroundings(s: &mut Stonework) {
     }
 }
 
-fn rail(s: &mut Stonework, mid: Vec3, axis: Vec3, count: usize, spacing: f32) {
+pub(crate) fn rail(s: &mut Stonework, mid: Vec3, axis: Vec3, count: usize, spacing: f32) {
     let length = count as f32 * spacing;
     for (y, h, tint) in [
         (0.11, 0.21, INK),

@@ -12,6 +12,7 @@ pub enum Scene {
     Tianque,
     Field(Region),
     Court(u64),
+    Trial(u64, crate::endgame::Trial),
 }
 
 #[derive(
@@ -117,6 +118,7 @@ impl Scene {
             Self::Beiming => vec3(1536., 0., 0.),
             Self::Tianque => vec3(2304., 0., 0.),
             Self::Court(_) => Vec3::ZERO,
+            Self::Trial(_, kind) => kind.origin(),
             Self::Field(r) => r.origin(),
         }
     }
@@ -355,6 +357,12 @@ impl Arenas {
             }
         }
     }
+    pub fn trial(&mut self, kind: crate::endgame::Trial) -> Scene {
+        let scene = Scene::Trial(self.next, kind);
+        self.next += 1;
+        self.rooms.insert(scene, default());
+        scene
+    }
     pub fn enter(&mut self, challenge: bool) -> Scene {
         let scene = Scene::Court(self.next);
         self.next += 1;
@@ -380,8 +388,9 @@ impl Arenas {
     }
 
     pub fn retain_occupied(&mut self, occupied: impl Fn(Scene) -> bool) {
-        self.rooms
-            .retain(|&scene, _| !matches!(scene, Scene::Court(_)) || occupied(scene));
+        self.rooms.retain(|&scene, _| {
+            !matches!(scene, Scene::Court(_) | Scene::Trial(..)) || occupied(scene)
+        });
     }
 }
 

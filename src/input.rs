@@ -259,11 +259,13 @@ pub fn read_keys(
     // Map and menu are local UI. They must respond even on a frame with no tick.
     if focused
         && !blocked
-        && (!matches!(visit.scene, crate::scene::Scene::Court(_))
-            || client
-                .travel
-                .as_deref()
-                .is_some_and(crate::waypoints::Travel::is_tour))
+        && (!matches!(
+            visit.scene,
+            crate::scene::Scene::Court(_) | crate::scene::Scene::Trial(..)
+        ) || client
+            .travel
+            .as_deref()
+            .is_some_and(crate::waypoints::Travel::is_tour))
         && (keys.just_pressed(settings.extra[9])
             || shortcut == Some(settings.extra[9])
             || visit.map && keys.just_pressed(KeyCode::Escape))
@@ -271,8 +273,11 @@ pub fn read_keys(
         visit.map = !visit.map;
         visit.reading = false;
     }
-    let toggle =
-        focused && !blocked && !visit.map && (clicked || keys.just_pressed(settings.extra[11]));
+    let toggle = !matches!(visit.scene, crate::scene::Scene::Trial(..))
+        && focused
+        && !blocked
+        && !visit.map
+        && (clicked || keys.just_pressed(settings.extra[11]));
     let halted = client.halt.as_ref().is_some_and(|h| h.0);
     if toggle
         && halted
@@ -300,7 +305,8 @@ pub fn read_keys(
         actions.travel = Some(Travel::Restart);
     }
     if let Some(pilot) = &mut pilot {
-        if automatic && actions.manual() {
+        if automatic && (actions.manual() || matches!(visit.scene, crate::scene::Scene::Trial(..)))
+        {
             pilot.stop("手动接管");
             heroes.get_mut(entity).unwrap().release_input();
             keyboard.automatic = false;

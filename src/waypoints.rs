@@ -44,7 +44,7 @@ impl Point {
             City::Tianque => 4,
         };
         let (pos, name, grade) = match scene {
-            Scene::Court(_) => return None,
+            Scene::Court(_) | Scene::Trial(..) => return None,
             Scene::Town => (city.arrival(), "砚心坪", (1, 50)),
             Scene::Chixia => (city.arrival(), "赤霞驿", (51, 100)),
             Scene::Beiming => (city.arrival(), "归雁驿", (101, 150)),
@@ -112,7 +112,7 @@ impl Discovery {
                 self.visited.insert(r);
                 discover && self.markers.insert(r)
             }
-            Scene::Court(_) => false,
+            Scene::Court(_) | Scene::Trial(..) => false,
             _ => self.cities.insert(scene.home()),
         }
     }
@@ -186,7 +186,7 @@ impl Travel {
     pub fn known(&self, s: Scene) -> bool {
         match s {
             Scene::Field(r) => self.discovery.markers.contains(&r),
-            Scene::Court(_) => false,
+            Scene::Court(_) | Scene::Trial(..) => false,
             _ => self.discovery.cities.contains(&s.home()),
         }
     }

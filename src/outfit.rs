@@ -180,6 +180,7 @@ impl Wardrobe {
 
 #[derive(Component)]
 struct Worn {
+    honor: Option<crate::endgame::Honor>,
     step: u16,
     tassel: bool,
     extras: Vec<Entity>,
@@ -202,20 +203,23 @@ fn equip(
     mut cmd: Commands,
     player: Single<(&Progress, &Bag), With<LocalPlayer>>,
     mut slots: Query<EquipmentSlot>,
+    session: Option<Res<crate::save::Session>>,
     (children, names): (Query<&Children>, Query<&Name>),
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut wardrobe: Local<Wardrobe>,
 ) {
     let (progress, bag) = player.into_inner();
+    let honor = session.as_ref().and_then(|s| s.ledger().ornament);
     for (id, &slot, mut transform, parent, old, layer) in &mut slots {
         let step = if slot == Slot::Aura {
             u16::from(progress.glow())
         } else {
             progress.look()
         };
-        let tassel = slot == Slot::Sword && bag.unlocked.contains(&Product::Tassel);
-        if old.is_some_and(|o| (o.step, o.tassel) == (step, tassel)) {
+        let tassel = slot == Slot::Sword
+            && honor != Some(crate::endgame::Honor::Ink)
+            && bag.unlocked.contains(&Product::Tassel);
+        if old.is_some_and(|o| (o.step, o.tassel, o.honor) == (step, tassel, honor)) {
             continue;
         }
         if slot == Slot::Blade {
@@ -255,7 +259,22 @@ fn equip(
             }
             extras.push(entity.id());
         }
+        if let Some(mesh) = honor.and_then(|h| trophy(slot, h)) {
+            let mut part = cmd.spawn((
+                ChildOf(id),
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    perceptual_roughness: 0.42,
+                    ..default()
+                })),
+            ));
+            if let Some(layer) = layer {
+                part.insert(layer.clone());
+            }
+            extras.push(part.id());
+        }
         cmd.entity(id).insert(Worn {
+            honor,
             step,
             tassel,
             extras,
@@ -316,4 +335,79 @@ fn drift(time: Res<Time>, mut lights: Query<(&Drift, &mut Transform)>) {
             tr.rotation = Quat::from_rotation_x(a * 0.52);
         }
     }
+}
+
+// Challenge ornaments use existing animated sockets, including the paper doll.
+// The sword's grip, collision and blade transform stay independent.
+fn trophy(slot: Slot, h: crate::endgame::Honor) -> Option<Mesh> {
+    use crate::endgame::Honor::*;
+    let mut m = Stonework::default();
+    let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+    match (slot, h) {
+        (Slot::Sword, Ink) => {
+            gem(&mut m, -x * 0.37, x * 0.08, z * 0.07, GOLD);
+            for side in [-1., 1.] {
+                gem(
+                    &mut m,
+                    -x * 0.56 + z * side * 0.06,
+                    x * 0.23 - z * 0.06 * side,
+                    z * 0.055,
+                    0x0cb6ae,
+                );
+                gem(
+                    &mut m,
+                    -x * 0.59 + z * side * 0.072,
+                    x * 0.17 - z * 0.05 * side,
+                    y * 0.032,
+                    INK,
+                );
+            }
+        }
+        (Slot::Waist, Flood) => {
+            for side in [-1., 1.] {
+                let p = vec3(-0.08, -0.17, 0.326 * side);
+                gem(&mut m, p, x * 0.116, y * 0.186, 0xdb6331);
+                gem(&mut m, p + z * side * 0.018, x * 0.061, y * 0.093, GOLD);
+                gem(&mut m, p - y * 0.22, x * 0.045, y * 0.115, 0xb63824);
+            }
+        }
+        (Slot::Chest, Snow | Summit) => {
+            for side in [-1., 1.] {
+                let p = vec3(-0.17, 0.4, side * 0.2);
+                for i in 0..4 {
+                    let d = vec3(
+                        -0.13,
+                        0.16 - i as f32 * 0.068,
+                        side * if h == Snow { 0.11 } else { 0.24 },
+                    );
+                    gem(
+                        &mut m,
+                        p + d,
+                        d,
+                        y * 0.06,
+                        if h == Summit {
+                            GOLD
+                        } else if i % 2 == 0 {
+                            0xefffff
+                        } else {
+                            0x7bcaf4
+                        },
+                    );
+                }
+            }
+        }
+        (Slot::Chest, Sword) => {
+            for i in 0..16 {
+                let p = vec3(-0.27, 0.7 - i as f32 * 0.08, -0.42 + i as f32 * 0.056);
+                m.block(
+                    p,
+                    vec3(0.1, 0.095, 0.172),
+                    if i % 5 == 0 { GOLD } else { 0x539be8 },
+                );
+                gem(&mut m, p - x * 0.056, y * 0.044, z * 0.05, 0xe1f6ff);
+            }
+        }
+        _ => return None,
+    }
+    Some(m.finish())
 }

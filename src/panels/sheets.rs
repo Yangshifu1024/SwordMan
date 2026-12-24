@@ -32,6 +32,14 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         format!("随身银钱     {}  金", p.bag.gold),
     );
     ui.model(28., 86., 314.);
+    if let Some(h) = p.endgame.title {
+        ui.center(
+            [76., 94., 215., 26.],
+            17.,
+            GOLD,
+            format!("◇  {}  ◇", h.title()),
+        );
+    }
     ui.rect(28., 400., 314., 22., DARK);
     ui.center(
         [28., 400., 314., 22.],

@@ -13,6 +13,10 @@ impl Plugin for Simulation {
         app.insert_resource(Time::<Fixed>::from_hz(60.))
             .init_resource::<InputQueue>()
             .init_resource::<Arenas>()
-            .add_systems(FixedUpdate, (consume, step, crate::loot::settle).chain());
+            .add_systems(Startup, crate::endgame::colliders)
+            .add_systems(
+                FixedUpdate,
+                (consume, step, crate::loot::settle, crate::endgame::advance).chain(),
+            );
     }
 }

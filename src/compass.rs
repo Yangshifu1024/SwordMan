@@ -200,18 +200,30 @@ fn update(
     let map = match scene {
         Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => scene.home().name(),
         Scene::Field(r) => r.name(),
+        Scene::Trial(_, t) => t.name(),
         Scene::Court(_) => crate::quests::Npc::Coach.at(visit.home()).1,
     };
 
     for (role, mut text, mut color) in &mut labels {
         let (content, tint) = match role {
-            Line::Region if matches!(scene, Scene::Court(_)) && !travel.is_tour() => {
+            Line::Region
+                if matches!(scene, Scene::Court(_) | Scene::Trial(..)) && !travel.is_tour() =>
+            {
                 (format!("{map}     ·     ↑ 北"), GOLD)
             }
             Line::Region => (
                 format!("{map}    ↑ 北      [ {} ] 地图", settings.key_label(17)),
                 GOLD,
             ),
+            Line::Task if matches!(scene, Scene::Trial(..)) => (
+                format!(
+                    "{}  交互     {}  回镇",
+                    settings.key_label(10),
+                    settings.key_label(12)
+                ),
+                GOLD,
+            ),
+            Line::Goal if matches!(scene, Scene::Trial(..)) => ("金标为机关或营地".into(), PAPER),
             Line::Nearby => (
                 annotation(
                     scene,
@@ -285,6 +297,7 @@ fn origin(scene: Scene) -> Vec2 {
     match scene {
         Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => scene.origin().xz(),
         Scene::Field(r) => r.origin().xz(),
+        Scene::Trial(_, t) => t.origin().xz(),
         Scene::Court(_) => Vec2::ZERO,
     }
 }
@@ -352,6 +365,7 @@ fn annotation(
             }
             format!("方圆 20 米    敌人 {count}")
         }
+        Scene::Trial(..) => format!("场上敌人   {}", arena.remaining()),
         Scene::Court(_) => format!("演武场    守卫 {}", arena.remaining()),
     }
 }
@@ -377,6 +391,7 @@ impl<'a> Map<'a> {
             Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => 2.6,
             Scene::Field(_) => 3.,
             Scene::Court(_) => 6.,
+            Scene::Trial(_, t) => 70. / t.radius(),
         };
         Self {
             pixels,
@@ -579,6 +594,11 @@ impl<'a> Map<'a> {
                     self.target(r.entry(), DONE);
                 }
             }
+            Scene::Trial(_, t) => {
+                for p in t.markers() {
+                    self.gate(self.bearing(p), BRASS);
+                }
+            }
             Scene::Court(_) => {}
         }
         self.player(face);
@@ -589,6 +609,7 @@ impl<'a> Map<'a> {
 fn surface(scene: Scene, p: Vec2) -> u32 {
     let Vec2 { x, y } = p;
     match scene {
+        Scene::Trial(_, t) => return t.surface(p),
         Scene::Court(_) => {
             if x.abs() > 9. || !(-6.2..=7.8).contains(&y) {
                 return DARK;

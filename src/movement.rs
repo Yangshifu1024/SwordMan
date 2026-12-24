@@ -100,6 +100,9 @@ impl Hero {
     }
     pub fn in_city(scene: Scene, p: Vec2) -> Self {
         debug_assert!(scene.is_city());
+        Self::at(scene, p)
+    }
+    pub(crate) fn at(scene: Scene, p: Vec2) -> Self {
         let mut h = Self::default();
         h.center += scene.origin() + vec3(p.x, 0., p.y);
         h.previous = h.center;
@@ -337,7 +340,7 @@ pub(crate) fn step(
                 character.school,
                 !h.grounded,
                 progress,
-                matches!(visit.scene, Scene::Field(_)),
+                matches!(visit.scene, Scene::Field(_) | Scene::Trial(..)),
             );
             h.update_flip();
             h.buffered = h.buffered.saturating_sub(1);
@@ -389,6 +392,8 @@ pub(crate) fn step(
             if h.center.y < -5. {
                 h.relocate(if let Scene::Field(r) = scene {
                     Hero::field(r, r.entry())
+                } else if let Scene::Trial(_, trial) = scene {
+                    Hero::at(scene, trial.start())
                 } else if scene.is_city() {
                     Hero::in_city(scene, crate::town::SPAWN)
                 } else {

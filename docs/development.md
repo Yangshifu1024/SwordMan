@@ -63,6 +63,9 @@ cargo run --release --locked -- --field-profile
 
 ## 代码导览
 
+- [固定模拟入口](../src/simulation.rs) 与 [双端协议边界](m18-boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../src/save/profile.rs)，本机存储通过 Store 提交。
+- [问鼎江湖](../src/endgame/) 使用独立场景和每次挑战的临时状态。只有材料、巅峰、通关与穿戴记录进入原版角色存档。操作见[满级挑战](playing.md#问鼎江湖)。用 `cargo test --release --locked endgame` 复测单人输入、满包、暂停、写入冲突和重试，用 `cargo test --release --locked protocol::tests` 复测协议。
+
 - [本地输入](../src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../src/character.rs)解析。[场景](../src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
 - [移动](../src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
 - [角色与镜头](../src/view.rs) 沿用「隼」与「破晓」的基础外观和原有 13 段动画，新增一段收腿抱剑的前滚翻。跑步按实际移动距离采样，朝镜头纵向移动时略侧身持剑。镇内从水平向下俯视 47°，大地图为 64°，演武场为 39°。镜头随台面高度变化，空中只跟随跳跃高度的 20%。

@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SwordMan · 青墨镇、赤霞城、北溟关与天阙城</title>
-<link rel="icon" href="./icon.png">
+<link rel="icon" href="data:,">
 <style>
   body { margin: 0; background: #08151d; color: #ffde9b; display: grid; place-items: center; height: 100dvh; overflow: hidden; font-family: system-ui, sans-serif; }
   main { width: min(100vw, 177.78dvh); aspect-ratio: 16 / 9; position: relative; }
@@ -16,13 +16,23 @@
 <main>
   <canvas id="game" tabindex="0" aria-label="SwordMan"></canvas>
   <section id="cover">
-    <img src="./icon.png" alt="">
+    <img width="96" height="96" alt="">
     <h1>SwordMan</h1>
     <p id="status">正在载入青墨镇…</p>
     <noscript>请启用 JavaScript 后重新加载。</noscript>
   </section>
 </main>
 <script type="module">
+  // Browsers may request the favicon again when the game changes the title.
+  // Share one document-lifetime URL with the cover, even after going offline.
+  const logo = document.querySelector('#cover img');
+  fetch('./icon.png').then(async response => {
+    if (!response.ok) return;
+    const icon = URL.createObjectURL(await response.blob());
+    logo.src = icon;
+    document.querySelector('link[rel="icon"]').href = icon;
+  }).catch(() => logo.remove());
+
   const status = document.querySelector('#status');
   const game = document.querySelector('#game');
   try {

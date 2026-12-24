@@ -25,7 +25,8 @@ fn footstep(scene: Scene) -> Cue {
         | Scene::Chixia
         | Scene::Beiming
         | Scene::Tianque
-        | Scene::Court(_) => Cue::StepStone,
+        | Scene::Court(_)
+        | Scene::Trial(..) => Cue::StepStone,
     }
 }
 

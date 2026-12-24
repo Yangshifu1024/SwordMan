@@ -78,6 +78,7 @@ pub struct Target<'a> {
 }
 
 pub struct Arena {
+    pub trial: Option<crate::endgame::Run>,
     pub mobs: Vec<Demon>,
     pub wild: Option<Population>,
     body: Collider,
@@ -87,6 +88,7 @@ pub struct Arena {
 impl Default for Arena {
     fn default() -> Self {
         Self {
+            trial: None,
             mobs: vec![],
             wild: None,
             body: Collider::capsule(0.32, 2. * (HALF - 0.32)),
@@ -164,6 +166,7 @@ impl Arena {
 }
 
 pub struct Demon {
+    pub air_ward: bool,
     id: MobId,
     pub kind: Kind,
     pub level: u16,
@@ -205,6 +208,7 @@ impl Demon {
         let pos = vec3(x, 0.003, z);
         Self {
             id: MobId::fresh(),
+            air_ward: false,
             kind: Kind::Guard,
             level: 1,
             home: None,
@@ -488,6 +492,14 @@ impl Demon {
     }
 
     pub fn hit(&mut self, kind: Strike, origin: Vec3, facing: Vec2, amount: i32, path: bool) {
+        if kind.aerial() {
+            self.air_ward = false;
+        }
+        let amount = if self.air_ward {
+            (amount / 4).max(1)
+        } else {
+            amount
+        };
         let amount = if self.shielding() {
             (amount * 2 / 3).max(1)
         } else {

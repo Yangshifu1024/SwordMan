@@ -46,7 +46,7 @@ impl Visit {
         }
     }
     pub fn home(&self) -> City {
-        if matches!(self.scene, Scene::Court(_)) {
+        if matches!(self.scene, Scene::Court(_) | Scene::Trial(..)) {
             self.court_origin
         } else {
             self.scene.home()
@@ -80,6 +80,10 @@ impl Visit {
         arenas: &mut Arenas,
     ) {
         use Travel::*;
+        if let Scene::Trial(_, kind) = self.scene {
+            crate::endgame::travel(self, kind, input.travel, hero, p, arenas);
+            return;
+        }
         if let Scene::Field(r) = self.scene {
             let local = (hero.feet(1.) - r.origin()).xz();
             if input.travel == Some(Interact) {

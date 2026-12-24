@@ -55,7 +55,7 @@ fn theme(scene: Scene, boss: bool) -> Music {
     match scene {
         Scene::Town | Scene::Beiming | Scene::Tianque => Music::Town,
         Scene::Chixia => Music::Oasis,
-        Scene::Court(_) => Music::Court,
+        Scene::Court(_) | Scene::Trial(..) => Music::Court,
         Scene::Field(Region::Sun) if boss => Music::Sluice,
         Scene::Field(_) if boss => Music::King,
         Scene::Field(Region::Chama) => Music::Path,

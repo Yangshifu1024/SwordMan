@@ -5,6 +5,7 @@ fn name(scene: Scene) -> &'static str {
     match scene {
         Scene::Field(r) => r.name(),
         Scene::Court(_) => "演武场",
+        Scene::Trial(_, t) => t.name(),
         _ => scene.home().name(),
     }
 }

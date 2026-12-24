@@ -22,6 +22,7 @@ pub struct OnlineKey {
 pub struct OnlineCharacter {
     pub name: String,
     pub progress: Progress,
+    pub endgame: crate::endgame::Ledger,
     pub bag: Bag,
     pub quests: Quests,
     pub discovery: crate::waypoints::Discovery,
@@ -166,6 +167,7 @@ mod tests {
         let mut old = local.snapshot();
         old.progress.level = 200;
         old.bag.gold += 200;
+        old.endgame.clears[0] = 3;
         local.write(old.clone()).unwrap();
         let k = OnlineKey {
             shard: 1,
@@ -178,6 +180,7 @@ mod tests {
         assert_eq!(a.name, old.name);
         assert_eq!(a.inn, Some(InnId::RAIN));
         assert_eq!(a.progress.level, 1);
+        assert!(a.endgame.empty());
         assert_eq!(a.quests, b.quests);
         assert_eq!(a.discovery, b.discovery);
         a.progress.gain(5000);

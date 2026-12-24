@@ -1,6 +1,7 @@
 mod auto;
 mod auto_long;
 mod campaign;
+mod endgame;
 mod input;
 mod instances;
 mod journey;

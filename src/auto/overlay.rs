@@ -83,7 +83,7 @@ pub(super) fn install(app: &mut App) {
 
 fn available(v: &Visit, pilot: &Pilot, halt: bool, life: i32) -> bool {
     !v.map
-        && !matches!(v.scene, Scene::Court(_))
+        && !matches!(v.scene, Scene::Court(_) | Scene::Trial(..))
         && (matches!(v.scene, Scene::Field(_)) && life > 0
             || halt
             || pilot.enabled()

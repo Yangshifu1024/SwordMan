@@ -48,7 +48,7 @@ fn open(scene: Scene, p: Vec2) -> bool {
                         delta.abs().cmple(size.xz() * 0.5 + Vec2::splat(0.56)).all()
                     })
         }
-        Scene::Court(_) => false,
+        Scene::Court(_) | Scene::Trial(..) => false,
     }
 }
 
@@ -70,7 +70,7 @@ fn cells(scene: Scene) -> &'static Cells {
         [const { OnceLock::new() }; crate::scene::City::ALL.len()];
     let map = match scene {
         Scene::Field(r) => &FIELDS[Region::ALL.iter().position(|&v| v == r).unwrap()],
-        Scene::Court(_) => unreachable!(),
+        Scene::Court(_) | Scene::Trial(..) => unreachable!(),
         city => {
             &CITIES[crate::scene::City::ALL
                 .iter()

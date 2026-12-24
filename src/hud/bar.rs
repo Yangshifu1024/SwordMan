@@ -403,7 +403,12 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         ))
         .with_children(|ui| {
             gem(ui, 5., GOLD);
-            ui.spawn((Field::Action, label(16., PAPER)));
+            ui.spawn((
+                Field::Action,
+                crate::panels::ChallengeButton,
+                RelativeCursorPosition::default(),
+                label(16., PAPER),
+            ));
             gem(ui, 5., GOLD);
         });
     });

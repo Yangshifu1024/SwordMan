@@ -8,6 +8,9 @@ pub(crate) use model::PreviewPart;
 pub(crate) mod paper;
 mod runes;
 mod sheets;
+mod trials;
+#[derive(Component)]
+pub(crate) struct ChallengeButton;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +34,7 @@ enum Page {
     Bag,
     Training,
     Tasks,
+    Trials,
     Talk,
 }
 
@@ -104,6 +108,7 @@ pub fn install(app: &mut App) {
 fn pointer(
     mut panels: ResMut<Panels>,
     mouse: Res<ButtonInput<MouseButton>>,
+    challenge: Query<&bevy::ui::RelativeCursorPosition, With<ChallengeButton>>,
     mut regions: Query<(
         &paper::Action,
         &bevy::ui::RelativeCursorPosition,
@@ -111,6 +116,12 @@ fn pointer(
     )>,
 ) {
     panels.clicked = None;
+    if panels.page.is_none()
+        && mouse.just_pressed(MouseButton::Left)
+        && challenge.iter().any(|p| p.cursor_over)
+    {
+        panels.clicked = Some(paper::Action::Key(KeyCode::KeyV));
+    }
     for (&action, position, mut edge) in &mut regions {
         edge.set_if_neq(BorderColor::all(if position.cursor_over {
             paper::GOLD
@@ -152,6 +163,7 @@ pub fn input(
     use KeyCode::*;
     use paper::Action;
     // Local synthetic edges never enter the gameplay or menu key stream.
+    let clicked = panels.clicked.is_some();
     let mut pointer_keys = ButtonInput::default();
     let keys = if let Some(action) = panels.clicked.take() {
         match action {
@@ -192,8 +204,12 @@ pub fn input(
     let pressed = |idx: usize| {
         keys.just_pressed(settings.extra[idx]) || shortcut == Some(settings.extra[idx])
     };
+    let trial_key = keys.just_pressed(KeyV) && (clicked || !settings.bindings().any(|k| k == KeyV));
     if active.is_none() {
-        if pressed(10) {
+        if trial_key && v.in_town() && p.level == 200 && session.is_some() {
+            panels.page = Some(Page::Trials);
+            panels.inspect = Some(v.home() as usize);
+        } else if pressed(10) {
             panels.show_skills(&p);
         } else if pressed(6) {
             panels.page = Some(Page::Character)
@@ -235,6 +251,57 @@ pub fn input(
         return;
     }
     let enter = keys.just_pressed(Enter);
+    if active == Some(Page::Trials) {
+        if trial_key {
+            panels.close();
+            return;
+        }
+        let Some(s) = session.as_deref_mut() else {
+            panels.close();
+            return;
+        };
+        let i = panels.inspect.unwrap_or(0);
+        let t = crate::endgame::Trial::ALL[i];
+        if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
+            panels.inspect = Some((i + if keys.just_pressed(ArrowUp) { 5 } else { 1 }) % 6);
+            panels.status.clear();
+        } else if enter || (t == crate::endgame::Trial::Tower && keys.just_pressed(KeyR)) {
+            let floor = if t == crate::endgame::Trial::Tower && enter {
+                s.ledger().resume()
+            } else {
+                1
+            };
+            match crate::endgame::enter(&mut v, &mut h, &p, &mut arenas, t, floor) {
+                Ok(()) => panels.close(),
+                Err(err) => panels.status = err,
+            }
+        } else if keys.any_just_pressed([KeyB, KeyC, KeyF]) {
+            let mut data = snapshot(&c, &h, &v, &p, &b, &q, Some(s));
+            let msg = if keys.just_pressed(KeyF) {
+                let got = data.endgame.claim(&mut data.bag);
+                if got == 0 {
+                    panels.status = "暂无待领材料，或行囊已满".into();
+                    return;
+                }
+                format!("已领取淬锋砂 × {got}")
+            } else {
+                data.endgame.cycle(keys.just_pressed(KeyB));
+                if &data.endgame == s.ledger() {
+                    panels.status = "尚未解锁，完成挑战后可穿戴".into();
+                    return;
+                }
+                "穿戴已保存".into()
+            };
+            match s.write(data) {
+                Ok(()) => {
+                    *b = s.snapshot().bag;
+                    panels.status = msg;
+                }
+                Err(err) => panels.status = err,
+            }
+        }
+        return;
+    }
     if active == Some(Page::Character) && (enter || pressed(10)) {
         panels.show_skills(&p);
         return;
@@ -579,7 +646,11 @@ impl SheetAssets<'_> {
 
 fn draw(
     mut cmd: Commands,
-    (panels, settings): (Res<Panels>, Res<crate::settings::Settings>),
+    (panels, settings, session): (
+        Res<Panels>,
+        Res<crate::settings::Settings>,
+        Option<Res<Session>>,
+    ),
     window: Single<&Window>,
     root: Single<(Entity, &mut Node), With<Overlay>>,
     local: Single<SheetPlayer, With<LocalPlayer>>,
@@ -600,7 +671,7 @@ fn draw(
     if scale <= 0. {
         return;
     }
-    let mut profile = snapshot(c, h, v, p, b, q, None);
+    let mut profile = snapshot(c, h, v, p, b, q, session.as_deref());
     // Saving a defeated character requires a respawn. Show their actual HP here.
     profile.life = h.combat.life;
     let sheet = Sheet {
@@ -638,6 +709,12 @@ fn draw(
                     sheet.failed,
                 ),
                 Page::Skills => manual::render(&mut ui, c, p, &settings, sheet.form),
+                Page::Trials => trials::render(
+                    &mut ui,
+                    &sheet.profile.endgame,
+                    sheet.inspect.unwrap_or(0),
+                    &sheet.status,
+                ),
                 Page::Tasks => sheets::tasks(&mut ui, &sheet.profile, sheet.inspect),
                 Page::Talk => {
                     if let Some(d) = &sheet.dialogue {

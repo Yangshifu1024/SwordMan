@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    #[serde(skip_serializing_if = "crate::endgame::Ledger::empty")]
+    pub endgame: crate::endgame::Ledger,
     pub(crate) discovery: crate::waypoints::Discovery,
     /// Remaining fixed simulation steps, never a wall-clock deadline.
     #[serde(skip_serializing_if = "LeaderWaits::is_empty")]
@@ -32,6 +34,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            endgame: default(),
             discovery: default(),
             leader_waits: default(),
             auto: default(),
@@ -69,7 +72,8 @@ impl Profile {
         if !self.name.is_empty() && validate_name(&self.name)? != self.name {
             return Err("名号含多余空格".into());
         }
-        if !self.discovery.valid()
+        if !self.endgame.valid()
+            || !self.discovery.valid()
             || !self.auto.valid()
             || self.id != LOCAL
             || self.inn.destination().is_none()

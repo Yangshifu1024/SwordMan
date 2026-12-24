@@ -61,6 +61,9 @@ pub fn unavailable(
     inn: InnId,
     arena: &crate::enemy::Arena,
 ) -> Option<&'static str> {
+    if matches!(v.scene, Scene::Trial(..)) {
+        return Some("挑战中请使用回镇");
+    }
     if matches!(v.scene, Scene::Court(_)) {
         return Some("演武中无法施展");
     }

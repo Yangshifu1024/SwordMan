@@ -234,7 +234,9 @@ pub(super) fn sync(
     };
     let defeated = region.is_some() && h.combat.life == 0;
     let live = region.filter(|_| !defeated);
-    let enemy = live.and_then(|_| engaged(arenas.get(v.scene), h.feet(1.)));
+    let enemy = (live.is_some() || matches!(v.scene, Scene::Trial(..)) && h.combat.life > 0)
+        .then(|| engaged(arenas.get(v.scene), h.feet(1.)))
+        .flatten();
     if boot.is_some() && duel.probes < 3 {
         duel.warm();
     } else {

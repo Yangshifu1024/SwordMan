@@ -45,6 +45,7 @@ impl Visit {
     pub(crate) fn camera_mode(&self) -> CameraMode {
         match (self.scene, self.map) {
             (Scene::Court(_), _) => CameraMode::Court,
+            (Scene::Trial(..), _) => CameraMode::Explore,
             (Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque, true) => {
                 CameraMode::TownMap
             }

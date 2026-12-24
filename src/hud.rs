@@ -429,6 +429,11 @@ fn update(
     let cast = h.recall.ticks.saturating_sub(1) as f32 / TICKS as f32;
     let arena = arenas.get(v.scene);
     let count = arena.remaining();
+    let trial = if let crate::scene::Scene::Trial(_, t) = v.scene {
+        arena.trial.as_ref().map(|r| (r, t))
+    } else {
+        None
+    };
     let air = !h.grounded;
     let chain = c.can_chain(air);
     let jumps = h.jumps();
@@ -542,6 +547,15 @@ fn update(
                     r.name().into()
                 }
             }
+            Field::Action if let Some((r, t)) = trial => r.subtitle(t),
+            Field::Action if v.in_town() && p.level == 200 && !v.map => {
+                let k = if settings.bindings().any(|key| key == KeyCode::KeyV) {
+                    "点击"
+                } else {
+                    "V"
+                };
+                format!("{}   ·   {}    [ {k}  问鼎 ]", v.home().name(), site.name)
+            }
             Field::Action if v.in_town() => {
                 format!("{}   ·   {}", v.scene.home().name(), site.name)
             }
@@ -555,6 +569,15 @@ fn update(
                 },
                 c.chain
             ),
+            Field::Guide
+                if let Some((r, t)) = trial
+                    && c.life > 0 =>
+            {
+                r.hint(t, &key(10))
+            }
+            Field::Result if let Some((r, t)) = trial => {
+                r.result(t, c.life == 0, &key(10), &key(12))
+            }
             Field::Guide if v.map => {
                 format!("↑ 北    ·    朱红为当前位置       [ {} ] 收起地图", key(17))
             }

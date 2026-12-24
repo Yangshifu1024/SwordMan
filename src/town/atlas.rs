@@ -572,7 +572,7 @@ fn fields_keep_town_framing_across_travel_and_map_toggles() {
                 Hero::in_city(scene, SPAWN)
             }
             Scene::Field(r) => Hero::field(r, r.entry()),
-            Scene::Court(_) => Hero::default(),
+            Scene::Court(_) | Scene::Trial(..) => Hero::default(),
         });
         app.update();
         let world = app.world();

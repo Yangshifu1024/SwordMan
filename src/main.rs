@@ -12,6 +12,7 @@ mod compass;
 mod court;
 mod demo;
 mod demon;
+mod endgame;
 mod enemy;
 mod expedition;
 mod feedback;
@@ -112,6 +113,7 @@ fn main() {
         simulation::Simulation,
         input::LocalControls,
         view::Presentation,
+        endgame::Scenery,
         hud::Hud,
         demon::Models,
         feedback::Feedback,
