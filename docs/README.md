@@ -2,8 +2,9 @@
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
-| 查看 v0.3.0 变化、平台支持和升级提示 | [版本说明](releases/v0.3.0.md) · [开发交接](handoff.md) |
+| 查看 v0.4.0 变化、平台支持和升级提示 | [版本说明](releases/v0.4.0.md) · [开发交接](handoff.md) |
 | 构建桌面安装包、验证 WebAssembly 与浏览器存档 | [各平台打包](../packaging/README.md) · [macOS 签名与 Apple 公证](../packaging/macos/README.md) · [Web 编译与实机回归](../packaging/README.md#webassembly) |
+| 查看第四章、四章升级路线与行囊改动 | [M17 天阙城与满级回归](m17-report.md) |
 | 核对 M15、M16 完成情况与性能缺口 | [开发总结与北溟收益对照](m15-m16-summary.md) |
 | 核对十二野区扩容和独立首领 | [逐图数量与布点](world/field-expansion.md#counts) · [十二位首领](world/field-expansion.md#leaders) · [热图](world/survey.md) · [实机图鉴](world/field-art.md) · [交付报告](world/field-report.md) |
 | 查看动作音效、来源和剪辑方法 | [CC0 剑客音效与界面反馈](../assets/foley/README.md) |

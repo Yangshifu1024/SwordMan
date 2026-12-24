@@ -1,6 +1,6 @@
 # macOS 发行签名与 Apple 公证
 
-SwordMan 通过 GitHub Releases 分发 Apple Silicon 版。首次发布需要一张带私钥的 **Developer ID Application** 证书和 Apple 公证凭据。配置完成后，推送 `v0.3.0` 这类版本标签即可触发自动签名和公证。
+SwordMan 通过 GitHub Releases 分发 Apple Silicon 版。首次发布需要一张带私钥的 **Developer ID Application** 证书和 Apple 公证凭据。配置完成后，推送 `v0.4.0` 这类版本标签即可触发自动签名和公证。
 
 ## 1. 确认 Apple 会员和团队
 

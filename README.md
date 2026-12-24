@@ -2,9 +2,9 @@
 
 SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作游戏。为剑客取名，携双手重剑「破晓」从听雨客栈出发。去西北的青岚庭试剑，或从南门进入茶马古道，沿着失踪商队的线索追查沉砚峡的钟声。
 
-**第四章 · 开发分支**　Lv.150 可在任一驿站乘车到[天阙城](docs/m17-report.md)。在迎云驿西侧查验两份回执，或直接从五个城门出发。按 M 打开区域图，Tab 查看[山河舆图](docs/m15-report.md)。下方 v0.3.0 安装包包含前三章。
+**第四章 · 迟到的回执**　Lv.150 可在任一驿站乘车到[天阙城](docs/m17-report.md)。在迎云驿西侧比对旧回执和账页，或直接从五个城门出发。按 M 打开区域图，Tab 查看[山河舆图](docs/m15-report.md)。四章共开放四城、十七张野外地图和二十八项委托。
 
-**[下载 v0.3.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.3.0)** · [更新说明](docs/releases/v0.3.0.md) · [八方向三段跳演示](docs/world/screens/triple-jump.mp4)
+**[下载 v0.4.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.4.0)** · [更新说明](docs/releases/v0.4.0.md) · [八方向三段跳演示](docs/world/screens/triple-jump.mp4)
 
 ![听雨客栈前的出生点](docs/world/screens/arrival.png)
 
@@ -12,21 +12,21 @@ SwordMan 是一款使用 Bevy 0.20.1 和 Avian3D 0.8.0 的 2.5D 俯视角动作�
 
 ## 安装
 
-在下表中按平台选择一个 v0.3.0 文件。其他版本见 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 的 **Assets**。
+在下表中按平台选择一个 v0.4.0 文件。其他版本见 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 的 **Assets**。
 
 | 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-windows-x86_64-setup.exe) |
-| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-macos-arm64.dmg) |
-| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-linux-amd64.deb) |
-| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-linux-x86_64.rpm) |
-| [Web 版](#web-版) · 支持 WebGL 2 的桌面浏览器 | [SwordMan-web.zip](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.3.0/SwordMan-web.zip) |
+| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-windows-x86_64-setup.exe) |
+| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-macos-arm64.dmg) |
+| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-linux-amd64.deb) |
+| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-linux-x86_64.rpm) |
+| [Web 版](#web-版) · 支持 WebGL 2 的桌面浏览器 | [SwordMan-web.zip](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-web.zip) |
 
 - **Windows**　安装向导为当前用户创建开始菜单快捷方式，可从系统的“已安装的应用”中卸载。安装包尚未配置发行签名，系统可能提示无法验证发布者。
 - **macOS**　双击 DMG，将 `SwordMan.app` 拖到同一窗口中的“应用程序”文件夹。复制完成后推出磁盘映像，从“应用程序”启动游戏。升级时先退出旧版，再替换原应用。发布前会对应用和 DMG 进行 Developer ID 签名，并在 DMG 通过 Apple 公证后附上公证票据。
 - **Linux**　在下载目录用系统包管理器安装。Ubuntu 用户运行 `sudo apt install ./SwordMan-linux-amd64.deb`，Fedora 用户运行 `sudo dnf install ./SwordMan-linux-x86_64.rpm`。安装后可从应用菜单启动。
 
-**升级前先备份。** 桌面版退出游戏后，将[设置目录](#暂停和设置)下的 `character-1.json` 与 `settings-v1.json` 复制到其他目录。v0.3.0 能读取 v0.2.0 的角色。新版保存后，旧版无法读取升级后的角色文件。旧档只恢复有记录的到访地点，野外路标和首领领地需亲自发现。
+**升级前先备份。** 桌面版退出游戏后，将[设置目录](#暂停和设置)下的 `character-1.json` 与 `settings-v1.json` 复制到其他目录。v0.4.0 可继续使用 v0.3.0 的角色。新地区的路标和首领领地仍需亲自发现。旧版无法识别天阙城的新地点和委托，回退时请恢复升级前的备份。
 
 ## Web 版
 
@@ -203,7 +203,7 @@ cargo run --release --locked -- --flip-demo
 
 ## 推送标签构建
 
-推送 `v0.3.0` 这类版本标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）和 WebAssembly。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](packaging/macos/README.md)。DMG 未通过验证时，工作流会停止发布。
+推送 `v0.4.0` 这类版本标签会触发 [Build SwordMan](.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）和 WebAssembly。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](packaging/macos/README.md)。DMG 未通过验证时，工作流会停止发布。
 
 四个桌面安装包（EXE、DMG、DEB、RPM）和一个 Web 站点压缩包全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将五个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 

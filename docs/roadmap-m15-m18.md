@@ -1,6 +1,6 @@
 # SwordMan · M15～M18 里程碑计划
 
-**状态**　开发版已接入 [M15 山河舆图](m15-report.md) 与 [M16 北溟关](m16-report.md)。M17、M18 仍为预研与设计。当前可玩范围见[开发交接](handoff.md)。本计划承接 [M14 报告](m14-report.md)，取代[旧路线图末尾](roadmap-m14.md)对 M15 及以后的排期设想。
+**状态**　已接入 [M15 山河舆图](m15-report.md)、[M16 北溟关](m16-report.md) 与 [M17 天阙城](m17-report.md)。M18 仍为预研与设计。当前可玩范围见[开发交接](handoff.md)。本计划承接 [M14 报告](m14-report.md)，取代[旧路线图末尾](roadmap-m14.md)对 M15 及以后的排期设想。
 
 [决策表](#decisions) · [M15 世界地图](#m15) · [M16 北溟关](#m16) · [M17 天阙城](#m17) · [M18 双模式](#m18) · [共同验收](#regression)
 
