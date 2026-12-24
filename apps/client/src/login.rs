@@ -1,5 +1,5 @@
 //! The local profile screen lives above both cameras used during chapter warmup.
-mod ui;
+pub(crate) mod ui;
 
 use crate::save::Session;
 use bevy::{
@@ -172,6 +172,9 @@ impl Login {
 
 #[derive(Component)]
 struct Screen(Vec2);
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Component)]
+struct OnlineEntry;
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct LoginInput<'w, 's> {
@@ -180,6 +183,8 @@ struct LoginInput<'w, 's> {
     controls: Query<'w, 's, (&'static Control, &'static RelativeCursorPosition)>,
     ime: MessageReader<'w, 's, Ime>,
     keys: Res<'w, ButtonInput<KeyCode>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    online: Query<'w, 's, &'static RelativeCursorPosition, With<OnlineEntry>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     window: Single<'w, 's, &'static Window>,
     recording: Option<Res<'w, crate::demo::Recording>>,
@@ -205,7 +210,11 @@ fn interact(
         return;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if input.keys.just_pressed(KeyCode::F8) && !composing && state.quit_from.is_none() {
+    if input.mouse.just_pressed(MouseButton::Left)
+        && input.online.iter().any(|c| c.cursor_over)
+        && !composing
+        && state.quit_from.is_none()
+    {
         // Run the online client without the local profile and simulation plugins.
         match std::env::current_exe()
             .and_then(|exe| std::process::Command::new(exe).arg("--online").spawn())

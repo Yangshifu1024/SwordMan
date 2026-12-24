@@ -12,9 +12,11 @@ pub const DASH_END: u8 = 11;
 pub const CENTER_DEGREES: f32 = 36.;
 pub const CORE_RATIO: f32 = 0.5;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Skill {
+    #[serde(skip)]
     pub name: &'static str,
+    #[serde(skip)]
     pub effect: &'static str,
     pub tier: usize,
     pub reach: f32,

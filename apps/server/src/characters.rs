@@ -2,7 +2,10 @@
 //! renew its lease once another session has acquired the character.
 use crate::auth::{self, Accounts, Result, bad, expired, from_cookie};
 use axum::{Json, extract::State, http::HeaderMap};
-use protocol::ErrorCode;
+use protocol::{
+    ErrorCode,
+    world::{Change, Command, Save},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -114,8 +117,10 @@ pub async fn play(
 
 pub struct Lease {
     db: PgPool,
-    actor: i64,
-    epoch: i32,
+    pub actor: i64,
+    pub epoch: i32,
+    name: String,
+    saved: Save,
 }
 impl Lease {
     pub async fn acquire(
@@ -126,14 +131,14 @@ impl Lease {
         let token = token.ok_or(ErrorCode::Expired)?;
         // A single statement consumes the ticket and conditionally transfers
         // control. A second simultaneous join based on the old epoch fails.
-        let (actor, epoch): (i64, i32) = sqlx::query_as(
+        let (actor,epoch,name,profile,level,xp,gold):(i64,i32,String,String,i32,i64,i64) = sqlx::query_as(
             "WITH admission AS (
             DELETE FROM entries WHERE ticket=$1 AND session=$2 AND expires>now() RETURNING *
         ) UPDATE characters c SET epoch=c.epoch+1, controller=s.digest,
             lease_until=now()+interval '5 seconds'
         FROM admission t JOIN sessions s ON t.session=s.digest JOIN accounts a ON s.account=a.id
         WHERE t.actor=c.id AND c.account=a.id AND c.epoch=t.expected_epoch
-          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch",
+          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch,c.name,COALESCE(c.world_state,''),c.level,c.xp,c.gold",
         )
         .bind(auth::digest(ticket))
         .bind(token)
@@ -145,7 +150,50 @@ impl Lease {
             db: db.clone(),
             actor,
             epoch,
+            name,
+            saved: Save {
+                profile,
+                level,
+                xp,
+                gold,
+            },
         })
+    }
+    pub fn entry(&self) -> Command {
+        Command {
+            actor: self.actor as u64,
+            epoch: self.epoch as u32,
+            change: Change::Join {
+                name: self.name.clone(),
+                saved: self.saved.clone(),
+            },
+        }
+    }
+    pub async fn checkpoint(&mut self, next: &Save) -> std::result::Result<(), ErrorCode> {
+        if self.saved == *next {
+            return Ok(());
+        }
+        let r = sqlx::query(
+            "UPDATE characters c SET world_state=$3,level=$4,xp=$5,gold=$6,
+            revision=revision+1,updated=now(),lease_until=now()+interval '5 seconds'
+            FROM sessions s JOIN accounts a ON s.account=a.id
+            WHERE c.id=$1 AND c.epoch=$2 AND c.controller=s.digest AND c.lease_until>now()
+            AND s.expires>now() AND a.enabled",
+        )
+        .bind(self.actor)
+        .bind(self.epoch)
+        .bind(&next.profile)
+        .bind(next.level)
+        .bind(next.xp)
+        .bind(next.gold)
+        .execute(&self.db)
+        .await
+        .map_err(|_| ErrorCode::Unavailable)?;
+        if r.rows_affected() != 1 {
+            return Err(ErrorCode::Expired);
+        }
+        self.saved = next.clone();
+        Ok(())
     }
     pub fn welcome(&self) -> protocol::Reply {
         protocol::Reply::Welcome {

@@ -97,7 +97,7 @@ fn sample(r: Region, hunt_elite: bool) {
     app.edit_schedule(FixedUpdate, |s| {
         s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
     });
-    app.add_systems(Startup, (town::test_colliders, terrain::colliders));
+    app.add_systems(Startup, (town::simulation_colliders, terrain::colliders));
     let mut h = Hero::in_city(r.city(), r.gate());
     h.combat.life = profile.life;
     app.world_mut().spawn((

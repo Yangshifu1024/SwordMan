@@ -48,7 +48,10 @@ fn game(in_town: bool) -> App {
     app.world_mut()
         .spawn((view::WorldCamera, Camera3d::default(), Transform::default()));
     if in_town {
-        app.add_systems(Startup, (town::test_colliders, crate::terrain::colliders));
+        app.add_systems(
+            Startup,
+            (town::simulation_colliders, crate::terrain::colliders),
+        );
         crate::input::start_in_town(&mut app);
     }
     app.finish();

@@ -567,7 +567,7 @@ mod tests {
             town::Visit,
         };
         let mut app = crate::tests::simulation();
-        app.add_systems(Startup, (town::test_colliders, terrain::colliders));
+        app.add_systems(Startup, (town::simulation_colliders, terrain::colliders));
         app.edit_schedule(FixedUpdate, |s| {
             s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });

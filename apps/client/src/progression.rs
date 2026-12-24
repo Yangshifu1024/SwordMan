@@ -47,7 +47,7 @@ impl Default for Progress {
 
 /// Probabilities and penetration are fractions. Skill and healing modifiers
 /// are multipliers. Speed is in metres per second and regen is life per kill.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Stats {
     pub max_life: i32,
     pub attack: i32,

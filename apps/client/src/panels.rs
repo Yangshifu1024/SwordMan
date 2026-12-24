@@ -142,7 +142,9 @@ type Components<'a> = (
     &'a mut Bag,
     &'a mut Quests,
 );
+#[allow(clippy::too_many_arguments)]
 pub fn input(
+    mut net: Option<ResMut<crate::multiplayer::Network>>,
     mut panels: ResMut<Panels>,
     menu: Res<Menu>,
     (keys, controls): (
@@ -378,18 +380,39 @@ pub fn input(
         bag: &mut b,
         quests: &mut q,
     };
+    let mut execute = |customer: &mut Customer, order: Order, session: Option<&mut Session>| {
+        if let Some(net) = net.as_deref_mut() {
+            net.operations
+                .push(crate::multiplayer::Operation::Order(order));
+            return Ok(Effect::None);
+        }
+        let ticket = customer.prepare(session.as_deref(), order);
+        customer.execute(session, &mut arenas, &ticket)
+    };
     let result = if active == Some(Page::Training) {
-        let ticket = customer.prepare(session.as_deref(), Order::Train(panels.selected));
-        customer.execute(session.as_deref_mut(), &mut arenas, &ticket)
+        execute(
+            &mut customer,
+            Order::Train(panels.selected),
+            session.as_deref_mut(),
+        )
     } else if let Some(d) = &mut panels.dialogue {
         let profile = customer.snapshot(session.as_deref());
         d.dispatch(keys, &profile, |order| {
-            let ticket = customer.prepare(session.as_deref(), order);
-            customer.execute(session.as_deref_mut(), &mut arenas, &ticket)
+            execute(&mut customer, order, session.as_deref_mut())
         })
     } else {
         return;
     };
+    apply_effect(&mut panels, &c, &mut v, &p, result);
+}
+
+pub(crate) fn apply_effect(
+    panels: &mut Panels,
+    c: &Character,
+    v: &mut Visit,
+    p: &Progress,
+    result: Result<Effect, String>,
+) {
     panels.failed = false;
     match result {
         Err(e) => {
@@ -403,7 +426,7 @@ pub fn input(
             panels.close();
             v.map = true;
         }
-        Ok(Effect::Skills) => panels.show_skills(&p),
+        Ok(Effect::Skills) => panels.show_skills(p),
         Ok(Effect::Save(msg)) => panels.status = msg,
         Ok(Effect::CoachRide) => {
             panels.close();

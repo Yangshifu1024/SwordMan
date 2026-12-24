@@ -11,7 +11,9 @@ pub(crate) use rewards::Ledger;
 use serde::{Deserialize, Serialize};
 
 /// Append only. Indices are part of the v2 save format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Trial {
     Ink,
     Flood,

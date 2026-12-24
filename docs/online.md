@@ -1,6 +1,6 @@
-# M18.2-C · 联网角色与封测部署
+# M18.2 · 联网江湖与封测部署
 
-桌面版和 Web 共用账号、角色库与控制权。当前开放登录、建角、查看档案、退出与跨端接管。联网世界尚未开放。原版城镇、演武、战斗与快捷栏仍在原有游戏入口。
+桌面版和 Web 共用账号、角色库与控制权。选择新角色后从青墨镇出发。两端沿用[原版操作](playing.md)、场景、剑客模型、动作条、经验条和快捷按钮。联网进度由服务器保存，单机存档单独保留。
 
 ## 运行与管理
 
@@ -17,23 +17,30 @@ unset ADMIN_PASSWORD
 ```
 
 - [管理后台](http://127.0.0.1:8080/admin)使用刚创建的管理员登录。首次初始化仅允许执行一次，没有默认密码。发放封测账号后通过安全渠道交付给玩家。账号为 3～32 位英文字母、数字、短横线或下划线，按小写保存。密码为 12～128 个字符。
-- [网页入口](http://127.0.0.1:8080/)选择「联网角色」或直接进入[角色页](http://127.0.0.1:8080/online.html)。选空位创建 Lv.1 角色，选择已有角色查看等级、经验和金币。刷新后可重新选择。异常断线时 Web 会尝试重连一次，遇到占用须本人确认。
-- 桌面登录页按 **F8**，或用 `swordman --online` 直接启动。输入账号、回车、密码、回车。数字 1～3 选角或创建。接管时 Enter 确认，Esc 取消。档案页 Esc 返回角色列表，列表 Esc 退出账号。网络异常时重新选角或登录。原生客户端只连接打包时绑定的服务器，不读取运行时环境变量、配置文件或地址参数。未注入地址的构建会提示联网服务不可用。开发者本机联调时使用 `SWORDMAN_ORIGIN=http://127.0.0.1:8080 cargo build --locked --release --bin swordman` 编译，再启动 `target/release/swordman --online`。
+- [网页入口](http://127.0.0.1:8080/)选择「联网江湖」或直接进入[角色页](http://127.0.0.1:8080/online.html)。登录或注册账号，选空位创建 Lv.1 角色，选择已有角色查看等级、经验和金币，点 **进入江湖** 开始游戏。按 **Esc → 返回角色选择** 回到角色列表。异常断线时 Web 会尝试重连一次，遇到占用须本人确认。
+- 桌面登录页点击右上角「联网江湖」，或用 `swordman --online` 直接启动。点击「注册账号」并确认密码，或用已有账号登录。点击三个角色栏位或按数字 1～3 选角或创建。接管时 Enter 确认，Esc 取消。选角后直接进图。游戏内按 Esc 打开设置，选择「返回角色选择」，可换角或退出账号。网络异常时重新选角或登录。原生客户端只连接打包时绑定的服务器，不读取运行时环境变量、配置文件或地址参数。未注入地址的构建会提示联网服务不可用。开发者本机联调时使用 `SWORDMAN_ORIGIN=http://127.0.0.1:8080 cargo build --locked --release --bin swordman` 编译，再启动 `target/release/swordman --online`。
 - 后台可筛选账号、查看角色与在线人数、查阅最近 100 条操作记录。停用会撤销全部会话、断开在线角色并保留档案，恢复后需重新登录。后台不支持改金币、改等级或导入本机存档。
 
-Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。服务端默认从源码构建，也可将 Linux 同架构的可执行文件放到 `target/deploy/server`，用 `SERVER_TARGET=prebuilt docker compose up --build -d`。Web 目录只读挂载，重新打包后重建服务容器以绑定新目录。用 `docker compose down` 停止并保留卷。更换本地端口设置 `PORT`，测试用桌面包需重新编译。
+Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。服务端默认从源码构建，也可将同版本、同架构的 Linux 程序分别放到 `target/deploy/server` 与 `target/deploy/swordman`，用 `SERVER_TARGET=prebuilt docker compose up --build -d`。Web 目录只读挂载，重新打包后重建服务容器以绑定新目录。用 `docker compose down` 停止并保留卷。更换本地端口设置 `PORT`，测试用桌面包需重新编译。
 
-已有 PostgreSQL 时可单独设置 `DATABASE_URL`，运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），再执行 `SWORDMAN_WEB_ROOT=target/web cargo run --locked -p server`。启动自动执行[版本化迁移](../apps/server/migrations/)。缺少数据库地址时仅允许[回环监听](m18-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
+已有 PostgreSQL 时可单独设置 `DATABASE_URL`，运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），运行 `cargo build --locked --bin swordman` 生成同目录的无窗口模拟程序，再执行 `SWORDMAN_WEB_ROOT=target/web cargo run --locked -p server`。启动自动执行[版本化迁移](../apps/server/migrations/)。缺少数据库地址时仅允许[回环监听](m18-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
 
 ## C1 账号与 C2 角色
 
 | 环节 | 约束 |
 | --- | --- |
-| 账号 | 管理员发号，不提供公开注册。Argon2id 加盐保存密码。连续五次失败冷却一分钟。玩家与管理员使用独立的 HttpOnly、Secure、SameSite=Strict Cookie，有效期 12 小时。数据库只存令牌摘要。 |
-| 接口 | `GET /api/mode` 确认服务模式。玩家使用 `/api/login`、`/api/logout`、`/api/me`、`/api/characters` 和 `/api/play`。管理接口在 `/api/admin/` 下。写请求带 `x-swordman: 1`，同源 JSON。账号、角色和后台响应禁止缓存。 |
+| 账号 | 玩家可自助注册或使用管理员发放的账号。注册成功后直接登录，不能注册管理员。Argon2id 加盐保存密码。连续五次失败冷却一分钟。玩家与管理员使用独立的 HttpOnly、Secure、SameSite=Strict Cookie，有效期 12 小时。数据库只存令牌摘要。 |
+| 接口 | `GET /api/mode` 确认服务模式。玩家使用 `/api/register`、`/api/login`、`/api/logout`、`/api/me`、`/api/characters` 和 `/api/play`。管理接口在 `/api/admin/` 下。写请求带 `x-swordman: 1`，同源 JSON。账号、角色和后台响应禁止缓存。 |
 | 角色 | 青墨镇一区，每账号三个栏位。名字为 1～8 个汉字、英文字母或数字，区内唯一。新建仅接受名号与栏位，初始等级、经验、金币、位置由服务端设置。 |
 | 控制权 | 选角签发绑定当前会话的 30 秒一次性票据。WebSocket 首帧为 `Join`。角色在线时先确认所见的控制代次。数据库原子消费票据并推进代次，重复票据和旧代次无法接管，旧连接不能继续写入或释放新连接。 |
 | 恢复 | 每秒续租并核对会话、代次和账号状态。异常中断后租期最长 5 秒。查看角色不会变更位置、经验、金币或存档修订号。 |
+
+## D1～D3 · 原版场景、战斗与成长
+
+- **同图同步**　角色档案连接收到 `Welcome` 后发送 `Enter`。同一服务器的玩家共享一个[模拟进程](../apps/server/src/world.rs)。默认从服务程序所在目录启动 `swordman --world-worker`，开发时服务端可用 `SWORDMAN_WORLD` 指定路径。进程通过私有管道接收身份和存档，不监听网络端口。原生与 Web 都从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
+- **战斗**　两端把键盘、改键和 HUD 输入编码成[统一意图](../crates/protocol/src/lib.rs)。服务端按 60 Hz 运行原版[固定模拟](../apps/client/src/simulation.rs)和碰撞，约 20 Hz 返回状态。连续 15 个模拟步缺少输入就松开按住的键。角色代次、序号、场景和实例隔离旧连接与重复命令。普通野怪按原版击杀归属发放经验与个人掉落，自动拾取遵守行囊过滤，F 手动拾取。野外败北后 E 回城。
+- **存档**　[角色记录](../apps/client/src/authority.rs)包含地图与落点、气血、冷却、进度、金币、行囊、未拾取掉落及剩余时间、武器、强化、任务与路标。服务端校验商店、训练和传送条件。角色记录变化时，先按控制代次与会话校验写入 PostgreSQL，再发帧。查看档案不会创建模拟角色。临时副本重登回到安全城镇，客户端不能上传本地档案或奖励。
+- **现阶段范围**　单服单进程，普通地图同图互见。仍需在 M18.3 及以后验证分线、队伍贡献、跨线和完整章节流程。多人热点、长连接延迟、数据库写入压力和容器故障恢复另行压测。线上挑战、社交、交易和离线托管见[后续安排](roadmap-m15-m18.md#m18)。
 
 ## M18-CF · 通过 GitHub Actions 标签部署到 Cloudflare
 
@@ -45,7 +52,7 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 2. 在 GitHub 仓库 Actions **Variables** 中分别设置 `SWORDMAN_SERVER_HOST`（例如 `swordman.example.workers.dev`，只填主机名）和 `SWORDMAN_SERVER_PORT`（Cloudflare 默认填 `443`）。标签工作流统一校验并生成 HTTPS 地址，Windows、macOS、Linux 编译和部署探测复用同一值。修改需重新构建并发布客户端。如使用自定义域名，先绑定到该 Worker。建议对 `/admin` 和 `/api/admin/*` 同时启用 Cloudflare Access，并限制登录频率。
 3. 建立 GitHub **production** 环境，限制可部署标签并保护版本标签。设置环境 Secrets `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN` 和 `DATABASE_URL`。令牌限目标账号，授权 Worker 部署、Containers 和容器镜像推送。保留[原有桌面签名配置](../packaging/README.md)。数据库 URI 仅在发布步骤写入临时密钥文件并传给 Worker，容器运行时注入，不写进 Web 或镜像。
 4. 在 `main` 确认版本和备份后推送新的版本标签，例如 `git tag -a v0.5.0 -m v0.5.0`、`git push origin v0.5.0`。普通分支推送不部署。[工作流](../.github/workflows/build-tag.yml)沿用 `v*.*.*`，带后缀的版本也可能发布到生产。测试请使用独立环境，避免用生产标签试跑。
-5. 工作流用临时 PostgreSQL 和 Chromium 测试本次 Linux 服务器与 Web 包。桌面、Web 与联机验证成功后发布 GitHub Release，再由[独立部署工作流](../.github/workflows/cloudflare.yml)复用同批产物执行 Wrangler 预检、复核标签指向、串行部署并检查 `/healthz` 与 `/api/mode`。部署失败时 Release 可能已存在，检查 Actions 中的部署结果。首发再用测试玩家验证 WSS 和跨端接管。
+5. 工作流从本次 Linux DEB 提取 `swordman`，用临时 PostgreSQL 和 Chromium 测试同版本服务器、模拟进程与 Web 包。桌面、Web 与联机验证成功后发布 GitHub Release，再由[独立部署工作流](../.github/workflows/cloudflare.yml)复用同批产物执行 Wrangler 预检、复核标签指向、串行部署并检查 `/healthz` 与 `/api/mode`。部署失败时 Release 可能已存在，检查 Actions 中的部署结果。首发再用测试玩家验证 WSS 和跨端接管。
 
 回退时先停止新入场、备份当前库，核对旧程序与迁移兼容性，再从可兼容的修复提交发布新标签。回退 Worker 不会回滚数据库。禁止用空库替换线上记录。
 
@@ -57,4 +64,4 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 ## 回归
 
-`cargo test --locked -p server -p game-core -p protocol` 验证协议与连接限制。在临时数据库初始化管理员后安装 Playwright 和 Chromium，设置 `TEST_ADMIN`、`TEST_PASSWORD`、`TEST_ORIGIN`，执行 `python3 tools/check-online.py`。脚本会创建账号和角色、验证票据、刷新、接管、撤销和审计，切勿指向生产。再用桌面与浏览器交叉接管，替换服务容器并核对位置和修订号。
+`cargo test --locked -p server -p game-core -p protocol` 验证协议与连接限制。`cargo test --locked -p client --bin swordman -- authority::` 验证场景隔离、复活、两人合击、奖励去重与接管恢复。在临时数据库初始化管理员后安装 Playwright 和 Chromium，设置 `TEST_ADMIN`、`TEST_PASSWORD`、`TEST_ORIGIN`，执行 `python3 tools/check-online.py`。脚本会创建账号和角色、验证票据、刷新、接管、撤销、审计、双账号互见、移动、离场、伪造奖励和重连恢复，切勿指向生产。再用桌面与浏览器交叉接管，替换服务容器并核对位置和修订号。

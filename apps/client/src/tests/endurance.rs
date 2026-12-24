@@ -187,7 +187,10 @@ enum Goal {
 fn run(mode: Mode, goal: Goal) {
     let label = format!("{mode:?}");
     let mut app = simulation();
-    app.add_systems(Startup, (town::test_colliders, crate::terrain::colliders));
+    app.add_systems(
+        Startup,
+        (town::simulation_colliders, crate::terrain::colliders),
+    );
     let player = app
         .world_mut()
         .spawn((

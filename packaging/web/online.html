@@ -2,66 +2,116 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SwordMan · 联网角色</title>
-<link rel="icon" href="data:,">
+<title>SwordMan · 联网江湖</title>
+<link rel="icon" href="./@ICON@">
 <style>
-  * { box-sizing: border-box }
-  body { margin: 0; color: #f7e3bb; background: radial-gradient(ellipse at top,#153c42,#07171e 80%);
-    font: 16px/1.6 system-ui,sans-serif; min-height: 100svh; display: grid; place-items: center }
-  main { width: min(90vw, 500px); padding: 20px 0 }
-  h1 { font: 600 30px serif; letter-spacing: .16em; margin: 4px 0 }
-  small, a { color: #d0b583; letter-spacing: .12em }
-  p { margin: 8px 0; font-size: 14px; color: #b3cbc6 }
-  header,footer,aside { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap }
-  aside { margin: 18px 0 6px; color: #7be7ce; font-size: 14px }
-  #profile dl {display:grid;grid-template-columns:1fr auto;gap:12px;padding:18px 0;border-block:1px solid #806e4e}
-  #profile dd {margin:0;color:#ffda93;font-variant-numeric:tabular-nums}
-  button { background: #194749; border: 1px solid #b5955e; color: inherit; padding: 7px 18px; cursor: pointer }
-  button:hover,button:focus-visible { background: #256062 }
+  :root {color-scheme:dark;--gold:#f3c57d;--paper:#fff1d4;--jade:#90ead5;--muted:#bed4cb;--ink:#09252c}
+  * {box-sizing:border-box}
+  body {margin:0; min-height:100svh; display:flex;align-items:center; padding:40px 8vw;
+    color:var(--paper);font:16px/1.5 system-ui,sans-serif;
+    background:linear-gradient(90deg,#031421dc,#051f29a6 32%,transparent 64%),#081c27 url('./@DAWN@') 64% center/cover fixed}
   [hidden]{display:none!important}
-  input,select{padding:11px 14px;background:#081e25;border:1px solid #42645f;color:#f6e7c9;font:inherit;width:100%;border-radius:4px}
-  input:focus,select:focus,button:focus-visible{outline:2px solid #82d7bd;outline-offset:2px}
-  form{display:grid;gap:16px;margin-top:20px}label{display:grid;gap:5px;font-size:14px;color:#b4d6ce}
-  #lobby,#profile{border:1px solid #806e4e;padding:clamp(16px,5vw,36px);background:#0a2329;box-shadow:0 20px 70px #0003;margin-top:22px}
-  button{border-radius:4px}button:disabled{opacity:.45}
-  #roles{display:grid;gap:12px;margin:20px 0}
-  #roles button{text-align:left;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:16px;background:#123538}
-  #roles button:hover{background:#1f504b}
-  #roles b{font:bold 21px serif}button span{color:#bee4d5;font-size:14px}
-  #notice{color:#ffcb95}#notice:empty{display:none}
-  #new{border-top:1px solid #40605a;padding-top:16px}
-  dialog{color:#ffe3ac;background:#0e3134;border:1px solid #bd9a61;padding:26px;max-width:min(360px,90vw)}
-  dialog::backdrop{background:#06151bcb}dialog footer{margin-top:22px}
+  main {width:min(100%,404px);text-shadow:0 2px 7px #02161e}
+  a,button{color:var(--jade);cursor:pointer;text-decoration:none;font:inherit}
+  a:hover,button:hover{filter:brightness(1.18)}
+  button{padding:0;background:none;border:none}
+  button:disabled{opacity:.6;cursor:wait}
+  :focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+  .home{position:absolute;right:4vw;top:28px;padding:8px 20px;background:#092630c9;border:1px solid #e9c389a8;color:var(--gold)}
+  .brand{font:bold 17px Georgia,serif;letter-spacing:5px;color:var(--gold);display:flex;align-items:center;gap:20px}
+  .brand svg{width:42px;height:42px}
+  h1{font:600 clamp(42px,5.5vw,70px)/1.26 "Songti SC","Noto Serif CJK SC",serif;letter-spacing:.08em;
+    margin:16px 0 18px;display:flex;gap:18px;align-items:center}
+  h1::after{content:'青墨';writing-mode:vertical-rl;font:normal 16px/1 serif;letter-spacing:3px;
+    background:#ad3923;border:1px solid #fcaa76;color:#ffebcc;padding:6px 5px 3px;transform:rotate(4deg);border-radius:3px}
+  .divider{display:flex;align-items:center;gap:10px;color:var(--gold);font-size:12px}
+  .divider::before,.divider::after{content:'';width:48px;height:1px;background:var(--gold)}
+  .divider::after{flex:1;background:linear-gradient(90deg,var(--gold),transparent)}
+  p,small,dt{color:var(--muted)}
+  p{margin:14px 0 20px}
+  form,#roles{display:grid;gap:12px}
+  label,.role{display:flex;gap:16px;align-items:center;background:#061e29de;border:1px solid #638780;
+    border-radius:3px;padding:0 18px;height:56px;font-size:17px}
+  label:focus-within,.role:hover{border-color:var(--gold);background:#104749e8}
+  input{color:var(--paper);background:none;font:inherit;border:none;min-width:0;flex:1;caret-color:var(--gold)}
+  input::placeholder{color:#9db6b3;font-size:15px}
+  input:focus-visible{outline:0}
+  .primary{width:100%;display:block;min-height:58px;margin:10px 0 0;color:#1d3535;
+    font:bold 21px serif;letter-spacing:5px;
+    clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 10px,100% calc(100% - 10px),calc(100% - 10px) 100%,10px 100%,0 calc(100% - 10px),0 10px);
+    background:linear-gradient(90deg,#f1ba6a,#ffeba1,#f1ba6a);
+    box-shadow:inset 0 0 0 1px #ffeac0,inset 0 0 0 3px #765333}
+  .sub{display:block;margin:16px auto 0}
+  aside,footer{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  aside{margin:14px 0 20px;color:var(--muted);overflow-wrap:anywhere}
+  .role{color:var(--paper);height:68px;text-align:left}
+  .role b{flex:1;font:600 19px serif;overflow-wrap:anywhere}
+  .role span{font-size:14px;color:var(--jade)}
+  .role i{font:20px Georgia;color:var(--gold)}
+  .role.empty{border-style:dashed; color:var(--muted)}
+  #new{margin-top:18px}
+  #profile dl{display:flex;gap:10px;align-items:center;border-block:1px solid #b5945f8c;padding:18px 0}
+  dd{margin:0 auto 0 0;font-size:19px;color:var(--gold)}
+  #identity{font-size:clamp(28px,4vw,42px);overflow-wrap:anywhere}
+  #notice{margin:14px 0 0;color:#ffbe98}
+  #notice:empty{display:none}
+  dialog{background:#0d2f37;color:var(--paper);border:1px solid var(--gold);padding:28px;width:min(90vw,425px)}
+  dialog::backdrop{background:#02141ca6}
+  dialog h2{margin:0;color:var(--gold)}
+  dialog .primary{width:auto;padding:0 16px;font-size:17px;letter-spacing:1px;min-height:42px;margin:0}
+  #world{position:fixed;inset:0;width:100%;height:100%;border:0;background:#07171e;z-index:10}
+  @media(max-width:730px){body{background-position:70% center;padding:90px 5vw 36px;justify-content:center}
+    main{padding:22px;background:#061d2adb;border:1px solid #d7ad738c}.role{gap:10px;padding:0 10px}.role b{font-size:16px}
+    .home{top:24px}.brand{font-size:14px}h1{font-size:38px}}
 </style>
+<a class="home" href="./">返回首页</a>
 <main>
-  <header><small>SwordMan　/　联网角色</small><a href="./">返回首页</a></header>
+  <div class="brand"><svg viewBox="0 0 44 44" aria-hidden="true">
+    <path fill="#165854" stroke="#edc882" d="M22 2 42 22 22 42 2 22Z"/>
+    <path fill="none" stroke="#8ae6d3" d="M22 6 38 22 22 38 6 22Z"/>
+    <path fill="#ffedcf" d="M22 2 25 9 24 23 20 23 19 9Z"/>
+    <path fill="#f0b968" d="M11 22H33V25H24V39H20V25H11Z"/><path fill="#ed674b" d="M22 20 26 24 22 28 18 24Z"/>
+  </svg>SWORDMAN</div>
   <div id="lobby">
-    <h1>青墨镇 · 一区</h1>
-    <form id="login" hidden>
-      <p>登录封测账号，创建或查看服务器角色。联网世界尚未开放。</p>
-      <label>封测账号<input name="username" required autocomplete="username"></label>
-      <label>密码<input name="password" type="password" required autocomplete="current-password"></label>
-      <button>登录江湖</button>
-    </form>
+    <h1 id="title">登录江湖</h1><div class="divider">◆</div>
+    <div id="auth">
+      <form id="login" hidden>
+        <p>青墨镇 · 一区　　桌面与网页共用账号</p>
+        <label>账 号<input name="username" required autocomplete="username" placeholder="请输入账号"></label>
+        <label>密 码<input name="password" type="password" required autocomplete="current-password" placeholder="请输入密码"></label>
+        <button class="primary">登录江湖</button>
+        <button type="button" class="sub" id="signup">初入江湖？　注册账号</button>
+      </form>
+      <form id="register" hidden>
+        <p>账号可使用英文字母、数字、下划线和短横线。</p>
+        <label>账 号<input name="username" required autocomplete="username" minlength="3" maxlength="32" placeholder="3–32 位"></label>
+        <label>密 码<input name="password" type="password" required autocomplete="new-password" minlength="12" placeholder="12–128 个字符"></label>
+        <label>确 认<input name="repeat" type="password" required autocomplete="new-password" placeholder="再次输入密码"></label>
+        <button class="primary">注册并登录</button>
+        <button type="button" class="sub" id="signin">已有账号？　返回登录</button>
+      </form>
+    </div>
     <div id="pick" hidden>
-      <aside><span id="user"></span><button id="logout">退出账号</button></aside>
-      <p>选择角色查看档案</p><div id="roles"></div>
-      <form id="new">
-        <label>新角色名号<input name="name" required placeholder="1–8 个汉字、英文字母或数字"></label>
-        <button>创建角色</button>
+      <aside><span>青墨镇 · 一区　<span id="user"></span></span><button id="logout">退出账号</button></aside>
+      <div id="roles"></div>
+      <form id="new" hidden>
+        <label>名 号<input name="name" required placeholder="1–8 个汉字、英文字母或数字"></label>
+        <button class="primary">创建角色</button>
+        <button type="button" id="cancel">取消</button>
       </form>
     </div>
     <p id="notice" role="status">正在连接角色服务…</p>
     <button hidden id="retry">重试</button>
   </div>
-  <dialog><h1>接管角色？</h1><p>角色正在其他客户端使用。接管后，原客户端会断开，已保存进度保留。</p>
-  <form method="dialog"><footer><button value="cancel">取消</button><button value="ok">确认接管</button></footer></form></dialog>
+  <dialog><h2>接管角色？</h2><p>角色正在其他客户端使用。接管后，原客户端会断开，已保存进度保留。</p>
+  <form method="dialog"><footer><button value="cancel">取消</button><button class="primary" value="ok">确认接管</button></footer></form></dialog>
   <section id="profile" hidden>
-    <h1 id="identity"></h1>
+    <h1 id="identity"></h1><div class="divider">◆</div>
     <aside><span id="status" role="status"></span><span id="latency"></span></aside>
     <dl><dt>等级</dt><dd id="level"></dd><dt>经验</dt><dd id="xp"></dd><dt>金币</dt><dd id="gold"></dd></dl>
-    <p>当前仅开放角色管理。联网世界尚未开放。</p>
-    <button id="back">返回角色选择</button>
+    <p>在游戏中按 Esc 打开设置，可返回角色选择。</p>
+    <button id="play" class="primary" disabled>进入江湖</button>
+    <button id="back" class="sub">返回角色选择</button>
   </section>
 </main>
 <script type="module">
@@ -73,7 +123,7 @@
     const response=await fetch('./api/'+route,{cache:'no-store',...(body?{method:'POST',headers:{'x-swordman':'1','content-type':'application/json'},body:JSON.stringify(body)}:{})});
     const value=await response.json().catch(()=>({}));
     if(!response.ok){
-      if(response.status===401){pick.hidden=true;login.hidden=false}
+      if(response.status===401)auth(false)
       throw Error(value.error||'服务暂不可用');
     }
     return value;
@@ -83,20 +133,46 @@
     pending=true;notice.textContent='';$('#retry').hidden=true;
     try{await work()}catch(e){
       lobby.hidden=false;profile.hidden=true;notice.textContent=e.message;
-      $('#retry').hidden=!login.hidden;
+      $('#retry').hidden=!login.hidden||!register.hidden||!pick.hidden;
     }finally{pending=false}
   }
+  const register=$('#register'), title=$('#title');
+  function auth(signup){
+    title.textContent=signup?'注册账号':'登录江湖';
+    pick.hidden=true;login.hidden=signup;register.hidden=!signup;notice.textContent='';
+    const form=signup?register:login;
+    (signup?login:register).reset();form.elements.username.focus();
+  }
+  $('#signup').onclick=()=>auth(true);
+  $('#signin').onclick=()=>auth(false);
+  register.onsubmit=e=>{e.preventDefault();task(async()=>{
+    const {username,password,repeat}=Object.fromEntries(new FormData(register));
+    if(password!==repeat)throw Error('两次密码不一致，请重新输入。');
+    const user=await api('register',{username,password});
+    register.reset();register.hidden=true;await showUser(user);
+  })};
+  function showSlots(){
+    title.textContent='选择角色';create.hidden=true;$('#roles').hidden=false;
+    notice.textContent='';create.reset()
+  }
+  $('#cancel').onclick=showSlots;
   async function roster(){
     const rows=await api('characters');
     const list=$('#roles');list.replaceChildren();
-    for(const row of rows){
-      const b=document.createElement('button'),title=document.createElement('b'),desc=document.createElement('span');
-      title.textContent=row.name+' · Lv.'+row.level;
-      desc.textContent='栏位 '+row.slot+'　'+(row.online?'在线 · 接管':'查看档案');
-      b.append(title,desc);b.onclick=()=>task(()=>enter(row));list.append(b);
+    for(const slot of [1,2,3]){
+      const row=rows.find(r=>r.slot===slot);
+      const b=document.createElement('button'),number=document.createElement('i'),name=document.createElement('b'),desc=document.createElement('span');
+      b.className=row?'role':'role empty';
+      number.textContent='0'+slot;
+      name.textContent=row?row.name:'创建新角色';
+      desc.textContent=row?'Lv.'+row.level+(row.online?' · 在线':' · '+row.gold+' 金'):'＋';
+      b.append(number,name,desc);list.append(b);
+      b.onclick=()=>{if(row){task(()=>enter(row));return}
+        freeSlot=slot;list.hidden=true;create.hidden=false;title.textContent='创建角色';
+        notice.textContent='';create.elements.name.focus();
+      };
     }
-    freeSlot=[1,2,3].find(i=>!rows.some(r=>r.slot===i));
-    create.hidden=!freeSlot;login.hidden=true;pick.hidden=false;
+    showSlots();login.hidden=true;register.hidden=true;pick.hidden=false;
   }
   async function showUser(user){
     $('#user').textContent=user.username;login.hidden=true;await roster();
@@ -113,7 +189,7 @@
   create.onsubmit=e=>{e.preventDefault();task(async()=>{
     await api('characters',{slot:freeSlot,name:create.elements.name.value});create.reset();await roster()
   })};
-  $('#logout').onclick=()=>task(async()=>{await api('logout',{});pick.hidden=true;login.hidden=false});
+  $('#logout').onclick=()=>task(async()=>{await api('logout',{});auth(false)});
   $('#retry').onclick=()=>task(home);
   async function enter(row, automatic=false){
     selected=row;let pass=await api('play',{id:row.id});
@@ -127,8 +203,14 @@
     if(!pass.ticket)throw Error('控制端已变更，请重新选择角色。');
     connect(pass.ticket,automatic);
   }
-  $('#back').onclick=()=>{selected=null;current?.close();current=null;task(home)};
+  function closeWorld(){
+    $('#world')?.remove();
+    delete globalThis.swordmanSession;
+    $('#play').disabled=true;
+  }
+  $('#back').onclick=()=>{closeWorld();selected=null;current?.close();current=null;task(home)};
 
+  let resumeWorld=false;
   function connect(ticket,automatic=false) {
     lobby.hidden=true;profile.hidden=false;
     $('#identity').textContent=selected.name;
@@ -155,7 +237,27 @@
         if(link.actor()!==selected.id){error='角色不匹配，请重新选择。';ws.close();return}
         ready=true;
         status.textContent='角色已连接';
-        ping();
+        const play=$('#play');
+        play.disabled=false;
+        play.onclick=()=>{
+          if(current!==ws || ws.readyState!==WebSocket.OPEN || play.disabled)return;
+          play.disabled=true;
+          status.textContent='正在入城…';
+          ws.send(JSON.stringify({kind:'Enter'}));
+        };
+        if(automatic && resumeWorld)play.click();
+        resumeWorld=false;ping();
+      }else if(link.tick>0n && !globalThis.swordmanSession){
+        globalThis.swordmanSession={
+          epoch:link.epoch,
+          receive:()=>link.take_frame(),
+          send:text=>{if(current===ws && ws.readyState===WebSocket.OPEN && ws.bufferedAmount<8192)ws.send(text)},
+          leave:()=>$('#back').click()
+        };
+        const game=document.createElement('iframe');
+        game.id='world';game.title='SwordMan · 联网江湖';
+        game.src='./index.html?online';
+        document.body.append(game);game.focus();
       }else if(link.pong===nonce){
         latency.textContent='往返 '+Math.round(last-pingAt)+' ms';
       }
@@ -167,10 +269,10 @@
     ws.onclose=event=>{
       clearInterval(timer);
       if(current!==ws)return;
-      current=null;
+      const playing=!!globalThis.swordmanSession;closeWorld();current=null;
       if(ready && !error && !automatic && event.code===1006){
         status.textContent='连接中断，正在重连…';
-        const lastRole=selected;
+        const lastRole=selected;resumeWorld=playing;
         setTimeout(()=>{if(selected===lastRole&&!current)task(()=>enter(selected,true))},1500);
         return;
       }

@@ -226,7 +226,10 @@ fn setup(region: Region, p: Progress, bag: Bag) -> (App, Entity) {
     app.edit_schedule(FixedUpdate, |schedule| {
         schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
     });
-    app.add_systems(Startup, (town::test_colliders, crate::terrain::colliders));
+    app.add_systems(
+        Startup,
+        (town::simulation_colliders, crate::terrain::colliders),
+    );
     let player = app
         .world_mut()
         .spawn((

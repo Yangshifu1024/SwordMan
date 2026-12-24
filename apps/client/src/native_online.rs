@@ -1,6 +1,7 @@
-//! Account and character sessions. Never loads a local game or save.
+//! Native account controls overlay the original game until the first server frame.
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
 use online::Link;
+mod lobby;
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex, mpsc},
@@ -36,26 +37,18 @@ fn valid_origin(value: &str) -> bool {
     }
 }
 
-pub fn run() {
+pub fn install(app: &mut App) {
     let (tx, rx) = mpsc::channel();
     let (feedback, letters) = mpsc::channel();
-    let leave = Arc::new(Mutex::new(false));
+    let leave = Arc::new(Mutex::new(Transport::default()));
     let shared = leave.clone();
     std::thread::spawn(move || worker(rx, feedback, shared));
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "SwordMan  ·  联网角色".into(),
-                resolution: (870, 570).into(),
-                ..default()
-            }),
-            ..default()
-        }))
-        .insert_resource(ClearColor(Color::srgb_u8(9, 30, 36)))
+    app.insert_resource(Bridge(leave))
         .insert_resource(Panel {
             tx,
             inbox: Mutex::new(letters),
-            leave,
+            register: false,
+            repeat: String::new(),
             step: Step::Account,
             user: String::new(),
             password: String::new(),
@@ -67,13 +60,18 @@ pub fn run() {
                 "此版本未接入联网服务，请使用正式客户端。".into()
             },
         })
-        .add_systems(Startup, setup)
-        .add_systems(Update, update)
-        .run();
+        .add_systems(PostStartup, lobby::setup)
+        .add_systems(Update, lobby::draw)
+        .add_systems(
+            PreUpdate,
+            update
+                .after(bevy::ui::UiSystems::Focus)
+                .before(crate::settings::MenuInput),
+        );
 }
 
 enum Command {
-    Login(String, String),
+    Login(String, String, bool),
     Create(u8, String),
     Select(String, Option<i32>),
     Logout,
@@ -81,11 +79,35 @@ enum Command {
 enum Event {
     Roster(Vec<Value>),
     Confirm(String, i32),
-    Connected(String),
+    Connected,
     Error(String),
     SignedOut,
 }
-type Shared = Arc<Mutex<bool>>;
+#[derive(Default)]
+struct Transport {
+    epoch: u32,
+    frame: String,
+    pending: Vec<String>,
+    leave: bool,
+}
+type Shared = Arc<Mutex<Transport>>;
+#[derive(Resource)]
+pub(crate) struct Bridge(Shared);
+impl Bridge {
+    pub fn leave(&self) {
+        self.0.lock().unwrap().leave = true;
+    }
+    pub fn frame(&self) -> (u32, String) {
+        let mut t = self.0.lock().unwrap();
+        (t.epoch, std::mem::take(&mut t.frame))
+    }
+    pub fn send(&self, msg: String) {
+        let mut t = self.0.lock().unwrap();
+        if t.epoch > 0 && t.pending.len() < 64 {
+            t.pending.push(msg);
+        }
+    }
+}
 type Result<T> = std::result::Result<T, String>;
 
 struct Api {
@@ -132,9 +154,9 @@ impl Api {
         leave: &Shared,
     ) -> Result<Event> {
         match cmd {
-            Command::Login(username, password) => {
+            Command::Login(username, password, register) => {
                 self.request(
-                    "login",
+                    if register { "register" } else { "login" },
                     Some(json!({ "username":username, "password":password })),
                 )?;
             }
@@ -176,7 +198,7 @@ impl Api {
             _ => return Err("不支持的连接".into()),
         };
         stream
-            .set_read_timeout(Some(Duration::from_millis(100)))
+            .set_read_timeout(Some(Duration::from_millis(8)))
             .map_err(|_| "连接错误")?;
         stream
             .set_write_timeout(Some(Duration::from_secs(3)))
@@ -195,10 +217,19 @@ impl Api {
                     link.receive(text.as_str())?;
                     last = Instant::now();
                     if !ready {
-                        *leave.lock().unwrap() = false;
-                        out.send(Event::Connected(link.actor()))
+                        *leave.lock().unwrap() = Transport::default();
+                        ws.send(Message::text(r#"{"kind":"Enter"}"#))
                             .map_err(|_| closed)?;
                         ready = true;
+                    }
+                    let data = link.take_frame();
+                    if !data.is_empty() {
+                        let mut t = leave.lock().unwrap();
+                        if t.epoch == 0 {
+                            out.send(Event::Connected).map_err(|_| closed)?;
+                        }
+                        t.epoch = link.epoch;
+                        t.frame = data;
                     }
                 }
                 Ok(Message::Close(_)) => return Err(closed.into()),
@@ -216,7 +247,14 @@ impl Api {
             if !ready {
                 continue;
             }
-            if *leave.lock().unwrap() {
+            let (stop, pending) = {
+                let mut t = leave.lock().unwrap();
+                (t.leave, std::mem::take(&mut t.pending))
+            };
+            for msg in pending {
+                ws.send(Message::text(msg)).map_err(|_| closed)?;
+            }
+            if stop {
                 let _ = ws.close(None);
                 return Ok(());
             }
@@ -253,6 +291,7 @@ fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, leave: Shared) {
                 Event::Error(reason)
             }
         };
+        *leave.lock().unwrap() = Transport::default();
         if tx.send(event).is_err() {
             break;
         }
@@ -263,17 +302,19 @@ fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, leave: Shared) {
 enum Step {
     Account,
     Password,
+    Repeat,
     Pick,
     Create(u8),
     Confirm(String, i32),
     Waiting,
-    Connected(String),
+    Connected,
 }
 #[derive(Resource)]
 struct Panel {
     tx: mpsc::Sender<Command>,
     inbox: Mutex<mpsc::Receiver<Event>>,
-    leave: Shared,
+    register: bool,
+    repeat: String,
     step: Step,
     user: String,
     password: String,
@@ -292,14 +333,20 @@ impl Panel {
     fn input(&mut self, key: KeyCode, chars: &str) {
         use KeyCode::*;
         match self.step.clone() {
-            Step::Account | Step::Password | Step::Create(_) => {
+            Step::Account | Step::Password | Step::Repeat | Step::Create(_) => {
                 if key == Enter || key == NumpadEnter || key == Tab {
                     match self.step {
                         Step::Account => self.step = Step::Password,
-                        Step::Password if key == Tab => self.step = Step::Account,
-                        Step::Password => {
+                        Step::Password if self.register => self.step = Step::Repeat,
+                        Step::Password | Step::Repeat if key == Tab => self.step = Step::Account,
+                        Step::Repeat if self.password != self.repeat => {
+                            self.notice = "两次密码不一致，请重新输入".into();
+                            self.repeat.clear();
+                        }
+                        Step::Password | Step::Repeat => {
+                            self.repeat.clear();
                             let password = std::mem::take(&mut self.password);
-                            self.send(Command::Login(self.user.clone(), password));
+                            self.send(Command::Login(self.user.clone(), password, self.register));
                         }
                         Step::Create(slot) => self.send(Command::Create(slot, self.name.clone())),
                         _ => (),
@@ -313,11 +360,14 @@ impl Panel {
                         Step::Account
                     };
                     self.password.clear();
+                    self.repeat.clear();
+                    self.register = false;
                     return;
                 }
                 let field = match self.step {
                     Step::Account => &mut self.user,
                     Step::Password => &mut self.password,
+                    Step::Repeat => &mut self.repeat,
                     _ => &mut self.name,
                 };
                 if key == Backspace {
@@ -352,97 +402,9 @@ impl Panel {
                 Escape => self.step = Step::Pick,
                 _ => (),
             },
-            Step::Connected(_) if key == Escape => {
-                *self.leave.lock().unwrap() = true;
-                self.step = Step::Waiting;
-            }
             _ => (),
         }
     }
-    fn description(&self) -> String {
-        let mut body = match &self.step {
-            Step::Account | Step::Password => format!(
-                "封测账号　{} {}\n\n登录密码　{} {}\n\nEnter 下一步或登录　·　Tab 切换输入",
-                if self.step == Step::Account {
-                    "▶"
-                } else {
-                    " "
-                },
-                self.user,
-                if self.step == Step::Password {
-                    "▶"
-                } else {
-                    " "
-                },
-                "•".repeat(self.password.chars().count())
-            ),
-            Step::Pick => {
-                let mut lines = "青墨镇 · 一区　　按数字键查看角色档案\n\n".to_string();
-                for slot in 1..=3 {
-                    let label = self.roles.iter().find(|r| r["slot"] == slot).map_or(
-                        "创建新角色".to_owned(),
-                        |r| {
-                            format!(
-                                "{}　Lv.{}　{}",
-                                r["name"].as_str().unwrap_or_default(),
-                                r["level"],
-                                if r["online"] == true { "在线" } else { "" }
-                            )
-                        },
-                    );
-                    lines += &format!("[ {slot} ]　{label}\n");
-                }
-                lines + "\nEsc 退出账号"
-            }
-            Step::Create(slot) => format!(
-                "栏位 {slot}　·　新角色\n\n名号　{}\n\nEnter 创建　·　Esc 返回",
-                self.name
-            ),
-            Step::Confirm(_, _) => {
-                "角色正在另一客户端使用。\n确认接管后原连接将断开。\n\nEnter 确认接管　·　Esc 取消"
-                    .into()
-            }
-            Step::Waiting => "正在连接…".into(),
-            Step::Connected(id) => {
-                let Some(role) = self.roles.iter().find(|r| r["id"] == *id) else {
-                    return "未找到角色，按 Esc 返回".into();
-                };
-                format!(
-                    "{}　Lv.{}\n\n经验　{}　　金币　{}\n\n角色已连接，联网世界尚未开放。\nEsc 返回角色选择",
-                    role["name"].as_str().unwrap_or_default(),
-                    role["level"],
-                    role["xp"].as_str().unwrap_or("0"),
-                    role["gold"].as_str().unwrap_or("0")
-                )
-            }
-        };
-        if !self.notice.is_empty() {
-            body += &format!("\n\n{}", self.notice);
-        }
-        format!("剑　／　联网角色\n\n{body}")
-    }
-}
-
-fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
-    cmd.spawn(Camera2d);
-    let font = fonts.add(Font::from_bytes(
-        include_bytes!("../../../packaging/web/NotoSansSC-Regular.ttf").to_vec(),
-    ));
-    cmd.spawn((
-        Text::default(),
-        TextFont {
-            font: FontSource::Handle(font),
-            font_size: FontSize::Px(20.),
-            ..default()
-        },
-        TextColor(Color::srgb_u8(250, 222, 165)),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(55.),
-            top: px(60.),
-            ..default()
-        },
-    ));
 }
 #[derive(bevy::ecs::system::SystemParam)]
 struct Keyboard<'w, 's> {
@@ -454,7 +416,9 @@ fn update(
     mut panel: ResMut<Panel>,
     mut keyboard: Keyboard,
     mut window: Single<&mut Window>,
-    mut text: Single<&mut Text>,
+    buttons: Query<(&lobby::Control, &bevy::ui::RelativeCursorPosition)>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
 ) {
     let messages: Vec<_> = panel.inbox.lock().unwrap().try_iter().collect();
     for msg in messages {
@@ -462,9 +426,10 @@ fn update(
         match msg {
             Event::SignedOut => {
                 panel.step = Step::Account;
+                panel.register = false;
                 panel.roles.clear()
             }
-            Event::Connected(id) => panel.step = Step::Connected(id),
+            Event::Connected => panel.step = Step::Connected,
             Event::Confirm(id, epoch) => panel.step = Step::Confirm(id, epoch),
             Event::Roster(rows) => {
                 panel.roles = rows;
@@ -474,7 +439,7 @@ fn update(
         }
     }
     use bevy::window::Ime;
-    let editing = matches!(panel.step, Step::Create(_) | Step::Password);
+    let editing = matches!(panel.step, Step::Create(_) | Step::Password | Step::Repeat);
     if window.ime_enabled != editing {
         window.ime_enabled = editing;
         window.ime_position = Vec2::new(145., 230.);
@@ -503,5 +468,13 @@ fn update(
     {
         panel.input(ev.key_code, ev.text.as_deref().unwrap_or_default());
     }
-    text.set_if_neq(Text::new(panel.description()));
+    if panel.step != Step::Connected {
+        if mouse.just_pressed(MouseButton::Left)
+            && let Some((control, _)) = buttons.iter().find(|(_, c)| c.cursor_over)
+        {
+            panel.click(*control);
+        }
+        keys.reset_all();
+        mouse.reset_all();
+    }
 }

@@ -18,6 +18,7 @@ pub(super) enum Action {
     Graphics,
     Sound,
     Restart,
+    Characters,
     Quit,
     CancelQuit,
     ConfirmExit,
@@ -66,6 +67,7 @@ pub struct Menu {
     focus: Action,
     notice: Notice,
     in_court: bool,
+    online: bool,
     restart: bool,
 }
 
@@ -84,6 +86,7 @@ impl Default for Menu {
             focus: Resume,
             notice: default(),
             in_court: false,
+            online: false,
             restart: false,
         }
     }
@@ -147,10 +150,11 @@ impl Menu {
     }
 
     fn navigate(&mut self, dx: i32, dy: i32) {
-        let sidebar: &[Action] = if self.in_court {
-            &[Resume, Keyboard, Graphics, Sound, Restart, Quit]
-        } else {
-            &[Resume, Keyboard, Graphics, Sound, Quit]
+        let sidebar: &[Action] = match (self.in_court, self.online) {
+            (true, true) => &[Resume, Keyboard, Graphics, Sound, Restart, Characters, Quit],
+            (false, true) => &[Resume, Keyboard, Graphics, Sound, Characters, Quit],
+            (true, false) => &[Resume, Keyboard, Graphics, Sound, Restart, Quit],
+            (false, false) => &[Resume, Keyboard, Graphics, Sound, Quit],
         };
         if let Some(index) = sidebar.iter().position(|a| *a == self.focus) {
             if dy != 0 {
@@ -238,7 +242,11 @@ type MenuInput<'w, 's> = (
 
 pub(super) fn input(
     mut menu: ResMut<Menu>,
-    (mut prefs, path): (ResMut<Settings>, Option<Res<Store>>),
+    (mut prefs, path, net): (
+        ResMut<Settings>,
+        Option<Res<Store>>,
+        Option<ResMut<crate::multiplayer::Network>>,
+    ),
     mut clock: ResMut<Time<Virtual>>,
     visit: Single<&Visit, With<LocalPlayer>>,
     (keys, controls, mouse, window): MenuInput,
@@ -266,6 +274,7 @@ pub(super) fn input(
     if !menu.open {
         if shortcut || (esc && !visit.map) {
             menu.open = true;
+            menu.online = net.is_some();
             menu.in_court = matches!(visit.scene, Scene::Court(_));
             menu.draft = *prefs;
             menu.unmuted = Settings::default().volumes;
@@ -424,6 +433,12 @@ pub(super) fn input(
                 Notice::Changed
             };
         }
+        Characters => {
+            if let Some(mut net) = net {
+                menu.close(&mut clock);
+                net.leaving = true;
+            }
+        }
         Quit => menu.quit_from = Some(QuitOrigin::Menu),
         ConfirmExit | CancelQuit => {}
         Bind(i) => {
@@ -483,6 +498,7 @@ pub(super) enum Pane {
     Video,
     Audio,
     CourtOnly,
+    OnlineOnly,
 }
 #[derive(Component)]
 pub(super) struct Panel;
@@ -625,7 +641,7 @@ impl Style {
                 en,
                 if matches!(
                     action,
-                    Resume | Keyboard | Graphics | Sound | Restart | Quit | Apply
+                    Resume | Keyboard | Graphics | Sound | Restart | Characters | Quit | Apply
                 ) {
                     16.
                 } else {
@@ -905,6 +921,15 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                             .with_children(|r| {
                                 s.button(r, (Restart, "重新演武", "Restart court"), 158., 39.);
                             });
+                        c.spawn((Pane::OnlineOnly, row(158., 39.)))
+                            .with_children(|r| {
+                                s.button(
+                                    r,
+                                    (Characters, "返回角色选择", "Change character"),
+                                    158.,
+                                    39.,
+                                );
+                            });
                     });
                     line(nav, 146.);
                     s.button(nav, (Quit, "退出游戏", "Quit game"), 158., 40.);
@@ -1017,6 +1042,7 @@ pub(super) fn draw(
             Pane::Video => menu.page == Page::Video,
             Pane::Audio => menu.page == Page::Audio,
             Pane::CourtOnly => menu.in_court,
+            Pane::OnlineOnly => menu.online,
         };
         let target = if visible {
             Display::Flex
@@ -1162,7 +1188,7 @@ pub(super) fn draw(
                     Notice::Hint
                         if matches!(
                             menu.focus,
-                            Resume | Keyboard | Graphics | Sound | Restart | Quit
+                            Resume | Keyboard | Graphics | Sound | Restart | Characters | Quit
                         ) =>
                     {
                         tr(
@@ -1247,6 +1273,24 @@ mod tests {
         });
         let player = app.world_mut().spawn((LocalPlayer, Visit::start())).id();
         (app, player)
+    }
+
+    #[test]
+    fn character_switch_is_online_only_and_resumes_the_client_clock() {
+        use crate::multiplayer::Network;
+        let (mut app, _) = menu_app();
+        app.init_resource::<Network>();
+        press(&mut app, KeyCode::F8);
+        assert!(!app.world().resource::<Network>().leaving);
+        press(&mut app, Escape);
+        for _ in 0..4 {
+            press(&mut app, ArrowDown);
+        }
+        assert_eq!(app.world().resource::<Menu>().focus, Characters);
+        press(&mut app, Enter);
+        assert!(app.world().resource::<Network>().leaving);
+        assert!(!app.world().resource::<Menu>().open);
+        assert!(!app.world().resource::<Time<Virtual>>().is_paused());
     }
 
     #[test]

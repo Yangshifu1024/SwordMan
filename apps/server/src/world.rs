@@ -1,0 +1,167 @@
+//! One headless instance of the shipped simulation per server. It runs on its
+//! own clock, independently of socket readers and PostgreSQL. Only this process
+//! owns sessions and credentials. Never forward raw player messages to the pipe.
+use protocol::{
+    ErrorCode,
+    world::{Change, Command, Update},
+};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead, BufReader, Write},
+    process::{Command as Process, Stdio},
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
+
+type Output = watch::Sender<Option<Arc<Update>>>;
+type Event = (Command, Option<Output>);
+#[derive(Default)]
+pub struct Host(Mutex<Option<mpsc::SyncSender<Event>>>);
+pub struct Seat {
+    actor: u64,
+    epoch: u32,
+    tx: mpsc::SyncSender<Event>,
+    pub rx: watch::Receiver<Option<Arc<Update>>>,
+}
+impl Host {
+    pub fn join(&self, cmd: Command) -> Result<Seat, ErrorCode> {
+        let mut host = self.0.lock().map_err(|_| ErrorCode::Unavailable)?;
+        let (output, rx) = watch::channel(None);
+        let actor = cmd.actor;
+        let epoch = cmd.epoch;
+        let mut event = (cmd, Some(output));
+        if let Some(tx) = host.as_ref() {
+            match tx.try_send(event) {
+                Ok(()) => {
+                    return Ok(Seat {
+                        actor,
+                        epoch,
+                        tx: tx.clone(),
+                        rx,
+                    });
+                }
+                Err(mpsc::TrySendError::Full(_)) => return Err(ErrorCode::Unavailable),
+                Err(mpsc::TrySendError::Disconnected(e)) => event = e,
+            }
+        }
+        let (tx, events) = mpsc::sync_channel(512);
+        tx.try_send(event).map_err(|_| ErrorCode::Unavailable)?;
+        std::thread::Builder::new()
+            .name("simulation".into())
+            .spawn(move || {
+                if let Err(err) = run(events) {
+                    eprintln!("world stopped: {err}");
+                }
+            })
+            .map_err(|_| ErrorCode::Unavailable)?;
+        *host = Some(tx.clone());
+        Ok(Seat {
+            actor,
+            epoch,
+            tx,
+            rx,
+        })
+    }
+}
+impl Seat {
+    pub fn send(&self, change: Change) -> Result<(), ErrorCode> {
+        self.tx
+            .try_send((
+                Command {
+                    actor: self.actor,
+                    epoch: self.epoch,
+                    change,
+                },
+                None,
+            ))
+            .map_err(|_| ErrorCode::Unavailable)
+    }
+}
+
+fn run(events: mpsc::Receiver<Event>) -> io::Result<()> {
+    let path = std::env::var_os("SWORDMAN_WORLD")
+        .map(std::path::PathBuf::from)
+        .unwrap_or(std::env::current_exe()?.with_file_name(if cfg!(windows) {
+            "swordman.exe"
+        } else {
+            "swordman"
+        }));
+    let mut child = Process::new(path)
+        .arg("--world-worker")
+        .env_remove("DATABASE_URL")
+        .env_remove("POSTGRES_PASSWORD")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let result = exchange(events, &mut input, &mut output);
+    drop(input);
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+fn exchange(
+    events: mpsc::Receiver<Event>,
+    input: &mut impl Write,
+    output: &mut impl BufRead,
+) -> io::Result<()> {
+    let mut seats = BTreeMap::<u64, (u32, Output)>::new();
+    let mut line = String::new();
+    let mut next = Instant::now();
+    let period = Duration::from_secs_f64(1. / game_core::TICK_HZ as f64);
+    loop {
+        let mut commands = vec![];
+        seats.retain(|&actor, (epoch, sink)| {
+            if !sink.is_closed() {
+                return true;
+            }
+            commands.push(Command {
+                actor,
+                epoch: *epoch,
+                change: Change::Leave,
+            });
+            false
+        });
+        let first = if seats.is_empty() && commands.is_empty() {
+            match events.recv() {
+                Ok(event) => {
+                    next = Instant::now();
+                    Some(event)
+                }
+                Err(_) => return Ok(()),
+            }
+        } else {
+            None
+        };
+        for (cmd, sink) in first.into_iter().chain(events.try_iter()).take(512) {
+            if let Some(sink) = sink {
+                if seats.get(&cmd.actor).is_some_and(|(e, _)| *e >= cmd.epoch) {
+                    continue;
+                }
+                seats.insert(cmd.actor, (cmd.epoch, sink));
+            }
+            commands.push(cmd);
+        }
+        serde_json::to_writer(&mut *input, &commands)?;
+        input.write_all(b"\n")?;
+        input.flush()?;
+        line.clear();
+        if output.read_line(&mut line)? == 0 {
+            return Err(io::Error::other("worker exited"));
+        }
+        for state in serde_json::from_str::<Vec<Update>>(&line)? {
+            if let Some((epoch, sink)) = seats.get(&state.actor)
+                && *epoch == state.epoch
+            {
+                sink.send_replace(Some(Arc::new(state)));
+            }
+        }
+        next += period;
+        if next.elapsed() > period * 5 {
+            next = Instant::now();
+        }
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+}

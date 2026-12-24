@@ -40,7 +40,7 @@ fn login(path: &Path) -> App {
     let mut app = simulation();
     app.init_resource::<Panels>()
         .init_resource::<Menu>()
-        .add_systems(Startup, (town::test_colliders, terrain::colliders));
+        .add_systems(Startup, (town::simulation_colliders, terrain::colliders));
     save::install_session(&mut app, session);
     waypoints::install(&mut app);
     app.world_mut().spawn((

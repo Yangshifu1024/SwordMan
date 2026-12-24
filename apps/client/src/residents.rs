@@ -761,7 +761,7 @@ mod tests {
             input::{Actions, InputQueue, PlayerCommand},
         };
         let mut app = crate::tests::simulation();
-        app.add_systems(Startup, crate::town::test_colliders);
+        app.add_systems(Startup, crate::town::simulation_colliders);
         let players = Npc::ALL.map(|npc| {
             let goal = npc.position();
             assert!(!Visit::entrance(goal) && Region::near_gate(goal).is_none());

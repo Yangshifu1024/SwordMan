@@ -31,11 +31,18 @@ jobs:
           name: SwordMan-web.zip
           path: dist
           skip-decompress: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: SwordMan-linux-amd64.deb
+          path: dist
+          skip-decompress: true
       - uses: actions/setup-node@v6
         with:
           node-version: 24
       - name: Validate artifacts and container without production credentials
         run: |
+          dpkg-deb -x dist/SwordMan-linux-amd64.deb "$RUNNER_TEMP/linux"
+          install -m755 "$RUNNER_TEMP/linux/usr/bin/swordman" target/deploy/swordman
           unzip -q dist/SwordMan-web.zip -d target/web
           chmod +x target/deploy/server
           npm ci --prefix deploy/cloudflare --ignore-scripts

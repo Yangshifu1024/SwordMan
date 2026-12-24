@@ -8,7 +8,7 @@ use bevy::prelude::*;
 #[cfg(test)]
 use std::f32::consts::TAU;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Guard,
     Wolf,
@@ -136,7 +136,7 @@ impl Kind {
 }
 
 /// Packs share an alert. Crossing groups does not relay it to the next pack.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Home {
     region: Region,
     pub(crate) pos: Vec2,

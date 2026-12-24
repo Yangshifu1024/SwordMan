@@ -317,7 +317,7 @@ fn compare_replay() {
     let mut app = crate::tests::simulation();
     app.add_systems(
         Startup,
-        (crate::town::test_colliders, crate::terrain::colliders),
+        (crate::town::simulation_colliders, crate::terrain::colliders),
     )
     .edit_schedule(FixedUpdate, |s| {
         s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());

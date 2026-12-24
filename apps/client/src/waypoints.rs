@@ -276,6 +276,18 @@ fn observe(
         return;
     }
     let (h, v, q, p, pilot) = *local;
+    observe_actor(&mut travel, (h, v, q, p), pilot.enabled(), &arenas, |msg| {
+        panels.notify(msg)
+    });
+}
+
+pub(crate) fn observe_actor(
+    travel: &mut Travel,
+    (h, v, q, p): (&Hero, &Visit, &Quests, &Progress),
+    automatic: bool,
+    arenas: &Arenas,
+    mut notify: impl FnMut(String),
+) {
     if travel.tour {
         // A court has no travel marker. It can be an origin, never a destination.
         travel.source = Some(v.scene);
@@ -302,22 +314,22 @@ fn observe(
     travel.tick(hostile);
     if travel
         .discovery
-        .arrive(v.scene, near && !pilot.enabled() && h.combat.life > 0)
+        .arrive(v.scene, near && !automatic && h.combat.life > 0)
         && !v.in_town()
     {
-        panels.notify(format!("路标已开通    {}", point.name));
+        notify(format!("路标已开通    {}", point.name));
     }
     if let Scene::Field(r) = v.scene
         && h.combat.life > 0
         && travel.discovery.explore(r, v.position(h))
     {
         let (kind, level) = r.leader();
-        panels.notify(format!("发现领地    {}  Lv.{level}", kind.name()));
+        notify(format!("发现领地    {}  Lv.{level}", kind.name()));
     }
     travel.level = p.level;
     travel.north = q.north_open();
     travel.source = near.then_some(v.scene);
-    travel.restriction = if pilot.enabled() {
+    travel.restriction = if automatic {
         Some("请先停止挂机")
     } else if h.combat.life <= 0 {
         Some("败北后无法传送")
@@ -338,6 +350,7 @@ type Passenger<'a> = (
     &'a mut Pilot,
 );
 fn transfer(
+    mut net: Option<ResMut<crate::multiplayer::Network>>,
     mut t: ResMut<Travel>,
     actor: Single<Passenger, With<LocalPlayer>>,
     mut arenas: ResMut<Arenas>,
@@ -351,46 +364,29 @@ fn transfer(
         t.cancel();
         return;
     }
-    let invalid_departure = !t.tour
-        && (t.source != Some(v.scene)
-            || !Point::at(v.scene).is_some_and(|a| a.near(v.position(&h)))
-            || !h.grounded
-            || h.combat.swing.is_some()
-            || h.recall.ticks > 0
-            || pilot.enabled());
-    if t.blocked(s).is_some()
-        || invalid_departure
-        || h.combat.life <= 0
-        || p.level < s.home().coach_level()
-        || s == Scene::Field(Region::Gorge) && !q.north_open()
-    {
-        t.cancel();
-        panels.notify("传送条件已改变，请重新确认".into());
-        return;
-    }
     if matches!(s, Scene::Field(_)) && t.prepared != Some(s) {
         return;
     }
     t.cancel();
-    let Some(point) = Point::at(s) else { return };
-    let pos = point.pos;
+    let point = match destination(&t, s, (&h, &v, q, p), pilot.enabled(), &mut arenas) {
+        Ok(point) => point,
+        Err(error) => {
+            panels.notify(error.into());
+            return;
+        }
+    };
+    if let Some(net) = net.as_deref_mut() {
+        net.operations
+            .push(crate::multiplayer::Operation::Waypoint(s));
+        v.map = false;
+        return;
+    }
     let city = s.home();
     let region = if let Scene::Field(r) = s {
         Some(r)
     } else {
         None
     };
-    if !point.near(pos)
-        || !crate::town::arrivals_clear(city.scene(), city.arrival())
-        || arenas
-            .get_mut(s)
-            .mobs
-            .iter()
-            .any(|m| m.hp > 0 && (m.pos.xz() - s.origin().xz()).distance_squared(pos) < 4.)
-    {
-        panels.notify("落点受阻，请稍后重试".into());
-        return;
-    }
     if let Some(session) = session.as_deref_mut() {
         let mut next = crate::services::snapshot(c, &h, &v, p, b, q, Some(session));
         next.leader_waits = arenas.leader_waits();
@@ -409,16 +405,58 @@ fn transfer(
     if t.tour && pilot.enabled() {
         pilot.stop("巡览传送，已停止挂机");
     }
-    h.relocate(match region {
-        Some(r) => Hero::field(r, pos),
-        None => Hero::in_city(s, pos),
+    arrive(&mut t, &mut h, &mut v, point);
+    panels.notify(format!("抵达    {}", point.name));
+}
+
+pub(crate) fn destination(
+    t: &Travel,
+    s: Scene,
+    (h, v, q, p): (&Hero, &Visit, &Quests, &Progress),
+    automatic: bool,
+    arenas: &mut Arenas,
+) -> Result<Point, &'static str> {
+    let invalid_departure = !t.tour
+        && (t.source != Some(v.scene)
+            || !Point::at(v.scene).is_some_and(|a| a.near(v.position(h)))
+            || !h.grounded
+            || h.combat.swing.is_some()
+            || h.recall.ticks > 0
+            || automatic);
+    if t.blocked(s).is_some()
+        || invalid_departure
+        || h.combat.life <= 0
+        || p.level < s.home().coach_level()
+        || s == Scene::Field(Region::Gorge) && !q.north_open()
+    {
+        return Err("传送条件已改变，请重新确认");
+    }
+    let point = Point::at(s).ok_or("此处未开放")?;
+    let pos = point.pos;
+    let city = s.home();
+    if !point.near(pos)
+        || !crate::town::arrivals_clear(city.scene(), city.arrival())
+        || arenas
+            .get_mut(s)
+            .mobs
+            .iter()
+            .any(|m| m.hp > 0 && (m.pos.xz() - s.origin().xz()).distance_squared(pos) < 4.)
+    {
+        return Err("落点受阻，请稍后重试");
+    }
+    Ok(point)
+}
+pub(crate) fn arrive(t: &mut Travel, h: &mut Hero, v: &mut Visit, point: Point) {
+    let s = point.scene;
+    h.relocate(match s {
+        Scene::Field(r) => Hero::field(r, point.pos),
+        _ => Hero::in_city(s, point.pos),
     });
     *v = Visit {
         scene: s,
         ..default()
     };
     t.source = Some(s);
-    panels.notify(format!("抵达    {}", point.name));
 }
 
 // Inlaid compass rose surrounded by eight short brass waymarks. Keep the
@@ -651,7 +689,7 @@ fn tour_app() -> (App, Entity) {
     app.add_plugins(input::LocalControls)
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Panels>()
-        .add_systems(Startup, (town::test_colliders, terrain::colliders));
+        .add_systems(Startup, (town::simulation_colliders, terrain::colliders));
     input::start_in_town(&mut app);
     save::install_tour(&mut app);
     install(&mut app);

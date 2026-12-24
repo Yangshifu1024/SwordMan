@@ -357,7 +357,7 @@ fn run_from(r: Region, goal: u32, initial: u32, mode: Mode, startup: (Profile, V
     app.edit_schedule(FixedUpdate, |s| {
         s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
     });
-    app.add_systems(Startup, (town::test_colliders, terrain::colliders))
+    app.add_systems(Startup, (town::simulation_colliders, terrain::colliders))
         .insert_resource(session);
     let mut h = Hero::field(r, anchor);
     h.combat.life = profile.life;

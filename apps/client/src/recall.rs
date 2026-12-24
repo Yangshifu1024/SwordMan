@@ -9,11 +9,12 @@ use crate::{
 use bevy::prelude::*;
 
 pub const TICKS: u16 = 300;
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Recall {
     pub ticks: u16,
     pub landing: u8,
     start_life: i32,
+    #[serde(skip)]
     pub notice: Option<&'static str>,
 }
 

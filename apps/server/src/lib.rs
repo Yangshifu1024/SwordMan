@@ -3,6 +3,7 @@ mod admin;
 mod auth;
 mod characters;
 mod routes;
+mod world;
 use characters::Lease;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
@@ -29,6 +30,7 @@ use tokio::{
 };
 
 struct Hub {
+    world: world::Host,
     db: Option<PgPool>,
 
     slots: Arc<Semaphore>,
@@ -81,6 +83,7 @@ pub fn application(db: Option<PgPool>) -> Router {
         )
         .route("/ws", get(upgrade))
         .with_state(Arc::new(Hub {
+            world: Default::default(),
             db: db.clone(),
 
             slots: Arc::new(Semaphore::new(128)),
@@ -119,7 +122,7 @@ async fn upgrade(
         .max_frame_size(MAX_BYTES)
         .on_upgrade(move |mut socket| async move {
             let token = auth::from_cookie(&headers, false);
-            if let Err(code) = run(&mut socket, hub.db.as_ref(), token).await {
+            if let Err(code) = run(&mut socket, &hub, token).await {
                 send(&mut socket, Reply::Error { code }).await;
                 let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
             }
@@ -146,11 +149,7 @@ fn decode(message: Message) -> Result<Request, ErrorCode> {
     serde_json::from_str(&text).map_err(|_| ErrorCode::Malformed)
 }
 
-async fn run(
-    socket: &mut WebSocket,
-    db: Option<&PgPool>,
-    token: Option<Vec<u8>>,
-) -> Result<(), ErrorCode> {
+async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Result<(), ErrorCode> {
     let first = timeout(Duration::from_secs(5), socket.recv())
         .await
         .map_err(|_| ErrorCode::Timeout)?;
@@ -163,13 +162,24 @@ async fn run(
     if version != VERSION {
         return Err(ErrorCode::Version);
     }
-    let lease = Lease::acquire(db.ok_or(ErrorCode::Unavailable)?, &ticket, token).await?;
-    let result = connected(socket, &lease).await;
+    let mut lease = Lease::acquire(
+        hub.db.as_ref().ok_or(ErrorCode::Unavailable)?,
+        &ticket,
+        token,
+    )
+    .await?;
+    let result = connected(socket, &mut lease, &hub.world).await;
     lease.release().await;
     result
 }
 
-async fn connected(socket: &mut WebSocket, lease: &Lease) -> Result<(), ErrorCode> {
+async fn connected(
+    socket: &mut WebSocket,
+    lease: &mut Lease,
+    world: &world::Host,
+) -> Result<(), ErrorCode> {
+    let mut seat: Option<world::Seat> = None;
+    let mut sequence = 0;
     if !send(socket, lease.welcome()).await {
         return Ok(());
     }
@@ -184,6 +194,16 @@ async fn connected(socket: &mut WebSocket, lease: &Lease) -> Result<(), ErrorCod
             _ = clock.tick() => {
                 if last.elapsed() >= Duration::from_secs(15) {return Err(ErrorCode::Timeout);}
                 lease.renew().await?;continue;
+            }
+            update=async {
+                let Some(current)=seat.as_mut() else {return std::future::pending().await};
+                current.rx.changed().await.map_err(|_|ErrorCode::Expired)?;
+                let latest=current.rx.borrow_and_update().clone();
+                latest.ok_or(ErrorCode::Unavailable)
+            } => {
+                let frame=update?;
+                lease.checkpoint(&frame.saved).await?;
+                Reply::Frame{epoch:frame.epoch,tick:frame.tick,ack:frame.ack,data:frame.data.clone()}
             }
             message = socket.recv() => {
                 let Some(Ok(message)) = message else {return Ok(())};
@@ -202,7 +222,20 @@ async fn connected(socket: &mut WebSocket, lease: &Lease) -> Result<(), ErrorCod
                 match decode(message)? {
                     Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
                     Request::Ping {nonce} => Reply::Pong {nonce},
-                    Request::Intent(_) => return Err(ErrorCode::Unsupported),
+                    Request::Enter if seat.is_none()=> {seat=Some(world.join(lease.entry())?);continue;}
+                    Request::Enter=>return Err(ErrorCode::Unsupported),
+                    Request::Intent(intent)=> {
+                        if !intent.valid_for(lease.epoch as u32, sequence) {return Err(ErrorCode::InvalidIntent);}
+                        sequence=intent.sequence;
+                        seat.as_ref().ok_or(ErrorCode::Unsupported)?.send(protocol::world::Change::Keys(intent))?;
+                        continue;
+                    }
+                    Request::Operation{epoch,sequence:seq,data}=>{
+                        if epoch!=lease.epoch as u32 || seq<=sequence{return Err(ErrorCode::InvalidIntent);}
+                        sequence=seq;
+                        seat.as_ref().ok_or(ErrorCode::Unsupported)?.send(protocol::world::Change::Operation{sequence:seq,data})?;
+                        continue;
+                    }
                 }
             }
         };

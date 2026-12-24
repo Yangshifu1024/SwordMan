@@ -2,15 +2,28 @@
 use game_core::{Actions, CharacterId, PlayerCommand, SlotInput, Travel};
 use serde::{Deserialize, Serialize};
 
+pub mod world;
+pub const MAX_FRAME: usize = 2 * 1024 * 1024;
 pub const VERSION: u16 = 1;
 pub const MAX_BYTES: usize = 4096;
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum Request {
-    Join { version: u16, ticket: String },
+    Join {
+        version: u16,
+        ticket: String,
+    },
+    Enter,
     Intent(Intent),
-    Ping { nonce: u32 },
+    Operation {
+        epoch: u32,
+        sequence: u32,
+        data: String,
+    },
+    Ping {
+        nonce: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -41,6 +54,35 @@ pub struct Intent {
     pub travel: Option<Travel>,
 }
 
+impl Intent {
+    /// Encode the same keyboard, HUD or assisted action sample on either platform.
+    pub fn sample(actions: Actions, epoch: u32, sequence: u32) -> Self {
+        let bits = |pressed| {
+            actions.slots.iter().enumerate().fold(0, |mask, (n, s)| {
+                mask | (u8::from(if pressed { s.pressed } else { s.held }) << n)
+            })
+        };
+        Self {
+            version: VERSION,
+            epoch,
+            sequence,
+            axis: actions.direction.to_array().map(|v| v.round() as i8),
+            held: bits(false),
+            pressed: bits(true),
+            jump: actions.jump,
+            medicine: actions.medicine,
+            travel: actions.travel,
+        }
+    }
+    pub fn valid_for(&self, epoch: u32, accepted: u32) -> bool {
+        self.version == VERSION
+            && self.epoch == epoch
+            && self.sequence > accepted
+            && self.axis.iter().all(|v| (-1..=1).contains(v))
+            && (self.held | self.pressed) <= 7
+    }
+}
+
 /// Owned by the authenticated transport, replaced on takeover.
 pub struct Binding {
     pub actor: CharacterId,
@@ -49,13 +91,7 @@ pub struct Binding {
 }
 impl Binding {
     pub fn accept(&mut self, i: Intent) -> Option<PlayerCommand> {
-        if i.version != VERSION
-            || i.epoch != self.epoch
-            || i.sequence <= self.accepted
-            || i.axis.iter().any(|x| !(-1..=1).contains(x))
-            || (i.held | i.pressed) > 7
-            || i.travel == Some(Travel::Restart)
-        {
+        if !i.valid_for(self.epoch, self.accepted) {
             return None;
         }
         self.accepted = i.sequence;
@@ -83,6 +119,12 @@ pub enum Reply {
         version: u16,
         epoch: u32,
         actor: String,
+    },
+    Frame {
+        epoch: u32,
+        tick: u64,
+        ack: u32,
+        data: String,
     },
     Pong {
         nonce: u32,

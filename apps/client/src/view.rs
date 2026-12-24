@@ -102,6 +102,7 @@ struct Kestrel(Handle<Gltf>);
 
 #[derive(Component)]
 struct Rig {
+    owner: Entity,
     layers: [Layer; 2],
 }
 struct Layer {
@@ -114,6 +115,16 @@ enum Marker {
     Foot,
     Landing,
     AirStep,
+}
+
+pub(crate) fn remote(cmd: &mut Commands, assets: &AssetServer, other: crate::multiplayer::Other) {
+    cmd.spawn((
+        Kestrel(assets.load(MODEL)),
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
+        Transform::from_translation(other.hero.feet(1.)),
+        other,
+    ))
+    .observe(bind);
 }
 
 fn setup(
@@ -202,19 +213,21 @@ fn bind(
     event: On<WorldInstanceReady>,
     mut cmd: Commands,
     children: Query<&Children>,
-    roots: Query<&Kestrel>,
+    roots: Query<(&Kestrel, Option<&crate::multiplayer::Other>)>,
     (gltfs, mut graphs): (Res<Assets<Gltf>>, ResMut<Assets<AnimationGraph>>),
     players: Query<(), With<AnimationPlayer>>,
     joints: Query<(&Name, Option<&AnimationTargetId>)>,
 ) {
-    let model = gltfs.get(&roots.get(event.entity).unwrap().0).unwrap();
+    let (root, other) = roots.get(event.entity).unwrap();
+    let model = gltfs.get(&root.0).unwrap();
     let mut graph = AnimationGraph::new();
     for id in children.iter_descendants(event.entity) {
         let Ok((name, joint)) = joints.get(id) else {
             continue;
         };
         crate::outfit::bind(&mut cmd, id, name.as_str());
-        if name.as_str() == crate::character::School::Swordsman.definition().grip {
+        if other.is_none() && name.as_str() == crate::character::School::Swordsman.definition().grip
+        {
             cmd.entity(id).insert(crate::feedback::Grip);
         }
         if let Some(joint) = joint {
@@ -243,8 +256,13 @@ fn bind(
         .iter_descendants(event.entity)
         .find(|&id| players.contains(id))
         .expect("Kestrel animation root");
-    cmd.entity(player)
-        .insert((AnimationGraphHandle(graphs.add(graph)), Rig { layers }));
+    cmd.entity(player).insert((
+        AnimationGraphHandle(graphs.add(graph)),
+        Rig {
+            layers,
+            owner: event.entity,
+        },
+    ));
 }
 
 fn pose(
@@ -252,65 +270,69 @@ fn pose(
     hero: Single<&Hero, With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
-    mut model: Single<&mut Transform, With<Kestrel>>,
+    mut models: Query<(&mut Transform, Option<&crate::multiplayer::Other>), With<Kestrel>>,
     mut rigs: Query<(&mut Rig, &mut AnimationPlayer)>,
 ) {
-    let alpha = if hero.combat.stop > 0 {
-        1.
-    } else {
-        fixed.overstep_fraction()
-    };
-    model.translation = hero.feet(alpha);
-    // A slight side-on guard keeps the blade visible when running along the view axis.
-    let guard_angle = 0.36 * hero.yaw.sin().powi(6);
-    let flip = hero.flip_at(alpha);
-    let attack = hero.visible_swing();
-    let dir = hero.combat.face;
-    let yaw = if attack.is_some() {
-        (-dir.y).atan2(dir.x)
-    } else {
-        hero.yaw - guard_angle
-    };
-    model.rotation = Quat::from_rotation_y(yaw);
-    if hero.combat.life == 0 {
-        model.rotation *= Quat::from_rotation_z(-1.32);
-    } else if let Some(frame) = flip {
-        // Rotate the entire rig (including both hands and the equipped sword)
-        // about the capsule centre. Local +X is forward, +Y is up.
-        let t = frame / f32::from(FLIP_TICKS);
-        let turn = -std::f32::consts::TAU * t * t * (3. - 2. * t);
-        let guard = guard_angle * (2. * t - 1.).powi(6);
-        let rotation = Quat::from_rotation_y(hero.yaw - guard) * Quat::from_rotation_z(turn);
-        let pivot = Vec3::Y * HALF_HEIGHT;
-        model.rotation = rotation;
-        model.translation += pivot - rotation * pivot;
-    }
-
-    let (clip, frame) = if hero.recall.ticks > 0 {
-        // Retain the two-handed guard from the rising sword's preparation.
-        // Ease into the pose, breathe, then raise the head on the final beat.
-        let t = (hero.recall.ticks - 1) as f32;
-        (
-            5 + Strike::Heavy as usize,
-            (t / 36.).clamp(0., 1.)
-                * (3.35 + 0.33 * (t / 20.).sin() + 1.4 * ((t - 252.) / 48.).max(0.)),
-        )
-    } else if let Some(frame) = flip {
-        (5 + Strike::ALL.len(), frame)
-    } else if !hero.grounded {
-        let index = if hero.jumps() <= 1 { 3 } else { 2 };
-        (
-            index,
-            ((JUMP_SPEED - hero.vertical_speed()) * 2.).clamp(0., 36.),
-        )
-    } else if hero.landing > 0 {
-        (4, (7 - hero.landing) as f32)
-    } else if hero.running() {
-        (1, (hero.stride_at(alpha) * 60. / 5.) % 28.)
-    } else {
-        (0, (time.elapsed_secs() * 60.) % 144.)
-    };
     for (mut rig, mut player) in &mut rigs {
+        let Ok((mut model, remote)) = models.get_mut(rig.owner) else {
+            continue;
+        };
+        let (hero, progress) = remote.map_or((*hero, *progress), |o| (&o.hero, &o.progress));
+        let alpha = if hero.combat.stop > 0 {
+            1.
+        } else {
+            fixed.overstep_fraction()
+        };
+        model.translation = hero.feet(alpha);
+        // A slight side-on guard keeps the blade visible when running along the view axis.
+        let guard_angle = 0.36 * hero.yaw.sin().powi(6);
+        let flip = hero.flip_at(alpha);
+        let attack = hero.visible_swing();
+        let dir = hero.combat.face;
+        let yaw = if attack.is_some() {
+            (-dir.y).atan2(dir.x)
+        } else {
+            hero.yaw - guard_angle
+        };
+        model.rotation = Quat::from_rotation_y(yaw);
+        if hero.combat.life == 0 {
+            model.rotation *= Quat::from_rotation_z(-1.32);
+        } else if let Some(frame) = flip {
+            // Rotate the entire rig (including both hands and the equipped sword)
+            // about the capsule centre. Local +X is forward, +Y is up.
+            let t = frame / f32::from(FLIP_TICKS);
+            let turn = -std::f32::consts::TAU * t * t * (3. - 2. * t);
+            let guard = guard_angle * (2. * t - 1.).powi(6);
+            let rotation = Quat::from_rotation_y(hero.yaw - guard) * Quat::from_rotation_z(turn);
+            let pivot = Vec3::Y * HALF_HEIGHT;
+            model.rotation = rotation;
+            model.translation += pivot - rotation * pivot;
+        }
+
+        let (clip, frame) = if hero.recall.ticks > 0 {
+            // Retain the two-handed guard from the rising sword's preparation.
+            // Ease into the pose, breathe, then raise the head on the final beat.
+            let t = (hero.recall.ticks - 1) as f32;
+            (
+                5 + Strike::Heavy as usize,
+                (t / 36.).clamp(0., 1.)
+                    * (3.35 + 0.33 * (t / 20.).sin() + 1.4 * ((t - 252.) / 48.).max(0.)),
+            )
+        } else if let Some(frame) = flip {
+            (5 + Strike::ALL.len(), frame)
+        } else if !hero.grounded {
+            let index = if hero.jumps() <= 1 { 3 } else { 2 };
+            (
+                index,
+                ((JUMP_SPEED - hero.vertical_speed()) * 2.).clamp(0., 36.),
+            )
+        } else if hero.landing > 0 {
+            (4, (7 - hero.landing) as f32)
+        } else if hero.running() {
+            (1, (hero.stride_at(alpha) * 60. / 5.) % 28.)
+        } else {
+            (0, (time.elapsed_secs() * 60.) % 144.)
+        };
         for (idx, layer) in rig.layers.iter_mut().enumerate() {
             let (clip, frame) = match attack {
                 Some(a)

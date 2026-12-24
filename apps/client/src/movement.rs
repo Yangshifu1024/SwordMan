@@ -22,13 +22,15 @@ const GRACE: u8 = 5;
 const BUFFER: u8 = 7;
 const SKIN: f32 = 0.003;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Flip {
     direction: Vec2,
     elapsed: u8,
 }
 
-#[derive(Component)]
+#[derive(Component, serde::Serialize, serde::Deserialize)]
 pub struct Hero {
+    #[serde(skip, default = "hero_shape")]
     shape: Collider,
     center: Vec3,
     previous: Vec3,
@@ -55,11 +57,14 @@ pub struct Hero {
     pub(crate) takeoff: Option<(u64, u8)>,
 }
 
+fn hero_shape() -> Collider {
+    Collider::capsule(0.32, 1.16)
+}
 impl Default for Hero {
     fn default() -> Self {
         let center = Vec3::Y * (HALF_HEIGHT + SKIN);
         Self {
-            shape: Collider::capsule(0.32, 1.16),
+            shape: hero_shape(),
             center,
             previous: center,
             velocity: Vec3::ZERO,
@@ -111,6 +116,12 @@ impl Hero {
         h
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn restore_height(&mut self, height: f32) {
+        self.center.y = height + HALF_HEIGHT;
+        self.previous = self.center;
+        self.grounded = false;
+    }
     pub fn feet(&self, alpha: f32) -> Vec3 {
         // Avoid a one-ULP wobble on distant maps when both poses coincide.
         let center = if self.previous == self.center {

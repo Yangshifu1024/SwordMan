@@ -28,7 +28,7 @@ fn login(folder: &Path) -> App {
     app.add_plugins(input::LocalControls)
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Panels>()
-        .add_systems(Startup, (town::test_colliders, terrain::colliders));
+        .add_systems(Startup, (town::simulation_colliders, terrain::colliders));
     save::install_session(&mut app, Session::open(folder.to_owned()));
     waypoints::install(&mut app);
     app.finish();

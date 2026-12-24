@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod authority;
 mod auto;
 mod balance;
 mod bestiary;
@@ -28,6 +30,7 @@ mod loot;
 #[cfg(target_os = "macos")]
 mod metal_present;
 mod movement;
+mod multiplayer;
 mod nameplates;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_online;
@@ -64,10 +67,14 @@ use bevy::prelude::*;
 
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
-    if std::env::args().any(|arg| arg == "--online") {
-        native_online::run();
+    if std::env::args().nth(1).as_deref() == Some("--world-worker") {
+        authority::run().expect("server simulation");
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let connected = std::env::args().nth(1).as_deref() == Some("--online");
+    #[cfg(target_arch = "wasm32")]
+    let connected = multiplayer::connected();
     let launched = web_time::Instant::now();
     // The browser has no CLI. Exclude native recording and profiling systems
     // from the linked WebAssembly module, including their embedded fixtures.
@@ -119,7 +126,6 @@ fn main() {
                 ..default()
             }),
         PhysicsPlugins::default(),
-        simulation::Simulation,
         input::LocalControls,
         view::Presentation,
         endgame::Scenery,
@@ -154,6 +160,13 @@ fn main() {
             (move |mut mode: ResMut<GpuPreprocessingSupport>| *mode = cpu)
                 .after(init_gpu_resource::<GpuPreprocessingSupport>),
         );
+    }
+    if connected {
+        multiplayer::install(&mut app);
+        #[cfg(not(target_arch = "wasm32"))]
+        native_online::install(&mut app);
+    } else {
+        app.add_plugins(simulation::Simulation);
     }
     if battle_demo || battle {
         *app.world_mut()
@@ -207,11 +220,14 @@ fn main() {
     if !demo && !battle_demo && !flag("--continuous") {
         pacing::install(&mut app);
     }
-    if tour {
-        save::install_tour(&mut app);
-    } else if !scripted && !battle && !practice && !settings_preview && !loading_preview {
-        save::install(&mut app);
-        login::install(&mut app);
+    // Online sessions never open the offline profile store.
+    if !connected {
+        if tour {
+            save::install_tour(&mut app);
+        } else if !scripted && !battle && !practice && !settings_preview && !loading_preview {
+            save::install(&mut app);
+            login::install(&mut app);
+        }
     }
     terrain::install(&mut app);
     residents::install(&mut app);

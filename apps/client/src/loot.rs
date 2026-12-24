@@ -1,4 +1,4 @@
-//! Unclaimed drops are transient per-character state, never duplicated on reload.
+//! Unclaimed drops belong to a single character. The server checkpoints their remaining lifetime.
 use crate::{
     auto::Pilot,
     character::Character,
@@ -19,6 +19,7 @@ mod hit_cost;
 
 const LINE_COUNT: usize = 4;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Drop {
     pub scene: Scene,
     pub position: Vec3,
@@ -35,9 +36,13 @@ struct Pickup {
     overflow: bool,
 }
 
-#[derive(Component, Default)]
+#[derive(Component, Default, serde::Serialize, serde::Deserialize)]
 pub struct Journal {
     pub drops: Vec<Drop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<(u32, Result<crate::services::Effect, String>)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<(u64, String)>,
     pub lines: VecDeque<String>,
     pub rare: Option<Item>,
     pub sand_chime: bool,

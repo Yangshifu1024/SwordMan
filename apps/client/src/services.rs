@@ -19,7 +19,7 @@ pub(crate) use transaction::{Customer, Order, snapshot};
 
 const FARE: u64 = 12;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Effect {
     None,
     Close,

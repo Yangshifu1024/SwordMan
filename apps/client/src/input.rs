@@ -96,6 +96,20 @@ impl InputQueue {
         });
     }
 
+    pub(crate) fn drain_online(&mut self) -> Actions {
+        let mut actions = Actions::default();
+        for cmd in self.pending.drain(..).chain(self.automatic.drain(..)) {
+            actions.direction = cmd.actions.direction;
+            actions.jump |= cmd.actions.jump;
+            actions.medicine |= cmd.actions.medicine;
+            actions.travel = cmd.actions.travel.or(actions.travel);
+            for (slot, key) in actions.slots.iter_mut().zip(cmd.actions.slots) {
+                slot.held = key.held;
+                slot.pressed |= key.pressed;
+            }
+        }
+        actions
+    }
     fn clear(&mut self) {
         self.pending.clear();
         self.automatic.clear();

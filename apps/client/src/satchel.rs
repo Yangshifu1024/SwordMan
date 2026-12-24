@@ -280,7 +280,9 @@ impl Selection {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn input(
+    net: Option<ResMut<crate::multiplayer::Network>>,
     panels: Res<Panels>,
     (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     mut selection: ResMut<Selection>,
@@ -305,6 +307,27 @@ fn input(
     };
     if let Some(action) = action {
         selection.apply(action, &mut bag);
+        if let Some(mut net) = net
+            && matches!(
+                action,
+                Action::Toggle(_)
+                    | Action::Reset
+                    | Action::Sort
+                    | Action::Lock
+                    | Action::Equip
+                    | Action::Quick(_)
+                    | Action::Cycle
+                    | Action::Auto(_)
+            )
+        {
+            net.operations.push(crate::multiplayer::Operation::Options {
+                filter: bag.filter.clone(),
+                locked: bag.locked.clone(),
+                quick: bag.quick,
+                auto: bag.auto,
+                sort: action == Action::Sort,
+            });
+        }
     }
 }
 

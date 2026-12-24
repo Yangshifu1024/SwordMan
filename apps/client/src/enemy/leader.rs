@@ -6,7 +6,7 @@ use crate::wild::{
     species::{Area::*, Attack},
 };
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Hunt {
     phase: bool,
     cursor: u8,

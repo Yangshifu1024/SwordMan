@@ -1,5 +1,5 @@
 //! One disposable session per socket. No access to the offline profile.
-use protocol::{MAX_BYTES, Reply, Request, VERSION};
+use protocol::{MAX_FRAME, Reply, Request, VERSION};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
@@ -7,8 +7,10 @@ use wasm_bindgen::prelude::*;
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub struct Link {
     actor: String,
-    epoch: u32,
+    pub epoch: u32,
     pub pong: u32,
+    pub tick: u64,
+    picture: String,
 }
 
 fn encode(request: Request) -> String {
@@ -33,12 +35,15 @@ impl Link {
         encode(Request::Ping { nonce })
     }
 
+    pub fn take_frame(&mut self) -> String {
+        std::mem::take(&mut self.picture)
+    }
     pub fn actor(&self) -> String {
         self.actor.clone()
     }
 
     pub fn receive(&mut self, text: &str) -> Result<(), String> {
-        if text.len() > MAX_BYTES {
+        if text.len() > MAX_FRAME {
             return Err("消息过长".into());
         }
         let reply = serde_json::from_str::<Reply>(text).map_err(|_| "消息格式错误")?;
@@ -54,6 +59,14 @@ impl Link {
             {
                 self.epoch = epoch;
                 self.actor = actor;
+            }
+            Reply::Frame {
+                epoch, tick, data, ..
+            } if epoch == self.epoch && epoch > 0 => {
+                if tick > self.tick {
+                    self.tick = tick;
+                    self.picture = data;
+                }
             }
             Reply::Pong { nonce } if self.epoch != 0 => self.pong = nonce,
             Reply::Error {

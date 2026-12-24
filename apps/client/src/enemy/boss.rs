@@ -4,7 +4,7 @@ pub(crate) mod preview;
 use super::*;
 use crate::wild::species::{Area, Attack};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Pattern {
     #[default]
     Sweep,
@@ -29,7 +29,7 @@ pub(crate) enum Pattern {
     InnerSky,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Sequence {
     pub pattern: Pattern,
     phase: u8,

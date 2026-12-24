@@ -6,7 +6,7 @@
 
 ## Web 与网络版
 
-在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。优先验证浏览器和联机服务。构建、运行、协议范围与回归步骤见 [Web 与角色服务](m18-2.md)。联网账号、管理后台、桌面连接及 Cloudflare 发布步骤见 [M18.2-C](online.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。优先验证浏览器和联机服务。构建、运行、协议范围与回归步骤见 [Web 与角色服务](m18-2.md)。联网账号、管理后台、桌面连接及 Cloudflare 发布步骤见 [M18.2-C/D](online.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
 
 ## 从源码启动
 

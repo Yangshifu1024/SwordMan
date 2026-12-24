@@ -387,7 +387,7 @@ fn run(goal: u16, full_updates: bool) -> (Vec<Frame>, App, u32) {
             schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
     }
-    app.add_systems(Startup, (town::test_colliders, terrain::colliders));
+    app.add_systems(Startup, (town::simulation_colliders, terrain::colliders));
     let player = app
         .world_mut()
         .spawn((

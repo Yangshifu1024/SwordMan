@@ -65,7 +65,7 @@ impl Hunt {
 
         let mut app = super::simulation();
         app.insert_resource(session)
-            .add_systems(Startup, (town::test_colliders, terrain::colliders))
+            .add_systems(Startup, (town::simulation_colliders, terrain::colliders))
             .edit_schedule(FixedUpdate, |s| {
                 s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
             });

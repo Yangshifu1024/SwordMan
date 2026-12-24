@@ -163,7 +163,7 @@ jobs:
 
   verify-online:
     name: Test online build with PostgreSQL
-    needs: web
+    needs: [web, linux]
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -183,11 +183,18 @@ jobs:
           name: SwordMan-web.zip
           path: dist
           skip-decompress: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: SwordMan-linux-amd64.deb
+          path: dist
+          skip-decompress: true
       - name: Build headless Linux server
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           cargo +stable test --locked -p server -p protocol -p game-core
           cargo +stable build --release --locked -p server
+          dpkg-deb -x dist/SwordMan-linux-amd64.deb "$RUNNER_TEMP/linux"
+          install -m755 "$RUNNER_TEMP/linux/usr/bin/swordman" target/release/swordman
           unzip -q dist/SwordMan-web.zip -d target/web
           python3 -m venv "$RUNNER_TEMP/online-test"
           "$RUNNER_TEMP/online-test/bin/python" -m pip install playwright

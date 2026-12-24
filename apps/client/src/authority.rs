@@ -1,0 +1,436 @@
+//! Server-only entry into the original Bevy schedules. No window, renderer,
+//! player profile store or keyboard. The authenticated host owns the clock.
+use crate::{
+    character::{Character, CharacterId, WeaponId},
+    input::InputQueue,
+    inventory::Bag,
+    loot::Journal,
+    movement::Hero,
+    multiplayer::Operation,
+    progression::Progress,
+    quests::Quests,
+    save::Profile,
+    scene::{Arenas, Scene},
+    services::{self, Customer},
+    town::Visit,
+};
+use bevy::{prelude::*, time::TimeUpdateStrategy};
+use protocol::{
+    Binding,
+    world::{Change, Command as Event, Save, Update as Report},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead, Write},
+    time::Duration,
+};
+
+// The collision solver can alternate between tiny offsets on flat ground.
+// Keep full precision in the simulation and quantize only durable positions.
+fn metres(value: f32) -> f32 {
+    (value * 1000.).round() as i32 as f32 / 1000.
+}
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    profile: Profile,
+    scene: Scene,
+    point: Vec2,
+    life: i32,
+    cooldown: [u8; 3],
+    #[serde(default)]
+    height: Option<f32>,
+    #[serde(default)]
+    drops: Vec<crate::loot::Drop>,
+}
+struct Player {
+    entity: Entity,
+    binding: Binding,
+    last: u64,
+    safe: Vec2,
+    travel: crate::waypoints::Travel,
+}
+struct Realm {
+    app: App,
+    players: BTreeMap<u64, Player>,
+    tick: u64,
+}
+impl Realm {
+    fn new() -> Self {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            avian3d::prelude::PhysicsPlugins::default(),
+            crate::simulation::Simulation,
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1. / game_core::TICK_HZ as f64,
+        )))
+        .add_systems(
+            Startup,
+            (
+                crate::court::colliders,
+                crate::town::simulation_colliders,
+                crate::terrain::colliders,
+            ),
+        );
+        app.finish();
+        app.cleanup();
+        for _ in 0..4 {
+            app.update();
+        }
+        Self {
+            app,
+            players: default(),
+            tick: 0,
+        }
+    }
+    fn join(&mut self, id: u64, epoch: u32, name: String, saved: Save) -> io::Result<()> {
+        if self
+            .players
+            .get(&id)
+            .is_some_and(|p| p.binding.epoch >= epoch)
+        {
+            return Ok(());
+        }
+        let mut record = if saved.profile.is_empty() {
+            let mut profile = Profile {
+                name: name.clone(),
+                id: CharacterId(id),
+                ..default()
+            };
+            profile.progress.level = saved.level as u16;
+            profile.progress.xp = saved.xp as u64;
+            profile.bag.gold = saved.gold as u64;
+            profile.weapon = profile.school.starter(WeaponId(id));
+            Record {
+                profile,
+                scene: Scene::Town,
+                point: crate::town::SPAWN,
+                life: crate::combat::LIFE,
+                cooldown: default(),
+                height: None,
+                drops: vec![],
+            }
+        } else {
+            serde_json::from_str::<Record>(&saved.profile)?
+        };
+        let p = record.profile;
+        if p.id != CharacterId(id) || p.name != name || !record.point.is_finite() {
+            return Err(io::Error::other("invalid saved character"));
+        }
+        let world = self.app.world_mut();
+        if let Some(old) = self.players.remove(&id) {
+            world.despawn(old.entity);
+        }
+        // Temporary private instances are never resumed with a reused id.
+        if matches!(record.scene, Scene::Court(_) | Scene::Trial(..)) {
+            record.scene = p.city.scene();
+            record.point = p.safe.into();
+            record.height = None;
+        }
+        world.resource_mut::<Arenas>().get_mut(record.scene);
+        let mut hero = Hero::at(record.scene, record.point);
+        if let Some(y) = record.height {
+            hero.restore_height(y);
+        }
+        hero.combat.life = record.life;
+        hero.combat.cooldown = record.cooldown;
+        let mut travel = crate::waypoints::Travel::default();
+        travel.restore(&p);
+        let character = Character {
+            id: p.id,
+            name,
+            school: p.school,
+            weapon: p.weapon,
+            inn: p.inn,
+        };
+        let entity = world
+            .spawn((
+                character,
+                crate::input::InputCursor(u64::from(epoch) << 32),
+                hero,
+                Visit {
+                    scene: record.scene,
+                    court_origin: p.city,
+                    ..default()
+                },
+                p.progress,
+                p.bag,
+                p.quests,
+                Journal {
+                    drops: record.drops,
+                    ..default()
+                },
+            ))
+            .id();
+        self.players.insert(
+            id,
+            Player {
+                entity,
+                binding: Binding {
+                    actor: p.id,
+                    epoch,
+                    accepted: 0,
+                },
+                last: self.tick,
+                safe: p.safe.into(),
+                travel,
+            },
+        );
+        Ok(())
+    }
+
+    fn command(&mut self, event: Event) -> io::Result<()> {
+        let Event {
+            actor,
+            epoch,
+            change,
+        } = event;
+        if let Change::Join { name, saved } = change {
+            return self.join(actor, epoch, name, saved);
+        }
+        let Some(player) = self
+            .players
+            .get_mut(&actor)
+            .filter(|p| p.binding.epoch == epoch)
+        else {
+            return Ok(());
+        };
+        let world = self.app.world_mut();
+        match change {
+            Change::Keys(intent) => {
+                if let Some(command) = player.binding.accept(intent) {
+                    player.last = self.tick;
+                    world.resource_mut::<InputQueue>().submit(command);
+                }
+            }
+            Change::Operation { sequence, data } if sequence > player.binding.accepted => {
+                player.binding.accepted = sequence;
+                if let Ok(order) = serde_json::from_str::<Operation>(&data) {
+                    operate(world, player, order);
+                }
+            }
+            Change::Leave => {
+                world.despawn(player.entity);
+                self.players.remove(&actor);
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+    fn step(&mut self, events: Vec<Event>) -> io::Result<Vec<Report>> {
+        self.tick += 1;
+        for event in events {
+            self.command(event)?;
+        }
+        for p in self.players.values() {
+            if self.tick - p.last >= 15 {
+                self.app
+                    .world_mut()
+                    .get_mut::<Hero>(p.entity)
+                    .unwrap()
+                    .release_input();
+            }
+        }
+        self.app.update();
+        let state = self.app.world();
+        for player in self.players.values_mut() {
+            let e = state.entity(player.entity);
+            crate::waypoints::observe_actor(
+                &mut player.travel,
+                (
+                    e.get().unwrap(),
+                    e.get().unwrap(),
+                    e.get().unwrap(),
+                    e.get().unwrap(),
+                ),
+                false,
+                state.resource::<Arenas>(),
+                |_| {},
+            );
+        }
+        if !self.tick.is_multiple_of(3) {
+            return Ok(vec![]);
+        }
+        for p in self.players.values() {
+            let mut actor = self.app.world_mut().entity_mut(p.entity);
+            if let Some(msg) = actor.get_mut::<Hero>().unwrap().recall.notice.take() {
+                actor.get_mut::<Journal>().unwrap().notice = Some((self.tick, msg.into()));
+            }
+        }
+        let world = self.app.world();
+        let actors: Vec<_> = self
+            .players
+            .values()
+            .map(|p| {
+                let e = world.entity(p.entity);
+                (
+                    e.get::<Character>().unwrap(),
+                    e.get::<Visit>().unwrap(),
+                    e.get::<Hero>().unwrap(),
+                    e.get::<Progress>().unwrap(),
+                    e.get::<Bag>()
+                        .unwrap()
+                        .unlocked
+                        .contains(&crate::inventory::Product::Tassel),
+                )
+            })
+            .collect();
+        let mut frames = vec![];
+        for (&actor, player) in &mut self.players {
+            let e = world.entity(player.entity);
+            let c = e.get::<Character>().unwrap();
+            let h = e.get::<Hero>().unwrap();
+            let v = e.get::<Visit>().unwrap();
+            let p = e.get::<Progress>().unwrap();
+            let bag = e.get::<Bag>().unwrap();
+            let q = e.get::<Quests>().unwrap();
+            let log = e.get::<Journal>().unwrap();
+            let mut profile = services::snapshot(c, h, v, p, bag, q, None);
+            if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
+                player.safe = profile.safe.map(metres).into();
+            }
+            profile.safe = player.safe.to_array();
+            profile.discovery = player.travel.discovery.clone();
+            let scene = v.scene;
+            let mobs = &world.resource::<Arenas>().get(scene).mobs;
+            let nearby: Vec<_> = actors
+                .iter()
+                .filter(|(other, visit, ..)| other.id != c.id && visit.scene == scene)
+                .map(|(other, _, hero, progress, tassel)| {
+                    (other.id, &other.name, *hero, *progress, *tassel)
+                })
+                .collect();
+            let visible: Vec<_> = mobs
+                .iter()
+                .filter(|m| {
+                    v.in_town()
+                        || m.kind.is_leader()
+                        || m.pos.distance_squared(h.feet(1.)) < 35. * 35.
+                })
+                .collect();
+            let point = v.position(h).map(metres);
+            let mut record = Record {
+                profile,
+                scene,
+                point,
+                life: h.combat.life,
+                cooldown: h.combat.cooldown,
+                height: Some(metres(h.feet(1.).y)),
+                drops: log.drops.clone(),
+            };
+            let saved = Save {
+                profile: serde_json::to_string(&record)?,
+                level: p.level.into(),
+                xp: p.xp as i64,
+                gold: bag.gold as i64,
+            };
+            record.profile.bag.rng = 0;
+            let data = serde_json::to_string(&(&record.profile, v, h, log, nearby, visible))?;
+            frames.push(Report {
+                actor,
+                epoch: player.binding.epoch,
+                tick: self.tick,
+                ack: player.binding.accepted,
+                saved,
+                data,
+            });
+        }
+        for player in self.players.values() {
+            let mut log = self
+                .app
+                .world_mut()
+                .get_mut::<Journal>(player.entity)
+                .unwrap();
+            log.sand_chime = false;
+            log.rare = None;
+            log.milestone = None;
+        }
+        Ok(frames)
+    }
+}
+fn operate(world: &mut World, player: &mut Player, op: Operation) {
+    let entity = player.entity;
+    world.resource_scope(|world, mut arenas: Mut<Arenas>| {
+        let mut q = world.query::<(
+            &mut Character,
+            &mut Hero,
+            &mut Visit,
+            &mut Progress,
+            &mut Bag,
+            &mut Quests,
+            &mut Journal,
+        )>();
+        let Ok((mut c, mut h, mut v, mut p, mut bag, mut quests, mut log)) =
+            q.get_mut(world, entity)
+        else {
+            return;
+        };
+        match op {
+            Operation::Waypoint(scene) => {
+                match crate::waypoints::destination(
+                    &player.travel,
+                    scene,
+                    (&h, &v, &quests, &p),
+                    false,
+                    &mut arenas,
+                ) {
+                    Ok(point) => {
+                        crate::waypoints::arrive(&mut player.travel, &mut h, &mut v, point);
+                        log.note(format!("抵达    {}", point.name));
+                    }
+                    Err(e) => log.note(e.into()),
+                }
+            }
+            Operation::Order(order) => {
+                let mut customer = Customer {
+                    character: &mut c,
+                    hero: &mut h,
+                    visit: &mut v,
+                    progress: &mut p,
+                    bag: &mut bag,
+                    quests: &mut quests,
+                };
+                let ticket = customer.prepare(None, order);
+                let result = customer.execute(None, &mut arenas, &ticket);
+                log.receipt = Some((player.binding.accepted, result));
+            }
+            Operation::Options {
+                filter,
+                locked,
+                quick,
+                auto,
+                sort,
+            } => {
+                let mut staged = bag.clone();
+                staged.filter = filter;
+                staged.locked = locked;
+                staged.quick = quick;
+                staged.auto = auto;
+                if sort {
+                    staged.sort();
+                }
+                if staged.validate().is_ok() {
+                    *bag = staged;
+                }
+            }
+        }
+    });
+}
+pub fn run() -> io::Result<()> {
+    let mut realm = Realm::new();
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    for line in io::stdin().lock().lines() {
+        let frames = realm.step(serde_json::from_str(&line?)?)?;
+        serde_json::to_writer(&mut out, &frames)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

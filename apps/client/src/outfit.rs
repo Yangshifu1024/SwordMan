@@ -204,21 +204,35 @@ fn equip(
     player: Single<(&Progress, &Bag), With<LocalPlayer>>,
     mut slots: Query<EquipmentSlot>,
     session: Option<Res<crate::save::Session>>,
-    (children, names): (Query<&Children>, Query<&Name>),
+    (children, names, parents, peers): (
+        Query<&Children>,
+        Query<&Name>,
+        Query<&ChildOf>,
+        Query<&crate::multiplayer::Other>,
+    ),
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     mut wardrobe: Local<Wardrobe>,
 ) {
-    let (progress, bag) = player.into_inner();
+    let (local, bag) = player.into_inner();
     let honor = session.as_ref().and_then(|s| s.ledger().ornament);
     for (id, &slot, mut transform, parent, old, layer) in &mut slots {
+        let peer = if peers.is_empty() {
+            None
+        } else {
+            parents
+                .iter_ancestors(id)
+                .find_map(|owner| peers.get(owner).ok())
+        };
+        let (progress, tassel, honor) = match peer {
+            Some(other) => (&other.progress, other.tassel, None),
+            None => (local, bag.unlocked.contains(&Product::Tassel), honor),
+        };
         let step = if slot == Slot::Aura {
             u16::from(progress.glow())
         } else {
             progress.look()
         };
-        let tassel = slot == Slot::Sword
-            && honor != Some(crate::endgame::Honor::Ink)
-            && bag.unlocked.contains(&Product::Tassel);
+        let tassel = slot == Slot::Sword && honor != Some(crate::endgame::Honor::Ink) && tassel;
         if old.is_some_and(|o| (o.step, o.tassel, o.honor) == (step, tassel, honor)) {
             continue;
         }

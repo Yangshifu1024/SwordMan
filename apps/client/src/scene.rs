@@ -4,7 +4,9 @@ use bevy::prelude::*;
 use std::collections::BTreeMap;
 
 /// Courts share static geometry but never share guards across instances.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Scene {
     Town,
     Chixia,

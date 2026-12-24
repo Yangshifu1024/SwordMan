@@ -44,6 +44,7 @@ pub fn api(state: Accounts) -> Router {
         .route("/api/admin/overview", get(admin::overview))
         .route("/api/admin/accounts", post(admin::add))
         .route("/api/admin/status", post(admin::change))
+        .route("/api/register", post(auth::register))
         .route("/api/login", post(auth::login::<false>))
         .route("/api/logout", post(auth::logout::<false>))
         .route("/api/me", get(auth::me))

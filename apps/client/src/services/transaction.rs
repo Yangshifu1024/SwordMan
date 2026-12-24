@@ -66,7 +66,7 @@ pub(super) fn stock(npc: Npc, scene: Scene) -> &'static [Product] {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Order {
     Buy(Product, u32),
     Quick(Product),

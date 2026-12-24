@@ -31,7 +31,7 @@ pub const COURT: Vec2 = Vec2::new(-46., -26.);
 pub const PITCH: f32 = 47_f32.to_radians();
 pub const OVERHEAD: f32 = 64_f32.to_radians();
 
-#[derive(Component, Default)]
+#[derive(Component, Default, serde::Serialize, serde::Deserialize)]
 pub struct Visit {
     pub scene: Scene,
     pub court_origin: City,
@@ -549,8 +549,8 @@ impl Plugin for Qingmo {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn test_colliders(mut cmd: Commands) {
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) fn simulation_colliders(mut cmd: Commands) {
     spawn_blocks(&mut cmd, &Town::landscape(), ORIGIN);
     spawn_blocks(&mut cmd, &chixia::layout(), Scene::Chixia.origin());
     spawn_blocks(&mut cmd, &beiming::layout(), Scene::Beiming.origin());

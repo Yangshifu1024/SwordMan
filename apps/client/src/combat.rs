@@ -22,7 +22,7 @@ pub const ARC: f32 = 120.;
 const BUFFER: u8 = 15;
 const DASH_TICKS: usize = (DASH_END - DASH_START + 1) as usize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Strike {
     Light,
     Return,
@@ -86,14 +86,14 @@ impl Strike {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Contact {
     Path,
     Strike,
 }
 
 /// A plunge's afterimage can outlive the attack or a mid-combo level-up.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Impact {
     pub origin: Vec3,
     pub skill: Skill,
@@ -102,7 +102,7 @@ pub(crate) struct Impact {
 
 /// A new swing owns one damage window, including all its active frames.
 /// Chaining, cancelling or finishing the strike drops its target history.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Swing {
     pub kind: Strike,
     pub started_at: u64,
@@ -220,6 +220,7 @@ impl Swing {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Combat {
     pub face: Vec2,
     pub swing: Option<Swing>,
@@ -228,6 +229,7 @@ pub struct Combat {
     pub hang: u8,
     pub cooldown: [u8; 3],
     stats: Stats,
+    #[serde(skip)]
     rolls: u32,
     field: bool,
     pub life: i32,

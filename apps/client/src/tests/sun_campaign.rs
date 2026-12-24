@@ -63,7 +63,7 @@ pub(super) fn loaded(full_updates: bool, p: Progress, gold: u64, sand: u32) -> A
             s.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
     }
-    app.add_systems(Startup, (town::test_colliders, terrain::colliders));
+    app.add_systems(Startup, (town::simulation_colliders, terrain::colliders));
     p.validate().unwrap();
     let mut h = Hero::in_town(town::SPAWN);
     h.combat.life = p.stats().max_life;

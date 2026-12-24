@@ -1,0 +1,297 @@
+//! Online presentation uses the local game's ECS components and HUD.
+use crate::{
+    inventory::{Filter, Item},
+    services::Order,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Operation {
+    Order(Order),
+    Waypoint(crate::scene::Scene),
+    Options {
+        filter: Filter,
+        locked: BTreeSet<Item>,
+        quick: Item,
+        auto: u8,
+        sort: bool,
+    },
+}
+
+use crate::{
+    character::{Character, CharacterId, LocalPlayer},
+    enemy::Demon,
+    input::InputQueue,
+    inventory::Bag,
+    loot::Journal,
+    movement::Hero,
+    progression::Progress,
+    quests::Quests,
+    save::Profile,
+    scene::Arenas,
+    town::Visit,
+};
+use bevy::prelude::*;
+use protocol::{Intent, Request};
+
+#[derive(Component)]
+pub(crate) struct Other {
+    id: CharacterId,
+    pub hero: Hero,
+    pub progress: Progress,
+    pub tassel: bool,
+}
+#[derive(Component)]
+struct Label(CharacterId);
+#[derive(Resource, Default)]
+pub(crate) struct Network {
+    epoch: u32,
+    sequence: u32,
+    receipt: u32,
+    notice: u64,
+    previous: ([i8; 2], u8),
+    last: f64,
+    pub operations: Vec<Operation>,
+    pub leaving: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanOnline)]
+    pub fn connected() -> bool;
+    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanEpoch)]
+    fn epoch() -> u32;
+    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanFrame)]
+    fn frame() -> String;
+    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanSend)]
+    fn send(msg: String);
+    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanLeave)]
+    fn leave();
+}
+#[cfg(target_arch = "wasm32")]
+#[derive(Resource, Default)]
+struct Bridge;
+#[cfg(target_arch = "wasm32")]
+impl Bridge {
+    fn leave(&self) {
+        leave()
+    }
+    fn frame(&self) -> (u32, String) {
+        (epoch(), frame())
+    }
+    fn send(&self, msg: String) {
+        send(msg)
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+use crate::native_online::Bridge;
+
+pub fn install(app: &mut App) {
+    app.insert_resource(Time::<Fixed>::from_hz(game_core::TICK_HZ.into()))
+        .init_resource::<Network>()
+        .init_resource::<InputQueue>()
+        .init_resource::<Arenas>()
+        .add_systems(Startup, crate::endgame::colliders)
+        .add_systems(PreUpdate, receive.before(crate::settings::MenuInput))
+        .add_systems(Update, labels)
+        .add_systems(Last, transmit);
+    #[cfg(target_arch = "wasm32")]
+    app.init_resource::<Bridge>();
+    crate::auto::simulation(app);
+}
+
+type LocalState<'a> = (
+    &'a mut Character,
+    &'a mut Hero,
+    &'a mut Visit,
+    &'a mut Progress,
+    &'a mut Bag,
+    &'a mut Quests,
+    &'a mut Journal,
+);
+type Snapshot = (
+    Profile,
+    Visit,
+    Hero,
+    Journal,
+    Vec<(CharacterId, String, Hero, Progress, bool)>,
+    Vec<Demon>,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn receive(
+    mut cmd: Commands,
+    link: Res<Bridge>,
+    mut net: ResMut<Network>,
+    local: Single<LocalState, With<LocalPlayer>>,
+    mut arenas: ResMut<Arenas>,
+    mut travel: ResMut<crate::waypoints::Travel>,
+    mut panels: ResMut<crate::panels::Panels>,
+    mut menu: ResMut<crate::settings::Menu>,
+    mut pilot: Single<&mut crate::auto::Pilot, With<LocalPlayer>>,
+    mut others: Query<(Entity, &mut Other)>,
+    assets: Res<AssetServer>,
+    ink: Res<crate::hud::Ink>,
+) {
+    let (epoch, wire) = link.frame();
+    if net.epoch != epoch {
+        *net = Network { epoch, ..default() };
+        *travel = default();
+        *panels = default();
+        *menu = default();
+        **pilot = default();
+    }
+    if epoch == 0 {
+        for (entity, _) in &others {
+            cmd.entity(entity).despawn();
+        }
+        return;
+    }
+    if wire.is_empty() {
+        return;
+    }
+    let (profile, mut visit, hero, journal, nearby, mobs) =
+        match serde_json::from_str::<Snapshot>(&wire) {
+            Ok(value) => value,
+            Err(e) => {
+                error!("World frame rejected: {e}");
+                return;
+            }
+        };
+    let (mut c, mut h, mut v, mut p, mut b, mut q, mut j) = local.into_inner();
+    if c.id == profile.id && v.scene == visit.scene {
+        visit.map = v.map;
+        visit.reading &= !v.map && !panels.blocks();
+    }
+    travel.discovery = profile.discovery;
+    *c = Character {
+        id: profile.id,
+        name: profile.name,
+        school: profile.school,
+        weapon: profile.weapon,
+        inn: profile.inn,
+    };
+    *v = visit;
+    *h = hero;
+    *p = profile.progress;
+    *b = profile.bag;
+    *q = profile.quests;
+    *j = journal;
+    if let Some((seq, effect)) = j.receipt.take()
+        && seq > net.receipt
+    {
+        net.receipt = seq;
+        crate::panels::apply_effect(&mut panels, &c, &mut v, &p, effect);
+    }
+    if let Some((tick, text)) = j.notice.take()
+        && tick > net.notice
+    {
+        net.notice = tick;
+        panels.notify(text);
+    }
+    let scene = v.scene;
+    arenas.get_mut(scene).mobs = mobs;
+    arenas.retain_occupied(|s| s == scene);
+    for (entity, other) in &others {
+        if !nearby.iter().any(|(id, ..)| *id == other.id) {
+            cmd.entity(entity).despawn();
+        }
+    }
+    for (id, name, hero, progress, tassel) in nearby {
+        let next = Other {
+            id,
+            hero,
+            progress,
+            tassel,
+        };
+        if let Some((_, mut other)) = others.iter_mut().find(|(_, o)| o.id == id) {
+            *other = next;
+            continue;
+        }
+        crate::view::remote(&mut cmd, &assets, next);
+        cmd.spawn((
+            Label(id),
+            Text::new(name),
+            TextLayout::justify(Justify::Center),
+            TextFont::from_font_size(15.).with_font(ink.body.clone()),
+            TextColor(Color::srgb_u8(255, 222, 151)),
+            BackgroundColor(Color::srgba_u8(6, 29, 37, 210)),
+            bevy::ui::FocusPolicy::Pass,
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(132),
+                ..default()
+            },
+        ));
+    }
+}
+fn labels(
+    mut cmd: Commands,
+    people: Query<&Other>,
+    mut labels: Query<(Entity, &Label, &mut Node)>,
+    camera: Single<(&Camera, &GlobalTransform), With<crate::view::WorldCamera>>,
+    visit: Single<&Visit, With<LocalPlayer>>,
+) {
+    for (e, id, mut node) in &mut labels {
+        let Some(peer) = people.iter().find(|other| other.id == id.0) else {
+            cmd.entity(e).despawn();
+            continue;
+        };
+        let point = peer.hero.feet(1.) + Vec3::Y * 2.2;
+        if !visit.map
+            && let Ok(pos) = camera.0.world_to_viewport(camera.1, point)
+        {
+            node.display = Display::Flex;
+            node.left = px(pos.x - 66.);
+            node.top = px(pos.y - 18.);
+        } else {
+            node.display = Display::None;
+        }
+    }
+}
+
+fn transmit(
+    mut net: ResMut<Network>,
+    link: Res<Bridge>,
+    mut queue: ResMut<InputQueue>,
+    time: Res<Time<Real>>,
+) {
+    let a = queue.drain_online();
+    if std::mem::take(&mut net.leaving) {
+        link.leave();
+        return;
+    }
+    let epoch = net.epoch;
+    if epoch == 0 {
+        net.operations.clear();
+        return;
+    }
+    let now = time.elapsed_secs_f64();
+    let intent = Intent::sample(a, epoch, net.sequence + 1);
+    let sample = (intent.axis, intent.held);
+    let refresh = sample != ([0, 0], 0) && now - net.last >= 0.08;
+    if net.previous != sample
+        || refresh
+        || intent.pressed != 0
+        || a.jump
+        || a.medicine
+        || a.travel.is_some()
+    {
+        net.previous = sample;
+        net.last = now;
+        net.sequence = intent.sequence;
+        link.send(serde_json::to_string(&Request::Intent(intent)).unwrap());
+    }
+    for op in std::mem::take(&mut net.operations) {
+        net.sequence += 1;
+        let request = Request::Operation {
+            epoch,
+            sequence: net.sequence,
+            data: serde_json::to_string(&op).unwrap(),
+        };
+        link.send(serde_json::to_string(&request).unwrap());
+    }
+}

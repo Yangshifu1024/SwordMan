@@ -196,6 +196,25 @@ fn cookie(admin: bool, secret: &str) -> String {
     )
 }
 
+/// Signup can only create a non-privileged player. Insert, audit and first
+/// session commit together so a failed request never leaves a partial account.
+pub async fn register(
+    State(state): State<Accounts>,
+    Json(c): Json<Credentials>,
+) -> Result<Response> {
+    let (name, hash) = state.prepare(c).await?;
+    let mut tx = state.db.begin().await?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO accounts(username,password_hash) VALUES($1,$2) RETURNING id",
+    )
+    .bind(&name)
+    .bind(hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit(&mut tx, id, "注册账号", id).await?;
+    issue::<false>(tx, id, name).await
+}
+
 pub async fn login<const ADMIN: bool>(
     State(state): State<Accounts>,
     Json(c): Json<Credentials>,
@@ -233,7 +252,6 @@ pub async fn login<const ADMIN: bool>(
         .await?;
         return Err(invalid());
     }
-    let token = secret();
     let mut tx = state.db.begin().await?;
     let result = sqlx::query(
         "UPDATE accounts SET last_login=now(), failures=0,retry_after=null
@@ -247,6 +265,15 @@ pub async fn login<const ADMIN: bool>(
     if result.rows_affected() != 1 {
         return Err(invalid());
     }
+    issue::<ADMIN>(tx, id, name).await
+}
+
+async fn issue<const ADMIN: bool>(
+    mut tx: Transaction<'_, Postgres>,
+    id: i64,
+    name: String,
+) -> Result<Response> {
+    let token = secret();
     sqlx::query("DELETE FROM sessions WHERE expires<=now()")
         .execute(&mut *tx)
         .await?;

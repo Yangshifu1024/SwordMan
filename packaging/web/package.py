@@ -38,6 +38,8 @@ html = html.replace("@VERSION@", hashlib.sha256(html.encode()).hexdigest()[:20])
 # A separate lightweight entry point keeps network initialization and the
 # offline game (including all embedded assets) out of each other's startup.
 roster = (src / "online.html").read_text()
+roster = roster.replace("@DAWN@", asset("png", Path("docs/ui/qingmo-dawn.png").read_bytes()))
+roster = roster.replace("@ICON@", names["ICON"])
 roster = roster.replace("@LINK@", asset("js", (stage / "online.js").read_bytes()))
 roster = roster.replace("@WIRE@", asset("wasm", (stage / "online_bg.wasm").read_bytes()))
 (site / "online.html").write_text(roster)

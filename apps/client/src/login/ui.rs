@@ -19,7 +19,7 @@ const INK: Color = Color::srgb_u8(15, 44, 48);
 pub(super) struct NameField;
 
 #[derive(Component)]
-pub(super) enum Caption {
+pub(crate) enum Caption {
     Title,
     Secondary,
     Count,
@@ -38,11 +38,11 @@ pub(super) enum Region {
     Option,
 }
 
-fn unit(px: f32) -> Val {
+pub(crate) fn unit(px: f32) -> Val {
     vmin(px / 7.56)
 }
 
-fn at(x: f32, y: f32, w: f32, h: f32) -> Node {
+pub(crate) fn at(x: f32, y: f32, w: f32, h: f32) -> Node {
     Node {
         position_type: PositionType::Absolute,
         left: unit(x),
@@ -62,7 +62,7 @@ fn font(source: &FontSource, size: f32) -> TextFont {
     }
 }
 
-fn label(value: &str, source: &FontSource, size: f32, color: Color) -> impl Bundle {
+pub(crate) fn label(value: &str, source: &FontSource, size: f32, color: Color) -> impl Bundle {
     (
         Text::new(value),
         font(source, size),
@@ -74,7 +74,7 @@ fn label(value: &str, source: &FontSource, size: f32, color: Color) -> impl Bund
 }
 
 // Two-pixel sampling keeps the clipped corners and fine rim crisp on Retina.
-fn button_face() -> Image {
+pub(crate) fn button_face() -> Image {
     let (w, h) = (792, 124);
     let mut pixels = Vec::with_capacity(w * h * 4);
     for row in 0..h {
@@ -115,7 +115,14 @@ fn button_face() -> Image {
     )
 }
 
-fn diamond(ui: &mut ChildSpawnerCommands, x: f32, y: f32, size: f32, border: Color, fill: Color) {
+pub(crate) fn diamond(
+    ui: &mut ChildSpawnerCommands,
+    x: f32,
+    y: f32,
+    size: f32,
+    border: Color,
+    fill: Color,
+) {
     ui.spawn((
         Node {
             border: UiRect::all(unit(1.)),
@@ -127,7 +134,7 @@ fn diamond(ui: &mut ChildSpawnerCommands, x: f32, y: f32, size: f32, border: Col
     ));
 }
 
-fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource, brand: &FontSource) {
+pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource, brand: &FontSource) {
     diamond(ui, 20., 20., 27., GOLD, Color::NONE);
     diamond(ui, 20., 20., 21., JADE, Color::srgb_u8(21, 88, 83));
     ui.spawn((at(18., 2., 4., 24.), BackgroundColor(PAPER)));
@@ -232,6 +239,25 @@ pub(super) fn spawn(
                 ])),
             ]),
         ));
+        #[cfg(not(target_arch = "wasm32"))]
+        root.spawn((
+            OnlineEntry,
+            RelativeCursorPosition::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                top: unit(32.),
+                right: unit(40.),
+                width: unit(170.),
+                height: unit(48.),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(unit(1.)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba_u8(6, 34, 40, 224)),
+            BorderColor::all(GOLD),
+        ))
+        .with_child(label("联网江湖　›", &serif, 20., GOLD));
         root.spawn(Node {
             width: unit(396.),
             height: unit(516.),
@@ -532,7 +558,7 @@ pub(super) fn draw(
             }
             Caption::Note => match mode {
                 #[cfg(not(target_arch = "wasm32"))]
-                First | Returning => ("本机存档    ·    F8 联网角色    ·    Esc 退出", MUTED),
+                First | Returning => ("本机存档    ·    Esc 退出游戏", MUTED),
                 #[cfg(target_arch = "wasm32")]
                 First => ("名号仅保存在本机    ·    Esc 退出游戏", MUTED),
                 Rename => ("Esc    取消修改", active(Control::Cancel)),

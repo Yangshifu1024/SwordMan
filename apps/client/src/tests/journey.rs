@@ -173,7 +173,10 @@ fn setup() -> App {
     app.edit_schedule(FixedUpdate, |schedule| {
         schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
     });
-    app.add_systems(Startup, (town::test_colliders, crate::terrain::colliders));
+    app.add_systems(
+        Startup,
+        (town::simulation_colliders, crate::terrain::colliders),
+    );
     app.world_mut().spawn((
         LocalPlayer,
         Character::swordsman(ACTOR, "隼", WeaponId(1)),
