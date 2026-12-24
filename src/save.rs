@@ -79,9 +79,10 @@ impl Profile {
     }
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Session {
-    store: FileStore,
+    // Tours have the same validated transactions but no backing file.
+    store: Option<FileStore>,
     revision: u64,
     data: Profile,
     pub name: Option<String>,
@@ -93,25 +94,20 @@ pub struct Session {
 impl Session {
     pub(crate) fn open(folder: PathBuf) -> Self {
         let mut s = Self {
-            store: FileStore::new(folder),
-            revision: 0,
-            data: default(),
-            name: None,
-            error: None,
-            first: false,
-            recovered_inn: false,
-            active: false,
+            store: Some(FileStore::new(folder)),
+            ..default()
         };
         s.reload();
         s
     }
     pub fn reload(&mut self) {
+        let Some(store) = &self.store else { return };
         self.error = None;
         self.recovered_inn = false;
         self.name = None;
         self.revision = 0;
         self.data = default();
-        match self.store.load(LOCAL) {
+        match store.load(LOCAL) {
             Ok(Some(mut r)) => {
                 if r.missing_inn || r.data.inn.destination().is_none() {
                     self.recovered_inn = true;
@@ -129,6 +125,11 @@ impl Session {
             Err(err) => self.error = Some(err),
         }
     }
+    fn read_preview_save(&self) -> Profile {
+        let store = self.store.as_ref().expect("file-backed service preview");
+        store.load(LOCAL).unwrap().unwrap().data
+    }
+
     pub fn chapter(&self) -> &'static str {
         self.data.city.title()
     }
@@ -143,7 +144,13 @@ impl Session {
     }
     pub fn write(&mut self, next: Profile) -> Result<(), String> {
         next.validate()?;
-        self.revision = self.store.commit(LOCAL, self.revision, &next)?;
+        self.revision = match &self.store {
+            Some(store) => store.commit(LOCAL, self.revision, &next)?,
+            None => self
+                .revision
+                .checked_add(1)
+                .ok_or("角色存档修订号已达上限")?,
+        };
         self.data = next;
         Ok(())
     }
@@ -163,6 +170,31 @@ impl Session {
         self.name = Some(name);
         Ok(())
     }
+}
+
+pub(crate) fn install_tour(app: &mut App) {
+    let world = app.world();
+    let local = world.resource_entity::<LocalPlayer>().unwrap();
+    let actor = world.get::<Character>(local).unwrap();
+    let progress = Progress {
+        level: crate::progression::MAX_LEVEL,
+        ..default()
+    };
+    let city = crate::scene::City::Qingmo;
+    let data = Profile {
+        name: actor.name.clone(),
+        life: actor.school.stats(&progress).max_life,
+        progress,
+        city,
+        safe: city.arrival().to_array(),
+        discovery: crate::waypoints::Discovery::tour(),
+        quests: crate::quests::Quests::tour(),
+        ..default()
+    };
+    let mut session = Session::default();
+    session.write(data).expect("valid map tour profile");
+    session.name = Some(session.data.name.clone());
+    install_session(app, session);
 }
 
 pub fn install(app: &mut App) {
@@ -407,10 +439,11 @@ fn rename_changes_only_name_and_invalid_records_are_protected() {
     trained.name = "知秋".into();
     assert_eq!(Session::open(folder.clone()).data, trained);
     trained.progress.level = 0;
-    s.store.commit(LOCAL, s.revision, &trained).unwrap();
+    let store = s.store.as_ref().unwrap();
+    store.commit(LOCAL, s.revision, &trained).unwrap();
     let mut bad = Session::open(folder.clone());
     assert!(bad.enter("新档").is_err());
-    assert_eq!(s.store.load(LOCAL).unwrap().unwrap().data, trained);
+    assert_eq!(store.load(LOCAL).unwrap().unwrap().data, trained);
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -541,7 +574,7 @@ fn service_keys(
                 .observe(save_to_disk(format!("target/city-{n}.png")));
         }
         if n > 136 && pending.is_empty() {
-            let data = session.store.load(LOCAL).unwrap().unwrap().data;
+            let data = session.read_preview_save();
             assert_eq!(data.city, crate::scene::City::Qingmo);
             assert_eq!(data.inn, InnId::SUN);
             assert_eq!(data.progress, *p);
@@ -598,7 +631,7 @@ fn service_keys(
             .observe(save_to_disk(format!("target/service-{n}.png")));
     }
     if n > 170 && pending.is_empty() {
-        let saved = session.store.load(LOCAL).unwrap().unwrap().data;
+        let saved = session.read_preview_save();
         assert_eq!(
             (p.enhancement, p.qigong[0], b.count(Item::Jinchuang)),
             (15, 1, 3)

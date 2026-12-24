@@ -88,6 +88,14 @@ pub(crate) struct Discovery {
     markers: BTreeSet<Region>,
 }
 impl Discovery {
+    pub(crate) fn tour() -> Self {
+        let mut discovery = Self::default();
+        for point in Point::all() {
+            discovery.arrive(point.scene, true);
+        }
+        discovery
+    }
+
     fn arrive(&mut self, scene: Scene, discover: bool) -> bool {
         match scene {
             Scene::Field(r) => {
@@ -551,4 +559,64 @@ fn prepared_passage_is_atomic_and_cancelable() {
         }
     }
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn tour_visits_every_playable_destination_with_a_fresh_temporary_hero() {
+    use crate::{input, progression::MAX_LEVEL, save, terrain, town};
+    let mut app = crate::tests::simulation();
+    app.add_plugins(input::LocalControls)
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Panels>()
+        .add_systems(Startup, (town::test_colliders, terrain::colliders));
+    input::start_in_town(&mut app);
+    save::install_tour(&mut app);
+    install(&mut app);
+    app.finish();
+    app.cleanup();
+    for _ in 0..6 {
+        app.update();
+    }
+    let id = app.world().resource_entity::<LocalPlayer>().unwrap();
+    let actor = app.world().entity(id);
+    let progress = actor.get::<Progress>().unwrap();
+    assert_eq!(actor.get::<Character>().unwrap().name, "隼");
+    assert_eq!(progress.level, MAX_LEVEL);
+    assert_eq!(
+        actor.get::<Hero>().unwrap().combat.life,
+        progress.stats().max_life
+    );
+    assert!(actor.get::<Quests>().unwrap().north_open());
+    assert!(!app.world().contains_resource::<crate::login::Login>());
+    let travel = app.world().resource::<Travel>();
+    assert_eq!(travel.source, Some(Scene::Town));
+    assert_eq!(Point::all().count(), City::ALL.len() + Region::ALL.len());
+    for point in Point::all() {
+        assert!(travel.known(point.scene) && travel.visited(point.scene));
+        if point.scene != Scene::Town {
+            assert_eq!(travel.blocked(point.scene), None, "{point:?}");
+        }
+    }
+    // Simulate only the renderer's ready signal. Use the real transfer,
+    // fixed tick, checkpoint and arrival checks for every stop.
+    for point in Point::all().skip(1).chain(Point::at(Scene::Town)) {
+        app.world_mut().get_mut::<Visit>(id).unwrap().map = true;
+        let mut t = app.world_mut().resource_mut::<Travel>();
+        t.request(point.scene);
+        assert!(t.pending(), "{point:?}");
+        t.prepared = Some(point.scene);
+        app.update();
+        let visit = app.world().get::<Visit>(id).unwrap();
+        assert_eq!(visit.scene, point.scene);
+        assert!(
+            visit
+                .position(app.world().get::<Hero>(id).unwrap())
+                .distance(point.pos)
+                < 0.1
+        );
+        let session = app.world().resource::<Session>();
+        assert_eq!(session.error, None);
+        assert_eq!(session.snapshot().city, point.scene.home());
+        assert_eq!(session.snapshot().discovery, Discovery::tour());
+    }
 }

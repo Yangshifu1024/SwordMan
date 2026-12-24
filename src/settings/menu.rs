@@ -42,6 +42,7 @@ enum Notice {
     Swapped,
     Reserved,
     Saved,
+    Temporary,
     Error,
 }
 
@@ -230,7 +231,7 @@ impl Menu {
 
 pub(super) fn input(
     mut menu: ResMut<Menu>,
-    (mut prefs, path): (ResMut<Settings>, Res<Store>),
+    (mut prefs, path): (ResMut<Settings>, Option<Res<Store>>),
     mut clock: ResMut<Time<Virtual>>,
     visit: Single<&Visit, With<LocalPlayer>>,
     (keys, mouse, window): (
@@ -442,13 +443,17 @@ pub(super) fn input(
             menu.focus = Mute(i);
         }
         Reset => menu.reset_page(),
-        Apply => match menu.draft.save(&path.0) {
-            Ok(()) => {
+        Apply => match path.as_deref().map(|p| menu.draft.save(&p.0)) {
+            None => {
+                prefs.set_if_neq(menu.draft);
+                menu.notice = Notice::Temporary;
+            }
+            Some(Ok(())) => {
                 prefs.set_if_neq(menu.draft);
                 menu.notice = Notice::Saved;
             }
-            Err(e) => {
-                warn!("Cannot save {}: {e}", path.0.display());
+            Some(Err(e)) => {
+                warn!("Cannot save settings: {e}");
                 menu.notice = Notice::Error;
             }
         },
@@ -1115,6 +1120,10 @@ pub(super) fn draw(
                             "Save failed. Check folder permissions. Previous settings kept.",
                         )
                     }
+                    Notice::Temporary => {
+                        tint = JADE;
+                        tr("设置仅在本次巡览中生效。", "Applied for this tour.")
+                    }
                     Notice::Saved => {
                         tint = JADE;
                         tr(
@@ -1353,6 +1362,20 @@ mod tests {
         assert!(!menu.blocks_game());
         assert!(menu.take_restart());
         assert!(!menu.take_restart());
+    }
+
+    #[test]
+    fn tour_applies_settings_for_this_run_without_a_file() {
+        let (mut app, _) = menu_app();
+        app.world_mut().remove_resource::<Store>();
+        for key in [
+            Escape, Tab, ArrowRight, ArrowRight, Enter, ArrowLeft, Enter, ArrowUp, ArrowRight,
+            Enter,
+        ] {
+            press(&mut app, key);
+        }
+        assert_eq!(app.world().resource::<Settings>().fps_limit, 60);
+        assert_eq!(app.world().resource::<Menu>().notice, Notice::Temporary);
     }
 
     #[test]

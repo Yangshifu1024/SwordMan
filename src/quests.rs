@@ -437,6 +437,17 @@ pub enum Stage {
     Done,
 }
 impl Quests {
+    /// Only the two northern gate clues and their rescue prerequisite.
+    /// No quest rewards or later chapter progress are granted.
+    pub(crate) fn tour() -> Self {
+        Self {
+            iron_down: true,
+            rescued: true,
+            claimed: Quest::Gorge.prerequisites().iter().copied().collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.rescued && !self.iron_down
             || !self.tracking.valid()

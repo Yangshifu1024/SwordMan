@@ -291,7 +291,7 @@ pub(crate) fn settings_path() -> PathBuf {
 #[derive(Resource)]
 struct Store(PathBuf);
 
-pub fn install(app: &mut App, scripted: bool) {
+pub fn install(app: &mut App, scripted: bool, tour: bool) {
     let preview = std::env::args().any(|a| a == "--settings-preview");
     let path = if preview {
         PathBuf::from("target/settings-preview/settings-v1.json")
@@ -317,7 +317,12 @@ pub fn install(app: &mut App, scripted: bool) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => warn!("Using defaults for {}: {e}", path.display()),
         }
-        app.insert_resource(Store(path)).add_systems(
+        // Use the player's usual bindings and graphics when reviewing maps,
+        // but keep any edits during a tour local to this process.
+        if !tour {
+            app.insert_resource(Store(path));
+        }
+        app.add_systems(
             PreUpdate,
             menu::input
                 .in_set(MenuInput)

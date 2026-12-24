@@ -58,6 +58,9 @@ use bevy::prelude::*;
 
 fn main() {
     let launched = web_time::Instant::now();
+    let tour = std::env::args()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "--tour" | "tour"));
     let flip_demo = std::env::args().any(|a| a == "--flip-demo");
     let demo = flip_demo || std::env::args().any(|a| a == "--demo");
     let battle_demo = std::env::args().any(|a| a == "--battle-demo");
@@ -80,7 +83,11 @@ fn main() {
                     canvas: Some("#game".into()),
                     #[cfg(target_arch = "wasm32")]
                     fit_canvas_to_parent: true,
-                    title: "SwordMan   /   青墨镇 · 赤霞城 · 北溟关".into(),
+                    title: if tour {
+                        "SwordMan   /   地图巡览 · 临时角色".into()
+                    } else {
+                        "SwordMan   /   青墨镇 · 赤霞城 · 北溟关".into()
+                    },
                     resolution: if std::env::args().any(|a| a == "--service-preview")
                         && std::env::args().any(|a| a == "--narrow")
                     {
@@ -172,13 +179,14 @@ fn main() {
         || demo
         || battle_demo
         || std::env::args().any(|a| matches!(a.as_str(), "--town-preview" | "--preview"));
-    let preview = scripted
-        || std::env::args().any(|a| {
-            matches!(
-                a.as_str(),
-                "--loading-preview" | "--login-preview" | "--settings-preview"
-            )
-        });
+    let loading_preview = std::env::args().any(|a| a == "--loading-preview");
+    let login_preview = std::env::args().any(|a| a == "--login-preview");
+    let settings_preview = std::env::args().any(|a| a == "--settings-preview");
+    let preview = scripted || loading_preview || login_preview || settings_preview;
+    if tour && (scripted || battle || practice || login_preview || settings_preview) {
+        eprintln!("地图巡览请单独使用 --tour，不能同时启用演示、演武或性能采样。");
+        return;
+    }
     if load.is_none()
         && !background
         && preview
@@ -188,19 +196,16 @@ fn main() {
     {
         capture::install(&mut app);
     }
-    settings::install(&mut app, scripted);
+    settings::install(&mut app, scripted, tour);
     if !scripted || warm {
         loading::install(&mut app, launched);
     }
     if !demo && !battle_demo && !std::env::args().any(|a| a == "--continuous") {
         pacing::install(&mut app);
     }
-    if !scripted
-        && !battle
-        && !practice
-        && !std::env::args()
-            .any(|a| matches!(a.as_str(), "--settings-preview" | "--loading-preview"))
-    {
+    if tour {
+        save::install_tour(&mut app);
+    } else if !scripted && !battle && !practice && !settings_preview && !loading_preview {
         save::install(&mut app);
         login::install(&mut app);
     }
