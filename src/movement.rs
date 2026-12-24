@@ -4,7 +4,7 @@ use crate::{
     character::{Character, CharacterId},
     combat::{Combat, Strike, Swing},
     enemy::{Demon, Target},
-    input::{Actions, InputQueue, consume},
+    input::{Actions, InputQueue},
     scene::{Arenas, Scene},
     town::Visit,
 };
@@ -21,17 +21,6 @@ const FLIP_LIFT: f32 = 8.;
 const GRACE: u8 = 5;
 const BUFFER: u8 = 7;
 const SKIN: f32 = 0.003;
-
-pub struct Movement;
-impl Plugin for Movement {
-    fn build(&self, app: &mut App) {
-        crate::auto::simulation(app);
-        app.insert_resource(Time::<Fixed>::from_hz(60.))
-            .init_resource::<InputQueue>()
-            .init_resource::<Arenas>()
-            .add_systems(FixedUpdate, (consume, step, crate::loot::settle).chain());
-    }
-}
 
 struct Flip {
     direction: Vec2,
@@ -318,7 +307,7 @@ struct Participant<'a> {
     hero: &'a mut Hero,
 }
 
-fn step(
+pub(crate) fn step(
     mut actors: Query<(&Character, &Visit, &mut Hero, &crate::progression::Progress)>,
     mut arenas: ResMut<Arenas>,
     input: Res<InputQueue>,

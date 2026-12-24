@@ -1,11 +1,11 @@
 //! A local account owns the stable ID. Never use a display name as a path.
 use crate::{
-    character::{Character, CharacterId, InnId, LocalPlayer, School, Weapon, WeaponId},
+    character::{Character, CharacterId, InnId, LocalPlayer, WeaponId},
     login::{Login, validate_name},
     movement::Hero,
     panels::Panels,
     progression::Progress,
-    scene::{Arenas, LeaderWaits},
+    scene::Arenas,
     storage::{FileStore, Store},
     town::{SPAWN, Visit},
 };
@@ -13,92 +13,16 @@ use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
 };
-use serde::{Deserialize, Serialize};
+
 use std::path::PathBuf;
 
 const LOCAL: CharacterId = CharacterId(1);
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Profile {
-    pub(crate) discovery: crate::waypoints::Discovery,
-    /// Remaining fixed simulation steps, never a wall-clock deadline.
-    #[serde(skip_serializing_if = "LeaderWaits::is_empty")]
-    pub(crate) leader_waits: LeaderWaits,
-    pub(crate) auto: crate::auto::History,
-    pub id: CharacterId,
-    pub name: String,
-    pub school: School,
-    pub weapon: Weapon,
-    pub inn: InnId,
-    pub progress: Progress,
-    pub life: i32,
-    pub bag: crate::inventory::Bag,
-    pub quests: crate::quests::Quests,
-    pub region: Option<crate::scene::Region>,
-    pub city: crate::scene::City,
-    /// Last safe, grounded town coordinates, independent of the bound inn.
-    pub safe: [f32; 2],
-}
-impl Default for Profile {
-    fn default() -> Self {
-        Self {
-            discovery: default(),
-            leader_waits: default(),
-            auto: default(),
-            id: LOCAL,
-            name: String::new(),
-            school: School::Swordsman,
-            weapon: School::Swordsman.starter(WeaponId(1)),
-            inn: InnId::RAIN,
-            progress: default(),
-            bag: default(),
-            quests: default(),
-            region: None,
-            city: default(),
-            life: crate::combat::LIFE,
-            safe: SPAWN.to_array(),
-        }
-    }
-}
-impl Profile {
-    fn validate(&self) -> Result<(), String> {
-        self.progress.validate()?;
-        self.bag.validate()?;
-        self.quests.validate()?;
-        let (_, max_seconds) = crate::inventory::EnemyRank::Leader
-            .encounter()
-            .respawn_seconds
-            .expect("field leaders respawn naturally");
-        if self
-            .leader_waits
-            .values()
-            .any(|&ticks| !(1..=max_seconds * 60).contains(&ticks))
-        {
-            return Err("野外首领重生时间无效".into());
-        }
-        if !self.name.is_empty() && validate_name(&self.name)? != self.name {
-            return Err("名号含多余空格".into());
-        }
-        if !self.discovery.valid()
-            || !self.auto.valid()
-            || self.id != LOCAL
-            || self.inn.destination().is_none()
-            || self.region.is_some_and(|r| r.city() != self.city.scene())
-            || self.progress.level < self.city.coach_level().max(self.inn.city().coach_level())
-            || !self.school.accepts(self.weapon)
-            || !(1..=self.school.stats(&self.progress).max_life).contains(&self.life)
-            || !self.safe.iter().all(|v| v.abs() <= 86.)
-        {
-            return Err("角色位置、装备或气血无效".into());
-        }
-        Ok(())
-    }
-}
-
+mod profile;
+pub use profile::Profile;
 #[derive(Resource, Default)]
 pub struct Session {
     // Tours have the same validated transactions but no backing file.
-    store: Option<FileStore>,
+    store: Option<Box<dyn Store + Send + Sync>>,
     revision: u64,
     data: Profile,
     pub name: Option<String>,
@@ -110,7 +34,7 @@ pub struct Session {
 impl Session {
     pub(crate) fn open(folder: PathBuf) -> Self {
         let mut s = Self {
-            store: Some(FileStore::new(folder)),
+            store: Some(Box::new(FileStore::new(folder))),
             ..default()
         };
         s.reload();

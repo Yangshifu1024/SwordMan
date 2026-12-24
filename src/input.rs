@@ -60,7 +60,7 @@ pub struct SlotInput {
     pub held: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Travel {
     Interact,
     Practice,

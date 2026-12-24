@@ -31,6 +31,7 @@ mod pacing;
 mod panels;
 mod profile;
 mod progression;
+mod protocol;
 mod quests;
 mod recall;
 mod residents;
@@ -39,6 +40,7 @@ mod save;
 mod scene;
 mod services;
 mod settings;
+mod simulation;
 mod skills;
 mod skills_preview;
 mod storage;
@@ -107,7 +109,7 @@ fn main() {
                 ..default()
             }),
         PhysicsPlugins::default(),
-        movement::Movement,
+        simulation::Simulation,
         input::LocalControls,
         view::Presentation,
         hud::Hud,

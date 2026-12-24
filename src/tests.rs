@@ -12,7 +12,8 @@ mod sun_campaign;
 
 use crate::{
     court, demo,
-    movement::{Hero, Movement, SPEED},
+    movement::{Hero, SPEED},
+    simulation::Simulation,
     town, view,
 };
 use KeyCode::*;
@@ -29,7 +30,7 @@ pub(crate) fn simulation() -> App {
         MinimalPlugins,
         TransformPlugin,
         PhysicsPlugins::default(),
-        Movement,
+        Simulation,
     ))
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / 60.,
