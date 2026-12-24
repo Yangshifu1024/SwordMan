@@ -27,6 +27,9 @@ const GROUPS: &[(&str, [Kind; 3], u16)] = &[
 ];
 
 pub fn install(app: &mut App) {
+    if std::env::args().any(|a| a == "--leader-trace") {
+        return crate::demon::leader_trace::install(app);
+    }
     if std::env::args().any(|a| a == "--leader-hud") {
         return crate::compass::preview::install(app);
     }
@@ -81,7 +84,7 @@ fn show(
             let global = Chama.origin().xz() + pos;
             let mut home = m.home.unwrap();
             home.profile_at_station(pos);
-            *m = Demon::new(global.x, global.y, kind.rank().encounter().life(level), 18);
+            *m = Demon::new(global.x, global.y, kind.rank().life(level), 18);
             m.home = Some(home);
             m.kind = kind;
             m.level = level;

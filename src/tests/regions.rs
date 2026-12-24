@@ -585,5 +585,6 @@ fn field_leader_duels() {
         );
         assert!(phase > 0, "{r:?} never reached second phase");
         assert_eq!(outcome, "kill", "{r:?}");
+        assert!((25 * 60..=60 * 60).contains(&tick), "{r:?}: {tick} ticks");
     }
 }

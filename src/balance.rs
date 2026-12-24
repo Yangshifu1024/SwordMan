@@ -27,13 +27,28 @@ impl EnemyRank {
         }
     }
 
+    // Equal-level test duels use the starter sword. Early enemies have a
+    // much smaller base pool relative to the player's opening combo.
+    pub fn life(self, level: u16) -> i32 {
+        let mut row = self.encounter();
+        if self == Self::Leader {
+            row.hp_factor = match level {
+                0..=15 => 25,
+                16..=50 => 21,
+                51..=100 => 16,
+                _ => row.hp_factor,
+            };
+        }
+        row.life(level)
+    }
+
     pub const fn encounter(self) -> Encounter {
         use EnemyRank::*;
         let (hp_factor, respawn_seconds, xp, gold, sand, medicine, junk, gear) = match self {
             Normal => (1, Some((10, 15)), 10, 2, (1, 1, 1), 25, 100, 1),
             Enhanced => (2, Some((20, 30)), 18, 4, (3, 1, 1), 50, 150, 2),
             Elite => (6, Some((60, 120)), 95, 12, (15, 1, 2), 150, 300, 10),
-            Leader => (11, Some((180, 300)), 180, 35, (50, 1, 3), 350, 500, 30),
+            Leader => (13, Some((180, 300)), 180, 35, (50, 1, 3), 350, 500, 30),
             Boss => (16, None, 450, 100, (100, 3, 5), 1000, 1000, 100),
         };
         Encounter {

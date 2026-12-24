@@ -1,6 +1,7 @@
 //! Faceted lacquered armour, horned helmets and articulated cleavers.
 mod field;
 pub(crate) mod gallery;
+pub(crate) mod leader_trace;
 use crate::wild::Kind::{self, *};
 use crate::{
     character::LocalPlayer, court::geometry::Stonework, movement::Hero, scene::Arenas, town::Visit,

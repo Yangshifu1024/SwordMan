@@ -105,7 +105,7 @@ impl Kind {
     }
 
     fn life(self, level: u16) -> i32 {
-        self.rank().encounter().life(level)
+        self.rank().life(level)
     }
 }
 
