@@ -333,7 +333,7 @@ fn run(r: Region, goal: u32, initial: u32, mode: Mode) {
 fn run_from(r: Region, goal: u32, initial: u32, mode: Mode, startup: (Profile, Vec2, Product)) {
     let (profile, anchor, product) = startup;
     let folder = std::env::temp_dir().join(format!(
-        "swordman-auto-{mode:?}-{r:?}-{goal}-{}-{}",
+        "swordman-auto-{mode:?}-{r:?}-{anchor:?}-{goal}-{}-{}",
         profile.progress.level,
         std::process::id()
     ));
@@ -531,4 +531,57 @@ fn palace_eight_hours() {
         Mode::Auto,
         (profile, anchor, product),
     );
+}
+
+// Matched P6 controls. Only change the start position, never teleport a live
+// pilot. Separate tests let a stopped patrol fail without masking other sites.
+fn sample_anchor(r: Region, pos: Option<Vec2>) {
+    let (profile, original, product) = setup(r, 10);
+    let anchor = pos.unwrap_or(original);
+    assert!(r.spawnable(anchor), "{r:?} {anchor}");
+    let arena = crate::enemy::Arena::wild(r);
+    let homes = arena
+        .mobs
+        .iter()
+        .filter(|m| {
+            !m.protected_pack()
+                && m.home.is_some_and(|h| {
+                    h.destination().distance(r.origin().xz() + anchor) <= f32::from(RADIUS)
+                })
+        })
+        .count();
+    println!("patrol {r:?} anchor={anchor:?} unguarded_homes={homes}");
+    assert!(homes > 0);
+    run_from(r, WINDOW, 10, Mode::Auto, (profile, anchor, product));
+}
+
+#[test]
+#[ignore = "P6 original anchor, 108000 fixed ticks"]
+fn patrol_chama_original() {
+    sample_anchor(Region::Chama, None);
+}
+#[test]
+#[ignore = "P6 matched single camp, 108000 fixed ticks"]
+fn patrol_chama_west() {
+    sample_anchor(Region::Chama, Some(vec2(-20., 95.)));
+}
+#[test]
+#[ignore = "P6 matched road junction, 108000 fixed ticks"]
+fn patrol_chama_junction() {
+    sample_anchor(Region::Chama, Some(vec2(9., 93.)));
+}
+#[test]
+#[ignore = "P6 original anchor, 108000 fixed ticks"]
+fn patrol_gorge_original() {
+    sample_anchor(Region::Gorge, None);
+}
+#[test]
+#[ignore = "P6 matched western ledge, 108000 fixed ticks"]
+fn patrol_gorge_west() {
+    sample_anchor(Region::Gorge, Some(vec2(-31., 134.)));
+}
+#[test]
+#[ignore = "P6 matched quarry junction, 108000 fixed ticks"]
+fn patrol_gorge_quarry() {
+    sample_anchor(Region::Gorge, Some(vec2(-24., 141.)));
 }
