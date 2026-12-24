@@ -22,9 +22,8 @@ def fill(page, selector, user, secret):
 def player():
     page = browser.new_page()
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(url + "/online.html")
-    fill(page, "#login", username, password)
-    expect(page.locator("#pick")).to_be_visible()
+    page.goto(url + "/healthz")
+    api(page, "login", {"username": username, "password": password})
     return page
 
 
@@ -65,9 +64,6 @@ def wait_for_release(page):
     page.wait_for_function("""async () => !(await (await fetch('/api/characters')).json())[0].online""",
                            polling=100, timeout=7000)
 
-
-def enter(page):
-    page.locator("#roles button").first.click()
 
 
 def world(page, ticket):
@@ -129,20 +125,11 @@ def check_world(owner, replacement, char):
     # Two separate accounts. Neither client sends coordinates or character stats.
     friend = {"username": "peer_" + secrets.token_hex(4), "password": secrets.token_urlsafe(20)}
     peer = browser.new_page()
-    peer.goto(url + "/online.html")
+    peer.goto(url + "/healthz")
     api(peer, "register", friend, csrf=False, status=403)
     api(peer, "register", {**friend, "is_admin": True}, status=422)
     api(peer, "register", {**friend, "password": "short"}, status=400)
-    peer.locator("#signup").click()
-    form = peer.locator("#register")
-    form.locator("[name=username]").fill(friend["username"])
-    form.locator("[name=password]").fill(friend["password"])
-    form.locator("[name=repeat]").fill("mismatch")
-    form.locator(".primary").click()
-    expect(peer.locator("#notice")).to_contain_text("两次密码不一致")
-    form.locator("[name=repeat]").fill(friend["password"])
-    form.locator(".primary").click()
-    expect(peer.locator("#roles .empty")).to_have_count(3)
+    api(peer, "register", friend)
     api(peer, "register", friend, status=409)
     api(peer, "admin/overview", status=401)
     api(peer, "characters", {"slot": 1, "name": secrets.token_hex(4)})
@@ -203,15 +190,16 @@ with sync_playwright() as pw:
     api(first, "admin/overview", status=401)
     api(first, "characters", {"slot": 1, "name": role}, csrf=False, status=403)
     api(first, "characters", {"slot": 1, "name": role, "gold": 10000}, status=422)
-    first.locator("#roles .empty").first.click()
-    first.locator("#new input").fill(role)
-    first.locator("#new .primary").click()
-    expect(first.locator("#roles")).to_contain_text("Lv.1")
+    api(first, "characters", {"slot": 1, "name": role})
     actor = api(first, "characters")[0]
     assert (actor["level"], actor["xp"], actor["gold"]) == (1, "0", "0")
     api(first, "characters", {"slot": 1, "name": "占位"}, status=409)
     api(first, "characters", {"slot": 2, "name": role.upper()}, status=409)
-    api(first, "characters", {"slot": 4, "name": role}, status=400)
+    api(first, "characters", {"slot": 7, "name": role}, status=400)
+    api(first, "characters", {"slot": 2, "name": role, "school": "Unknown"}, status=400)
+    for slot in range(2, 7):
+        api(first, "characters", {"slot": slot, "name": secrets.token_hex(4), "school": "Swordsman"})
+    assert [c["slot"] for c in api(first,"characters")] == list(range(1,7))
     char = actor["id"]
     ticket = admission(first, char)
     stale = admission(first, char)
@@ -220,30 +208,11 @@ with sync_playwright() as pw:
     assert join(first, ticket) == "Expired"
     assert join(first, stale) == "Expired"
     wait_for_release(first)
-    enter(first)
-    expect(first.locator("#profile")).to_be_visible()
-    expect(first.locator("#status")).to_have_text("角色已连接")
-    expect(first.locator("#latency")).to_contain_text("ms")
-    expect(first.locator("#identity")).to_have_text(role)
-    expect(first.locator("#gold")).to_have_text("0")
-    assert first.locator("canvas, #court").count() == 0
+    world(first, admission(first, char))
     second = player()
-    enter(second)
-    second.locator("dialog").get_by_text("取消", exact=True).click()
-    expect(first.locator("#profile")).to_be_visible()
-    enter(second)
-    second.get_by_text("确认接管", exact=True).click()
-    expect(second.locator("#profile")).to_be_visible()
-    expect(first.locator("#profile")).to_be_hidden()
-    expect(second.locator("#status")).to_have_text("角色已连接")
-    assert api(second, "characters")[0]["revision"] == actor["revision"]
-    second.reload()
-    expect(second.locator("#roles")).to_contain_text(role)
-    wait_for_release(second)
-    enter(second)
-    expect(second.locator("#profile")).to_be_visible()
-    expect(second.locator("#status")).to_have_text("角色已连接")
-    assert api(second, "characters")[0]["revision"] == actor["revision"]
+    confirm = api(second, "play", {"id": char})["confirm"]
+    world(second, api(second, "play", {"id": char,"confirm": confirm})["ticket"])
+    first.wait_for_function("closedWorld")
     admin.locator("#refresh").click()
     expect(row).to_contain_text("在线")
     if os.getenv("ADMIN_SCREEN"):
@@ -251,22 +220,22 @@ with sync_playwright() as pw:
     row.get_by_text("停用", exact=True).click()
     admin.locator("#submit").click()
     expect(row).to_contain_text("已停用")
-    expect(second.locator("#profile")).to_be_hidden()
+    second.wait_for_function("closedWorld")
     api(second, "characters", status=401)
     row.get_by_text("恢复", exact=True).click()
     admin.locator("#submit").click()
     expect(row).to_contain_text("已启用")
     api(first, "me", status=401)
     third = player()
-    expect(third.locator("#roles")).to_contain_text(role)
     replacement = player()
     check_world(third, replacement, char)
     replacement.close()
-    third.locator("#logout").click()
-    expect(third.locator("#login")).to_be_visible()
+    api(third, "logout", {})
     api(third, "me", status=401)
     admin.get_by_text("操作记录", exact=True).click()
     expect(admin.locator("tbody")).to_contain_text("停用账号")
+    admin.get_by_text("经济流水", exact=True).click()
+    expect(admin.locator("thead")).to_contain_text("变动明细")
     assert not errors, errors
     print("PASS: operator, signup, sessions, character creation, profile, takeover, refresh, revocation, peers, friends, guild permissions and chat, movement and persisted re-entry")
     browser.close()

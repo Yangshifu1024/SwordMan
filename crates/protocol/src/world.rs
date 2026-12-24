@@ -15,6 +15,7 @@ pub enum Change {
     Join { name: String, saved: Save },
     Keys(Intent),
     Operation { sequence: u32, data: String },
+    Revoke,
     Leave,
 }
 #[derive(Serialize, Deserialize, Debug)]
@@ -30,6 +31,9 @@ pub struct Update {
     pub tick: u64,
     pub ack: u32,
     pub saved: Save,
+    /// IPC only. Byte offset and index into the shared crowd table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crowd: Option<(usize, usize)>,
     pub data: String,
 }
 
@@ -65,4 +69,86 @@ fn pictures_are_independent_and_bounded() {
     assert_eq!(expand("[]".into()).as_deref(), Some("[]"));
     assert!(expand("~?".into()).is_none());
     assert!(expand(compact(&"x".repeat(super::MAX_FRAME + 1))).is_none());
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Settlement {
+    pub ledger: Option<String>,
+    pub journal: Vec<String>,
+    pub required: Vec<u64>,
+    pub hosted: Vec<u64>,
+    pub pending: bool,
+}
+
+/// WebSocket messages are ordered. Compute the patch against the last picture
+/// actually sent to this socket, never an intermediate watch-channel value.
+pub fn delta(previous: &str, current: &str) -> String {
+    if previous.is_empty() {
+        return compact(current);
+    }
+    let mut start = previous
+        .bytes()
+        .zip(current.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !current.is_char_boundary(start) {
+        start -= 1
+    }
+    let mut end = previous[start..]
+        .bytes()
+        .rev()
+        .zip(current[start..].bytes().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    while !current.is_char_boundary(current.len() - end) {
+        end -= 1
+    }
+    if start + end < 64 {
+        return compact(current);
+    }
+    let diff = &current[start..current.len() - end];
+    // Large changes typically include a shared, already compressed crowd.
+    // Avoid recompressing that block for every recipient on the async runtime.
+    let body = if !(256..4096).contains(&diff.len()) {
+        format!("={diff}")
+    } else {
+        compact(&format!("={diff}"))
+    };
+    format!("+{start}:{end}:{body}")
+}
+pub fn restore(previous: &str, data: String) -> Option<String> {
+    let Some(patch) = data.strip_prefix('+') else {
+        return expand(data);
+    };
+    let (prefix, rest) = patch.split_once(':')?;
+    let (suffix, encoded) = rest.split_once(':')?;
+    let start = prefix.parse::<usize>().ok()?;
+    let end = previous.len().checked_sub(suffix.parse::<usize>().ok()?)?;
+    let mid = expand(encoded.to_string())?;
+    let mid = mid.strip_prefix('=')?;
+    if start > end || start + mid.len() + previous.len() - end > super::MAX_FRAME {
+        return None;
+    }
+    Some(format!(
+        "{}{}{}",
+        previous.get(..start)?,
+        mid,
+        previous.get(end..)?
+    ))
+}
+#[test]
+fn ordered_patches_are_utf8_safe() {
+    let old = "青墨镇".repeat(130);
+    for next in [
+        old.clone(),
+        old.replacen("青", "静", 1),
+        old.replacen("墨", "~:江湖", 80),
+        old[..120].to_owned(),
+    ] {
+        let packet = delta(&old, &next);
+        assert!(packet.starts_with('+'));
+        assert_eq!(restore(&old, packet), Some(next));
+    }
+    assert_eq!(restore(&old, "+1:0:=x".into()), None);
+    assert_eq!(restore(&old, "+0:999999:=x".into()), None);
 }

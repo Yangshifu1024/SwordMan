@@ -31,7 +31,6 @@ use tokio::{
 };
 
 struct Hub {
-    writer: checkpoints::Checkpoints,
     world: world::Host,
     db: Option<PgPool>,
 
@@ -86,10 +85,10 @@ pub fn application(db: Option<PgPool>) -> Router {
         .route("/ws", get(upgrade))
         .with_state(Arc::new(Hub {
             world: Default::default(),
-            writer: Default::default(),
+
             db: db.clone(),
 
-            slots: Arc::new(Semaphore::new(128)),
+            slots: Arc::new(Semaphore::new(2048)),
         }));
     if let Some(db) = db {
         app.merge(routes::api(auth::Accounts::new(db)))
@@ -178,6 +177,8 @@ async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Resul
 
 async fn connected(socket: &mut WebSocket, lease: &mut Lease, hub: &Hub) -> Result<(), ErrorCode> {
     let mut compact = false;
+    let mut delta = false;
+    let mut baseline = String::new();
     let mut seat: Option<world::Seat> = None;
     let mut sequence = 0;
     if !send(socket, lease.welcome()).await {
@@ -202,8 +203,8 @@ async fn connected(socket: &mut WebSocket, lease: &mut Lease, hub: &Hub) -> Resu
                 latest.ok_or(ErrorCode::Unavailable)
             } => {
                 let frame=update?;
-                lease.checkpoint(&frame.saved,&hub.writer).await?;
-                Reply::Frame{epoch:frame.epoch,tick:frame.tick,ack:frame.ack,data:if compact{protocol::world::compact(&frame.data)}else{frame.data.clone()}}
+
+                Reply::Frame{epoch:frame.epoch,tick:frame.tick,ack:frame.ack,data:if delta{let patch=protocol::world::delta(&baseline,&frame.data);baseline.clone_from(&frame.data);patch}else if compact{protocol::world::compact(&frame.data)}else{frame.data.clone()}}
             }
             message = socket.recv() => {
                 let Some(Ok(message)) = message else {return Ok(())};
@@ -222,8 +223,8 @@ async fn connected(socket: &mut WebSocket, lease: &mut Lease, hub: &Hub) -> Resu
                 match decode(message)? {
                     Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
                     Request::Ping {nonce} => Reply::Pong {nonce},
-                    mode @ (Request::Enter | Request::EnterCompact) if seat.is_none()=> {compact=matches!(mode,Request::EnterCompact);seat=Some(hub.world.join(lease.entry(),hub.db.as_ref().ok_or(ErrorCode::Unavailable)?.clone())?);continue;}
-                    Request::Enter|Request::EnterCompact=>return Err(ErrorCode::Unsupported),
+                    mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta) if seat.is_none()=> {delta=matches!(mode,Request::EnterDelta);compact=matches!(mode,Request::EnterCompact);seat=Some(hub.world.join(lease.entry(),hub.db.as_ref().ok_or(ErrorCode::Unavailable)?.clone())?);continue;}
+                    Request::Enter|Request::EnterCompact|Request::EnterDelta=>return Err(ErrorCode::Unsupported),
                     Request::Intent(intent)=> {
                         if !intent.valid_for(lease.epoch as u32, sequence) {return Err(ErrorCode::InvalidIntent);}
                         sequence=intent.sequence;

@@ -1,5 +1,7 @@
 # M18 · 离线单机与联网 MMORPG 详细计划
 
+> 本文记录早期计划与验收。当前采用原生客户端、自建服务及独立 GitHub Pages 官网。Web 游戏和 Cloudflare 发布已退役。请先阅读[最新交接](m18-6-handoff.md)及[部署说明](online.md)。
+
 [已确认范围 D01～D17](roadmap-m15-m18.md#decisions) · [里程碑依赖](roadmap-m15-m18.md#m18) · [现有架构](gameplay-architecture.md#authority) · [预研](research-m15-m18.md)
 
 **交付边界**　Web 与桌面客户端共用持续运行的联网世界。联网从 Lv.1 开始，允许单人完成四个章节秘境、试炼塔和巅峰野外，也提供组队、世界首领、社交、交易、拍卖与服务器托管。

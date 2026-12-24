@@ -605,7 +605,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 #[test]
 fn prepared_passage_is_atomic_and_cancelable() {
     use crate::character::{CharacterId, WeaponId};

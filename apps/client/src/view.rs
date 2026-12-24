@@ -136,7 +136,7 @@ fn setup(
     cmd.spawn((
         WorldCamera,
         Camera3d::default(),
-        if cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+        if cfg!(target_os = "macos") {
             bevy::light::cluster::ClusterConfig::Single
         } else {
             default()

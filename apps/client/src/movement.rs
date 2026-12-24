@@ -119,7 +119,6 @@ impl Hero {
         h
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn restore_height(&mut self, height: f32) {
         self.center.y = height + HALF_HEIGHT;
         self.previous = self.center;

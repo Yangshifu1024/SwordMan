@@ -336,3 +336,95 @@ fn online_campaign_uses_original_controls_for_all_floors_and_routes() {
     assert_eq!(book.best_floor, 20);
     assert_eq!(book.routes, 7);
 }
+
+#[test]
+fn stock_escrow_outbid_restart_and_exactly_once_delivery() {
+    use crate::inventory::{Item, Stack};
+    use game_core::economy::Action::*;
+    let mut d = setup(3);
+    for id in 1..=3 {
+        let entity = d.player(id).entity;
+        let mut b = d
+            .lines
+            .get_mut(&1)
+            .unwrap()
+            .app
+            .world_mut()
+            .get_mut::<Bag>(entity)
+            .unwrap();
+        b.grant(100, &[Stack::new(Item::Sand, 4)]).unwrap();
+    }
+    let offer = |to: &str| Offer {
+        item: "淬锋砂".into(),
+        quantity: 2,
+        price: 10,
+        buyout: 30,
+        to: to.into(),
+    };
+    d.market(1, 1, offer("客2")).unwrap();
+    assert!(d.market(1, 1, offer("")).is_err());
+    assert!(d.market(3, 1, Buy(1)).is_err());
+    d.market(2, 1, Buy(1)).unwrap();
+    d.market(1, 2, offer("")).unwrap();
+    d.market(2, 2, Bid(2, 11)).unwrap();
+    assert!(d.market(1, 3, Cancel(2)).is_err());
+    assert!(d.market(3, 1, Bid(2, 11)).is_err());
+    d.market(3, 1, Bid(2, 12)).unwrap();
+    d.book = serde_json::from_str(&serde_json::to_string(&d.book).unwrap()).unwrap();
+    d.book.expire(u64::MAX, None);
+    d.book.expire(u64::MAX, None);
+    for id in 1..=3 {
+        while d.market(id, d.book.next(id), Claim).is_ok() {}
+        let b = d.lines[&1]
+            .app
+            .world()
+            .get::<Bag>(d.player(id).entity)
+            .unwrap();
+        assert_eq!(b.gold, [0, 122, 90, 88][id as usize]);
+        assert_eq!(b.count(Item::Sand), if id == 1 { 0 } else { 6 });
+    }
+    assert!(d.book.lots.is_empty() && d.book.pending.is_empty());
+}
+#[test]
+fn hosted_field_keeps_one_seat_and_manual_input_wins() {
+    let mut d = setup(2);
+    d.owners.insert(2, 1);
+    social(&mut d, 1, Social::Host(true));
+    assert!(d.hosts.is_empty());
+    for id in 1..=2 {
+        let e = d.player(id).entity;
+        let w = d.lines.get_mut(&1).unwrap().app.world_mut();
+        let field = crate::scene::Region::Chama;
+        w.entity_mut(e).insert((
+            Hero::field(field, vec2(0., 5.)),
+            Visit {
+                scene: Scene::Field(field),
+                ..default()
+            },
+        ));
+        w.resource_mut::<Arenas>().get_mut(Scene::Field(field));
+        social(&mut d, id, Social::Host(true));
+    }
+    assert_eq!(d.hosts.len(), 1);
+    d.step(vec![Event {
+        actor: 1,
+        epoch: 1,
+        change: Change::Leave,
+    }])
+    .unwrap();
+    assert!(d.hosts[&1].away);
+    for _ in 0..15 {
+        d.step(vec![]).unwrap();
+    }
+    let f = frames(&mut d);
+    rejoin(&mut d, &f[0]);
+    assert_eq!(d.routes.len(), 2);
+    let mut cmd = crate::authority::tests::keys(1, 1, 1);
+    cmd.epoch = 2;
+    if let Change::Keys(ref mut i) = cmd.change {
+        i.epoch = 2
+    }
+    d.step(vec![cmd]).unwrap();
+    assert!(d.hosts.is_empty());
+    assert!(d.book.reports[&1].contains("手动接管"));
+}

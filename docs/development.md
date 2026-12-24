@@ -4,9 +4,9 @@
 
 [源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [构建与发布](#推送标签构建) · [构建空间](#管理构建空间) · [Sculta](#sculta)
 
-## Web 与网络版
+## 桌面联网版
 
-在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。优先验证浏览器和联机服务。构建、运行、协议范围与回归步骤见 [Web 与角色服务](m18-2.md)。联网账号、管理后台、桌面连接及 Cloudflare 发布步骤见 [M18.2-C/D](online.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[交接](m18-6-handoff.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
 
 ## 从源码启动
 
@@ -82,9 +82,9 @@ cargo run --release --locked -- --field-profile
 
 ## 推送标签构建
 
-推送 `v0.4.0` 这类版本标签会触发 [Build SwordMan](../.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）和 WebAssembly。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 未通过验证时，工作流会停止发布。
+推送 `v0.4.0` 这类版本标签会触发 [Build SwordMan](../.github/workflows/build-tag.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 未通过验证时，工作流会停止发布。
 
-四个桌面安装包（EXE、DMG、DEB、RPM）和一个 Web 站点压缩包全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将五个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
+四个桌面安装包（EXE、DMG、DEB、RPM）全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将四个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 
 也可以在 **Actions → Build SwordMan** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](../packaging/README.md)。
 

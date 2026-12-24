@@ -180,7 +180,13 @@ fn air_and_medicine_cues_keep_the_rebound_keys_and_last_cooldown_tick() {
 #[derive(Component)]
 pub(super) struct DisplayArea;
 
+#[derive(Component)]
+pub(super) struct ActionStack;
+
+pub(super) type StackFilter = (With<ActionStack>, Without<DisplayArea>);
 pub(super) fn fit(
+    network: Option<Res<crate::multiplayer::Network>>,
+    stack: Single<(&mut Node, &mut UiTransform), StackFilter>,
     window: Single<&Window>,
     panels: Res<crate::panels::Panels>,
     menu: Res<crate::settings::Menu>,
@@ -198,6 +204,17 @@ pub(super) fn fit(
         return;
     }
     let size = view / unit;
+    let (mut stack, mut transform) = stack.into_inner();
+    // Reserve a 374-unit left column, including the chat frame and its margin.
+    let shrink = 0.84;
+    let shift = if network.is_some() {
+        (392. + bar_width() as f32 * shrink * 0.5 - size.x * 0.5).max(0.)
+    } else {
+        0.
+    };
+    stack.left = px(shift);
+    stack.bottom = px(-4);
+    transform.scale = Vec2::splat(shrink);
     if (node.width, node.height) != (px(size.x), px(size.y)) {
         node.width = px(size.x);
         node.height = px(size.y);
@@ -473,11 +490,14 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
             }
         });
     };
-    ui.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: px(5),
-        ..band(f32::from(BOTTOM))
-    })
+    ui.spawn((
+        ActionStack,
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(5),
+            ..band(f32::from(BOTTOM))
+        },
+    ))
     .with_children(|ui| {
         // Contextual messages follow the stack as rows appear and disappear.
         ui.spawn(Node {

@@ -181,6 +181,7 @@ impl Keyboard {
 
 #[derive(SystemParam)]
 pub struct ClientState<'w, 's> {
+    network: Option<ResMut<'w, crate::multiplayer::Network>>,
     controls: ResMut<'w, Controls>,
     travel: Option<Res<'w, crate::waypoints::Travel>>,
     halt: Option<ResMut<'w, Halt>>,
@@ -256,6 +257,10 @@ pub fn read_keys(
         && !blocked
         && !visit.map
         && (clicked || keys.just_pressed(settings.extra[11]));
+    if toggle && let Some(net) = client.network.as_mut() {
+        net.hosting_panel();
+        return;
+    }
     let halted = client.halt.as_ref().is_some_and(|h| h.0);
     if toggle
         && halted

@@ -1,6 +1,5 @@
 //! One local session per territory. Combat, discovery, travel, loot and file
 //! commits are live. Skip walking, renderer warmup and the long idle wait.
-#![cfg(not(target_arch = "wasm32"))]
 
 use super::{
     advance, hero, local_entity, simulation,

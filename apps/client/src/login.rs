@@ -172,7 +172,6 @@ impl Login {
 
 #[derive(Component)]
 struct Screen(Vec2);
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Component)]
 struct OnlineEntry;
 
@@ -183,7 +182,6 @@ struct LoginInput<'w, 's> {
     controls: Query<'w, 's, (&'static Control, &'static RelativeCursorPosition)>,
     ime: MessageReader<'w, 's, Ime>,
     keys: Res<'w, ButtonInput<KeyCode>>,
-    #[cfg(not(target_arch = "wasm32"))]
     online: Query<'w, 's, &'static RelativeCursorPosition, With<OnlineEntry>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     window: Single<'w, 's, &'static Window>,
@@ -209,7 +207,6 @@ fn interact(
     if !input.window.focused && input.recording.is_none() {
         return;
     }
-    #[cfg(not(target_arch = "wasm32"))]
     if input.mouse.just_pressed(MouseButton::Left)
         && input.online.iter().any(|c| c.cursor_over)
         && !composing

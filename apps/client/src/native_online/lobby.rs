@@ -34,7 +34,9 @@ impl Panel {
         use Control::*;
         use KeyCode::*;
         match (&self.step, control) {
-            (Step::Pick, Row(i)) => self.click_key([Digit1, Digit2, Digit3][i as usize]),
+            (Step::Pick, Row(i)) => {
+                self.click_key([Digit1, Digit2, Digit3, Digit4, Digit5, Digit6][i as usize])
+            }
             (Step::Account | Step::Password | Step::Repeat, Row(i)) => {
                 self.step = match i {
                     0 => Step::Account,
@@ -65,6 +67,7 @@ impl Panel {
                     self.click_key(Enter);
                 }
             }
+            (Step::Create(_), Row(1)) => self.click_key(Tab),
             (_, Secondary) => self.click_key(Escape),
             (_, Primary) => self.click_key(Enter),
             _ => {}
@@ -72,8 +75,8 @@ impl Panel {
     }
     fn title(&self) -> &'static str {
         match self.step {
-            Step::Pick => "选择角色",
-            Step::Create(_) => "创建角色",
+            Step::Pick => "江湖名册",
+            Step::Create(_) => "初入江湖",
             Step::Confirm(..) => "接管角色",
             Step::Waiting => "稍候片刻",
             _ if self.register => "注册账号",
@@ -97,7 +100,7 @@ impl Panel {
             (Step::Account | Step::Password | Step::Repeat, Hint) if self.register => {
                 "账号 3–32 位英数、_ 或 -     密码 12–128 位"
             }
-            (Step::Account | Step::Password, Hint) => "青墨镇  ·  一区       桌面与网页共用账号",
+            (Step::Account | Step::Password, Hint) => "青墨镇  ·  一区       剑客归来，重入江湖",
             (Step::Account | Step::Password | Step::Repeat, Primary) => {
                 if self.register {
                     "注 册 并 登 录"
@@ -125,30 +128,53 @@ impl Panel {
                     .collect();
                 return format!("{key}　 {tail}{}", if self.active(c) { "│" } else { "" });
             }
-            (Step::Pick, Hint) => return format!("青墨镇  ·  一区      {}", self.user),
+            (Step::Pick, Hint) => {
+                return format!(
+                    "青墨镇 · 一区     已有 {} / 6     点击或按 1–6 选择",
+                    self.roles.len()
+                );
+            }
             (Step::Pick, Row(i)) => {
                 let slot = i + 1;
-                return self.roles.iter().find(|r| r["slot"] == slot).map_or_else(
-                    || format!(" {slot}　＋   创建新角色"),
-                    |r| {
-                        format!(
-                            " {slot}　{}　Lv.{}　{}",
-                            r["name"].as_str().unwrap_or_default(),
-                            r["level"],
-                            if r["online"] == true {
-                                "在线 · 接管".into()
-                            } else {
-                                format!("{} 金", r["gold"].as_str().unwrap_or("0"))
-                            }
-                        )
-                    },
+                let Some(r) = self.roles.iter().find(|r| r["slot"] == slot) else {
+                    return format!(" {slot:02}     ＋   创建角色");
+                };
+                let school = serde_json::from_value::<super::School>(r["school"].clone())
+                    .map_or("剑客", |s| s.definition().name);
+                let status = if r["hosted"] == true {
+                    "托管中"
+                } else if r["online"] == true {
+                    "在线"
+                } else {
+                    "入江湖"
+                };
+                return format!(
+                    " {slot:02}   {}\n {school}   Lv.{}    {status}",
+                    r["name"].as_str().unwrap_or_default(),
+                    r["level"]
                 );
             }
             (Step::Pick, Secondary) => "退出账号",
             (Step::Create(i), Hint) => {
-                return format!("栏位 {i}    ·    1–8 个汉字、英文字母或数字");
+                return format!("名册 {i:02}    ·    名号可用 1–8 个汉字、字母或数字");
             }
             (Step::Create(_), Row(0)) => return format!("名  号　 {}│", self.name),
+            (Step::Create(_), Row(1)) => {
+                let school = super::CLASSES[self.class_index];
+                let weapon = school.starter(crate::character::WeaponId(0));
+                return format!(
+                    "◆  {}    ·    {}「{}」   {}/{}",
+                    school.definition().name,
+                    weapon.kind_name(),
+                    weapon.name(),
+                    self.class_index + 1,
+                    super::CLASSES.len()
+                );
+            }
+            (Step::Create(_), Row(2)) => {
+                let def = super::CLASSES[self.class_index].definition();
+                return format!("武学   {}   ·   {}", def.manual, def.scripture);
+            }
             (Step::Create(_), Primary) => "创 建 角 色",
             (Step::Create(_) | Step::Confirm(..), Secondary) => "取消并返回",
             (Step::Confirm(..), Hint) => "角色已在线，接管后原连接将断开。",
@@ -207,6 +233,9 @@ pub(super) fn setup(
                 (Row(0), 240., 54., 19., PAPER),
                 (Row(1), 305., 54., 19., PAPER),
                 (Row(2), 370., 54., 19., PAPER),
+                (Row(3), 0., 54., 19., PAPER),
+                (Row(4), 0., 54., 19., PAPER),
+                (Row(5), 0., 54., 19., PAPER),
                 (Primary, 442., 62., 23., INK),
                 (Secondary, 513., 38., 18., JADE),
                 (Notice, 554., 32., 16., Color::srgb_u8(255, 178, 131)),
@@ -278,15 +307,34 @@ pub(super) fn draw(
         } else {
             Display::Flex
         };
-        if matches!(c, Control::Row(_)) {
-            let active = state.active(c) || cursor.cursor_over;
+        if let Control::Row(i) = c {
+            let pick = state.step == Step::Pick;
+            let occupied = pick && state.roles.iter().any(|r| r["slot"] == i + 1);
+            node.left = unit(if pick { f32::from(i % 2) * 245. } else { 0. });
+            node.top = unit(if pick {
+                234. + f32::from(i / 2) * 92.
+            } else {
+                240. + f32::from(i) * 65.
+            });
+            node.width = unit(if pick { 232. } else { 396. });
+            node.height = unit(if pick { 80. } else { 54. });
+            node.padding = UiRect::horizontal(unit(if pick { 9. } else { 16. }));
+            node.border.left = unit(if occupied { 4. } else { 1. });
+            node.border_radius = BorderRadius::all(unit(4.));
+            let active = state.active(c)
+                || matches!(state.step, Step::Create(_)) && i == 1
+                || cursor.cursor_over;
             color.0 = if active {
                 Color::srgba_u8(20, 76, 77, 230)
+            } else if occupied {
+                Color::srgba_u8(12, 55, 62, 243)
             } else {
                 FIELD
             };
             *border = BorderColor::all(if active {
                 GOLD
+            } else if occupied {
+                JADE
             } else {
                 Color::srgb_u8(91, 132, 126)
             });

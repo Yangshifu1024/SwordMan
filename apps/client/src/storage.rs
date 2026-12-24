@@ -1,10 +1,7 @@
 //! The format version describes the JSON schema. The revision counts successful
 //! commits for one character. Revision zero means the file must not exist.
-#[cfg(target_arch = "wasm32")]
-use crate::web::{read, write as replace};
 use crate::{character::CharacterId, save::Profile};
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs::{self, File, read},
     io::Write,
@@ -89,7 +86,6 @@ impl Store for FileStore {
         let path = self.path(id);
         // Lock a stable sibling, since rename replaces the save file itself.
         // Keep this handle open through the revision check and replacement.
-        #[cfg(not(target_arch = "wasm32"))]
         let _lock = lock(&path).map_err(write_error)?;
         let current = self.load(id)?.map_or(0, |record| record.revision);
         if current != expected {
@@ -107,7 +103,6 @@ impl Store for FileStore {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn lock(path: &Path) -> io::Result<File> {
     fs::create_dir_all(path.parent().unwrap())?;
     let lock = File::options()
@@ -120,7 +115,6 @@ fn lock(path: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     // Under the per-character lock, any previous temporary file is stale.
@@ -143,7 +137,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 // These tests exercise temporary files, file locking and atomic replacement.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;

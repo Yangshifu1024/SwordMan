@@ -4,8 +4,9 @@ COPY Cargo.lock Cargo.toml ./
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config g++ libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
 COPY apps/client/ apps/client/
 COPY assets/kestrel.glb assets/
+COPY assets/foley/ assets/foley/
+COPY assets/models/environment/ assets/models/environment/
 COPY docs/ui/qingmo-dawn.png docs/ui/
-COPY packaging/web/NotoSansSC-Regular.ttf packaging/web/
 COPY crates/ crates/
 COPY apps/server/ apps/server/
 RUN cargo build --locked --release -p server -p client --bins

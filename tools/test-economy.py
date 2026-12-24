@@ -1,0 +1,137 @@
+"""Loopback-only restart test. Requires a fresh empty PostgreSQL test database
+named swordman_economy_test (configured via PGHOST/PGPORT/PGUSER), aiohttp,
+SWORDMAN_WORLD and the matching release server. Do not run on a live shard.
+"""
+import asyncio
+import json
+import os
+import secrets
+import subprocess
+
+import aiohttp
+
+DB = "swordman_economy_test"
+BASE = "http://127.0.0.1:18097"
+
+
+def sql(query):
+    return subprocess.check_output(["psql", "-XAtq", "-d", DB, "-v", "ON_ERROR_STOP=1"],
+                                   input=query, text=True).strip()
+
+
+async def start(http):
+    server = subprocess.Popen([os.environ.get("SERVER_BIN","target/release/server")], env={
+        **os.environ, "SWORDMAN_BIND": "127.0.0.1:18097",
+        "DATABASE_URL": f"postgresql://{os.environ.get('PGUSER',os.environ['USER'])}@127.0.0.1:{int(os.getenv('PGPORT','5432'))}/{DB}?host={os.environ['PGHOST']}"})
+    for _ in range(100):
+        await asyncio.sleep(.1)
+        assert server.poll() is None
+        try:
+            async with http.get(BASE+"/healthz") as res:
+                if res.status == 200:
+                    return server
+        except aiohttp.ClientError:
+            pass
+    server.kill()
+    server.wait()
+    raise TimeoutError("healthz")
+
+
+class Player:
+    def __init__(self, http):
+        self.http = http
+        self.name = secrets.token_hex(4)
+        self.headers = {"x-swordman":"1"}
+
+    async def post(self, path, payload):
+        async with self.http.post(BASE+"/api/"+path, headers=self.headers, json=payload) as res:
+            res.raise_for_status()
+            if res.cookies:
+                self.headers["Cookie"] = res.cookies.output(header='',attrs=[]).strip().split(';')[0]
+            return await res.json()
+
+    async def register(self):
+        await self.post("register", dict(username=self.name, password=secrets.token_hex(16)))
+        self.actor = int((await self.post("characters", dict(name=self.name,slot=1)))["id"])
+
+    async def enter(self):
+        play = await self.post("play", dict(id=str(self.actor)))
+        if "confirm" in play:
+            play = await self.post("play", dict(id=str(self.actor), confirm=play["confirm"]))
+        self.ws = await self.http.ws_connect(BASE+"/ws",headers=self.headers)
+        await self.ws.send_json(dict(kind="Join", version=1, ticket=play["ticket"]))
+        self.epoch = (await self.ws.receive_json())["epoch"]
+        self.seq = 0
+        await self.ws.send_json(dict(kind="Enter"))
+        await self.frame()
+
+    async def frame(self):
+        while True:
+            f = await asyncio.wait_for(self.ws.receive_json(),10)
+            if f["ack"] == self.seq:
+                self.state = json.loads(f["data"])
+                return self.state[6]
+
+    async def action(self, op):
+        self.seq += 1
+        await self.ws.send_json(dict(kind="Operation",epoch=self.epoch,sequence=self.seq,
+                                      data=json.dumps({"Social":op})))
+        return await self.frame()
+
+    async def trade(self, nonce, cmd):
+        return await self.action({"Market":[nonce,cmd]})
+
+
+async def main():
+    host = os.getenv("PGHOST", "")
+    if not (host.startswith("/") or host == "127.0.0.1") or any(c in host for c in "?&,#%") or os.getenv("PGHOSTADDR"):
+        raise ValueError("use a local PostgreSQL socket or 127.0.0.1")
+    assert sql("SELECT to_regclass('public.characters') IS NULL") == "t", "use a fresh test database"
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()) as http:
+        server = await start(http)
+        a,b,c = players = [Player(http) for _ in range(3)]
+        try:
+            for p in players:
+                await p.register()
+                await p.enter()
+                await p.ws.close()
+            for _ in range(100):
+                if sql("SELECT count(*) FROM characters WHERE controller IS NOT NULL")=="0":
+                    break
+                await asyncio.sleep(.1)
+            assert sql("SELECT count(*) FROM characters WHERE world_state IS NOT NULL AND controller IS NULL")=="3"
+            sql("""UPDATE characters SET gold=100,world_state=jsonb_set(jsonb_set(world_state::jsonb,
+              '{profile,bag,gold}','100'),'{profile,bag,slots}','[{"item":"Sand","count":4}]')::text""")
+            for p in players:
+                await p.enter()
+            offer={"Offer":dict(item="淬锋砂",quantity=2,price=10,buyout=30,to="")}
+            assert (await a.trade(1,offer))["nonce"]==2
+            assert (await a.trade(1,offer))["nonce"]==2
+            assert (await b.trade(1,{"Bid":[1,11]}))["nonce"]==2
+            assert (await c.trade(1,{"Bid":[1,12]}))["nonce"]==2
+            both=await asyncio.gather(b.trade(2,{"Buy":1}),c.trade(2,{"Buy":1}))
+            assert sorted(s["nonce"] for s in both)==[2,3]
+            server.kill()
+            server.wait()
+            for p in players:
+                await p.ws.close()
+            server = await start(http)
+            for p in players:
+                await p.enter()
+                for _ in range(3):
+                    await p.trade(p.state[6]["nonce"],"Claim")
+            assert sql("SELECT sum(gold) FROM characters")=="300"
+            assert sql("SELECT sum((s->>'count')::int) FROM characters,jsonb_array_elements(world_state::jsonb#>'{profile,bag,slots}') s WHERE s->>'item'='Sand'")=="12"
+            assert sql("SELECT count(*) FROM economy_events WHERE detail LIKE '成交%'")=="1"
+            assert sql("SELECT ledger::jsonb->'pending' FROM economy")=="{}"
+            print("PASS duplicate offer, outbid, concurrent buyout, restart, gold and item conservation")
+        finally:
+            for p in players:
+                if hasattr(p,"ws"):
+                    await p.ws.close()
+            server.terminate()
+            server.wait()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

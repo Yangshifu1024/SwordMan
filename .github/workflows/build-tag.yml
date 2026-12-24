@@ -108,13 +108,9 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  web:
-    needs: version
-    uses: ./.github/workflows/web.yml
-
   release:
     name: Publish GitHub Release
-    needs: [windows, linux, macos, web, verify-online]
+    needs: [windows, linux, macos, verify-online]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -126,7 +122,7 @@ jobs:
           merge-multiple: true
           skip-decompress: true
 
-      - name: Publish desktop installers and Web site
+      - name: Publish desktop installers
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,7 +134,6 @@ jobs:
             exit 1
           fi
           assets=(
-            dist/SwordMan-web.zip
             dist/SwordMan-windows-x86_64-setup.exe
             dist/SwordMan-linux-amd64.deb
             dist/SwordMan-linux-x86_64.rpm
@@ -163,7 +158,7 @@ jobs:
 
   verify-online:
     name: Test online build with PostgreSQL
-    needs: [web, linux]
+    needs: [linux]
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -180,11 +175,6 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: SwordMan-web.zip
-          path: dist
-          skip-decompress: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
           name: SwordMan-linux-amd64.deb
           path: dist
           skip-decompress: true
@@ -195,14 +185,12 @@ jobs:
           cargo +stable build --release --locked -p server
           dpkg-deb -x dist/SwordMan-linux-amd64.deb "$RUNNER_TEMP/linux"
           install -m755 "$RUNNER_TEMP/linux/usr/bin/swordman" target/release/swordman
-          unzip -q dist/SwordMan-web.zip -d target/web
           python3 -m venv "$RUNNER_TEMP/online-test"
           "$RUNNER_TEMP/online-test/bin/python" -m pip install playwright
           "$RUNNER_TEMP/online-test/bin/python" -m playwright install --with-deps chromium
       - name: Test login, takeover and revocation
         env:
           DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1/swordman_ci
-          SWORDMAN_WEB_ROOT: target/web
           TEST_ADMIN: keeper
         run: |
           export TEST_PASSWORD="$(openssl rand -hex 24)"
@@ -212,15 +200,35 @@ jobs:
           trap 'kill "$server"' EXIT
           curl --retry 8 --retry-all-errors -fsS http://127.0.0.1:8080/healthz
           "$RUNNER_TEMP/online-test/bin/python" tools/check-online.py
+      - name: Build runtime image from verified binaries
+        run: |
+          mkdir -p target/deploy
+          install -m755 target/release/{server,swordman} target/deploy/
+          docker build --target prebuilt -t swordman:verified .
+          docker save swordman:verified -o "$RUNNER_TEMP/runtime.tar"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/release/server
-          archive: false
+          name: runtime-image
+          path: ${{ runner.temp }}/runtime.tar
+          retention-days: 1
           if-no-files-found: error
 
-  deploy:
-    name: M18-CF
-    needs: [version, release, verify-online]
-    uses: ./.github/workflows/cloudflare.yml
-    with:
-      origin: ${{ needs.version.outputs.origin }}
+  image:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: runtime-image
+      - run: |
+          docker load -i runtime.tar
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/server:$GITHUB_REF_NAME"
+          docker tag swordman:verified "$image"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+        env:
+          GH_TOKEN: ${{ github.token }}

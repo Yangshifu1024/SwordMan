@@ -64,6 +64,7 @@ struct Player {
     travel: crate::waypoints::Travel,
 }
 struct Realm {
+    force_frame: bool,
     raid: challenges::Raid,
     // Live worker only. A persisted room number cannot authorize re-entry.
     reservations: BTreeMap<u64, (Scene, u64)>,
@@ -92,6 +93,7 @@ impl Realm {
                 crate::terrain::colliders,
             ),
         );
+        app.insert_resource(crate::auto::SharedSimulation);
         app.init_resource::<rewards::Credit>().add_systems(
             FixedUpdate,
             rewards::distribute
@@ -105,6 +107,7 @@ impl Realm {
         }
         Self {
             app,
+            force_frame: false,
             raid: default(),
             reservations: default(),
             players: default(),
@@ -198,6 +201,7 @@ impl Realm {
                 p.quests,
                 Journal {
                     drops: record.drops,
+                    online: true,
                     ..default()
                 },
             ))
@@ -285,6 +289,12 @@ impl Realm {
             .filter_map(|(id, p)| p.social.party.first().map(|x| (*id, x.0)))
             .collect();
         self.app.update();
+        self.force_frame |= self.players.values().any(|p| {
+            self.app
+                .world()
+                .get::<crate::auto::Pilot>(p.entity)
+                .is_some_and(|bot| !bot.enabled())
+        });
         self.advance_raid();
         self.advance_challenges();
         let state = self.app.world_mut();
@@ -307,7 +317,7 @@ impl Realm {
                 state.get_mut::<Journal>(player.entity).unwrap().notice = Some((self.tick, msg));
             }
         }
-        if !self.tick.is_multiple_of(3) {
+        if !self.force_frame && !self.tick.is_multiple_of(3) {
             return Ok(vec![]);
         }
         for p in self.players.values() {
@@ -425,6 +435,9 @@ impl Realm {
                 tick: self.tick,
                 ack: player.binding.accepted,
                 saved,
+                crowd: packed
+                    .get(&scene)
+                    .and_then(|b| data.find(b).map(|pos| (pos, b.len()))),
                 data,
             });
         }
@@ -547,18 +560,60 @@ fn operate(world: &mut World, player: &mut Player, op: Operation, tick: u64) {
 }
 pub fn run() -> io::Result<()> {
     let mut realm = district::District::default();
-    let mut out = io::BufWriter::new(io::stdout().lock());
+    let mut out = io::BufWriter::with_capacity(262144, io::stdout().lock());
     let mut lines = io::stdin().lock().lines();
     let Some(initial) = lines.next() else {
         return Ok(());
     };
-    realm.directory = serde_json::from_str(&initial?)?;
+    let (directory, book): (game_core::community::Directory, String) =
+        serde_json::from_str(&initial?)?;
+    realm.directory = directory;
+    realm.book = serde_json::from_str(&book)?;
+    for report in realm.book.reports.values_mut() {
+        *report = report.replace("托管中", "维护停机");
+    }
+
+    let former: Vec<_> = realm
+        .book
+        .lots
+        .values()
+        .filter_map(|l| l.recipient)
+        .collect();
+    for id in former {
+        realm.book.expire(0, Some(id));
+    }
     for line in lines {
-        let frames = realm.step(serde_json::from_str(&line?)?)?;
+        let (events, owners): (Vec<Event>, Vec<(u64, u64)>) = serde_json::from_str(&line?)?;
+        realm.owners.extend(owners);
+        let mut frames = realm.step(events)?;
+        // Transmit each packed scene just once across the process boundary.
+        let mut indices = std::collections::HashMap::new();
+        let mut blocks = Vec::new();
+        for f in &mut frames {
+            if let Some((pos, len)) = f.crowd {
+                let block = &f.data[pos..pos + len];
+                let idx = *indices.entry(block.to_owned()).or_insert_with(|| {
+                    blocks.push(block.to_owned());
+                    blocks.len() - 1
+                });
+                f.data.replace_range(pos..pos + len, "");
+                f.crowd = Some((pos, idx));
+            }
+        }
         let store = std::mem::take(&mut realm.dirty)
             .then(|| serde_json::to_string(&realm.directory))
             .transpose()?;
-        serde_json::to_writer(&mut out, &(frames, store))?;
+        let dirty = std::mem::take(&mut realm.meter_dirty) || !realm.book.journal.is_empty();
+        let change = protocol::world::Settlement {
+            ledger: dirty
+                .then(|| serde_json::to_string(&realm.book))
+                .transpose()?,
+            journal: std::mem::take(&mut realm.book.journal),
+            required: std::mem::take(&mut realm.wallets).into_iter().collect(),
+            hosted: realm.hosts.keys().copied().collect(),
+            pending: !realm.book.lots.is_empty(),
+        };
+        serde_json::to_writer(&mut out, &(frames, store, change, blocks))?;
         out.write_all(b"\n")?;
         out.flush()?;
     }

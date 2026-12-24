@@ -10,7 +10,7 @@ use std::sync::mpsc::Receiver;
 const FOOTSTEP_GAIN: f32 = 0.30;
 
 // tools/bake-foley.py writes canonical 44-byte WAV headers followed by 24 kHz
-// mono PCM16. Include the same bytes on desktop and Web. No startup decoding.
+// mono PCM16. No startup decoding.
 macro_rules! bank {
     ($($cue:ident => [$($name:literal),+]),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]

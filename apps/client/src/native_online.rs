@@ -1,6 +1,8 @@
 //! Native account controls overlay the original game until the first server frame.
+use crate::character::School;
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
 use online::Link;
+const CLASSES: &[School] = &[School::Swordsman];
 mod lobby;
 use serde_json::{Value, json};
 use std::{
@@ -54,6 +56,7 @@ pub fn install(app: &mut App) {
             password: String::new(),
             name: String::new(),
             roles: vec![],
+            class_index: 0,
             notice: if valid_origin(ORIGIN) {
                 String::new()
             } else {
@@ -72,7 +75,7 @@ pub fn install(app: &mut App) {
 
 enum Command {
     Login(String, String, bool),
-    Create(u8, String),
+    Create(u8, String, School),
     Select(String, Option<i32>),
     Logout,
 }
@@ -165,8 +168,11 @@ impl Api {
                 self.cookie.clear();
                 return Ok(Event::SignedOut);
             }
-            Command::Create(slot, name) => {
-                self.request("characters", Some(json!({"slot":slot,"name":name})))?;
+            Command::Create(slot, name, school) => {
+                self.request(
+                    "characters",
+                    Some(json!({"slot":slot,"name":name,"school":school})),
+                )?;
             }
             Command::Select(id, confirm) => {
                 let pass = self.request("play", Some(json!({"id":id,"confirm":confirm})))?;
@@ -218,7 +224,7 @@ impl Api {
                     last = Instant::now();
                     if !ready {
                         *leave.lock().unwrap() = Transport::default();
-                        ws.send(Message::text(r#"{"kind":"EnterCompact"}"#))
+                        ws.send(Message::text(r#"{"kind":"EnterDelta"}"#))
                             .map_err(|_| closed)?;
                         ready = true;
                     }
@@ -320,6 +326,7 @@ struct Panel {
     password: String,
     name: String,
     roles: Vec<Value>,
+    class_index: usize,
     notice: String,
 }
 impl Panel {
@@ -348,7 +355,15 @@ impl Panel {
                             let password = std::mem::take(&mut self.password);
                             self.send(Command::Login(self.user.clone(), password, self.register));
                         }
-                        Step::Create(slot) => self.send(Command::Create(slot, self.name.clone())),
+                        Step::Create(_) if key == Tab => {
+                            self.class_index = (self.class_index + 1) % CLASSES.len()
+                        }
+                        Step::Create(slot) => match game_core::validate_name(&self.name) {
+                            Ok(name) => {
+                                self.send(Command::Create(slot, name, CLASSES[self.class_index]))
+                            }
+                            Err(why) => self.notice = why,
+                        },
                         _ => (),
                     }
                     return;
@@ -381,6 +396,9 @@ impl Panel {
                     Digit1 => 1,
                     Digit2 => 2,
                     Digit3 => 3,
+                    Digit4 => 4,
+                    Digit5 => 5,
+                    Digit6 => 6,
                     Escape => {
                         self.send(Command::Logout);
                         return;
@@ -394,6 +412,8 @@ impl Panel {
                     ))
                 } else {
                     self.name.clear();
+                    self.class_index = 0;
+                    self.notice.clear();
                     self.step = Step::Create(slot)
                 }
             }

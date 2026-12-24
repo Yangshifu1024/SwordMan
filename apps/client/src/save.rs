@@ -616,7 +616,6 @@ fn legacy_profiles_do_not_discover_or_defeat_leaders_and_invalid_waits_are_rejec
     session.write(data).unwrap();
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn leader_waits_survive_exit_reload_and_paused_world_without_loading_fields() {
     use crate::scene::{Region, Scene};

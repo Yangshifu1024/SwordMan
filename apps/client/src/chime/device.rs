@@ -1,4 +1,3 @@
-//! Desktop uses a worker thread and Web Audio owns its browser callback.
 //! Audio failure must never delay input, combat or saving.
 use super::{
     RATE,
@@ -9,28 +8,13 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-#[cfg(not(target_arch = "wasm32"))]
 use std::{sync::Arc, thread, time::Duration};
 
 pub(super) struct Output {
     tx: SyncSender<Message>,
-    #[cfg(not(target_arch = "wasm32"))]
     _lifetime: Arc<()>,
-    #[cfg(target_arch = "wasm32")]
-    _stream: cpal::Stream,
 }
 impl Output {
-    #[cfg(target_arch = "wasm32")]
-    pub fn open() -> Option<Self> {
-        let (tx, rx) = sync_channel(64);
-        let device = cpal::default_host().default_output_device()?;
-        let config = device.default_output_config().ok()?.config();
-        let audio = stream::<f32>(&device, config, rx).ok()?;
-        audio.play().ok()?;
-        Some(Self { tx, _stream: audio })
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn open() -> Option<Self> {
         let (tx, rx) = sync_channel(64);
         let owner = Arc::new(());

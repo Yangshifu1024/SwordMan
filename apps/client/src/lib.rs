@@ -1,25 +1,21 @@
 //! One disposable session per socket. No access to the offline profile.
 use protocol::{MAX_FRAME, Reply, Request, VERSION};
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::prelude::*;
 
 #[derive(Default)]
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub struct Link {
     actor: String,
     pub epoch: u32,
     pub pong: u32,
     pub tick: u64,
     picture: String,
+    baseline: String,
 }
 
 fn encode(request: Request) -> String {
     serde_json::to_string(&request).expect("v1 requests contain only JSON primitives")
 }
 
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 impl Link {
-    #[cfg_attr(target_arch = "wasm32", wasm_bindgen(constructor))]
     pub fn new() -> Self {
         Self::default()
     }
@@ -65,7 +61,9 @@ impl Link {
             } if epoch == self.epoch && epoch > 0 => {
                 if tick > self.tick {
                     self.tick = tick;
-                    self.picture = protocol::world::expand(data).ok_or("无效的场景数据")?;
+                    self.picture =
+                        protocol::world::restore(&self.baseline, data).ok_or("无效的场景数据")?;
+                    self.baseline.clone_from(&self.picture);
                 }
             }
             Reply::Pong { nonce } if self.epoch != 0 => self.pong = nonce,

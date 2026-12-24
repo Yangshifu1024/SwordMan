@@ -1,4 +1,4 @@
-//! Fixed-step game rules, shared by the desktop, Web and headless harness.
+//! Fixed-step game rules, shared by the desktop and headless harness.
 use crate::{
     input::{InputQueue, consume},
     movement::step,

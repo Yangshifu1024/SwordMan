@@ -22,6 +22,8 @@ pub struct Character {
     z: i32,
     revision: String,
     online: bool,
+    hosted: bool,
+    school: String,
 }
 
 pub async fn list(
@@ -31,7 +33,7 @@ pub async fn list(
     let (user, _) = state.user(&headers, false).await?;
     let rows = sqlx::query_as(
         "SELECT id::text,slot,name,level,xp::text,gold::text,x,z,revision::text,
-        controller IS NOT NULL AND lease_until>now() AS online
+        controller IS NOT NULL AND lease_until>now() AS online,COALESCE(hosted_until>now(),false) hosted,school
         FROM characters WHERE account=$1 AND shard=1 ORDER BY slot",
     )
     .bind(user)
@@ -43,6 +45,7 @@ pub async fn list(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Create {
+    school: Option<String>,
     slot: i16,
     name: String,
 }
@@ -52,7 +55,10 @@ pub async fn create(
     Json(form): Json<Create>,
 ) -> Result<Json<Value>> {
     let (user, _) = state.user(&headers, false).await?;
-    if !(1..=3).contains(&form.slot) {
+    if form.school.as_deref().is_some_and(|s| s != "Swordsman") {
+        return Err(bad("该职业暂未开放"));
+    }
+    if !(1..=6).contains(&form.slot) {
         return Err(bad("请选择有效栏位"));
     }
     let name = game_core::validate_name(&form.name).map_err(bad)?;
@@ -98,6 +104,10 @@ pub async fn play(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| bad("未找到该角色"))?;
+    if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM characters WHERE account=$1 AND id<>$2 AND hosted_until>now())")
+        .bind(user).bind(id).fetch_one(&state.db).await? {
+        return Err(bad("请先接管正在托管的角色"));
+    }
     if active && form.confirm != Some(epoch) {
         return Ok(Json(json!({"confirm":epoch})));
     }
@@ -138,6 +148,7 @@ impl Lease {
             lease_until=now()+interval '5 seconds'
         FROM admission t JOIN sessions s ON t.session=s.digest JOIN accounts a ON s.account=a.id
         WHERE t.actor=c.id AND c.account=a.id AND c.epoch=t.expected_epoch
+          AND NOT EXISTS(SELECT 1 FROM characters x WHERE x.account=c.account AND x.id<>c.id AND x.hosted_until>now())
           AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch,c.name,COALESCE(c.world_state,''),c.level,c.xp,c.gold",
         )
         .bind(auth::digest(ticket))
@@ -168,18 +179,6 @@ impl Lease {
                 saved: self.saved.clone(),
             },
         }
-    }
-    pub async fn checkpoint(
-        &mut self,
-        next: &Save,
-        writer: &crate::checkpoints::Checkpoints,
-    ) -> std::result::Result<(), ErrorCode> {
-        if self.saved == *next {
-            return Ok(());
-        }
-        writer.write(&self.db, self.actor, self.epoch, next).await?;
-        self.saved = next.clone();
-        Ok(())
     }
     pub fn welcome(&self) -> protocol::Reply {
         protocol::Reply::Welcome {

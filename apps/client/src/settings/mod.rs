@@ -18,7 +18,6 @@ use bevy::{
 pub use menu::Menu;
 pub(crate) use menu::spawn;
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_arch = "wasm32"))]
 use std::{env, fs};
 use std::{
     io,
@@ -87,11 +86,7 @@ impl Default for Settings {
             fps_limit: 90,
             show_fps: true,
             vsync: true,
-            quality: if cfg!(target_arch = "wasm32") {
-                Quality::LOW
-            } else {
-                Quality::HIGH
-            },
+            quality: Quality::HIGH,
             volumes: [25, 25, 45, 35],
         }
     }
@@ -199,9 +194,6 @@ impl Settings {
     }
 
     fn load(path: &Path) -> io::Result<Self> {
-        #[cfg(target_arch = "wasm32")]
-        use crate::web::read;
-        #[cfg(not(target_arch = "wasm32"))]
         use std::fs::read;
         Self::decode(&read(path)?)
     }
@@ -242,12 +234,6 @@ impl Settings {
         Ok(serde_json::to_vec_pretty(&self.validate()?)?)
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn save(self, path: &Path) -> io::Result<()> {
-        crate::web::write(path, &self.encode()?)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     fn save(self, path: &Path) -> io::Result<()> {
         let bytes = self.encode()?;
         if let Some(dir) = path.parent() {
@@ -259,12 +245,6 @@ impl Settings {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn settings_path() -> PathBuf {
-    PathBuf::from("SwordMan/settings-v1.json")
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn settings_path() -> PathBuf {
     let base = if cfg!(target_os = "macos") {
         env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
@@ -541,7 +521,6 @@ mod tests {
         assert!(Settings::decode(&serde_json::to_vec(&settings).unwrap()).is_err());
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn settings_roundtrip_and_guard_bad_files() {
         let path = env::temp_dir().join(format!("swordman-settings-{}.json", std::process::id()));

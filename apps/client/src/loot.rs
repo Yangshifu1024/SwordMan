@@ -38,6 +38,10 @@ struct Pickup {
 
 #[derive(Component, Default, serde::Serialize, serde::Deserialize)]
 pub struct Journal {
+    #[serde(default)]
+    pub serial: u64,
+    #[serde(skip)]
+    pub online: bool,
     pub drops: Vec<Drop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<(u32, Result<crate::services::Effect, String>)>,
@@ -50,13 +54,17 @@ pub struct Journal {
 }
 impl Journal {
     pub fn note(&mut self, line: String) {
-        if self.lines.len() == LINE_COUNT {
+        self.serial = self.serial.saturating_add(1);
+        if self.lines.len() >= if self.online { 32 } else { LINE_COUNT } {
             self.lines.pop_front();
         }
         self.lines.push_back(line);
     }
     pub fn scatter(&mut self, scene: Scene, pos: Vec3, stacks: Vec<Stack>) {
         for (i, stack) in stacks.into_iter().enumerate() {
+            if self.online {
+                self.note(format!("掉落  {} ×{}", stack.item.name(), stack.count));
+            }
             self.sand_chime |= stack.item == Item::Sand;
             let delta = Vec2::from_angle(i as f32 * 2.4) * 0.32;
             self.drops.push(Drop {
@@ -75,9 +83,8 @@ impl Journal {
         pos: Vec3,
         manual: bool,
     ) -> Pickup {
-        // Only the last four successful pickups survive in the journal.
-        // Preserve every inventory mutation in order, but defer formatting.
-        let mut received = [None; LINE_COUNT];
+        let mut received = [None; 32];
+        let received = &mut received[..if self.online { 32 } else { LINE_COUNT }];
         let mut next = 0;
         let mut pickup = Pickup::default();
         for d in &mut self.drops {
@@ -110,7 +117,7 @@ impl Journal {
                 d.stack.count -= count;
                 quests.collect(d.stack.item, count);
                 received[next] = Some(Stack::new(d.stack.item, count));
-                next = (next + 1) % LINE_COUNT;
+                next = (next + 1) % received.len();
                 if d.stack.item.quality() == crate::inventory::Quality::Rare
                     || d.stack.item == Item::Sand
                 {
@@ -124,7 +131,7 @@ impl Journal {
             d.stack.count > 0 && d.ttl > 0 && (d.stack.item != Item::Quest || needs_cargo)
         });
         received.rotate_left(next);
-        for stack in received.into_iter().flatten() {
+        for stack in received.iter().flatten() {
             self.note(format!("{}  +{}", stack.item.name(), stack.count));
         }
         if pickup.overflow && self.lines.back().is_none_or(|s| s != "行囊已满") {

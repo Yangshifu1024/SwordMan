@@ -77,3 +77,4 @@ pub fn validate_name(name: &str) -> Result<String, String> {
     }
 }
 pub mod community;
+pub mod economy;

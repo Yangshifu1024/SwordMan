@@ -58,6 +58,9 @@ struct Label(CharacterId);
 pub(crate) struct Network {
     pub ledger: crate::endgame::Ledger,
     social: Community,
+    show_host: bool,
+    logs: [std::collections::VecDeque<String>; 6],
+    seen_info: u64,
     refill: Option<(Order, u64)>,
     waiting: Option<(u32, u64)>,
     epoch: u32,
@@ -70,39 +73,10 @@ pub(crate) struct Network {
     pub leaving: bool,
 }
 
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanOnline)]
-    pub fn connected() -> bool;
-    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanEpoch)]
-    fn epoch() -> u32;
-    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanFrame)]
-    fn frame() -> String;
-    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanSend)]
-    fn send(msg: String);
-    #[wasm_bindgen(js_namespace=globalThis,js_name=swordmanLeave)]
-    fn leave();
-}
-#[cfg(target_arch = "wasm32")]
-#[derive(Resource, Default)]
-struct Bridge;
-#[cfg(target_arch = "wasm32")]
-impl Bridge {
-    fn leave(&self) {
-        leave()
-    }
-    fn frame(&self) -> (u32, String) {
-        (epoch(), frame())
-    }
-    fn send(&self, msg: String) {
-        send(msg)
-    }
-}
-#[cfg(not(target_arch = "wasm32"))]
 use crate::native_online::Bridge;
 
 mod hall;
+mod market;
 pub fn install(app: &mut App) {
     hall::install(app);
     app.insert_resource(Time::<Fixed>::from_hz(game_core::TICK_HZ.into()))
@@ -118,8 +92,6 @@ pub fn install(app: &mut App) {
         )
         .add_systems(Update, labels)
         .add_systems(Last, transmit);
-    #[cfg(target_arch = "wasm32")]
-    app.init_resource::<Bridge>();
     crate::auto::simulation(app);
 }
 
@@ -223,6 +195,7 @@ fn receive(
         panels.notify(message.clone());
     }
     net.ledger = profile.endgame;
+    net.ingest(&social, &journal);
     net.social = social;
     let (mut c, mut h, mut v, mut p, mut b, mut q, mut j) = local.into_inner();
     if v.scene != visit.scene && matches!(visit.scene, crate::scene::Scene::Trial(..)) {
@@ -399,6 +372,9 @@ fn transmit(
 
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) enum Social {
+    Market(u64, game_core::economy::Action),
+    Browse(usize),
+    Host(bool),
     Raid,
     Directory(game_core::community::Action, String),
     Propose(crate::endgame::Trial),
@@ -424,6 +400,18 @@ pub(crate) enum Channel {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Community {
+    #[serde(default)]
+    pub serial: u64,
+    #[serde(default)]
+    pub nonce: u64,
+    #[serde(default)]
+    pub market: String,
+    #[serde(default)]
+    pub hosting: bool,
+    #[serde(default)]
+    pub remaining: u64,
+    #[serde(default)]
+    pub report: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<crate::endgame::Run>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,25 +424,22 @@ pub(crate) struct Community {
     pub invite: Option<(u64, String)>,
     pub messages: std::collections::VecDeque<String>,
     #[serde(skip)]
-    #[cfg(not(target_arch = "wasm32"))]
     pub next_change: u64,
     #[serde(skip)]
-    #[cfg(not(target_arch = "wasm32"))]
     pub next_chat: u64,
     #[serde(skip)]
-    #[cfg(not(target_arch = "wasm32"))]
     pub expires: u64,
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl Community {
     pub fn note(&mut self, s: &str) {
-        if self.messages.len() >= 6 {
+        self.serial = self.serial.saturating_add(1);
+        if self.messages.len() >= 12 {
             self.messages.pop_front();
         }
         self.messages.push_back(s.into());
     }
 }
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
 pub(crate) fn peer_count(data: &str) -> usize {
     let (p, _, _, _, crowd, _, _) = serde_json::from_str::<Snapshot>(data).unwrap();
     crowd.unpack(p.id).unwrap().len()
@@ -484,4 +469,64 @@ impl Network {
     pub fn restock(&mut self, order: Order, gold: u64) {
         self.refill = Some((order, gold));
     }
+}
+
+impl Network {
+    fn ingest(&mut self, s: &Community, j: &Journal) {
+        if self.social.party.first() != s.party.first() {
+            self.logs[2].clear()
+        }
+        if self.social.roster.guild != s.roster.guild {
+            self.logs[4].clear()
+        }
+        let count = if s.serial < self.social.serial {
+            s.serial
+        } else {
+            s.serial - self.social.serial
+        };
+        for line in s.messages.iter().rev().take(count as usize).rev() {
+            let Some(channel) = ["〔附近", "〔世界", "〔队伍", "〔私聊", "〔公会"]
+                .iter()
+                .position(|tag| line.starts_with(tag))
+            else {
+                continue;
+            };
+            if channel == 2 && s.party.is_empty() {
+                continue;
+            }
+            self.logs[channel].push_back(line.clone());
+        }
+        let count = if j.serial < self.seen_info {
+            j.serial
+        } else {
+            j.serial - self.seen_info
+        };
+        self.logs[5].extend(j.lines.iter().rev().take(count as usize).rev().cloned());
+        self.seen_info = j.serial;
+        for log in &mut self.logs {
+            while log.len() > 100 {
+                log.pop_front();
+            }
+        }
+    }
+    pub(crate) fn hosting_panel(&mut self) {
+        self.show_host = true;
+    }
+}
+
+#[test]
+fn channel_buffers_never_duplicate_repeated_snapshots() {
+    let mut n = Network::default();
+    let mut s = Community::default();
+    let mut j = Journal::default();
+    s.note("〔世界〕行者  出发");
+    j.note("金币 +5".into());
+    n.ingest(&s, &j);
+    n.social = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+    n.ingest(&s, &j);
+    assert_eq!(n.logs[1].len(), 1);
+    assert!(n.logs[2].is_empty());
+    j.note("金币 +5".into());
+    n.ingest(&s, &j);
+    assert_eq!(n.logs[5].len(), 2);
 }

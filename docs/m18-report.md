@@ -1,5 +1,7 @@
 # M18.0 与 M18.1 · 问鼎江湖
 
+> 本文记录早期计划与验收。当前采用原生客户端、自建服务及独立 GitHub Pages 官网。Web 游戏和 Cloudflare 发布已退役。请先阅读[最新交接](m18-6-handoff.md)及[部署说明](online.md)。
+
 当前工作版本为 v0.5.0。正式下载仍以 [Releases](https://github.com/Yangshifu1024/SwordMan/releases) 为准。玩家可直接查看[操作与奖励](playing.md#问鼎江湖)。
 
 ## 规则与影响面

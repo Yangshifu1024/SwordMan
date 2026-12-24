@@ -188,11 +188,6 @@ fn setup(
     visit: Single<&Visit, With<LocalPlayer>>,
     boot: Option<Res<crate::loading::Loading>>,
 ) {
-    #[cfg(target_arch = "wasm32")]
-    let font = Some(fonts.add(Font::from_bytes(
-        include_bytes!("../../../packaging/web/NotoSansSC-Regular.ttf").to_vec(),
-    )));
-    #[cfg(not(target_arch = "wasm32"))]
     let font = [
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "C:/Windows/Fonts/msyh.ttc",
@@ -399,6 +394,7 @@ type HudPlayer<'a> = (
 
 #[derive(SystemParam)]
 struct ActionBar<'w, 's> {
+    network: Option<Res<'w, crate::multiplayer::Network>>,
     symbols: Query<'w, 's, (&'static Symbol, &'static mut ImageNode)>,
     slots: Query<
         'w,
@@ -661,6 +657,7 @@ fn update(
             Field::Result if region.is_some() => String::new(),
             Field::Result if c.life == 0 => "败北    Esc  重新演武".into(),
             Field::Result if !arena.mobs.is_empty() && count == 0 => "清场    Esc  重新演武".into(),
+            Field::History if bar.network.is_some() => String::new(),
             Field::History => log.lines.iter().cloned().collect::<Vec<_>>().join("\n"),
             Field::Recall if h.recall.ticks > 0 => format!(
                 "归燕诀    ·    {}     {:.1} 秒",

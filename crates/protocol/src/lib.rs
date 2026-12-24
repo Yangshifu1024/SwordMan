@@ -16,6 +16,7 @@ pub enum Request {
     },
     Enter,
     EnterCompact,
+    EnterDelta,
     Intent(Intent),
     Operation {
         epoch: u32,

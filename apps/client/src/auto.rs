@@ -7,7 +7,7 @@ mod overlay;
 pub(crate) mod preview;
 mod recommend;
 use crate::{
-    character::{Character, LocalPlayer},
+    character::Character,
     enemy::MobId,
     input::{Actions, InputCursor, InputQueue, Travel},
     inventory::Bag,
@@ -252,7 +252,7 @@ pub(crate) fn install(app: &mut App) {
     overlay::install(app);
 }
 
-fn after_combat(mut actor: Query<(&mut Pilot, &mut Hero), With<LocalPlayer>>) {
+fn after_combat(mut actor: Query<(&mut Pilot, &mut Hero)>) {
     for (mut pilot, mut hero) in &mut actor {
         if pilot.enabled() && hero.combat.life <= 0 {
             pilot.defeated();
@@ -272,194 +272,218 @@ type ControlledActor<'a> = (
     &'a mut Bag,
 );
 
+#[derive(Resource)]
+pub(crate) struct SharedSimulation;
+
 fn control(
+    server: Option<Res<SharedSimulation>>,
     mut network: Option<ResMut<crate::multiplayer::Network>>,
     mut queue: ResMut<InputQueue>,
     mut halt: ResMut<Halt>,
     mut arenas: ResMut<Arenas>,
     mut session: Option<ResMut<Session>>,
-    mut actor: Query<ControlledActor<'_>, With<LocalPlayer>>,
+    mut actor: Query<ControlledActor<'_>>,
 ) {
-    let Ok((
-        mut bot,
-        mut character,
-        cursor,
-        mut visit,
-        mut hero,
-        mut progress,
-        mut quests,
-        mut bag,
-    )) = actor.single_mut()
-    else {
-        return;
-    };
-    if !bot.active {
-        if !queue.paused && !halt.0 && hero.combat.life > 0 && bot.recent_input > 0 {
-            bot.manual_ticks = bot.manual_ticks.saturating_add(1);
-            bot.recent_input -= 1;
-        }
-        return;
-    }
-    if session.as_ref().is_some_and(|s| s.error.is_some()) {
-        bot.save_failed(&mut queue, &mut halt);
-        hero.release_input();
-        return;
-    }
-    if queue.paused || halt.0 {
-        return;
-    }
-    if hero.combat.life <= 0 {
-        bot.defeated();
-        hero.release_input();
-        return;
-    }
-    let scene = visit.scene;
-    let pos = visit.position(&hero);
-    if bot.camp.is_none() {
-        let Scene::Field(region) = scene else {
-            bot.stop("请在野外开启");
-            return;
-        };
-        if hero.recall.ticks > 0 || navigation::protected(scene, pos, &arenas.get_mut(scene).mobs) {
-            bot.stop("请远离精英和机关再开启");
-            return;
-        }
-        bot.camp = Some(Camp { region, pos });
-        bot.checkpoint = pos;
-    }
-    if network.as_deref().is_some_and(|net| net.restock_pending()) {
-        return;
-    }
-    if network.is_some() {
-        bot.stats.ticks += 1;
-    }
-    let camp = bot.camp.unwrap();
-    let field = Scene::Field(camp.region);
-    if scene != field && scene != camp.region.city() {
-        bot.pause("场景已改变，挂机暂停", &mut queue, &mut halt);
-        return;
-    }
-    if bot.overflow && bot.retreat.is_none() {
-        if scene.is_city() {
-            bot.stop("行囊已满，已在城内停机");
-            hero.release_input();
-            return;
-        }
-        bot.leave(Some("行囊已满，已回城"));
-    } else if bot.phase == Phase::Hunt && needs_restock(&bag) {
-        bot.leave(None);
-    }
-    if bot.phase == Phase::Leave && scene.is_city() {
-        if let Some(why) = bot.retreat {
-            bot.stop(why);
-            hero.release_input();
-            return;
-        }
-        bot.switch(Phase::Shop);
-    }
-    // Loot on the way out or a paused bag edit can remove the shortage.
-    // Check again even on the tick that would otherwise commit the purchase.
-    if bot.phase == Phase::Shop && !needs_restock(&bag) {
-        bot.switch(Phase::Gate);
-    }
-    if bot.phase == Phase::Gate && scene == field {
-        bot.switch(Phase::Return);
-    }
-    let mobs = &arenas.get_mut(scene).mobs;
-    let mut actions = Actions::default();
-    if bot.phase == Phase::Hunt {
-        actions = bot.hunt(camp, pos, &hero, progress.level, mobs);
-    } else {
-        let (goal, notice) = match bot.phase {
-            Phase::Hunt => unreachable!(),
-            Phase::Leave => (camp.region.entry(), bot.notice),
-            Phase::Shop => (Npc::Herbalist.position(), "前往药铺"),
-            Phase::Gate => (camp.region.gate(), "返回城门"),
-            Phase::Return => (camp.pos, "返回练级点"),
-        };
-        bot.notice = notice;
-        // A winding detour must not mask a loop forever, even if the actor
-        // moves far enough each second to reset the local obstacle timer.
-        let step = if bot.stats.ticks - bot.stage_start > ROUTE_TIMEOUT {
-            bot.blocked = 180;
-            None
-        } else {
-            bot.steer(scene, pos, goal, 0.9, mobs)
-        };
-        match step {
-            None if bot.blocked < 180 => {}
-            None if scene.is_city() => bot.stop("道路受阻，已在城内停机"),
-            None if bot.phase == Phase::Return => bot.leave(Some("返回受阻，已回城")),
-            None => bot.pause("无法安全撤离，挂机暂停", &mut queue, &mut halt),
-            Some(direction) if direction != Vec2::ZERO => actions.direction = direction,
-            Some(_) => match bot.phase {
-                Phase::Leave | Phase::Gate => {
-                    if bot.phase == Phase::Gate && scene.gate_at(pos) != Some(camp.region) {
-                        bot.stop("无法找到原城门");
-                    } else if bot.phase == Phase::Gate
-                        && camp.region == Region::Gorge
-                        && !quests.north_open()
-                    {
-                        bot.stop("北闸未开，已停机");
-                    } else {
-                        actions.travel = Some(Travel::Interact);
-                    }
+    for (mut bot, mut character, cursor, mut visit, mut hero, mut progress, mut quests, mut bag) in
+        &mut actor
+    {
+        let mut drive = || {
+            if !bot.active {
+                if !queue.paused && !halt.0 && hero.combat.life > 0 && bot.recent_input > 0 {
+                    bot.manual_ticks = bot.manual_ticks.saturating_add(1);
+                    bot.recent_input -= 1;
                 }
-                Phase::Return => {
-                    bot.switch(Phase::Hunt);
-                    bot.notice = "抵达练级点";
+                return;
+            }
+            if session.as_ref().is_some_and(|s| s.error.is_some()) {
+                bot.save_failed(&mut queue, &mut halt);
+                hero.release_input();
+                return;
+            }
+            if queue.paused || halt.0 {
+                return;
+            }
+            if hero.combat.life <= 0 {
+                bot.defeated();
+                hero.release_input();
+                return;
+            }
+            let scene = visit.scene;
+            let pos = visit.position(&hero);
+            if bot.camp.is_none() {
+                let Scene::Field(region) = scene else {
+                    bot.stop("请在野外开启");
+                    return;
+                };
+                if hero.recall.ticks > 0
+                    || navigation::protected(scene, pos, &arenas.get_mut(scene).mobs)
+                {
+                    bot.stop("请远离精英和机关再开启");
+                    return;
                 }
-                Phase::Shop => {
-                    let mut customer = Customer {
-                        character: &mut character,
-                        hero: &mut hero,
-                        visit: &mut visit,
-                        progress: &mut progress,
-                        quests: &mut quests,
-                        bag: &mut bag,
-                    };
-                    if let Some(net) = network.as_deref_mut() {
-                        match customer.restock_order(customer.bag.quick, bot.limit) {
-                            Ok(order) => {
-                                net.restock(order, customer.bag.gold);
-                                bot.notice = "等待药铺确认";
-                            }
-                            Err(reason) => bot.stop(restock_error(&reason)),
-                        }
-                        queue.submit_auto(character.id, cursor, Actions::default());
-                        return;
-                    }
-                    let Some(s) = session.as_deref_mut() else {
-                        bot.save_failed(&mut queue, &mut halt);
-                        hero.release_input();
-                        return;
-                    };
-                    let before = customer.bag.gold;
-                    match customer.restock(s, customer.bag.quick, bot.limit) {
-                        Err(m) => bot.stop(restock_error(&m)),
-                        Ok(ticket) => {
-                            match customer.buy_for_pilot(s, &mut arenas, &ticket, bot.history()) {
-                                Ok(_) => {
-                                    bot.stats.spent += before - customer.bag.gold;
-                                    bot.stats.trips += 1;
-                                    bot.switch(Phase::Gate);
-                                }
-                                Err(error) => {
-                                    s.error = Some(error);
-                                    bot.save_failed(&mut queue, &mut halt);
-                                }
+                bot.camp = Some(Camp { region, pos });
+                bot.checkpoint = pos;
+            }
+            if network.as_deref().is_some_and(|net| net.restock_pending()) {
+                return;
+            }
+            if network.is_some() {
+                bot.stats.ticks += 1;
+            }
+            let camp = bot.camp.unwrap();
+            let field = Scene::Field(camp.region);
+            if scene != field && scene != camp.region.city() {
+                bot.pause("场景已改变，挂机暂停", &mut queue, &mut halt);
+                return;
+            }
+            if bot.overflow && bot.retreat.is_none() {
+                if scene.is_city() {
+                    bot.stop("行囊已满，已在城内停机");
+                    hero.release_input();
+                    return;
+                }
+                bot.leave(Some("行囊已满，已回城"));
+            } else if bot.phase == Phase::Hunt && needs_restock(&bag) {
+                bot.leave(None);
+            }
+            if bot.phase == Phase::Leave && scene.is_city() {
+                if let Some(why) = bot.retreat {
+                    bot.stop(why);
+                    hero.release_input();
+                    return;
+                }
+                bot.switch(Phase::Shop);
+            }
+            // Loot on the way out or a paused bag edit can remove the shortage.
+            // Check again even on the tick that would otherwise commit the purchase.
+            if bot.phase == Phase::Shop && !needs_restock(&bag) {
+                bot.switch(Phase::Gate);
+            }
+            if bot.phase == Phase::Gate && scene == field {
+                bot.switch(Phase::Return);
+            }
+            let mobs = &arenas.get_mut(scene).mobs;
+            let mut actions = Actions::default();
+            if bot.phase == Phase::Hunt {
+                actions = bot.hunt(camp, pos, &hero, progress.level, mobs);
+            } else {
+                let (goal, notice) = match bot.phase {
+                    Phase::Hunt => unreachable!(),
+                    Phase::Leave => (camp.region.entry(), bot.notice),
+                    Phase::Shop => (Npc::Herbalist.position(), "前往药铺"),
+                    Phase::Gate => (camp.region.gate(), "返回城门"),
+                    Phase::Return => (camp.pos, "返回练级点"),
+                };
+                bot.notice = notice;
+                // A winding detour must not mask a loop forever, even if the actor
+                // moves far enough each second to reset the local obstacle timer.
+                let step = if bot.stats.ticks - bot.stage_start > ROUTE_TIMEOUT {
+                    bot.blocked = 180;
+                    None
+                } else {
+                    bot.steer(scene, pos, goal, 0.9, mobs)
+                };
+                match step {
+                    None if bot.blocked < 180 => {}
+                    None if scene.is_city() => bot.stop("道路受阻，已在城内停机"),
+                    None if bot.phase == Phase::Return => bot.leave(Some("返回受阻，已回城")),
+                    None => bot.pause("无法安全撤离，挂机暂停", &mut queue, &mut halt),
+                    Some(direction) if direction != Vec2::ZERO => actions.direction = direction,
+                    Some(_) => match bot.phase {
+                        Phase::Leave | Phase::Gate => {
+                            if bot.phase == Phase::Gate && scene.gate_at(pos) != Some(camp.region) {
+                                bot.stop("无法找到原城门");
+                            } else if bot.phase == Phase::Gate
+                                && camp.region == Region::Gorge
+                                && !quests.north_open()
+                            {
+                                bot.stop("北闸未开，已停机");
+                            } else {
+                                actions.travel = Some(Travel::Interact);
                             }
                         }
-                    }
+                        Phase::Return => {
+                            bot.switch(Phase::Hunt);
+                            bot.notice = "抵达练级点";
+                        }
+                        Phase::Shop => {
+                            let mut customer = Customer {
+                                character: &mut character,
+                                hero: &mut hero,
+                                visit: &mut visit,
+                                progress: &mut progress,
+                                quests: &mut quests,
+                                bag: &mut bag,
+                            };
+                            if let Some(net) = network.as_deref_mut() {
+                                match customer.restock_order(customer.bag.quick, bot.limit) {
+                                    Ok(order) => {
+                                        net.restock(order, customer.bag.gold);
+                                        bot.notice = "等待药铺确认";
+                                    }
+                                    Err(reason) => bot.stop(restock_error(&reason)),
+                                }
+                                queue.submit_auto(character.id, cursor, Actions::default());
+                                return;
+                            }
+                            if server.is_some() {
+                                let before = customer.bag.gold;
+                                let bought = customer
+                                    .restock_order(customer.bag.quick, bot.limit)
+                                    .and_then(|order| {
+                                        let ticket = customer.prepare(None, order);
+                                        customer.execute(None, &mut arenas, &ticket)
+                                    });
+                                bot.restocked(
+                                    before.saturating_sub(customer.bag.gold),
+                                    bought.err().as_deref(),
+                                );
+                                return;
+                            }
+                            let Some(s) = session.as_deref_mut() else {
+                                bot.save_failed(&mut queue, &mut halt);
+                                hero.release_input();
+                                return;
+                            };
+                            let before = customer.bag.gold;
+                            match customer.restock(s, customer.bag.quick, bot.limit) {
+                                Err(m) => bot.stop(restock_error(&m)),
+                                Ok(ticket) => {
+                                    match customer.buy_for_pilot(
+                                        s,
+                                        &mut arenas,
+                                        &ticket,
+                                        bot.history(),
+                                    ) {
+                                        Ok(_) => {
+                                            bot.stats.spent += before - customer.bag.gold;
+                                            bot.stats.trips += 1;
+                                            bot.switch(Phase::Gate);
+                                        }
+                                        Err(error) => {
+                                            s.error = Some(error);
+                                            bot.save_failed(&mut queue, &mut halt);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Phase::Hunt => unreachable!(),
+                    },
                 }
-                Phase::Hunt => unreachable!(),
-            },
+            }
+            if bot.active {
+                queue.submit_auto(character.id, cursor, actions)
+            } else {
+                hero.release_input();
+            }
+        };
+        drive();
+        // A failed route can only pause its own character in a shared world.
+        if server.is_some() && halt.0 {
+            halt.0 = false;
+            queue.paused = false;
         }
-    }
-    if bot.active {
-        queue.submit_auto(character.id, cursor, actions)
-    } else {
-        hero.release_input();
     }
 }
 
@@ -521,7 +545,7 @@ fn connected_resupply_waits_for_a_receipt_without_opening_a_local_session() {
         .world_mut()
         .spawn((
             Character::swordsman(CharacterId(1), "隼", WeaponId(1)),
-            LocalPlayer,
+            crate::character::LocalPlayer,
             bot,
             bag,
             Visit::start(),

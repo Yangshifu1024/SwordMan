@@ -551,7 +551,6 @@ impl Plugin for Qingmo {
     }
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 pub(crate) fn simulation_colliders(mut cmd: Commands) {
     spawn_blocks(&mut cmd, &Town::landscape(), ORIGIN);
     spawn_blocks(&mut cmd, &chixia::layout(), Scene::Chixia.origin());

@@ -1,9 +1,17 @@
 use super::*;
 use crate::multiplayer::{Community, Social};
+mod commerce;
+mod hosting;
 mod parties;
 const LIMIT: usize = 100;
 #[derive(Default)]
 pub(super) struct District {
+    pub(super) book: game_core::economy::Book,
+    pub(super) wallets: std::collections::BTreeSet<u64>,
+    pub(super) owners: BTreeMap<u64, u64>,
+    pub(super) hosts: BTreeMap<u64, hosting::Run>,
+    pub(super) meter_dirty: bool,
+    second: u64,
     pub(super) directory: game_core::community::Directory,
     pub(super) dirty: bool,
     refresh: bool,
@@ -102,6 +110,13 @@ impl District {
                 if self.player(id).binding.epoch >= event.epoch {
                     return Ok(());
                 }
+                if let Some(run) = self.hosts.get_mut(&id) {
+                    run.away = false;
+                    let p = self.edit(id);
+                    p.binding.epoch = event.epoch;
+                    p.binding.accepted = 0;
+                    return Ok(());
+                }
                 preferred = line;
                 self.pending.remove(&id);
             }
@@ -131,6 +146,47 @@ impl District {
         if self.player(id).binding.epoch != event.epoch {
             return Ok(());
         }
+        if matches!(event.change, Change::Revoke) {
+            self.stop(id, "托管授权失效");
+            return self.dispatch(Event {
+                actor: id,
+                epoch: event.epoch,
+                change: Change::Leave,
+            });
+        }
+        if self.hosts.contains_key(&id) {
+            match &event.change {
+                Change::Leave => {
+                    self.hosts.get_mut(&id).unwrap().away = true;
+                    return Ok(());
+                }
+                Change::Keys(i) if i.sequence > self.player(id).binding.accepted => {
+                    if i.axis == [0, 0]
+                        && i.pressed == 0
+                        && i.held == 0
+                        && !i.jump
+                        && !i.medicine
+                        && i.travel.is_none()
+                    {
+                        self.edit(id).binding.accepted = i.sequence;
+                        return Ok(());
+                    }
+                    self.stop(id, "手动接管");
+                }
+                Change::Operation { sequence, data }
+                    if *sequence > self.player(id).binding.accepted
+                        && !matches!(
+                            serde_json::from_str(data),
+                            Ok(Operation::Social(
+                                Social::Say(..) | Social::Host(_) | Social::Browse(_)
+                            ))
+                        ) =>
+                {
+                    self.stop(id, "手动接管");
+                }
+                _ => {}
+            }
+        }
         if let Change::Operation { sequence, data } = &event.change
             && let Ok(Operation::Social(action)) = serde_json::from_str(data)
         {
@@ -147,6 +203,7 @@ impl District {
             return Ok(());
         }
         if matches!(event.change, Change::Leave) {
+            self.book.expire(commerce::now(), Some(id));
             self.depart(id);
             self.pending.remove(&id);
             self.routes.remove(&id);
@@ -155,7 +212,16 @@ impl District {
         self.lines.get_mut(&line).unwrap().command(event)
     }
     pub(super) fn step(&mut self, events: Vec<Event>) -> io::Result<Vec<Report>> {
+        let now = commerce::now();
+        if now != self.second {
+            self.second = now;
+            self.book.expire(now, None);
+        }
+        self.maintain(now)?;
         for (id, to) in std::mem::take(&mut self.pending) {
+            if self.hosts.contains_key(&id) {
+                continue;
+            }
             self.switch(id, to)
         }
         for event in events {
@@ -172,7 +238,18 @@ impl District {
         }
         let mut frames = vec![];
         for r in self.lines.values_mut() {
-            for p in r.players.values_mut() {
+            r.force_frame = !self.wallets.is_empty() || self.meter_dirty;
+            for (&id, p) in &mut r.players {
+                p.social.nonce = self.book.next(id);
+                p.social.hosting = self.hosts.contains_key(&id);
+                p.social.remaining = self
+                    .book
+                    .usage
+                    .get(self.owners.get(&id).unwrap_or(&id))
+                    .map_or(43200, |q| q.remaining(now));
+                if let Some(report) = self.book.reports.get(&id) {
+                    p.social.report.clone_from(report)
+                }
                 if self.tick >= p.social.expires {
                     p.social.invite = None;
                 }
@@ -244,6 +321,18 @@ impl District {
         let mut group = me.party.clone();
         let leader = group.first().is_none_or(|x| x.0 == id);
         match action {
+            Market(n, op) => {
+                let msg = self.market(id, n, op).unwrap_or_else(|err| {
+                    self.edit(id).social.note(&err);
+                    ""
+                });
+                if !msg.is_empty() {
+                    self.edit(id).social.note(msg)
+                }
+                self.browse(id, 0)
+            }
+            Browse(page) => self.browse(id, page),
+            Host(on) => self.host(id, on),
             Raid => {
                 let line = self.routes[&id];
                 if self.eligible(id, line) {

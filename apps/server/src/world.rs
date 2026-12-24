@@ -45,7 +45,7 @@ impl Host {
                 Err(mpsc::TrySendError::Disconnected(e)) => event = e,
             }
         }
-        let (tx, events) = mpsc::sync_channel(512);
+        let (tx, events) = mpsc::sync_channel(8192);
         tx.try_send(event).map_err(|_| ErrorCode::Unavailable)?;
         let runtime = tokio::runtime::Handle::current();
         std::thread::Builder::new()
@@ -99,8 +99,8 @@ fn run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let mut input = child.stdin.take().unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut input = io::BufWriter::with_capacity(262144, child.stdin.take().unwrap());
+    let mut output = BufReader::with_capacity(262144, child.stdout.take().unwrap());
     let result = exchange(events, &mut input, &mut output, &db, &runtime);
     drop(input);
     let _ = child.kill();
@@ -129,19 +129,28 @@ fn exchange(
     directory
         .names
         .extend(names.into_iter().map(|(i, n)| (i as u64, n)));
-    serde_json::to_writer(&mut *input, &directory)?;
+    let mut writer = crate::checkpoints::Writer::default();
+    let (version, ledger): (i64, String) = runtime
+        .block_on(sqlx::query_as("SELECT revision,ledger FROM economy WHERE shard=1").fetch_one(db))
+        .map_err(io::Error::other)?;
+    writer.revision = version;
+    let mut hosted = std::collections::BTreeSet::<u64>::new();
+    let mut pending = false;
+    serde_json::to_writer(&mut *input, &(directory, ledger))?;
     input.write_all(b"\n")?;
     input.flush()?;
     let mut seats = BTreeMap::<u64, (u32, Output)>::new();
     let mut line = String::new();
     let mut next = Instant::now();
     let period = Duration::from_secs_f64(1. / game_core::TICK_HZ as f64);
+    let mut revoke = Vec::new();
     loop {
-        let mut commands = vec![];
+        let mut commands = std::mem::take(&mut revoke);
         seats.retain(|&actor, (epoch, sink)| {
             if !sink.is_closed() {
                 return true;
             }
+            writer.forget(actor);
             commands.push(Command {
                 actor,
                 epoch: *epoch,
@@ -149,34 +158,81 @@ fn exchange(
             });
             false
         });
-        let first = if seats.is_empty() && commands.is_empty() {
-            match events.recv() {
+        let first = if seats.is_empty() && commands.is_empty() && hosted.is_empty() {
+            match events.recv_timeout(if pending {
+                Duration::from_secs(1)
+            } else {
+                Duration::from_secs(3600)
+            }) {
                 Ok(event) => {
                     next = Instant::now();
                     Some(event)
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    next = Instant::now();
+                    None
                 }
                 Err(_) => return Ok(()),
             }
         } else {
             None
         };
-        for (cmd, sink) in first.into_iter().chain(events.try_iter()).take(512) {
+        // A disconnected pilot still owns its place. Count a takeover once.
+        let mut active = seats.len() + hosted.iter().filter(|id| !seats.contains_key(*id)).count();
+        for (cmd, sink) in first.into_iter().chain(events.try_iter()).take(4096) {
             if let Some(sink) = sink {
                 if seats.get(&cmd.actor).is_some_and(|(e, _)| *e >= cmd.epoch) {
                     continue;
+                }
+                if !seats.contains_key(&cmd.actor) && !hosted.contains(&cmd.actor) {
+                    if active >= 2000 {
+                        continue;
+                    }
+                    active += 1;
                 }
                 seats.insert(cmd.actor, (cmd.epoch, sink));
             }
             commands.push(cmd);
         }
-        serde_json::to_writer(&mut *input, &commands)?;
+        let ids: Vec<_> = commands
+            .iter()
+            .filter(|c| matches!(c.change, Change::Join { .. }))
+            .map(|c| c.actor as i64)
+            .collect();
+        let owners: Vec<(i64, i64)> = if ids.is_empty() {
+            vec![]
+        } else {
+            runtime
+                .block_on(
+                    sqlx::query_as("SELECT id,account FROM characters WHERE id=ANY($1)")
+                        .bind(&ids)
+                        .fetch_all(db),
+                )
+                .map_err(io::Error::other)?
+        };
+        serde_json::to_writer(&mut *input, &(commands, owners))?;
         input.write_all(b"\n")?;
         input.flush()?;
         line.clear();
         if output.read_line(&mut line)? == 0 {
             return Err(io::Error::other("worker exited"));
         }
-        let (updates, changed): (Vec<Update>, Option<String>) = serde_json::from_str(&line)?;
+        let (mut updates, changed, settlement, blocks): (
+            Vec<Update>,
+            Option<String>,
+            protocol::world::Settlement,
+            Vec<String>,
+        ) = serde_json::from_str(&line)?;
+        for f in &mut updates {
+            if let Some((pos, idx)) = f.crowd.take() {
+                f.data.insert_str(pos, &blocks[idx]);
+            }
+        }
+        hosted = settlement.hosted.iter().copied().collect();
+        pending = settlement.pending;
+        revoke = runtime
+            .block_on(writer.flush(db, &updates, &settlement))
+            .map_err(io::Error::other)?;
         if let Some(directory) = changed {
             revision=runtime.block_on(sqlx::query_scalar("UPDATE district_community SET directory=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(directory).bind(revision).fetch_one(db)).map_err(io::Error::other)?;
         }

@@ -127,7 +127,13 @@ pub async fn overview(State(state): State<Accounts>, headers: HeaderMap) -> Resu
     )
     .fetch_all(&state.db)
     .await?;
+    let ledger=sqlx::query_as::<_,(String,String)>("SELECT to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),detail FROM economy_events ORDER BY id DESC LIMIT 500").fetch_all(&state.db).await?;
+    let ledger: Vec<_> = ledger
+        .into_iter()
+        .map(|(at, event)| json!({"at":at,"event":event}))
+        .collect();
+    let totals:(String,i64,i64,i64)=sqlx::query_as("SELECT COALESCE(sum(gold),0)::text, count(*) FILTER(WHERE hosted_until>now()),(SELECT count(*) FROM economy_events WHERE at>=now()-interval '24 hours' AND detail LIKE '成交%'),(SELECT count(*) FROM economy_events WHERE at>=now()-interval '24 hours' AND detail LIKE '大额%') FROM characters").fetch_one(&state.db).await?;
     Ok(Json(
-        json!({"username":name,"players":players,"roles":roles,"events":events}),
+        json!({"username":name,"ledger":ledger,"totals":totals,"players":players,"roles":roles,"events":events}),
     ))
 }

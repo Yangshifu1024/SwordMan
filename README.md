@@ -4,6 +4,8 @@
 
 **[下载 v0.4.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.4.0)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.4.0.md)
 
+[官方网站](https://swordman.io/) · 当前公开版为离线单机版。开发中的桌面联网版支持账号登录、六个角色栏位与组队游玩，详见[联网指南](docs/online.md)。
+
 ![天阙城迎云驿，剑客与驿正苏澄](docs/world/m17/sky-town.png)
 
 ## 安装
@@ -16,19 +18,12 @@
 | macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-macos-arm64.dmg) |
 | Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-linux-amd64.deb) |
 | Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-linux-x86_64.rpm) |
-| [Web 版](#web-版) · 支持 WebGL 2 的桌面浏览器 | [SwordMan-web.zip](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-web.zip) |
 
 - **Windows**　运行安装程序，按向导完成安装，从开始菜单启动。安装程序尚未签名，系统可能提示无法验证发布者。可在系统的“已安装的应用”中卸载。
 - **macOS**　打开 DMG，将 `SwordMan.app` 拖到“应用程序”，推出磁盘映像后启动。升级时先退出旧版，再替换原应用。
 - **Linux**　在下载目录运行 `sudo apt install ./SwordMan-linux-amd64.deb` 或 `sudo dnf install ./SwordMan-linux-x86_64.rpm`，安装后从应用菜单启动。
 
 [其他版本与下载文件](https://github.com/Yangshifu1024/SwordMan/releases)
-
-### Web 版
-
-解压 `SwordMan-web.zip`，在解压目录打开终端。如果已安装 Python 3，运行 `python3 -m http.server 8000 --bind 127.0.0.1`，然后在浏览器打开 [本地游戏](http://127.0.0.1:8000/)。游玩期间保持终端开启。直接双击 `index.html` 会受到浏览器的本地文件访问限制。
-
-首次点击或按键后启动音频。继续旧档请使用同一浏览器配置和同一网址，详见[存档与备份](#存档与备份)。
 
 ## 初次入镇
 
@@ -75,7 +70,7 @@
 
 ## 暂停和设置
 
-按 **Esc** 打开设置，可改键、调节音量和画质。选择「应用设置」后生效并保存，直接返回会放弃未应用的改动。桌面版默认高画质，Web 版默认低画质。若画面卡顿，可先降低阴影或关闭抗锯齿。[设置与退出方法](docs/playing.md#暂停和设置)
+按 **Esc** 打开设置，可改键、调节音量和画质。选择「应用设置」后生效并保存，直接返回会放弃未应用的改动。桌面版默认高画质。若画面卡顿，可先降低阴影或关闭抗锯齿。[设置与退出方法](docs/playing.md#暂停和设置)
 
 ### 存档与备份
 
@@ -87,7 +82,6 @@
 | macOS | `~/Library/Application Support/SwordMan` |
 | Linux | `$XDG_CONFIG_HOME/SwordMan`，未设置时为 `~/.config/SwordMan` |
 
-Web 版独立保存在浏览器的站点数据里。请保持浏览器配置、协议、主机名和端口一致，避免同时打开多个游戏标签页。清除站点数据会删除进度。
 
 ---
 

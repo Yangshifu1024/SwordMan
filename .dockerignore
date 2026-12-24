@@ -14,9 +14,11 @@
 !target/deploy/swordman
 !assets/
 !assets/kestrel.glb
+!assets/foley/
+!assets/foley/*.wav
+!assets/models/
+!assets/models/environment/
+!assets/models/environment/**
 !docs/
 !docs/ui/
 !docs/ui/qingmo-dawn.png
-!packaging/
-!packaging/web/
-!packaging/web/NotoSansSC-Regular.ttf

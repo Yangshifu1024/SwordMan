@@ -1,6 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(not(target_arch = "wasm32"))]
 mod authority;
 mod auto;
 mod balance;
@@ -32,7 +31,6 @@ mod metal_present;
 mod movement;
 mod multiplayer;
 mod nameplates;
-#[cfg(not(target_arch = "wasm32"))]
 mod native_online;
 mod outfit;
 mod pacing;
@@ -56,8 +54,6 @@ mod town;
 mod view;
 mod wardrobe_preview;
 mod waypoints;
-#[cfg(target_arch = "wasm32")]
-mod web;
 mod wild;
 #[cfg(target_os = "macos")]
 mod world_pass;
@@ -66,7 +62,6 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 fn main() {
-    #[cfg(not(target_arch = "wasm32"))]
     if std::env::args().nth(1).as_deref() == Some("--world-worker") {
         // The host may shut down between the worker reading a batch and
         // publishing its last frame. Its closed output pipe ends this worker.
@@ -77,19 +72,12 @@ fn main() {
         }
         return;
     }
-    #[cfg(not(target_arch = "wasm32"))]
     let connected = std::env::args().nth(1).as_deref() == Some("--online");
-    #[cfg(target_arch = "wasm32")]
-    let connected = multiplayer::connected();
     let launched = web_time::Instant::now();
-    // The browser has no CLI. Exclude native recording and profiling systems
-    // from the linked WebAssembly module, including their embedded fixtures.
-    let native = !cfg!(target_arch = "wasm32");
-    let flag = |name: &str| native && std::env::args().any(|arg| arg == name);
-    let tour = native
-        && std::env::args()
-            .skip(1)
-            .any(|a| matches!(a.as_str(), "--tour" | "tour"));
+    let flag = |name: &str| std::env::args().any(|arg| arg == name);
+    let tour = std::env::args()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "--tour" | "tour"));
     let flip_demo = flag("--flip-demo");
     let demo = flip_demo || flag("--demo");
     let battle_demo = flag("--battle-demo");
@@ -108,10 +96,6 @@ fn main() {
                 primary_window: Some(Window {
                     focused: !background,
                     name: Some("swordman".into()),
-                    #[cfg(target_arch = "wasm32")]
-                    canvas: Some("#game".into()),
-                    #[cfg(target_arch = "wasm32")]
-                    fit_canvas_to_parent: true,
                     title: if tour {
                         "SwordMan   /   地图巡览 · 临时角色".into()
                     } else {
@@ -169,7 +153,6 @@ fn main() {
     }
     if connected {
         multiplayer::install(&mut app);
-        #[cfg(not(target_arch = "wasm32"))]
         native_online::install(&mut app);
     } else {
         app.add_plugins(simulation::Simulation);
@@ -183,7 +166,7 @@ fn main() {
     }
     let profile = flag("--profile");
     let journey = flag("--journey-preview");
-    let field = native && expedition::requested();
+    let field = expedition::requested();
     let residents = flag("--residents-preview");
     let service = flag("--service-preview") || flag("--city-preview");
     let wardrobe = flag("--wardrobe-preview");
@@ -192,7 +175,7 @@ fn main() {
     let bestiary = flag("--bestiary-preview");
     let benchmark = flag("--field-profile");
     let auto_preview = flag("--auto-preview");
-    let load = native.then(capacity::requested).flatten();
+    let load = capacity::requested();
     let warm = load.is_some()
         || background
         || auto_preview
@@ -245,7 +228,7 @@ fn main() {
     nameplates::install(&mut app);
     chime::install(&mut app);
     auto::install(&mut app);
-    if native {
+    {
         if let Some(n) = load {
             capacity::install(&mut app, n);
         } else if background {

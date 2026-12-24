@@ -1,6 +1,5 @@
 use std::{env, io, net::SocketAddr};
 use tokio::net::TcpListener;
-use tower_http::services::ServeDir;
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
@@ -40,16 +39,7 @@ async fn main() -> io::Result<()> {
         }
         return Ok(());
     }
-    let mut app = server::application(db);
-    if let Some(root) = env::var_os("SWORDMAN_WEB_ROOT") {
-        let root = std::path::PathBuf::from(root);
-        if !root.join("online.html").is_file() {
-            return Err(io::Error::other(
-                "build the Web site before setting SWORDMAN_WEB_ROOT",
-            ));
-        }
-        app = app.fallback_service(ServeDir::new(root));
-    }
+    let app = server::application(db);
     let listener = TcpListener::bind(addr).await?;
     println!("SwordMan listening on {}", listener.local_addr()?);
     axum::serve(listener, app)
