@@ -213,7 +213,7 @@ fn interact(
             Ok(_) => {
                 exit.write(AppExit::Success);
             }
-            Err(_) => state.error = Some("无法启动联网江湖".into()),
+            Err(_) => state.error = Some("无法启动联网角色".into()),
         }
         return;
     }

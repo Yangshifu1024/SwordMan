@@ -99,27 +99,29 @@ with sync_playwright() as pw:
     assert join(first, stale) == "Expired"
     wait_for_release(first)
     enter(first)
-    expect(first.locator("#actor")).to_be_visible()
-    first.keyboard.down("d")
-    first.wait_for_function("parseFloat(document.querySelector('#actor').style.left)>55")
-    first.keyboard.up("d")
-    first.wait_for_timeout(400)
-    position = first.locator("#actor").evaluate("el => el.style.left")
+    expect(first.locator("#profile")).to_be_visible()
+    expect(first.locator("#status")).to_have_text("角色已连接")
+    expect(first.locator("#latency")).to_contain_text("ms")
+    expect(first.locator("#identity")).to_have_text(role)
+    expect(first.locator("#gold")).to_have_text("0")
+    assert first.locator("canvas, #court").count() == 0
     second = player()
     enter(second)
     second.get_by_text("取消", exact=True).click()
-    expect(first.locator("#actor")).to_be_visible()
+    expect(first.locator("#profile")).to_be_visible()
     enter(second)
     second.get_by_text("确认接管", exact=True).click()
-    expect(second.locator("#actor")).to_be_visible()
-    expect(first.locator("#actor")).to_be_hidden()
-    assert second.locator("#actor").evaluate("el=>el.style.left") == position
+    expect(second.locator("#profile")).to_be_visible()
+    expect(first.locator("#profile")).to_be_hidden()
+    expect(second.locator("#status")).to_have_text("角色已连接")
+    assert api(second, "characters")[0]["revision"] == actor["revision"]
     second.reload()
     expect(second.locator("#roles")).to_contain_text(role)
     wait_for_release(second)
     enter(second)
-    expect(second.locator("#actor")).to_be_visible()
-    assert second.locator("#actor").evaluate("el=>el.style.left") == position
+    expect(second.locator("#profile")).to_be_visible()
+    expect(second.locator("#status")).to_have_text("角色已连接")
+    assert api(second, "characters")[0]["revision"] == actor["revision"]
     admin.locator("#refresh").click()
     expect(row).to_contain_text("在线")
     if os.getenv("ADMIN_SCREEN"):
@@ -127,7 +129,7 @@ with sync_playwright() as pw:
     row.get_by_text("停用", exact=True).click()
     admin.locator("#submit").click()
     expect(row).to_contain_text("已停用")
-    expect(second.locator("#actor")).to_be_hidden()
+    expect(second.locator("#profile")).to_be_hidden()
     api(second, "characters", status=401)
     row.get_by_text("恢复", exact=True).click()
     admin.locator("#submit").click()
@@ -141,5 +143,5 @@ with sync_playwright() as pw:
     admin.get_by_text("操作记录", exact=True).click()
     expect(admin.locator("tbody")).to_contain_text("停用账号")
     assert not errors, errors
-    print("PASS: operator, sessions, character creation, movement, takeover, refresh and revocation")
+    print("PASS: operator, sessions, character creation, profile, takeover, refresh and revocation")
     browser.close()

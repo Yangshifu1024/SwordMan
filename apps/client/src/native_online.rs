@@ -1,5 +1,4 @@
-//! Native training client. Network I/O lives on a worker thread and only the
-//! latest direction is shared with it. No local save or simulation is started.
+//! Account and character sessions. Never loads a local game or save.
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
 use online::Link;
 use serde_json::{Value, json};
@@ -40,13 +39,13 @@ fn valid_origin(value: &str) -> bool {
 pub fn run() {
     let (tx, rx) = mpsc::channel();
     let (feedback, letters) = mpsc::channel();
-    let motion = Arc::new(Mutex::new(Motion::default()));
-    let shared = motion.clone();
+    let leave = Arc::new(Mutex::new(false));
+    let shared = leave.clone();
     std::thread::spawn(move || worker(rx, feedback, shared));
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "SwordMan  ·  联网江湖".into(),
+                title: "SwordMan  ·  联网角色".into(),
                 resolution: (870, 570).into(),
                 ..default()
             }),
@@ -56,7 +55,7 @@ pub fn run() {
         .insert_resource(Panel {
             tx,
             inbox: Mutex::new(letters),
-            motion,
+            leave,
             step: Step::Account,
             user: String::new(),
             password: String::new(),
@@ -76,25 +75,17 @@ pub fn run() {
 enum Command {
     Login(String, String),
     Create(u8, String),
-    Play(String, Option<i32>),
+    Select(String, Option<i32>),
     Logout,
 }
 enum Event {
     Roster(Vec<Value>),
     Confirm(String, i32),
-    Playing,
+    Connected(String),
     Error(String),
     SignedOut,
 }
-#[derive(Default)]
-struct Motion {
-    axis: [i8; 2],
-    x: i32,
-    z: i32,
-    ack: u32,
-    leave: bool,
-}
-type Shared = Arc<Mutex<Motion>>;
+type Shared = Arc<Mutex<bool>>;
 type Result<T> = std::result::Result<T, String>;
 
 struct Api {
@@ -138,7 +129,7 @@ impl Api {
         &mut self,
         cmd: Command,
         out: &mpsc::Sender<Event>,
-        motion: &Shared,
+        leave: &Shared,
     ) -> Result<Event> {
         match cmd {
             Command::Login(username, password) => {
@@ -155,13 +146,13 @@ impl Api {
             Command::Create(slot, name) => {
                 self.request("characters", Some(json!({"slot":slot,"name":name})))?;
             }
-            Command::Play(id, confirm) => {
+            Command::Select(id, confirm) => {
                 let pass = self.request("play", Some(json!({"id":id,"confirm":confirm})))?;
                 if let Some(epoch) = pass["confirm"].as_i64() {
                     return Ok(Event::Confirm(id, epoch as i32));
                 }
                 let ticket = pass["ticket"].as_str().ok_or("缺少连接票据")?;
-                self.play(ticket, out, motion)?;
+                self.connect(ticket, out, leave)?;
             }
         }
         self.roster()
@@ -172,7 +163,7 @@ impl Api {
             serde_json::from_value(data).map_err(|_| "无法读取名册")?,
         ))
     }
-    fn play(&self, ticket: &str, out: &mpsc::Sender<Event>, motion: &Shared) -> Result<()> {
+    fn connect(&self, ticket: &str, out: &mpsc::Sender<Event>, leave: &Shared) -> Result<()> {
         let mut req = format!("{}/ws", ORIGIN.replacen("http", "ws", 1))
             .into_client_request()
             .map_err(|_| "服务地址错误")?;
@@ -196,21 +187,19 @@ impl Api {
             .map_err(|_| closed)?;
         let mut ready = false;
         let mut last = Instant::now();
-        let mut sent = last;
-        let mut previous = [0, 0];
+        let mut nonce = 0u32;
         let mut heartbeat = last;
         loop {
             match ws.read() {
                 Ok(Message::Text(text)) => {
                     link.receive(text.as_str())?;
                     last = Instant::now();
-                    let mut frame = motion.lock().unwrap();
                     if !ready {
-                        *frame = Motion::default();
-                        out.send(Event::Playing).map_err(|_| closed)?;
+                        *leave.lock().unwrap() = false;
+                        out.send(Event::Connected(link.actor()))
+                            .map_err(|_| closed)?;
                         ready = true;
                     }
-                    (frame.x, frame.z, frame.ack) = (link.x, link.z, link.ack);
                 }
                 Ok(Message::Close(_)) => return Err(closed.into()),
                 Ok(_) => (),
@@ -227,22 +216,13 @@ impl Api {
             if !ready {
                 continue;
             }
-            let (axis, leave) = {
-                let frame = motion.lock().unwrap();
-                (frame.axis, frame.leave)
-            };
-            if leave {
+            if *leave.lock().unwrap() {
                 let _ = ws.close(None);
                 return Ok(());
             }
-            if axis != previous || (axis != [0, 0] && sent.elapsed() >= Duration::from_millis(85)) {
-                ws.send(Message::text(link.movement(axis[0], axis[1])?))
-                    .map_err(|_| closed)?;
-                sent = Instant::now();
-                previous = axis;
-            }
             if heartbeat.elapsed() >= Duration::from_secs(3) {
-                ws.send(Message::text(link.ping(link.tick)))
+                nonce = nonce.wrapping_add(1);
+                ws.send(Message::text(link.ping(nonce)))
                     .map_err(|_| closed)?;
                 heartbeat = Instant::now();
             }
@@ -250,7 +230,7 @@ impl Api {
     }
 }
 
-fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, motion: Shared) {
+fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, leave: Shared) {
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -261,7 +241,7 @@ fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, motion: Shared) 
         cookie: String::new(),
     };
     for cmd in rx {
-        let event = match api.execute(cmd, &tx, &motion) {
+        let event = match api.execute(cmd, &tx, &leave) {
             Ok(event) => event,
             Err(reason) => {
                 let restore = if api.cookie.is_empty() {
@@ -287,13 +267,13 @@ enum Step {
     Create(u8),
     Confirm(String, i32),
     Waiting,
-    Playing,
+    Connected(String),
 }
 #[derive(Resource)]
 struct Panel {
     tx: mpsc::Sender<Command>,
     inbox: Mutex<mpsc::Receiver<Event>>,
-    motion: Shared,
+    leave: Shared,
     step: Step,
     user: String,
     password: String,
@@ -358,7 +338,7 @@ impl Panel {
                     _ => return,
                 };
                 if let Some(role) = self.roles.iter().find(|r| r["slot"] == slot) {
-                    self.send(Command::Play(
+                    self.send(Command::Select(
                         role["id"].as_str().unwrap_or_default().into(),
                         None,
                     ))
@@ -368,19 +348,19 @@ impl Panel {
                 }
             }
             Step::Confirm(id, epoch) => match key {
-                Enter => self.send(Command::Play(id, Some(epoch))),
+                Enter => self.send(Command::Select(id, Some(epoch))),
                 Escape => self.step = Step::Pick,
                 _ => (),
             },
-            Step::Playing if key == Escape => {
-                self.motion.lock().unwrap().leave = true;
+            Step::Connected(_) if key == Escape => {
+                *self.leave.lock().unwrap() = true;
                 self.step = Step::Waiting;
             }
             _ => (),
         }
     }
     fn description(&self) -> String {
-        let mut body = match self.step {
+        let mut body = match &self.step {
             Step::Account | Step::Password => format!(
                 "封测账号　{} {}\n\n登录密码　{} {}\n\nEnter 下一步或登录　·　Tab 切换输入",
                 if self.step == Step::Account {
@@ -397,7 +377,7 @@ impl Panel {
                 "•".repeat(self.password.chars().count())
             ),
             Step::Pick => {
-                let mut lines = "青墨镇 · 一区　　按数字键选择角色\n\n".to_string();
+                let mut lines = "青墨镇 · 一区　　按数字键查看角色档案\n\n".to_string();
                 for slot in 1..=3 {
                     let label = self.roles.iter().find(|r| r["slot"] == slot).map_or(
                         "创建新角色".to_owned(),
@@ -423,25 +403,26 @@ impl Panel {
                     .into()
             }
             Step::Waiting => "正在连接…".into(),
-            Step::Playing => {
-                let m = self.motion.lock().unwrap();
+            Step::Connected(id) => {
+                let Some(role) = self.roles.iter().find(|r| r["id"] == *id) else {
+                    return "未找到角色，按 Esc 返回".into();
+                };
                 format!(
-                    "联机演武场\n\n横向　{:.2} 米\n纵向　{:.2} 米\n确认序号　{}\n\nWASD 或方向键移动\nEsc 返回角色选择",
-                    m.x as f32 / 1000.,
-                    m.z as f32 / 1000.,
-                    m.ack
+                    "{}　Lv.{}\n\n经验　{}　　金币　{}\n\n角色已连接，联网世界尚未开放。\nEsc 返回角色选择",
+                    role["name"].as_str().unwrap_or_default(),
+                    role["level"],
+                    role["xp"].as_str().unwrap_or("0"),
+                    role["gold"].as_str().unwrap_or("0")
                 )
             }
         };
         if !self.notice.is_empty() {
             body += &format!("\n\n{}", self.notice);
         }
-        format!("剑　／　联网江湖\n\n{body}")
+        format!("剑　／　联网角色\n\n{body}")
     }
 }
 
-#[derive(Component)]
-struct Dot;
 fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
     cmd.spawn(Camera2d);
     let font = fonts.add(Font::from_bytes(
@@ -462,37 +443,9 @@ fn setup(mut cmd: Commands, mut fonts: ResMut<Assets<Font>>) {
             ..default()
         },
     ));
-    cmd.spawn((
-        Dot,
-        Node {
-            position_type: PositionType::Absolute,
-            right: px(50.),
-            top: px(110.),
-            width: px(340.),
-            height: px(340.),
-            border: UiRect::all(px(1.)),
-            ..default()
-        },
-        BorderColor::all(Color::srgb_u8(167, 145, 93)),
-        BackgroundColor(Color::srgb_u8(16, 55, 57)),
-        Visibility::Hidden,
-    ))
-    .with_child((
-        Marker,
-        Node {
-            position_type: PositionType::Absolute,
-            width: px(12.),
-            height: px(12.),
-            ..default()
-        },
-        BackgroundColor(Color::srgb_u8(126, 241, 203)),
-    ));
 }
-#[derive(Component)]
-struct Marker;
 #[derive(bevy::ecs::system::SystemParam)]
 struct Keyboard<'w, 's> {
-    keys: Res<'w, ButtonInput<KeyCode>>,
     events: MessageReader<'w, 's, KeyboardInput>,
     ime: MessageReader<'w, 's, bevy::window::Ime>,
     composing: Local<'s, bool>,
@@ -502,8 +455,6 @@ fn update(
     mut keyboard: Keyboard,
     mut window: Single<&mut Window>,
     mut text: Single<&mut Text>,
-    mut board: Single<&mut Visibility, With<Dot>>,
-    mut marker: Single<&mut Node, With<Marker>>,
 ) {
     let messages: Vec<_> = panel.inbox.lock().unwrap().try_iter().collect();
     for msg in messages {
@@ -513,7 +464,7 @@ fn update(
                 panel.step = Step::Account;
                 panel.roles.clear()
             }
-            Event::Playing => panel.step = Step::Playing,
+            Event::Connected(id) => panel.step = Step::Connected(id),
             Event::Confirm(id, epoch) => panel.step = Step::Confirm(id, epoch),
             Event::Roster(rows) => {
                 panel.roles = rows;
@@ -551,23 +502,6 @@ fn update(
         .filter(|e| !composing && e.state.is_pressed() && !e.repeat)
     {
         panel.input(ev.key_code, ev.text.as_deref().unwrap_or_default());
-    }
-    board.set_if_neq(if panel.step == Step::Playing {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    });
-    if panel.step == Step::Playing {
-        use KeyCode::*;
-        let keys = &keyboard.keys;
-        let held = |a, b| i8::from(window.focused && (keys.pressed(a) || keys.pressed(b)));
-        let mut m = panel.motion.lock().unwrap();
-        m.axis = [
-            held(KeyD, ArrowRight) - held(KeyA, ArrowLeft),
-            held(KeyS, ArrowDown) - held(KeyW, ArrowUp),
-        ];
-        marker.left = px(163. + m.x as f32 * 0.016);
-        marker.top = px(163. + m.z as f32 * 0.016);
     }
     text.set_if_neq(Text::new(panel.description()));
 }

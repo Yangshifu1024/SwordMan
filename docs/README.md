@@ -6,7 +6,7 @@
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
-| 运行 Web 单机或联机演武场、测试独立服务器 | [Web 与临时演武场](m18-2.md) · [过渡期接口](m18-boundary.md) |
+| 运行 Web 游戏或管理联网角色、测试独立服务器 | [Web 与角色服务](m18-2.md) · [过渡期接口](m18-boundary.md) |
 | 管理账号、跨端选角、部署联网服 | [M18.2-C1/C2 · Compose 与 Cloudflare 标签发布](online.md) |
 | 查看 v0.4.0 变化、平台支持和升级提示 | [版本说明](releases/v0.4.0.md) · [开发交接](handoff.md) |
 | 构建桌面安装包、验证 WebAssembly 与浏览器存档 | [各平台打包](../packaging/README.md) · [macOS 签名与 Apple 公证](../packaging/macos/README.md) · [Web 编译与实机回归](../packaging/README.md#webassembly) |

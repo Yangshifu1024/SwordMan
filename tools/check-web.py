@@ -1,34 +1,19 @@
-"""Smoke-test the built site and training socket with a fresh Chromium profile."""
+"""Smoke-test the built site and character page with a fresh Chromium profile."""
 import argparse
 import os
 from playwright.sync_api import sync_playwright
 
 
-def training(page, url):
-    requests = []
+def roles(page, url):
+    requests, sockets = [], []
     page.on("request", lambda request: requests.append(request.url))
+    page.on("websocket", lambda socket: sockets.append(socket.url))
     page.goto(url + "online.html")
-    page.wait_for_function("document.querySelector('#latency').textContent.includes('ms')")
-    status = page.locator("#status")
-    actor = page.locator("#actor")
-    first = status.inner_text()
-    assert "已连接" in first
-    page.keyboard.down("d")
-    page.wait_for_function("parseFloat(document.querySelector('#actor').style.left) > 54")
-    page.keyboard.up("d")
-    page.wait_for_timeout(450)
-    stopped = actor.evaluate("el => el.style.left")
-    page.wait_for_timeout(350)
-    assert actor.evaluate("el => el.style.left") == stopped
-    page.get_by_role("button", name="断开").click()
-    page.get_by_role("button", name="重新连接").click()
-    page.wait_for_function("document.querySelector('#latency').textContent.includes('ms')")
-    actor.wait_for(state="visible")
-    assert status.inner_text() != first
-    assert actor.evaluate("el => el.style.left") == "50%"
-    assert not any(path.endswith(".pack") for path in requests)
+    page.wait_for_function("!document.querySelector('#login').hidden || !document.querySelector('#retry').hidden")
+    assert page.locator("canvas, #court").count() == 0
+    assert not sockets and not any(path.endswith(".pack") for path in requests)
     assert page.evaluate("localStorage.length") == 0
-    print("WebSocket movement, stop, reconnect and isolation passed")
+    print("Character page isolation passed")
 
 
 def offline(page, url):
@@ -61,7 +46,7 @@ with sync_playwright() as playwright:
         args=["--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader", "--mute-audio", "--disable-dev-shm-usage"],
     )
     errors = []
-    for check in (training, offline):
+    for check in (roles, offline):
         page = browser.new_page(viewport={"width": 1152, "height": 648})
         page.on("console", lambda msg: print(msg.text[:350]) if msg.type in ("warning", "error") else None)
         page.on("pageerror", lambda error: errors.append(str(error)))

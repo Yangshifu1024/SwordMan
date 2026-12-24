@@ -1,9 +1,6 @@
 //! A ticket authorizes exactly one epoch transition. A stale socket cannot
-//! persist a frame once another session has acquired the character.
-use crate::{
-    auth::{self, Accounts, Result, bad, expired, from_cookie},
-    session::Session,
-};
+//! renew its lease once another session has acquired the character.
+use crate::auth::{self, Accounts, Result, bad, expired, from_cookie};
 use axum::{Json, extract::State, http::HeaderMap};
 use protocol::ErrorCode;
 use serde::{Deserialize, Serialize};
@@ -119,25 +116,24 @@ pub struct Lease {
     db: PgPool,
     actor: i64,
     epoch: i32,
-    last: [i32; 3],
 }
 impl Lease {
     pub async fn acquire(
         db: &PgPool,
         ticket: &str,
         token: Option<Vec<u8>>,
-    ) -> std::result::Result<(Self, Session), ErrorCode> {
+    ) -> std::result::Result<Self, ErrorCode> {
         let token = token.ok_or(ErrorCode::Expired)?;
         // A single statement consumes the ticket and conditionally transfers
         // control. A second simultaneous join based on the old epoch fails.
-        let (actor, epoch, x, z): (i64, i32, i32, i32) = sqlx::query_as(
+        let (actor, epoch): (i64, i32) = sqlx::query_as(
             "WITH admission AS (
             DELETE FROM entries WHERE ticket=$1 AND session=$2 AND expires>now() RETURNING *
         ) UPDATE characters c SET epoch=c.epoch+1, controller=s.digest,
             lease_until=now()+interval '5 seconds'
         FROM admission t JOIN sessions s ON t.session=s.digest JOIN accounts a ON s.account=a.id
         WHERE t.actor=c.id AND c.account=a.id AND c.epoch=t.expected_epoch
-          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch,c.x,c.z",
+          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch",
         )
         .bind(auth::digest(ticket))
         .bind(token)
@@ -145,49 +141,35 @@ impl Lease {
         .await
         .map_err(|_| ErrorCode::Unavailable)?
         .ok_or(ErrorCode::Expired)?;
-        let session = Session::restore(epoch as u32, actor as u64, x, z);
-        Ok((
-            Self {
-                db: db.clone(),
-                actor,
-                epoch,
-                last: [x, 0, z],
-            },
-            session,
-        ))
+        Ok(Self {
+            db: db.clone(),
+            actor,
+            epoch,
+        })
     }
-
-    // Persist changed positions before acknowledging them. Refresh an idle
-    // lease once a second, independently of browser heartbeat timing.
-    pub async fn checkpoint(
-        &mut self,
-        tick: u32,
-        pos: [i32; 3],
-    ) -> std::result::Result<(), ErrorCode> {
-        let changed = self.last != pos;
-        if !changed && !tick.is_multiple_of(game_core::TICK_HZ) {
-            return Ok(());
+    pub fn welcome(&self) -> protocol::Reply {
+        protocol::Reply::Welcome {
+            version: protocol::VERSION,
+            actor: self.actor.to_string(),
+            epoch: self.epoch as u32,
         }
+    }
+    // Viewing a character must not move it or revise its saved progress.
+    pub async fn renew(&self) -> std::result::Result<(), ErrorCode> {
         let result = sqlx::query(
-            "UPDATE characters c SET x=$3,z=$4,lease_until=now()+interval '5 seconds',
-            revision=revision+CASE WHEN $5 THEN 1 ELSE 0 END,
-            updated=CASE WHEN $5 THEN now() ELSE updated END
+            "UPDATE characters c SET lease_until=now()+interval '5 seconds'
             FROM sessions s JOIN accounts a ON a.id=s.account
             WHERE c.id=$1 AND c.epoch=$2 AND c.controller=s.digest AND c.lease_until>now()
             AND s.expires>now() AND a.enabled",
         )
         .bind(self.actor)
         .bind(self.epoch)
-        .bind(pos[0])
-        .bind(pos[2])
-        .bind(changed)
         .execute(&self.db)
         .await
         .map_err(|_| ErrorCode::Unavailable)?;
         if result.rows_affected() != 1 {
             return Err(ErrorCode::Expired);
         }
-        self.last = pos;
         Ok(())
     }
     pub async fn release(self) {

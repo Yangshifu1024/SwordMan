@@ -532,7 +532,7 @@ pub(super) fn draw(
             }
             Caption::Note => match mode {
                 #[cfg(not(target_arch = "wasm32"))]
-                First | Returning => ("本机存档    ·    F8 联网江湖    ·    Esc 退出", MUTED),
+                First | Returning => ("本机存档    ·    F8 联网角色    ·    Esc 退出", MUTED),
                 #[cfg(target_arch = "wasm32")]
                 First => ("名号仅保存在本机    ·    Esc 退出游戏", MUTED),
                 Rename => ("Esc    取消修改", active(Control::Cancel)),

@@ -5,7 +5,6 @@ mod characters;
 mod routes;
 use characters::Lease;
 use sqlx::{PgPool, postgres::PgPoolOptions};
-mod session;
 
 use axum::{
     Router,
@@ -20,16 +19,10 @@ use axum::{
     response::Response,
     routing::get,
 };
-use game_core::TICK_HZ;
+
 use protocol::{ErrorCode, MAX_BYTES, Reply, Request, VERSION};
-use session::Session;
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
-    time::Duration,
-};
+
+use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::Semaphore,
     time::{Instant, MissedTickBehavior, interval, timeout},
@@ -37,7 +30,7 @@ use tokio::{
 
 struct Hub {
     db: Option<PgPool>,
-    next: AtomicU32,
+
     slots: Arc<Semaphore>,
 }
 
@@ -89,7 +82,7 @@ pub fn application(db: Option<PgPool>) -> Router {
         .route("/ws", get(upgrade))
         .with_state(Arc::new(Hub {
             db: db.clone(),
-            next: AtomicU32::new(1),
+
             slots: Arc::new(Semaphore::new(128)),
         }));
     if let Some(db) = db {
@@ -121,16 +114,12 @@ async fn upgrade(
     }
     let busy = StatusCode::SERVICE_UNAVAILABLE;
     let permit = hub.slots.clone().try_acquire_owned().map_err(|_| busy)?;
-    let epoch = hub
-        .next
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-        .map_err(|_| busy)?;
     Ok(ws
         .max_message_size(MAX_BYTES)
         .max_frame_size(MAX_BYTES)
         .on_upgrade(move |mut socket| async move {
             let token = auth::from_cookie(&headers, false);
-            if let Err(code) = run(&mut socket, epoch, hub.db.as_ref(), token).await {
+            if let Err(code) = run(&mut socket, hub.db.as_ref(), token).await {
                 send(&mut socket, Reply::Error { code }).await;
                 let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
             }
@@ -138,10 +127,8 @@ async fn upgrade(
         }))
 }
 
-// No outbound queue. A blocked write closes the connection and missed clock
-// deadlines are skipped instead of flooding the socket with stale snapshots.
 async fn send(socket: &mut WebSocket, reply: Reply) -> bool {
-    let text = serde_json::to_string(&reply).expect("finite v1 snapshot");
+    let text = serde_json::to_string(&reply).expect("serializable server reply");
     matches!(
         timeout(
             Duration::from_secs(2),
@@ -161,7 +148,6 @@ fn decode(message: Message) -> Result<Request, ErrorCode> {
 
 async fn run(
     socket: &mut WebSocket,
-    epoch: u32,
     db: Option<&PgPool>,
     token: Option<Vec<u8>>,
 ) -> Result<(), ErrorCode> {
@@ -171,40 +157,23 @@ async fn run(
     let Some(Ok(message)) = first else {
         return Ok(());
     };
-    let (mut session, mut lease) = match (decode(message)?, db) {
-        (Request::Hello { version: VERSION }, None) => (Session::new(epoch), None),
-        (
-            Request::Join {
-                version: VERSION,
-                ticket,
-            },
-            Some(db),
-        ) => {
-            let (lease, session) = Lease::acquire(db, &ticket, token).await?;
-            (session, Some(lease))
-        }
-        (Request::Hello { version } | Request::Join { version, .. }, _) if version != VERSION => {
-            return Err(ErrorCode::Version);
-        }
-        (Request::Hello { .. } | Request::Join { .. }, _) => return Err(ErrorCode::Expired),
-        _ => return Err(ErrorCode::ExpectedHello),
+    let Request::Join { version, ticket } = decode(message)? else {
+        return Err(ErrorCode::ExpectedJoin);
     };
-    let result = play(socket, &mut session, &mut lease).await;
-    if let Some(lease) = lease {
-        lease.release().await;
+    if version != VERSION {
+        return Err(ErrorCode::Version);
     }
+    let lease = Lease::acquire(db.ok_or(ErrorCode::Unavailable)?, &ticket, token).await?;
+    let result = connected(socket, &lease).await;
+    lease.release().await;
     result
 }
 
-async fn play(
-    socket: &mut WebSocket,
-    session: &mut Session,
-    lease: &mut Option<Lease>,
-) -> Result<(), ErrorCode> {
-    if !send(socket, session.welcome()).await {
+async fn connected(socket: &mut WebSocket, lease: &Lease) -> Result<(), ErrorCode> {
+    if !send(socket, lease.welcome()).await {
         return Ok(());
     }
-    let mut clock = interval(Duration::from_secs_f64(1. / f64::from(TICK_HZ)));
+    let mut clock = interval(Duration::from_secs(1));
     clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
     clock.tick().await;
     let mut last = Instant::now();
@@ -214,7 +183,7 @@ async fn play(
         let reply = tokio::select! {
             _ = clock.tick() => {
                 if last.elapsed() >= Duration::from_secs(15) {return Err(ErrorCode::Timeout);}
-                session.step()
+                lease.renew().await?;continue;
             }
             message = socket.recv() => {
                 let Some(Ok(message)) = message else {return Ok(())};
@@ -231,23 +200,13 @@ async fn play(
                 }
                 last = Instant::now();
                 match decode(message)? {
-                    Request::Join {..} | Request::Hello {..} => return Err(ErrorCode::ExpectedHello),
-                    Request::Ping {nonce} => Some(Reply::Pong {nonce}),
-                    Request::Intent(intent) => {
-                        session.submit(intent)?;
-                        None
-                    }
+                    Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
+                    Request::Ping {nonce} => Reply::Pong {nonce},
+                    Request::Intent(_) => return Err(ErrorCode::Unsupported),
                 }
             }
         };
-        if let (Some(lease), Some(Reply::Snapshot { tick, actors, .. })) =
-            (lease.as_mut(), reply.as_ref())
-        {
-            lease.checkpoint(*tick, actors[0].millimetres).await?;
-        }
-        if let Some(reply) = reply
-            && !send(socket, reply).await
-        {
+        if !send(socket, reply).await {
             return Ok(());
         }
     }

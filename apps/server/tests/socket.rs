@@ -1,6 +1,6 @@
-//! Real TCP upgrades and text frames, including two simultaneous connections.
+//! Real TCP upgrades and text frames, without a configured character database.
 use futures_util::{SinkExt, StreamExt};
-use protocol::{ErrorCode, Intent, Reply, Request, VERSION};
+use protocol::{ErrorCode, Reply, Request, VERSION};
 use tokio::{
     net::{TcpListener, TcpStream},
     time::{Duration, timeout},
@@ -32,143 +32,50 @@ async fn read(socket: &mut Socket) -> Reply {
     serde_json::from_str(message.to_text().unwrap()).unwrap()
 }
 
-async fn join(url: &str) -> (Socket, u32, String) {
-    let mut socket = connect_async(url).await.unwrap().0;
-    send(&mut socket, Request::Hello { version: VERSION }).await;
-    let Reply::Welcome {
-        epoch,
-        actor,
-        instance,
-        version,
-        tick_hz,
-    } = read(&mut socket).await
-    else {
-        panic!("missing welcome")
-    };
-    assert_eq!((version, tick_hz), (VERSION, 60));
-    assert!(actor.parse::<u64>().unwrap() > 0);
-    (socket, epoch, instance)
-}
-
-fn movement(epoch: u32) -> Request {
-    Request::Intent(Intent {
-        version: VERSION,
-        epoch,
-        sequence: 1,
-        axis: [1, 0],
-        pressed: 0,
-        held: 0,
-        jump: false,
-        medicine: false,
-        travel: None,
-    })
-}
-
-async fn rejected(socket: &mut Socket, expected: ErrorCode) {
-    for _ in 0..60 {
-        match read(socket).await {
-            Reply::Snapshot { .. } => continue,
-            Reply::Error { code } => {
-                assert_eq!(code, expected);
-                return;
-            }
-            reply => panic!("unexpected {reply:?}"),
-        }
-    }
-    panic!("no rejection");
+async fn rejected(socket: &mut Socket, code: ErrorCode) {
+    assert_eq!(read(socket).await, Reply::Error { code });
 }
 
 #[tokio::test]
-async fn heartbeat_isolation_and_reconnect() {
+async fn no_anonymous_fallback_or_unverified_character() {
     let url = start().await;
-    let (mut a, first, room) = join(&url).await;
-    let (mut b, second, other) = join(&url).await;
-    assert_ne!(first, second);
-    assert_ne!(room, other);
-    send(&mut a, Request::Ping { nonce: 42 }).await;
-    send(&mut a, movement(first)).await;
-    let mut pong = false;
-    let mut moved = false;
-    for _ in 0..60 {
-        match read(&mut a).await {
-            Reply::Pong { nonce: 42 } => pong = true,
-            Reply::Snapshot {
-                actors,
-                ack: 1,
-                instance,
-                ..
-            } => {
-                assert_eq!(instance, room);
-                assert!(actors[0].millimetres[0] > 0);
-                moved = true;
-            }
-            Reply::Snapshot { ack: 0, .. } => (),
-            other => panic!("unexpected {other:?}"),
-        }
-        if pong && moved {
-            break;
-        }
-    }
-    assert!(pong && moved);
-    let Reply::Snapshot {
-        actors,
-        ack,
-        instance,
-        ..
-    } = read(&mut b).await
-    else {
-        panic!()
-    };
-    assert_eq!(instance, other);
-    assert_eq!(ack, 0);
-    assert_eq!(actors.len(), 1);
-    assert_eq!(actors[0].millimetres, [0; 3]);
-    send(&mut a, movement(first)).await;
-    rejected(&mut a, ErrorCode::InvalidIntent).await;
-    b.close(None).await.unwrap();
-    let (mut c, epoch, _) = join(&url).await;
-    assert_ne!(epoch, second);
-    send(&mut c, movement(second)).await;
-    rejected(&mut c, ErrorCode::InvalidIntent).await;
-}
-
-#[tokio::test]
-async fn rejects_wrong_handshake_and_forged_position() {
-    let url = start().await;
-    for (msg, code) in [
-        (Request::Hello { version: 0 }, ErrorCode::Version),
-        (movement(1), ErrorCode::ExpectedHello),
+    let mut socket = connect_async(&url).await.unwrap().0;
+    socket
+        .send(Message::text(r#"{"kind":"Hello","version":1}"#))
+        .await
+        .unwrap();
+    rejected(&mut socket, ErrorCode::Malformed).await;
+    for (version, code) in [
+        (VERSION + 1, ErrorCode::Version),
+        (VERSION, ErrorCode::Unavailable),
     ] {
-        let mut ws = connect_async(&url).await.unwrap().0;
-        send(&mut ws, msg).await;
-        rejected(&mut ws, code).await;
+        let mut socket = connect_async(&url).await.unwrap().0;
+        send(
+            &mut socket,
+            Request::Join {
+                version,
+                ticket: "invalid".into(),
+            },
+        )
+        .await;
+        rejected(&mut socket, code).await;
     }
-    let (mut ws, epoch, _) = join(&url).await;
-    let mut msg = serde_json::to_value(movement(epoch)).unwrap();
-    msg["position"] = serde_json::json!([100, 0, 700]);
-    ws.send(Message::text(msg.to_string())).await.unwrap();
-    rejected(&mut ws, ErrorCode::Malformed).await;
 }
 
 #[tokio::test]
-async fn refuses_unimplemented_actions_and_input_floods() {
+async fn requires_ticket_before_heartbeat_and_rejects_forged_fields() {
     let url = start().await;
-    let (mut ws, epoch, _) = join(&url).await;
-    let Request::Intent(mut i) = movement(epoch) else {
-        unreachable!()
-    };
-    i.medicine = true;
-    send(&mut ws, Request::Intent(i)).await;
-    rejected(&mut ws, ErrorCode::Unsupported).await;
-    let (mut ws, epoch, _) = join(&url).await;
-    for sequence in 1..=91 {
-        let Request::Intent(mut i) = movement(epoch) else {
-            unreachable!()
-        };
-        i.sequence = sequence;
-        send(&mut ws, Request::Intent(i)).await;
-    }
-    rejected(&mut ws, ErrorCode::RateLimit).await;
+    let mut socket = connect_async(&url).await.unwrap().0;
+    send(&mut socket, Request::Ping { nonce: 1 }).await;
+    rejected(&mut socket, ErrorCode::ExpectedJoin).await;
+    let mut socket = connect_async(&url).await.unwrap().0;
+    socket
+        .send(Message::text(
+            r#"{"kind":"Join","version":1,"ticket":"","position":[0,1]}"#,
+        ))
+        .await
+        .unwrap();
+    rejected(&mut socket, ErrorCode::Malformed).await;
 }
 
 #[tokio::test]
@@ -184,7 +91,7 @@ async fn cross_site_browser_upgrade_is_rejected() {
 }
 
 #[tokio::test]
-async fn silent_connection_expires_before_entering_a_world() {
+async fn silent_connection_expires_before_join() {
     let mut ws = connect_async(&start().await).await.unwrap().0;
     let frame = timeout(Duration::from_secs(8), ws.next())
         .await
@@ -200,9 +107,9 @@ async fn silent_connection_expires_before_entering_a_world() {
 }
 
 #[tokio::test]
-async fn binary_and_oversize_messages_never_reach_simulation() {
+async fn binary_and_oversize_messages_are_rejected() {
     let url = start().await;
-    let (mut ws, _, _) = join(&url).await;
+    let mut ws = connect_async(&url).await.unwrap().0;
     ws.send(Message::binary(vec![0])).await.unwrap();
     rejected(&mut ws, ErrorCode::Malformed).await;
     let mut ws = connect_async(&url).await.unwrap().0;

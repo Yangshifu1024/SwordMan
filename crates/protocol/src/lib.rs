@@ -8,7 +8,6 @@ pub const MAX_BYTES: usize = 4096;
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum Request {
-    Hello { version: u16 },
     Join { version: u16, ticket: String },
     Intent(Intent),
     Ping { nonce: u32 },
@@ -18,7 +17,7 @@ pub enum Request {
 pub enum ErrorCode {
     Expired,
     Unavailable,
-    ExpectedHello,
+    ExpectedJoin,
     Version,
     Malformed,
     InvalidIntent,
@@ -84,21 +83,12 @@ pub enum Reply {
         version: u16,
         epoch: u32,
         actor: String,
-        instance: String,
-        tick_hz: u32,
     },
     Pong {
         nonce: u32,
     },
     Error {
         code: ErrorCode,
-    },
-    Snapshot {
-        epoch: u32,
-        tick: u32,
-        ack: u32,
-        instance: String,
-        actors: Vec<Pose>,
     },
     Receipt {
         request: String,
@@ -107,17 +97,6 @@ pub enum Reply {
     },
     Expired,
 }
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Pose {
-    pub actor: String,
-    pub millimetres: [i32; 3],
-    pub life: i32,
-    pub action: u16,
-    pub started: u32,
-    pub facing_mrad: i16,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,12 +124,10 @@ mod tests {
         assert_eq!(cmd.actor, CharacterId(57));
         assert!(cmd.actions.slots[2].pressed && cmd.actions.slots[0].held);
         assert!(b.accept(serde_json::from_str(json).unwrap()).is_none());
-        let r = Reply::Snapshot {
+        let r = Reply::Welcome {
+            version: VERSION,
             epoch: 3,
-            tick: 22,
-            ack: 1,
-            instance: "7".into(),
-            actors: vec![],
+            actor: "57".into(),
         };
         assert_eq!(
             serde_json::from_slice::<Reply>(&serde_json::to_vec(&r).unwrap()).unwrap(),
