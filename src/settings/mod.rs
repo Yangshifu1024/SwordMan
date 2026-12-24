@@ -291,6 +291,14 @@ pub fn install(app: &mut App, scripted: bool, tour: bool) {
     } else {
         settings_path()
     };
+    if std::env::args().any(|a| a == "--field-profile") {
+        let settings = &mut *app.world_mut().resource_mut::<Settings>();
+        if std::env::args().any(|a| a == "--field-low") {
+            settings.quality = Quality::LOW;
+        } else if std::env::args().any(|a| a == "--field-medium") {
+            settings.quality = Quality::MEDIUM;
+        }
+    }
     if !scripted {
         if preview {
             app.init_resource::<crate::demo::Recording>().add_systems(

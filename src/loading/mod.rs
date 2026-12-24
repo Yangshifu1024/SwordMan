@@ -19,6 +19,7 @@ use web_time::Instant;
 #[derive(Resource)]
 pub(crate) struct Loading {
     launch: Instant,
+    last_progress: Instant,
     scene: bool,
     pipelines: usize,
     stable: usize,
@@ -70,6 +71,7 @@ pub fn install(app: &mut App, launch: Instant) {
     let preview = std::env::args().any(|s| s == "--loading-preview");
     app.insert_resource(Loading {
         launch,
+        last_progress: launch,
         scene: false,
         pipelines: 0,
         stable: 0,
@@ -98,6 +100,11 @@ fn begin(
 
 impl Loading {
     fn rendered(&mut self, count: usize, ready: bool) {
+        // Compiling the world shaders on a slow adapter can outlast the UI
+        // warm-up. Only a new pipeline or stage restarts the stall watchdog.
+        if count > self.pipelines {
+            self.last_progress = Instant::now();
+        }
         self.frames += 1;
         self.stable = if ready && count > 0 && count == self.pipelines {
             self.stable + 1
@@ -173,7 +180,7 @@ fn advance(
             screen.bar.width = percent(pct);
         }
     };
-    if boot.launch.elapsed().as_secs() >= 30
+    if boot.last_progress.elapsed().as_secs() >= 30
         && (!models || boot.stable == 0 || (boot.scene && !world_visible))
     {
         if !boot.failed {
@@ -200,6 +207,7 @@ fn advance(
         cmd.entity(screen.camera.single().unwrap()).despawn();
         world.is_active = true;
         boot.scene = true;
+        boot.last_progress = Instant::now();
         boot.stable = 0;
         update("正在点亮山河", "Preparing light and shadow", 55.);
         eprintln!(
@@ -359,6 +367,7 @@ pub(crate) fn spawn(
 fn new_or_unfinished_pipelines_reset_readiness() {
     let mut boot = Loading {
         launch: Instant::now(),
+        last_progress: Instant::now() - std::time::Duration::from_secs(31),
         scene: true,
         pipelines: 0,
         stable: 0,
@@ -368,8 +377,12 @@ fn new_or_unfinished_pipelines_reset_readiness() {
     };
     boot.rendered(0, true);
     assert_eq!(boot.stable, 0);
+    assert!(boot.last_progress.elapsed().as_secs() >= 30);
     boot.rendered(4, true);
+    let last_progress = boot.last_progress;
+    assert!(last_progress >= boot.launch);
     boot.rendered(4, true);
+    assert_eq!(boot.last_progress, last_progress);
     assert_eq!(boot.stable, 1);
     boot.rendered(5, true);
     assert_eq!(boot.stable, 0);

@@ -198,6 +198,49 @@ mod tests {
     }
 
     #[test]
+    fn three_chapter_save_keeps_inventory_and_northern_quest_when_opening_tianque() {
+        use crate::{quests::Quest, save::Session, scene::City};
+        with_store("three-chapters", |store| {
+            let id = CharacterId(1);
+            let path = store.path(id);
+            let original = json!({
+                "version": 2, "revision": 17,
+                "data": {
+                    "id": 1, "name": "知秋", "city": "Beiming",
+                    "progress": {"level":150,"xp":77,"prestige":0,"prestige_xp":0,
+                        "qigong":vec![0;16],"enhancement":81},
+                    "bag":{"gold":380,"slots":[{"item":"RevivePill","count":79}],
+                        "filter":{"blocked_items":["RareGear"]}},
+                    "quests":{"active":{"EmptyBags":0},"selections":{"Beiming":"EmptyBags"}}
+                }
+            })
+            .to_string();
+            fs::write(&path, &original).unwrap();
+            let mut session = Session::open(store.folder.clone());
+            assert_eq!(session.error, None);
+            assert_eq!(fs::read_to_string(&path).unwrap(), original);
+            let mut data = session.snapshot();
+            assert_eq!(
+                data.quests.refresh_at(City::Tianque, 150),
+                Some(Quest::Receipt)
+            );
+            session.write(data.clone()).unwrap();
+            let upgraded = Session::open(store.folder.clone());
+            assert_eq!(upgraded.revision(), 18);
+            assert_eq!(upgraded.snapshot(), data);
+            let saved = serde_json::to_value(upgraded.snapshot()).unwrap();
+            assert_eq!(
+                saved["quests"]["active"],
+                json!({"EmptyBags":0,"Receipt":0})
+            );
+            assert_eq!(saved["quests"]["selections"]["Beiming"], "EmptyBags");
+            assert_eq!(saved["bag"]["slots"][0]["count"], 79);
+            assert_eq!(saved["bag"]["filter"]["blocked_items"], json!(["RareGear"]));
+            assert_eq!(saved["progress"]["xp"], 77);
+        });
+    }
+
+    #[test]
     fn loading_legacy_data_is_repeatable_and_does_not_write_until_commit() {
         with_store("legacy", |store| {
             let id = CharacterId(7);

@@ -55,6 +55,7 @@ enum Action {
     Category(usize),
     Cell(usize),
     Filters(bool),
+    ItemFilter,
     Toggle(usize),
     Reset,
     Sort,
@@ -214,6 +215,8 @@ impl Selection {
             })
         } else if self.filtering {
             pressed(KeyR).then_some(Action::Reset)
+        } else if pressed(KeyF) {
+            Some(Action::ItemFilter)
         } else if pressed(KeyL) {
             Some(Action::Lock)
         } else if keys.just_pressed(shortcuts.dose) {
@@ -238,6 +241,12 @@ impl Selection {
                 self.filtering = false;
             }
             Action::Filters(active) => self.filtering = active,
+            Action::ItemFilter => {
+                if let Some(index) = ITEMS.iter().position(|&i| Some(i) == item) {
+                    self.rule = 7 + index;
+                    self.filtering = true;
+                }
+            }
             Action::Toggle(i) => {
                 self.rule = i;
                 match i {
@@ -365,6 +374,34 @@ mod tests {
             assert_eq!(bag.count(item), 0);
             assert_eq!(bag.medicine_cd, 0);
         }
+    }
+
+    #[test]
+    fn filter_shortcut_respects_tab_and_remap_and_requires_confirmation() {
+        let mut bag = Bag::default();
+        bag.grant(0, &[Stack::new(Item::Cake, 1), Stack::new(Item::Sand, 2)])
+            .unwrap();
+        let mut settings = crate::settings::Settings::default();
+        settings.extra[5] = KeyCode::KeyF;
+        let layout = Shortcuts::new(&settings);
+        let mut keys = ButtonInput::default();
+        keys.press(layout.local(KeyCode::KeyF, "F").0);
+        let mut state = Selection::default();
+        state.apply(Action::Category(2), &mut bag);
+        let action = state.shortcuts(&keys, &bag, &layout).unwrap();
+        assert_eq!(action, Action::ItemFilter);
+        state.apply(action, &mut bag);
+        assert!(state.filtering && bag.filter.allows(Item::Sand));
+        keys.reset_all();
+        keys.press(KeyCode::Enter);
+        let confirm = state.shortcuts(&keys, &bag, &layout).unwrap();
+        state.apply(confirm, &mut bag);
+        assert!(!bag.filter.allows(Item::Sand));
+        assert!(bag.filter.allows(Item::Cake));
+        assert_eq!(bag.count(Item::Sand), 2);
+        state.apply(Action::Cell(1), &mut bag);
+        state.apply(action, &mut bag);
+        assert!(!state.filtering);
     }
 
     #[test]

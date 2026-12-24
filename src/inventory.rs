@@ -164,6 +164,14 @@ pub struct Bag {
 }
 
 impl Bag {
+    pub fn space_warning(&self) -> Option<&'static str> {
+        match CAPACITY.saturating_sub(self.slots.len()) {
+            0 => Some("已满"),
+            1..=10 => Some("将满"),
+            _ => None,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.slots.len() > CAPACITY
             || self

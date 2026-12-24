@@ -33,6 +33,8 @@ enum Icon {
 enum Caption {
     Balance,
     Usage,
+    Occupancy,
+    ItemFilter,
     Title,
     Type,
     Quantity,
@@ -160,6 +162,9 @@ fn button(
                 PAPER,
             ));
             match action {
+                Action::ItemFilter => {
+                    name.insert(Caption::ItemFilter);
+                }
                 Action::Lock => {
                     name.insert(Caption::Lock);
                 }
@@ -228,13 +233,21 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
             }
             ui.spawn(at([70., 1., 107., 60.]))
                 .with_child(label(f, "行  囊", 28., PAPER));
-            caption(ui, f, [193., 0., 165., 62.], Caption::Usage, 18., MUTED);
+            caption(ui, f, [173., 2., 203., 31.], Caption::Usage, 18., MUTED);
+            caption(
+                ui,
+                f,
+                [173., 32., 532., 27.],
+                Caption::Occupancy,
+                15.,
+                MUTED,
+            );
             ui.spawn((
                 Icon::Fixed(Item::Gold),
-                at([369., 16., 29., 29.]),
+                at([382., 4., 26., 26.]),
                 ImageNode::default(),
             ));
-            caption(ui, f, [404., 0., 302., 62.], Caption::Balance, 19., GOLD);
+            caption(ui, f, [414., 2., 292., 31.], Caption::Balance, 19., GOLD);
             button(ui, f, [711., 13., 146., 36.], Action::Sort, "");
             ui.spawn(at([897., 0., 115., 62.]))
                 .with_child(label(f, "Esc  合卷", 17., MUTED));
@@ -319,8 +332,9 @@ fn details(ui: &mut ChildSpawnerCommands, f: &Handle<Font>) {
     caption(ui, f, [116., 71., 348., 26.], Caption::Quantity, 16., PAPER);
     ui.spawn((at([15., 104., 446., 1.]), BackgroundColor(EDGE)));
     caption(ui, f, [15., 108., 447., 31.], Caption::Note, 16., PAPER);
-    button(ui, f, [0., 153., 234., 38.], Action::Equip, "");
-    button(ui, f, [242., 153., 234., 38.], Action::Lock, "");
+    button(ui, f, [0., 153., 177., 38.], Action::Equip, "");
+    button(ui, f, [184., 153., 155., 38.], Action::Lock, "");
+    button(ui, f, [346., 153., 130., 38.], Action::ItemFilter, "");
     ui.spawn((at([0., 204., 476., 1.]), BackgroundColor(EDGE)));
     ui.spawn(at([0., 209., 195., 34.]))
         .with_child(label(f, "随 身 药 品", 20., GOLD));
@@ -477,6 +491,26 @@ fn threshold(max: i32, auto: u8) -> i64 {
     (i64::from(max) * i64::from(auto) - 1) / 100
 }
 
+fn occupancy(bag: &Bag) -> String {
+    if bag.slots.is_empty() {
+        return "尚未收纳物品".into();
+    }
+    let mut counts = [0usize; ITEMS.len()];
+    for stack in &bag.slots {
+        counts[stack.item as usize] += 1;
+    }
+    let mut ranked = ITEMS;
+    ranked.sort_by_key(|&item| std::cmp::Reverse(counts[item as usize]));
+    let leaders = ranked
+        .into_iter()
+        .take(3)
+        .filter(|&item| counts[item as usize] > 0)
+        .map(|item| format!("{} {} 格", item.name(), counts[item as usize]))
+        .collect::<Vec<_>>()
+        .join("   ·   ");
+    format!("占格最多    {leaders}")
+}
+
 fn filter_hint(bag: &Bag, index: usize) -> String {
     if index < 7 {
         let allowed = ITEMS.iter().filter(|&&i| bag.filter.allows(i)).count();
@@ -571,6 +605,7 @@ fn draw(
             Action::Toggle(i) => (rule_enabled(bag, i), state.rule == i, false),
             Action::Equip => (item == Some(bag.quick), false, !medicine),
             Action::Lock => (locked, false, item.is_none()),
+            Action::ItemFilter => (false, false, item.is_none()),
             _ => (false, false, false),
         };
         let slot = match *action {
@@ -622,12 +657,23 @@ fn draw(
         let mut tint = color.0;
         let value = match *caption {
             Caption::Usage => {
-                tint = if bag.slots.len() == CAPACITY {
-                    GOLD
+                let used = bag.slots.len();
+                if let Some(warning) = bag.space_warning() {
+                    tint = if used == CAPACITY {
+                        Color::srgb_u8(255, 145, 116)
+                    } else {
+                        GOLD
+                    };
+                    format!("{warning}    {used} / {CAPACITY} 格")
                 } else {
-                    MUTED
-                };
-                format!("已用   {} / {CAPACITY} 格", bag.slots.len())
+                    tint = MUTED;
+                    format!("已用    {used} / {CAPACITY} 格")
+                }
+            }
+            Caption::Occupancy => occupancy(bag),
+            Caption::ItemFilter => {
+                tint = if item.is_some() { PAPER } else { MUTED };
+                format!("{}  拾取规则", hotkey(KeyF, "F"))
             }
             Caption::Balance => format!("{}  金", bag.gold),
             Caption::Sort => format!("{}   一键整理", hotkey(KeyZ, "Z")),
@@ -655,10 +701,11 @@ fn draw(
                 || format!("剩余 {} 格", CAPACITY - bag.slots.len()),
                 |s| {
                     format!(
-                        "本格  {} / {}     合计  {}",
+                        "本格 {} / {}    合计 {}    占 {} 格",
                         s.count,
                         s.item.limit(),
-                        bag.count(s.item)
+                        bag.count(s.item),
+                        bag.slots.iter().filter(|slot| slot.item == s.item).count()
                     )
                 },
             ),
@@ -780,6 +827,33 @@ mod tests {
                 assert_eq!(bag.count(bag.quick), 0);
             }
         }
+    }
+
+    #[test]
+    fn space_counts_stacks_not_quantities_and_clears_after_freeing_space() {
+        let mut bag = Bag::default();
+        bag.grant(
+            500,
+            &[
+                Stack::new(Item::Sand, 999),
+                Stack::new(Item::Cake, 1),
+                Stack::new(Item::Fang, 4),
+            ],
+        )
+        .unwrap();
+        bag.slots
+            .resize(CAPACITY - 11, Stack::new(Item::RareGear, 1));
+        assert_eq!(bag.space_warning(), None);
+        assert_eq!(
+            occupancy(&bag),
+            "占格最多    青玉护腕 86 格   ·   桂花米糕 1 格   ·   淬锋砂 1 格"
+        );
+        bag.slots.push(Stack::new(Item::Cake, 1));
+        assert_eq!(bag.space_warning(), Some("将满"));
+        bag.slots.resize(CAPACITY, Stack::new(Item::RareGear, 1));
+        assert_eq!(bag.space_warning(), Some("已满"));
+        bag.slots.truncate(3);
+        assert_eq!(bag.space_warning(), None);
     }
 
     #[test]

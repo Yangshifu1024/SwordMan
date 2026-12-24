@@ -101,15 +101,15 @@ pub(super) fn spawn(ui: &mut ChildSpawnerCommands, ink: &Ink, images: &mut Asset
 }
 
 pub(super) fn sync(
-    local: Single<(&Visit, &Hero), With<LocalPlayer>>,
+    local: Single<(&Visit, &Hero, &crate::inventory::Bag), With<LocalPlayer>>,
     travel: Res<crate::waypoints::Travel>,
     settings: Res<crate::settings::Settings>,
     mut row: Single<&mut Node, (With<Row>, Without<Shortcut>)>,
     mut buttons: Query<(&Shortcut, &mut Node)>,
-    mut titles: Query<(&Caption, &mut Text), Without<Binding>>,
+    mut titles: Query<(&Caption, &mut Text, &mut TextColor), Without<Binding>>,
     mut labels: Query<(&Binding, &mut Text, &mut TextFont)>,
 ) {
-    let (v, h) = *local;
+    let (v, h, bag) = *local;
     // Collapse the entire frame on the atlas, including its padding.
     let display = if v.map { Display::None } else { Display::Flex };
     if row.display != display {
@@ -126,12 +126,26 @@ pub(super) fn sync(
             node.display = display;
         }
     }
-    for (Caption(action), mut label) in &mut titles {
-        if let Some(title) = action.title(v, h, travel.is_tour())
-            && label.0 != title
-        {
-            label.0 = title.into();
+    for (Caption(action), mut label, mut color) in &mut titles {
+        let Some(title) = action.title(v, h, travel.is_tour()) else {
+            continue;
+        };
+        let warning = if *action == Bag {
+            bag.space_warning()
+        } else {
+            None
+        };
+        let text = warning.unwrap_or(title);
+        if label.0 != text {
+            label.0 = text.into();
         }
+        color.set_if_neq(TextColor(match warning {
+            Some(_) if bag.slots.len() == crate::inventory::CAPACITY => {
+                Color::srgb_u8(255, 145, 116)
+            }
+            Some(_) => GOLD,
+            None => PAPER,
+        }));
     }
     if settings.is_changed() {
         for (Binding(action), mut label, mut font) in &mut labels {

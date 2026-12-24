@@ -535,3 +535,40 @@ fn sky_hunt() {
 fn sky_returning() {
     sky(true, 200)
 }
+
+// Replay the recorded XP ledger without simulating another 43 million frames.
+// A balance change that invalidates it should trigger a fresh long run.
+#[test]
+fn recorded_routes_match_live_rewards_and_level_thresholds() {
+    let routes = include_str!("../../docs/world/m17/routes.csv");
+    for (route, remainder) in [("hunt", 25), ("mixed", 60)] {
+        let mut player = Progress::default();
+        let mut rows = routes
+            .lines()
+            .skip(1)
+            .map(|line| line.split(',').collect::<Vec<_>>())
+            .filter(|r| r[0] == "continuous" && r[1] == route);
+        let mut ticks = 0;
+        for (i, city) in City::ALL.into_iter().enumerate() {
+            let row = rows.next().unwrap();
+            let number = |column: usize| row[column].parse::<u64>().unwrap();
+            assert_eq!(number(2), i as u64 + 1);
+            let hours = number(3) as f64 / 216_000.;
+            assert!((hours - row[4].parse::<f64>().unwrap()).abs() < 0.000051);
+            ticks += number(3);
+            let reward: u64 = Quest::at(city).into_iter().map(|q| q.details().xp).sum();
+            assert_eq!(number(7), if route == "hunt" { 0 } else { reward });
+            let xp = number(6) + number(7);
+            player.gain(xp);
+            assert_eq!(player.level, (i as u16 + 1) * 50);
+            println!(
+                "{route} {city:?} {hours:.2} h, {:.0} XP/h, {} XP carried",
+                xp as f64 / hours,
+                player.current_xp()
+            );
+        }
+        assert!(rows.next().is_none());
+        assert_eq!((player.prestige, player.prestige_xp), (0, remainder));
+        println!("{route} total {:.2} h", ticks as f64 / 216_000.);
+    }
+}
