@@ -198,15 +198,6 @@ impl Settings {
         .to_owned()
     }
 
-    pub fn move_label(&self) -> String {
-        let labels = std::array::from_fn::<_, 4, _>(|i| self.key_label(i));
-        labels.join(if labels.iter().all(|s| s.chars().count() == 1) {
-            ""
-        } else {
-            " "
-        })
-    }
-
     fn load(path: &Path) -> io::Result<Self> {
         #[cfg(target_arch = "wasm32")]
         use crate::web::read;

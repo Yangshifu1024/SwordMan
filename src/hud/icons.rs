@@ -1,13 +1,16 @@
 //! Action-bar miniatures on a 64-unit square. Draw the same silhouettes for
 //! both HUD and skill sheets, keeping the thin light edges at twice resolution.
+mod navigation;
 use crate::inventory::Item;
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
+pub(super) use navigation::{pickup, shortcut};
 
 const SIDE: usize = 128;
+const JADE_GLAZE: u32 = 0x075d5c;
 const INK: u32 = 0x071827;
 const WHITE: u32 = 0xf3ffff;
 const JADE: u32 = 0x41e7cc;
@@ -871,7 +874,7 @@ pub(super) fn emblem(index: usize, tier: usize) -> Image {
     let mut tile = Tile::new(match index {
         1 | 7 => 0x81241d,
         2 => 0x362c72,
-        _ => 0x075d5c,
+        _ => JADE_GLAZE,
     });
     match index {
         0 | 6 => slash(&mut tile, tier, index == 6),

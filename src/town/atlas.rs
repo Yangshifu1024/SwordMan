@@ -211,7 +211,7 @@ fn player_tag(anchor: Vec2, screen: Vec2, name: &str) -> Rect {
     let unit = crate::hud::scale(screen);
     let size = vec2(44. + 17. * name.chars().count() as f32, 29.);
     let top = 50. * unit;
-    let bottom = (screen.y - 112. * unit - size.y).max(top);
+    let bottom = (screen.y - 126. * unit - size.y).max(top);
     let pos = vec2(
         (anchor.x - 10.).clamp(0., (screen.x - size.x).max(0.)),
         (anchor.y - 33.).clamp(top, bottom),
@@ -232,8 +232,8 @@ impl FieldLabels {
             Rect::new(0., 0., 286. * unit, 112. * unit),
             Rect::new(x - 202. * unit, 0., x + 202. * unit, 49. * unit),
             Rect::new(screen.x - 350. * unit, 0., screen.x, 121. * unit),
-            Rect::new(x - 165. * unit, y - 112. * unit, x + 165. * unit, y),
-            Rect::new(0., y - 76. * unit, screen.x, y),
+            Rect::new(x - 165. * unit, y - 126. * unit, x + 165. * unit, y),
+            Rect::new(0., y - 90. * unit, screen.x, y),
         ]);
     }
 

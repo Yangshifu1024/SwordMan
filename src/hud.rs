@@ -1,6 +1,7 @@
 mod bar;
 mod duel;
 mod icons;
+mod shortcuts;
 use crate::{
     character::{Character, LocalPlayer},
     combat::Strike,
@@ -31,20 +32,30 @@ pub(crate) fn scale(view: Vec2) -> f32 {
 pub struct Hud;
 impl Plugin for Hud {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup).add_systems(
-            Update,
-            (
-                update,
-                bar::fit,
-                duel::sync,
-                sync_player_name,
-                numbers,
-                frame_rate
-                    .run_if(|settings: Res<crate::settings::Settings>| settings.show_fps)
-                    .run_if(not(resource_exists::<crate::loading::Loading>)),
-                sync_settings.run_if(resource_changed::<crate::settings::Settings>),
-            ),
-        );
+        app.add_systems(Startup, setup)
+            .add_systems(
+                PreUpdate,
+                shortcuts::pointer
+                    .after(bevy::ui::UiSystems::Focus)
+                    .before(crate::settings::MenuInput)
+                    .run_if(not(resource_exists::<crate::loading::Loading>))
+                    .run_if(not(resource_exists::<crate::login::Login>)),
+            )
+            .add_systems(
+                Update,
+                (
+                    update,
+                    bar::fit,
+                    shortcuts::sync,
+                    duel::sync,
+                    sync_player_name,
+                    numbers,
+                    frame_rate
+                        .run_if(|settings: Res<crate::settings::Settings>| settings.show_fps)
+                        .run_if(not(resource_exists::<crate::loading::Loading>)),
+                    sync_settings.run_if(resource_changed::<crate::settings::Settings>),
+                ),
+            );
     }
 }
 const INK: Color = Color::srgba_u8(6, 29, 37, 237);
@@ -227,7 +238,7 @@ fn setup(
     crate::settings::spawn(&mut cmd, font.clone());
     damage_numbers(&mut cmd, &ink.body);
     let (icons, medicines) = load_icons(&mut images);
-    bar::spawn(&mut cmd, &ink, &icons);
+    bar::spawn(&mut cmd, &ink, &icons, &mut images);
     cmd.insert_resource(ink);
     cmd.insert_resource(icons);
     cmd.insert_resource(medicines);
@@ -389,7 +400,15 @@ type HudPlayer<'a> = (
 #[derive(SystemParam)]
 struct ActionBar<'w, 's> {
     symbols: Query<'w, 's, (&'static Symbol, &'static mut ImageNode)>,
-    slots: Query<'w, 's, (&'static Slot, &'static mut BorderColor)>,
+    slots: Query<
+        'w,
+        's,
+        (
+            &'static Slot,
+            &'static mut BorderColor,
+            Option<&'static bevy::ui::RelativeCursorPosition>,
+        ),
+    >,
     shades: Query<'w, 's, (&'static Shade, &'static mut BackgroundGradient)>,
 }
 
@@ -428,12 +447,15 @@ fn update(
         4 => bag.medicine_cd,
         _ => 0,
     };
+    let can_pickup = bar::can_pickup_or_practice(v, h);
+    let practice = v.in_town() && can_pickup;
     let disabled = |i: usize| {
         c.life == 0
             || match i {
                 3 => jumps == 0 || c.diving(),
                 4 => stock == 0 || c.life >= max,
-                5 => {
+                bar::PICKUP => !can_pickup,
+                bar::RECALL => {
                     h.recall.ticks == 0
                         && crate::recall::unavailable(h, v, actor.inn, arena).is_some()
                 }
@@ -451,12 +473,14 @@ fn update(
         }
     }
     for (Symbol(i), mut img) in &mut bar.symbols {
-        let handle = if *i == 4 {
-            &medicines.0[&bag.quick]
-        } else {
-            &icons.0[p.tier()][techniques.get(*i).map_or(*i, |s| s.icon(air))]
+        let handle = match *i {
+            0..=2 => Some(&icons.0[p.tier()][techniques[*i].icon(air)]),
+            4 => Some(&medicines.0[&bag.quick]),
+            _ => None,
         };
-        if &img.image != handle {
+        if let Some(handle) = handle
+            && &img.image != handle
+        {
             img.image = handle.clone();
         }
         let tint = if disabled(*i) {
@@ -468,18 +492,20 @@ fn update(
             img.color = tint;
         }
     }
-    for (Slot(i), mut border) in &mut bar.slots {
+    for (Slot(i), mut border, cursor) in &mut bar.slots {
         border.set_if_neq(BorderColor::all(if *i == 0 && chain {
             GOLD
         } else if disabled(*i) {
             EMPTY
+        } else if !v.map && cursor.is_some_and(|c| c.cursor_over) {
+            GOLD
         } else {
             Color::srgb_u8(58, 106, 104)
         }));
     }
     for (Shade(i), mut shade) in &mut bar.shades {
         let f = match *i {
-            5 => cast,
+            bar::RECALL => cast,
             4 => cooldown(*i) as f32 / MEDICINE_TICKS as f32,
             0..=2 => cooldown(*i) as f32 / techniques[*i].cooldown() as f32,
             _ => 0.,
@@ -533,12 +559,9 @@ fn update(
                 format!("↑ 北    ·    朱红为当前位置       [ {} ] 收起地图", key(17))
             }
             Field::Guide if c.life == 0 && region.is_some() => String::new(),
-            Field::Guide if v.in_town() && Visit::entrance(v.position(h)) => format!(
-                "{}  挑战守卫       {}  自由练习       {}  离场回镇",
-                key(10),
-                key(11),
-                key(12)
-            ),
+            Field::Guide if practice => {
+                format!("{}  挑战守卫       {}  自由练习", key(10), key(11))
+            }
             Field::Guide if let Some(npc) = crate::residents::nearby(h, v) => {
                 format!(
                     "{}   {}    ·    {}",
@@ -584,15 +607,9 @@ fn update(
                     && h.grounded
                     && let Some((name, _)) = quests.discovery(r, pos)
                 {
-                    format!("{}    察看{}      {}    拾取", key(10), name, key(11))
+                    format!("{}    察看{}", key(10), name)
                 } else {
-                    format!(
-                        "{}  拾取     {}  行囊    {}  区域地图    {}  归燕诀",
-                        key(11),
-                        key(13),
-                        key(17),
-                        key(9)
-                    )
+                    String::new()
                 }
             }
             Field::Guide if let Some(r) = gate => {
@@ -610,18 +627,6 @@ fn update(
             }
             Field::Guide if v.reading && v.scene == crate::scene::Scene::Chixia => site.note.into(),
             Field::Guide if v.reading => quests.town_note(site.name, site.note).into(),
-            Field::Guide if v.in_town() => format!(
-                "{}  移动    {}  见闻    {}  角色    {}  武功    {}  行囊    {}  地图    {}  气功    {}  任务    Esc  设置",
-                settings.move_label(),
-                key(10),
-                key(14),
-                key(18),
-                key(13),
-                key(17),
-                key(15),
-                key(16)
-            ),
-            Field::Guide => format!("{}  回镇       Esc  重新演武与设置", key(12)),
             Field::Result if region.is_some() => String::new(),
             Field::Result if c.life == 0 => "败北    Esc  重新演武".into(),
             Field::Result if !arena.mobs.is_empty() && count == 0 => "清场    Esc  重新演武".into(),
@@ -651,6 +656,8 @@ fn update(
                     3 => format!("跳跃 {jumps}/{MAX_JUMPS}"),
                     4 if stock == 0 => "缺药".into(),
                     4 => bag.quick.name().into(),
+                    bar::PICKUP if practice => "练习".into(),
+                    bar::PICKUP => "拾取".into(),
                     _ => "归燕诀".into(),
                 }
             }

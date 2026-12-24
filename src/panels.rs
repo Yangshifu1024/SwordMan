@@ -134,7 +134,10 @@ type Components<'a> = (
 pub fn input(
     mut panels: ResMut<Panels>,
     menu: Res<Menu>,
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, controls): (
+        Res<ButtonInput<KeyCode>>,
+        Option<Res<crate::input::Controls>>,
+    ),
     settings: Res<crate::settings::Settings>,
     mut session: Option<ResMut<Session>>,
     mut arenas: ResMut<crate::scene::Arenas>,
@@ -185,7 +188,10 @@ pub fn input(
     } else {
         &*keys
     };
-    let pressed = |idx: usize| keys.just_pressed(settings.extra[idx]);
+    let shortcut = controls.as_ref().and_then(|c| c.shortcut);
+    let pressed = |idx: usize| {
+        keys.just_pressed(settings.extra[idx]) || shortcut == Some(settings.extra[idx])
+    };
     if active.is_none() {
         if pressed(10) {
             panels.show_skills(&p);

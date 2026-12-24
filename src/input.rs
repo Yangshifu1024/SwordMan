@@ -38,6 +38,8 @@ impl Plugin for LocalControls {
 #[derive(Resource, Default)]
 pub(crate) struct Controls {
     toggle: bool,
+    // One HUD edge, visible to the menu and panels before read_keys consumes it.
+    pub shortcut: Option<KeyCode>,
 }
 impl Controls {
     pub(crate) fn toggle(&mut self) {
@@ -148,7 +150,12 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    fn sample(&mut self, keys: &ButtonInput<KeyCode>, settings: &Settings) -> Actions {
+    fn sample(
+        &mut self,
+        keys: &ButtonInput<KeyCode>,
+        settings: &Settings,
+        shortcut: Option<KeyCode>,
+    ) -> Actions {
         let [medicine, recall, interact, special, leave, ..] = settings.extra;
         let [up, left, down, right, jump, first, second, third] = settings.keys;
         let axis =
@@ -169,13 +176,14 @@ impl Keyboard {
             axis(right, left, self.direction.x),
             axis(down, up, self.direction.y),
         );
-        let travel = if keys.just_pressed(interact) {
+        let pressed = |key| keys.just_pressed(key) || shortcut == Some(key);
+        let travel = if pressed(interact) {
             Some(Travel::Interact)
-        } else if keys.just_pressed(special) {
+        } else if pressed(special) {
             Some(Travel::Practice)
-        } else if keys.just_pressed(leave) {
+        } else if pressed(leave) {
             Some(Travel::ReturnToTown)
-        } else if keys.just_pressed(recall) {
+        } else if pressed(recall) {
             Some(Travel::ReturnToInn)
         } else {
             None
@@ -224,6 +232,7 @@ pub fn read_keys(
     mut queue: ResMut<InputQueue>,
 ) {
     let (entity, character, cursor, mut visit, mut pilot) = local.into_inner();
+    let shortcut = client.controls.shortcut.take();
     let clicked = std::mem::take(&mut client.controls.toggle);
     let automatic = pilot.as_ref().is_some_and(|p| p.enabled());
     let focused = client.recording.is_some() || client.windows.iter().all(|w| w.focused);
@@ -255,7 +264,9 @@ pub fn read_keys(
                 .travel
                 .as_deref()
                 .is_some_and(crate::waypoints::Travel::is_tour))
-        && (keys.just_pressed(settings.extra[9]) || visit.map && keys.just_pressed(KeyCode::Escape))
+        && (keys.just_pressed(settings.extra[9])
+            || shortcut == Some(settings.extra[9])
+            || visit.map && keys.just_pressed(KeyCode::Escape))
     {
         visit.map = !visit.map;
         visit.reading = false;
@@ -284,7 +295,7 @@ pub fn read_keys(
         keyboard.direction = Vec2::ZERO;
         return;
     }
-    let mut actions = keyboard.sample(&keys, &settings);
+    let mut actions = keyboard.sample(&keys, &settings, shortcut);
     if client.menu.take_restart() {
         actions.travel = Some(Travel::Restart);
     }

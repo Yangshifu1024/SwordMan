@@ -234,8 +234,9 @@ pub(super) fn input(
     (mut prefs, path): (ResMut<Settings>, Option<Res<Store>>),
     mut clock: ResMut<Time<Virtual>>,
     visit: Single<&Visit, With<LocalPlayer>>,
-    (keys, mouse, window): (
+    (keys, controls, mouse, window): (
         Res<ButtonInput<KeyCode>>,
+        Option<Res<crate::input::Controls>>,
         Res<ButtonInput<MouseButton>>,
         Single<&Window>,
     ),
@@ -258,7 +259,7 @@ pub(super) fn input(
         }
         return;
     }
-    let esc = keys.just_pressed(Escape);
+    let esc = keys.just_pressed(Escape) || controls.is_some_and(|c| c.shortcut == Some(Escape));
     let shortcut = quit_shortcut(&keys);
     if !menu.open {
         if shortcut || (esc && !visit.map) {
