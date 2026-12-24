@@ -65,7 +65,7 @@ impl Link {
             } if epoch == self.epoch && epoch > 0 => {
                 if tick > self.tick {
                     self.tick = tick;
-                    self.picture = data;
+                    self.picture = protocol::world::expand(data).ok_or("无效的场景数据")?;
                 }
             }
             Reply::Pong { nonce } if self.epoch != 0 => self.pong = nonce,

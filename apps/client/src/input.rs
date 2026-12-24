@@ -96,6 +96,9 @@ impl InputQueue {
         });
     }
 
+    pub(crate) fn between_samples(&self) -> bool {
+        !self.paused && self.pending.is_empty() && self.automatic.is_empty()
+    }
     pub(crate) fn drain_online(&mut self) -> Actions {
         let mut actions = Actions::default();
         for cmd in self.pending.drain(..).chain(self.automatic.drain(..)) {

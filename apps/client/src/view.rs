@@ -121,7 +121,7 @@ pub(crate) fn remote(cmd: &mut Commands, assets: &AssetServer, other: crate::mul
     cmd.spawn((
         Kestrel(assets.load(MODEL)),
         WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
-        Transform::from_translation(other.hero.feet(1.)),
+        Transform::from_translation(other.hero.display_feet(1.)),
         other,
     ))
     .observe(bind);
@@ -283,7 +283,7 @@ fn pose(
         } else {
             fixed.overstep_fraction()
         };
-        model.translation = hero.feet(alpha);
+        model.translation = hero.display_feet(alpha);
         // A slight side-on guard keeps the blade visible when running along the view axis.
         let guard_angle = 0.36 * hero.yaw.sin().powi(6);
         let flip = hero.flip_at(alpha);
@@ -402,7 +402,7 @@ pub(crate) fn follow(
         *placement = None;
         return;
     }
-    let feet = hero.feet(fixed.overstep_fraction());
+    let feet = hero.display_feet(fixed.overstep_fraction());
     let mut focus = feet;
     if visit.in_town() {
         // Ease north a little so the three storeys fit above the approaching hero.
@@ -436,7 +436,7 @@ fn markers(
     )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let feet = hero.feet(fixed.overstep_fraction());
+    let feet = hero.display_feet(fixed.overstep_fraction());
     let origin = feet + Vec3::Y * 0.12;
     let floor = query
         .cast_ray(origin, Dir3::NEG_Y, 12., false, &default())

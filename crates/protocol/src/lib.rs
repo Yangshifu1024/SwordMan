@@ -15,6 +15,7 @@ pub enum Request {
         ticket: String,
     },
     Enter,
+    EnterCompact,
     Intent(Intent),
     Operation {
         epoch: u32,

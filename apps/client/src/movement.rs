@@ -30,6 +30,8 @@ struct Flip {
 
 #[derive(Component, serde::Serialize, serde::Deserialize)]
 pub struct Hero {
+    #[serde(skip)]
+    presentation: Option<Motion>,
     #[serde(skip, default = "hero_shape")]
     shape: Collider,
     center: Vec3,
@@ -65,6 +67,7 @@ impl Default for Hero {
         let center = Vec3::Y * (HALF_HEIGHT + SKIN);
         Self {
             shape: hero_shape(),
+            presentation: None,
             center,
             previous: center,
             velocity: Vec3::ZERO,
@@ -502,4 +505,98 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
         h.velocity.y.min((h.center.y - h.previous.y) / dt)
     };
     h.resolve(mobs);
+}
+// Presentation only. The server keeps exclusive ownership of collision,
+// targeting, travel and damage. All of these still read Hero::feet.
+struct Motion {
+    from: Vec3,
+    visible: Vec3,
+    age: f32,
+}
+impl Hero {
+    pub(crate) fn display_feet(&self, alpha: f32) -> Vec3 {
+        self.presentation
+            .as_ref()
+            .map_or_else(|| self.feet(alpha), |m| m.visible)
+    }
+    pub(crate) fn reconcile(&mut self, old: &Self) {
+        let from = old.display_feet(1.);
+        if self.placement == old.placement
+            && self.combat.life > 0
+            && old.combat.life > 0
+            && from.distance_squared(self.feet(1.)) < 2.25
+        {
+            self.presentation = Some(Motion {
+                from,
+                visible: from,
+                age: 0.,
+            });
+        }
+    }
+    pub(crate) fn animate_network(&mut self, dt: f32, heading: Option<Vec2>) {
+        let target = self.feet(1.);
+        let Some(m) = &mut self.presentation else {
+            return;
+        };
+        m.age += dt;
+        let mut lead = Vec3::ZERO;
+        if let Some(dir) = heading
+            && self.grounded
+            && self.combat.swing.is_none()
+            && self.combat.stop == 0
+            && self.recall.ticks == 0
+            && self.combat.life > 0
+        {
+            // One replaceable picture spans three fixed ticks. Ease back
+            // when updates stop or the server has resolved a wall collision.
+            let horizon = (0.15 - m.age).clamp(0., 0.05);
+            let desired = dir * self.stats.speed;
+            let v = self.velocity.xz().move_towards(desired, 48. * horizon);
+            let predicted = if self.aim == dir {
+                self.velocity.xz()
+            } else {
+                v
+            };
+            lead = (predicted * horizon)
+                .clamp_length_max(0.35)
+                .extend(0.)
+                .xzy();
+        }
+        let t = (m.age * 20.).min(1.);
+        m.visible = m.from.lerp(target + lead, t);
+    }
+}
+
+#[cfg(test)]
+mod online_motion_tests {
+    use super::*;
+    #[test]
+    fn interpolation_is_visual_and_never_blends_teleports() {
+        let old = Hero::default();
+        let mut next = Hero::default();
+        next.center.x += 0.3;
+        let before = serde_json::to_string(&next).unwrap();
+        next.reconcile(&old);
+        next.animate_network(0.025, None);
+        assert!((next.display_feet(1.).x - 0.15).abs() < 0.001);
+        next.animate_network(0.025, None);
+        assert_eq!(next.display_feet(0.), next.feet(1.));
+        assert_eq!(before, serde_json::to_string(&next).unwrap());
+        let mut moved = Hero::default();
+        moved.placement += 1;
+        moved.center.x = 0.6;
+        moved.reconcile(&next);
+        assert!(moved.presentation.is_none());
+    }
+    #[test]
+    fn local_prediction_is_bounded_and_expires_on_a_stalled_connection() {
+        let mut h = Hero::default();
+        h.reconcile(&Hero::default());
+        h.animate_network(0.05, Some(Vec2::X));
+        let lead = h.display_feet(1.).x;
+        assert!(lead > 0. && lead <= 0.35);
+        assert_eq!(h.feet(1.).x, 0.);
+        h.animate_network(0.2, Some(Vec2::X));
+        assert_eq!(h.display_feet(1.), h.feet(1.));
+    }
 }

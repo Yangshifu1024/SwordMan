@@ -8,7 +8,7 @@ mod journey;
 mod leader_travel;
 mod north_campaign;
 mod north_services;
-mod regions;
+pub(crate) mod regions;
 mod sun_campaign;
 
 use crate::{

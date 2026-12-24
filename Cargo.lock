@@ -5584,7 +5584,9 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 name = "protocol"
 version = "0.5.0"
 dependencies = [
+ "base64 0.22.1",
  "game-core",
+ "miniz_oxide 0.8.9",
  "serde",
  "serde_json",
 ]

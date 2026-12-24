@@ -364,7 +364,7 @@ fn draw(
     } else {
         time.overstep_fraction()
     };
-    let feet = hero.feet(alpha);
+    let feet = hero.display_feet(alpha);
     let pitch = visit.camera_mode().pitch();
     let up = vec3(0., pitch.cos(), -pitch.sin());
     brush.up = up;

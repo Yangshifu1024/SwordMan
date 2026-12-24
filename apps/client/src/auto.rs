@@ -84,6 +84,14 @@ enum Phase {
 }
 const ROUTE_TIMEOUT: u64 = 90 * 60;
 
+fn restock_error(reason: &str) -> &'static str {
+    match reason {
+        "金币不足" => "金币不足，已在药铺停机",
+        "行囊已满" => "行囊已满，已在药铺停机",
+        _ => "本城无此药，已停机",
+    }
+}
+
 fn needs_restock(bag: &Bag) -> bool {
     bag.auto > 0 && bag.count(bag.quick) == 0
 }
@@ -163,6 +171,17 @@ impl Pilot {
     }
     pub(crate) fn manual_input(&mut self) {
         self.recent_input = 60 * 60;
+    }
+    pub(crate) fn restocked(&mut self, spent: u64, error: Option<&str>) {
+        if self.active && self.phase == Phase::Shop {
+            if let Some(reason) = error {
+                self.stop(restock_error(reason));
+            } else {
+                self.stats.spent += spent;
+                self.stats.trips += 1;
+                self.switch(Phase::Gate);
+            }
+        }
     }
     pub fn enabled(&self) -> bool {
         self.active
@@ -254,6 +273,7 @@ type ControlledActor<'a> = (
 );
 
 fn control(
+    mut network: Option<ResMut<crate::multiplayer::Network>>,
     mut queue: ResMut<InputQueue>,
     mut halt: ResMut<Halt>,
     mut arenas: ResMut<Arenas>,
@@ -306,6 +326,12 @@ fn control(
         }
         bot.camp = Some(Camp { region, pos });
         bot.checkpoint = pos;
+    }
+    if network.as_deref().is_some_and(|net| net.restock_pending()) {
+        return;
+    }
+    if network.is_some() {
+        bot.stats.ticks += 1;
     }
     let camp = bot.camp.unwrap();
     let field = Scene::Field(camp.region);
@@ -384,11 +410,6 @@ fn control(
                     bot.notice = "抵达练级点";
                 }
                 Phase::Shop => {
-                    let Some(s) = session.as_deref_mut() else {
-                        bot.save_failed(&mut queue, &mut halt);
-                        hero.release_input();
-                        return;
-                    };
                     let mut customer = Customer {
                         character: &mut character,
                         hero: &mut hero,
@@ -397,13 +418,25 @@ fn control(
                         quests: &mut quests,
                         bag: &mut bag,
                     };
+                    if let Some(net) = network.as_deref_mut() {
+                        match customer.restock_order(customer.bag.quick, bot.limit) {
+                            Ok(order) => {
+                                net.restock(order, customer.bag.gold);
+                                bot.notice = "等待药铺确认";
+                            }
+                            Err(reason) => bot.stop(restock_error(&reason)),
+                        }
+                        queue.submit_auto(character.id, cursor, Actions::default());
+                        return;
+                    }
+                    let Some(s) = session.as_deref_mut() else {
+                        bot.save_failed(&mut queue, &mut halt);
+                        hero.release_input();
+                        return;
+                    };
                     let before = customer.bag.gold;
                     match customer.restock(s, customer.bag.quick, bot.limit) {
-                        Err(m) => bot.stop(match m.as_str() {
-                            "金币不足" => "金币不足，已在药铺停机",
-                            "行囊已满" => "行囊已满，已在药铺停机",
-                            _ => "本城无此药，已停机",
-                        }),
+                        Err(m) => bot.stop(restock_error(&m)),
                         Ok(ticket) => {
                             match customer.buy_for_pilot(s, &mut arenas, &ticket, bot.history()) {
                                 Ok(_) => {
@@ -458,4 +491,52 @@ fn save_preserves_preferences_and_totals_but_never_restarts_or_doubles_a_run() {
         (3642, 120, 1)
     );
     assert!(!History { limit: 0, ..after }.valid());
+}
+
+#[test]
+fn connected_resupply_waits_for_a_receipt_without_opening_a_local_session() {
+    use crate::{
+        character::{CharacterId, WeaponId},
+        multiplayer::Network,
+    };
+    let mut app = App::new();
+    app.init_resource::<Network>()
+        .init_resource::<InputQueue>()
+        .init_resource::<Halt>()
+        .init_resource::<Arenas>()
+        .add_systems(Update, control);
+    let mut bot = Pilot::default();
+    bot.toggle();
+    bot.phase = Phase::Shop;
+    bot.camp = Some(Camp {
+        region: Region::Chama,
+        pos: Vec2::ZERO,
+    });
+    let bag = Bag {
+        auto: 30,
+        gold: 10000,
+        ..default()
+    };
+    let id = app
+        .world_mut()
+        .spawn((
+            Character::swordsman(CharacterId(1), "隼", WeaponId(1)),
+            LocalPlayer,
+            bot,
+            bag,
+            Visit::start(),
+            Hero::in_town(Npc::Herbalist.position()),
+        ))
+        .id();
+    app.update();
+    app.update();
+    assert!(app.world().resource::<Network>().restock_pending());
+    let e = app.world().entity(id);
+    assert_eq!(e.get::<Bag>().unwrap().gold, 10000);
+    assert_eq!(e.get::<Pilot>().unwrap().stats.trips, 0);
+    let mut pilot = app.world_mut().get_mut::<Pilot>(id).unwrap();
+    pilot.restocked(10, None);
+    pilot.restocked(10, None);
+    assert_eq!(pilot.phase, Phase::Gate);
+    assert_eq!((pilot.stats.trips, pilot.stats.spent), (1, 10));
 }

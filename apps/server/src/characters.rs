@@ -169,29 +169,15 @@ impl Lease {
             },
         }
     }
-    pub async fn checkpoint(&mut self, next: &Save) -> std::result::Result<(), ErrorCode> {
+    pub async fn checkpoint(
+        &mut self,
+        next: &Save,
+        writer: &crate::checkpoints::Checkpoints,
+    ) -> std::result::Result<(), ErrorCode> {
         if self.saved == *next {
             return Ok(());
         }
-        let r = sqlx::query(
-            "UPDATE characters c SET world_state=$3,level=$4,xp=$5,gold=$6,
-            revision=revision+1,updated=now(),lease_until=now()+interval '5 seconds'
-            FROM sessions s JOIN accounts a ON s.account=a.id
-            WHERE c.id=$1 AND c.epoch=$2 AND c.controller=s.digest AND c.lease_until>now()
-            AND s.expires>now() AND a.enabled",
-        )
-        .bind(self.actor)
-        .bind(self.epoch)
-        .bind(&next.profile)
-        .bind(next.level)
-        .bind(next.xp)
-        .bind(next.gold)
-        .execute(&self.db)
-        .await
-        .map_err(|_| ErrorCode::Unavailable)?;
-        if r.rows_affected() != 1 {
-            return Err(ErrorCode::Expired);
-        }
+        writer.write(&self.db, self.actor, self.epoch, next).await?;
         self.saved = next.clone();
         Ok(())
     }

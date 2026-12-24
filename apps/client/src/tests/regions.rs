@@ -37,7 +37,7 @@ pub(super) fn camp_span(region: Region, levels: std::ops::RangeInclusive<u16>) -
 
 // Set up completed prerequisites separately. The measured bag and progress
 // never receive the rewards used to open the northern gate.
-fn access(region: Region, level: u16) -> Quests {
+pub(crate) fn access(region: Region, level: u16) -> Quests {
     let mut q = Quests::default();
     if region == Region::Gorge {
         q.kill(Region::Chama, Kind::Iron);

@@ -218,7 +218,7 @@ impl Api {
                     last = Instant::now();
                     if !ready {
                         *leave.lock().unwrap() = Transport::default();
-                        ws.send(Message::text(r#"{"kind":"Enter"}"#))
+                        ws.send(Message::text(r#"{"kind":"EnterCompact"}"#))
                             .map_err(|_| closed)?;
                         ready = true;
                     }

@@ -342,3 +342,234 @@ fn damage_outweighs_last_hit_and_dead_or_distant_players_are_excluded() {
         }
     }
 }
+
+// The solo branch receives the original PlayerCommand. The same input passes
+// through both protocol directions on the server branch. Compare the actual
+// decoded client snapshot, not just the server's ECS state.
+#[test]
+fn every_gate_matches_the_local_simulation_on_both_sides() {
+    use crate::input::{Actions, PlayerCommand, Travel};
+    let mut local = crate::tests::simulation();
+    local.add_systems(
+        Startup,
+        (crate::town::simulation_colliders, crate::terrain::colliders),
+    );
+    local.finish();
+    local.cleanup();
+    for _ in 0..4 {
+        local.update();
+    }
+    let solo = local
+        .world_mut()
+        .spawn(Character::swordsman(CharacterId(1), "行者1", WeaponId(1)))
+        .id();
+    let mut online = Realm::new();
+    online
+        .join(
+            1,
+            1,
+            "行者1".into(),
+            Save {
+                profile: String::new(),
+                level: 1,
+                xp: 0,
+                gold: 0,
+            },
+        )
+        .unwrap();
+    let remote = online.players[&1].entity;
+    let mut sequence = 0;
+    for r in Region::ALL {
+        let level = r.levels().0;
+        let city = r.city();
+        for (app, id) in [(&mut local, solo), (&mut online.app, remote)] {
+            app.world_mut().entity_mut(id).insert((
+                Hero::in_city(city, r.gate()),
+                Visit::in_city(city.home()),
+                Progress { level, ..default() },
+                crate::tests::regions::access(r, level),
+            ));
+        }
+        for tick in 0..30 {
+            let a = Actions {
+                travel: matches!(tick, 0 | 27).then_some(Travel::Interact),
+                direction: if (3..8).contains(&tick) {
+                    Vec2::X
+                } else {
+                    Vec2::ZERO
+                },
+                ..default()
+            };
+            sequence += 1;
+            local
+                .world_mut()
+                .resource_mut::<InputQueue>()
+                .submit(PlayerCommand {
+                    actor: CharacterId(1),
+                    actions: a,
+                    sequence: sequence.into(),
+                });
+            local.update();
+            let cmd = Event {
+                actor: 1,
+                epoch: 1,
+                change: Change::Keys(Intent::sample(a, 1, sequence)),
+            };
+            let frames = online.step(vec![cmd]).unwrap();
+            if let Some(frame) = frames.first() {
+                let e = local.world().entity(solo);
+                let expected = if tick < 27 { Scene::Field(r) } else { city };
+                assert_eq!(e.get::<Visit>().unwrap().scene, expected);
+                let wire = protocol::world::compact(&frame.data);
+                let decoded = protocol::world::expand(wire).unwrap();
+                let (profile, v, h, _, _, _, _) =
+                    serde_json::from_str::<crate::multiplayer::Snapshot>(&decoded).unwrap();
+                assert_eq!(v.scene, expected);
+                let baseline = e.get::<Hero>().unwrap();
+                assert!(
+                    baseline.feet(1.).distance(h.feet(1.)) < 0.001,
+                    "{r:?} tick {tick}"
+                );
+                assert_eq!(baseline.combat.life, h.combat.life);
+                assert_eq!(baseline.combat.cooldown, h.combat.cooldown);
+                assert_eq!(&profile.quests, e.get::<Quests>().unwrap());
+                assert_eq!(&profile.progress, e.get::<Progress>().unwrap());
+                assert_eq!(profile.bag.gold, e.get::<Bag>().unwrap().gold);
+            }
+        }
+    }
+}
+
+// Replay the original campaign's combat XP in batches. Objectives use the
+// game's credit functions. Every claim and coach ride crosses the wire, and
+// each chapter resumes from the previous server checkpoint.
+#[test]
+fn continuous_campaign_matches_local_rewards_after_each_claim() {
+    use crate::{
+        inventory::{Item, Stack},
+        quests::{Npc, Quest, Quest::*},
+        scene::City,
+        services::Order,
+    };
+    fn submit(r: &mut Realm, epoch: u32, npc: Npc, order: Order) -> Record {
+        let id = r.players[&1].entity;
+        let scene = r.app.world().get::<Visit>(id).unwrap().scene;
+        r.app
+            .world_mut()
+            .entity_mut(id)
+            .insert(Hero::in_city(scene, npc.position()));
+        r.command(Event {
+            actor: 1,
+            epoch,
+            change: Change::Operation {
+                sequence: r.players[&1].binding.accepted + 1,
+                data: serde_json::to_string(&Operation::Order(order)).unwrap(),
+            },
+        })
+        .unwrap();
+        serde_json::from_str(&next(r)[0].saved.profile).unwrap()
+    }
+    let mut r = party();
+    let mut xp = include_str!("../../../../docs/world/m17/routes.csv")
+        .lines()
+        .filter(|l| l.starts_with("continuous,mixed,"))
+        .map(|l| l.split(',').nth(6).unwrap().parse::<u64>().unwrap());
+    for (i, city) in [City::Qingmo, City::Chixia, City::Beiming, City::Tianque]
+        .into_iter()
+        .enumerate()
+    {
+        let epoch = i as u32 + 1;
+        if i > 0 {
+            assert_eq!(
+                submit(&mut r, epoch, Npc::Clerk, Order::CoachRide(city)).scene,
+                city.scene()
+            );
+        }
+        let id = r.players[&1].entity;
+        r.app
+            .world_mut()
+            .get_mut::<Progress>(id)
+            .unwrap()
+            .gain(xp.next().unwrap());
+        for task in Quest::at(city) {
+            let e = r.app.world().entity(id);
+            let mut p = e.get::<Progress>().unwrap().clone();
+            let mut b = e.get::<Bag>().unwrap().clone();
+            let mut q = e.get::<Quests>().unwrap().clone();
+            q.refresh_at(city, p.level);
+            let d = task.details();
+            let target = match task {
+                Wolves => Some((Region::Chama, Kind::Wolf)),
+                Caravan => {
+                    q.kill(Region::Chama, Kind::Iron);
+                    q.rescue().unwrap();
+                    None
+                }
+                Cargo => {
+                    let mut st = Stack::new(Item::Quest, d.target.into());
+                    q.collect(Item::Quest, b.pickup(&mut st, false));
+                    None
+                }
+                Pine => Some((Region::Pine, Kind::Beast)),
+                Reed => Some((Region::Reed, Kind::Raider)),
+                Gorge => Some((Region::Gorge, Kind::Boss)),
+                Cart => Some((Region::Canyon, Kind::CliffBlade)),
+                WaterMap => Some((Region::Canyon, Kind::CliffDart)),
+                Oasis => Some((Region::Dunes, Kind::Blowgun)),
+                Sluice => Some((Region::Sun, Kind::BronzeGuard)),
+                Sun => Some((Region::Sun, Kind::SunLord)),
+                SnowTracks => Some((Region::Frost, Kind::Lumberjack)),
+                MirrorSeal => Some((Region::Lake, Kind::Netter)),
+                SwordLedger => Some((Region::Mine, Kind::ChainChief)),
+                FalseOrder => Some((Region::Ridge, Kind::BannerChief)),
+                BronzeBells => Some((Region::Palace, Kind::BronzeGiant)),
+                NorthernFire => Some((Region::Palace, Kind::Puppeteer)),
+                LastLetter => Some((Region::Skyway, Kind::CliffSaber)),
+                StarDial => Some((Region::Stars, Kind::StarSand)),
+                LostNames => Some((Region::Tombs, Kind::TabletSlave)),
+                RedSeal => Some((Region::Citadel, Kind::Judge)),
+                Covenant => Some((Region::Empyrean, Kind::MirrorBearer)),
+                SkyGate => Some((Region::Empyrean, Kind::Arbiter)),
+                Letter | EmptyBags | Beacons | Receipt | Ledgers => None,
+            };
+            if let Some((region, kind)) = target {
+                for _ in 0..d.target {
+                    q.kill(region, kind);
+                }
+            }
+            for _ in 0..3 {
+                match city {
+                    City::Beiming => {
+                        q.investigate(None, vec2(-14., -4.));
+                    }
+                    City::Tianque => {
+                        q.inspect_sky(None, vec2(-14., -4.));
+                    }
+                    _ => break,
+                }
+                for region in Region::ALL.into_iter().filter(|r| r.city() == city.scene()) {
+                    for &(_, pos) in crate::terrain::stops(region) {
+                        if city == City::Beiming {
+                            q.investigate(Some(region), pos);
+                        } else {
+                            q.inspect_sky(Some(region), pos);
+                        }
+                    }
+                }
+            }
+            r.app
+                .world_mut()
+                .entity_mut(id)
+                .insert((q.clone(), b.clone()));
+            q.deliver_at(city, task, d.npc, &mut p, &mut b)
+                .unwrap_or_else(|e| panic!("{task:?}: {e}"));
+            let got = submit(&mut r, epoch, d.npc, Order::Claim(task)).profile;
+            assert_eq!(got.quests, q, "{task:?}");
+            assert_eq!(got.progress, p);
+            assert_eq!(got.bag, b);
+        }
+        let saved = next(&mut r)[0].saved.clone();
+        assert_eq!(saved.level, epoch as i32 * 50);
+        r.join(1, epoch + 1, "行者1".into(), saved).unwrap();
+    }
+}

@@ -222,7 +222,7 @@
     const ws = new WebSocket(url);
     current=ws;
     const link = new Link();
-    let ready=false, error='', last=performance.now(), pingAt=0, nonce=0;
+    let ready=false, error='', last=performance.now(), pingAt=0, nonce=0, measured=0;
     function ping(){
       pingAt=performance.now();
       ws.send(link.ping(++nonce));
@@ -243,7 +243,7 @@
           if(current!==ws || ws.readyState!==WebSocket.OPEN || play.disabled)return;
           play.disabled=true;
           status.textContent='正在入城…';
-          ws.send(JSON.stringify({kind:'Enter'}));
+          ws.send(JSON.stringify({kind:'EnterCompact'}));
         };
         if(automatic && resumeWorld)play.click();
         resumeWorld=false;ping();
@@ -258,13 +258,19 @@
         game.id='world';game.title='SwordMan · 联网江湖';
         game.src='./index.html?online';
         document.body.append(game);game.focus();
-      }else if(link.pong===nonce){
+      }else if(link.pong===nonce && measured!==nonce){
+        measured=nonce;
         latency.textContent='往返 '+Math.round(last-pingAt)+' ms';
       }
     };
+    // A cold Wasm start can stall both the timer and socket callbacks.
+    // Give already queued frames a turn before declaring the link dead.
+    let checked=performance.now();
     const timer=setInterval(()=>{
-      if(performance.now()-last>8000){error='角色连接超时';ws.close();return}
-      if(ready && ws.readyState===WebSocket.OPEN && performance.now()-pingAt>=3000)ping();
+      const now=performance.now(), delayed=now-checked>1500;
+      checked=now;
+      if(!delayed && now-last>8000){error='角色连接超时';ws.close();return}
+      if(ready && ws.readyState===WebSocket.OPEN && now-pingAt>=3000)ping();
     },500);
     ws.onclose=event=>{
       clearInterval(timer);

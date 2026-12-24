@@ -12,7 +12,7 @@ import zlib
 import aiohttp
 
 
-async def run(port):
+async def run(port, compact):
     root = f'http://127.0.0.1:{port}'
     token = secrets.token_hex(4)
     slots = asyncio.Semaphore(2)
@@ -38,6 +38,8 @@ async def run(port):
         states = {}
         counts = Counter()
         samples = {}
+        sizes = []
+        watch_sequence = 0
         errors = []
 
         async def play(i):
@@ -49,14 +51,18 @@ async def run(port):
                 welcome = await ws.receive_json()
                 assert welcome['kind']=='Welcome', welcome
                 sockets[i] = ws, welcome['epoch']
-                await ws.send_json(dict(kind='Enter'))
+                await ws.send_json(dict(kind='EnterCompact' if compact else 'Enter'))
                 async for message in ws:
                     frame = message.json()
                     assert frame['kind']=='Frame',frame['kind']
                     counts[i] += 1
-                    states[i] = json.loads(frame['data'])
-                    if frame['ack'] == 1 and i not in samples:
+                    payload = frame['data']
+                    if payload.startswith('~'):
+                        payload = zlib.decompress(base64.b64decode(payload[1:]), -15)
+                    states[i] = json.loads(payload)
+                    if watch_sequence and frame['ack'] == watch_sequence and i not in samples:
                         samples[i] = time.monotonic()
+                        sizes.append(len(message.data.encode()))
 
         async def ready(predicate):
             for _ in range(300):
@@ -81,16 +87,28 @@ async def run(port):
         other = next(i for i in states if i not in main)
         peers = json.loads(zlib.decompress(base64.b64decode(states[main[0]][4]), -15))
         assert len(peers)==100 and states[other][4]==[]
-        start = time.monotonic()
-        for ws,epoch in sockets.values():
-            await ws.send_json(dict(kind='Intent',version=1,epoch=epoch,sequence=1,
-                                    axis=[1,0],pressed=0,held=0,jump=False,medicine=False))
-        await ready(lambda:len(samples)==101)
-        latency = sorted(round(1000*(s-start)) for s in samples.values())
-        print('101 sockets, move ack ms median/p95/max',statistics.median(latency),latency[95],max(latency))
+        latency = []
+        # Alternate walking and standing. Measure each socket from its own
+        # send time and avoid locking the test to a single frame phase.
+        for seq in range(1, 13):
+            await asyncio.sleep(.075 + .009 * (seq % 5))
+            samples.clear()
+            sent = {}
+            watch_sequence = seq
+            for i, (ws, epoch) in sockets.items():
+                sent[i] = time.monotonic()
+                await ws.send_json(dict(kind='Intent', version=1, epoch=epoch, sequence=seq,
+                                        axis=[(1, 0, -1, 0)[(seq-1) % 4], 0], pressed=0,
+                                        held=0, jump=False, medicine=False))
+            await ready(lambda: len(samples) == 101)
+            latency.extend(1000 * (samples[i] - sent[i]) for i in samples)
+        latency.sort()
+        print('compact', compact, 'samples', len(latency), 'ack median/p95/max ms',
+              *(round(v, 1) for v in [statistics.median(latency), latency[int(.95 * len(latency))], max(latency)]),
+              'mean frame bytes', round(statistics.mean(sizes)))
         a,b = main[:2]
         ws,epoch=sockets[a]
-        await ws.send_json(dict(kind='Operation',epoch=epoch,sequence=2,
+        await ws.send_json(dict(kind='Operation',epoch=epoch,sequence=13,
                                 data=json.dumps({'Social':{'Say':['Nearby','hello']}})))
         await ready(lambda:bool(states[b][6]['messages']))
         assert not states[other][6]['messages']
@@ -108,4 +126,4 @@ async def run(port):
 
 
 if __name__ == '__main__':
-    asyncio.run(run(int(sys.argv[1])))
+    asyncio.run(run(int(sys.argv[1]), "--plain" not in sys.argv))

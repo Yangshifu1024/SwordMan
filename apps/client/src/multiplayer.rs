@@ -48,6 +48,8 @@ struct Label(CharacterId);
 #[derive(Resource, Default)]
 pub(crate) struct Network {
     social: Community,
+    refill: Option<(Order, u64)>,
+    waiting: Option<(u32, u64)>,
     epoch: u32,
     sequence: u32,
     receipt: u32,
@@ -98,7 +100,12 @@ pub fn install(app: &mut App) {
         .init_resource::<InputQueue>()
         .init_resource::<Arenas>()
         .add_systems(Startup, crate::endgame::colliders)
-        .add_systems(PreUpdate, receive.before(crate::settings::MenuInput))
+        .add_systems(
+            PreUpdate,
+            (receive, animate)
+                .chain()
+                .before(crate::settings::MenuInput),
+        )
         .add_systems(Update, labels)
         .add_systems(Last, transmit);
     #[cfg(target_arch = "wasm32")]
@@ -118,7 +125,7 @@ type LocalState<'a> = (
 type Peer = (CharacterId, String, Hero, Progress, bool);
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Crowd {
+pub(crate) enum Crowd {
     Packed(String),
     Local(Vec<Peer>),
 }
@@ -143,7 +150,7 @@ impl Crowd {
         }
     }
 }
-type Snapshot = (Profile, Visit, Hero, Journal, Crowd, Vec<Demon>, Community);
+pub(crate) type Snapshot = (Profile, Visit, Hero, Journal, Crowd, Vec<Demon>, Community);
 
 #[allow(clippy::too_many_arguments)]
 fn receive(
@@ -177,7 +184,7 @@ fn receive(
     if wire.is_empty() {
         return;
     }
-    let (profile, mut visit, hero, journal, nearby, mobs, social) =
+    let (profile, mut visit, mut hero, journal, nearby, mobs, social) =
         match serde_json::from_str::<Snapshot>(&wire) {
             Ok(value) => value,
             Err(e) => {
@@ -188,9 +195,13 @@ fn receive(
     let Some(nearby) = nearby.unpack(profile.id) else {
         return;
     };
+    let same_line = net.social.line == social.line;
     net.social = social;
     let (mut c, mut h, mut v, mut p, mut b, mut q, mut j) = local.into_inner();
     if c.id == profile.id && v.scene == visit.scene {
+        if same_line {
+            hero.reconcile(&h);
+        }
         visit.map = v.map;
         visit.reading &= !v.map && !panels.blocks();
     }
@@ -212,7 +223,21 @@ fn receive(
         && seq > net.receipt
     {
         net.receipt = seq;
-        crate::panels::apply_effect(&mut panels, &c, &mut v, &p, effect);
+        if let Some((expected, before)) = net.waiting
+            && seq >= expected
+        {
+            net.waiting = None;
+            if seq == expected {
+                pilot.restocked(
+                    before.saturating_sub(b.gold),
+                    effect.as_ref().err().map(String::as_str),
+                );
+            } else {
+                crate::panels::apply_effect(&mut panels, &c, &mut v, &p, effect);
+            }
+        } else {
+            crate::panels::apply_effect(&mut panels, &c, &mut v, &p, effect);
+        }
     }
     if let Some((tick, text)) = j.notice.take()
         && tick > net.notice
@@ -229,13 +254,16 @@ fn receive(
         }
     }
     for (id, name, hero, progress, tassel) in nearby {
-        let next = Other {
+        let mut next = Other {
             id,
             hero,
             progress,
             tassel,
         };
         if let Some((_, mut other)) = others.iter_mut().find(|(_, o)| o.id == id) {
+            if same_line {
+                next.hero.reconcile(&other.hero);
+            }
             *other = next;
             continue;
         }
@@ -269,7 +297,7 @@ fn labels(
             cmd.entity(e).despawn();
             continue;
         };
-        let point = peer.hero.feet(1.) + Vec3::Y * 2.2;
+        let point = peer.hero.display_feet(1.) + Vec3::Y * 2.2;
         if !visit.map
             && let Ok(pos) = camera.0.world_to_viewport(camera.1, point)
         {
@@ -286,8 +314,10 @@ fn transmit(
     mut net: ResMut<Network>,
     link: Res<Bridge>,
     mut queue: ResMut<InputQueue>,
+    pilot: Single<&crate::auto::Pilot, With<LocalPlayer>>,
     time: Res<Time<Real>>,
 ) {
+    let hold = queue.between_samples() && pilot.enabled() && !net.restock_pending();
     let a = queue.drain_online();
     if std::mem::take(&mut net.leaving) {
         link.leave();
@@ -299,7 +329,12 @@ fn transmit(
         return;
     }
     let now = time.elapsed_secs_f64();
-    let intent = Intent::sample(a, epoch, net.sequence + 1);
+    let mut intent = Intent::sample(a, epoch, net.sequence + 1);
+    // A 120 Hz rendering frame need not contain a 60 Hz pilot tick.
+    // Retain held controls only. Never repeat an edge.
+    if hold {
+        (intent.axis, intent.held) = net.previous;
+    }
     let sample = (intent.axis, intent.held);
     let refresh = sample != ([0, 0], 0) && now - net.last >= 0.08;
     if net.previous != sample
@@ -313,6 +348,10 @@ fn transmit(
         net.last = now;
         net.sequence = intent.sequence;
         link.send(serde_json::to_string(&Request::Intent(intent)).unwrap());
+    }
+    if let Some((order, before)) = net.refill.take() {
+        net.operations.push(Operation::Order(order));
+        net.waiting = Some((net.sequence + net.operations.len() as u32, before));
     }
     for op in std::mem::take(&mut net.operations) {
         net.sequence += 1;
@@ -375,4 +414,30 @@ impl Community {
 pub(crate) fn peer_count(data: &str) -> usize {
     let (p, _, _, _, crowd, _, _) = serde_json::from_str::<Snapshot>(data).unwrap();
     crowd.unpack(p.id).unwrap().len()
+}
+
+fn animate(
+    time: Res<Time<Real>>,
+    net: Res<Network>,
+    mut local: Single<&mut Hero, With<LocalPlayer>>,
+    mut peers: Query<&mut Other>,
+) {
+    if net.epoch == 0 {
+        return;
+    }
+    let [x, z] = net.previous.0;
+    let dir = vec2(x as f32, z as f32).normalize_or_zero();
+    local.animate_network(time.delta_secs(), Some(dir));
+    for mut peer in &mut peers {
+        peer.hero.animate_network(time.delta_secs(), None);
+    }
+}
+
+impl Network {
+    pub fn restock_pending(&self) -> bool {
+        self.refill.is_some() || self.waiting.is_some()
+    }
+    pub fn restock(&mut self, order: Order, gold: u64) {
+        self.refill = Some((order, gold));
+    }
 }
