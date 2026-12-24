@@ -588,10 +588,12 @@ mod tests {
         let r = Region::Canyon;
         let mut arena = Arena::wild(r);
         let mut tested = 0;
+        let mut sentries = 0;
         for m in &mut arena.mobs {
             if !m.home.is_some_and(Home::perched) {
                 continue;
             }
+            sentries += 1;
             assert_eq!(m.kind, Kind::CliffDart);
             let from = (m.pos - r.origin()).xz();
             let deck = terrain::height(r, from);
@@ -632,7 +634,11 @@ mod tests {
                 m.rest = 0;
             }
         }
-        assert!(tested >= 2, "both high camps must cover the low road");
+        assert_eq!(sentries, 16, "two complete high camps");
+        assert_eq!(
+            tested, sentries,
+            "every sentry needs a clear low-road target"
+        );
     }
 
     #[test]
