@@ -136,7 +136,7 @@ pub(crate) struct Travel {
     // A runtime privilege, never inferred from a player's level or discoveries.
     tour: bool,
     pub discovery: Discovery,
-    combat: u16,
+    pub(crate) combat: u16,
     source: Option<Scene>,
     restriction: Option<&'static str>,
     level: u16,

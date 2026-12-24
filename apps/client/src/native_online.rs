@@ -440,7 +440,7 @@ fn update(
     }
     use bevy::window::Ime;
     let editing = matches!(panel.step, Step::Create(_) | Step::Password | Step::Repeat);
-    if window.ime_enabled != editing {
+    if panel.step != Step::Connected && window.ime_enabled != editing {
         window.ime_enabled = editing;
         window.ime_position = Vec2::new(145., 230.);
         *keyboard.composing = false;

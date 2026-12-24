@@ -22,7 +22,7 @@ fn party() -> Realm {
     r
 }
 
-fn keys(actor: u64, sequence: u32, pressed: u8) -> Event {
+pub(super) fn keys(actor: u64, sequence: u32, pressed: u8) -> Event {
     Event {
         actor,
         epoch: 1,
@@ -101,8 +101,11 @@ fn peers_are_scoped_by_scene_and_defeat_returns_to_town() {
 }
 
 #[test]
-fn both_players_hit_one_life_and_only_one_receives_the_original_loot() {
+fn party_members_get_personal_loot_for_one_shared_kill() {
     let mut r = party();
+    for p in r.players.values_mut() {
+        p.social.party = vec![(1, "甲".into()), (2, "乙".into())];
+    }
     field(&mut r, 1);
     field(&mut r, 2);
     let mut mob = Demon::new(0., 102.2, 15, 240);
@@ -132,7 +135,7 @@ fn both_players_hit_one_life_and_only_one_receives_the_original_loot() {
     let frames = next(&mut r);
     let first = &frames[0].saved;
     let winner = &frames[1].saved;
-    assert_eq!((first.xp, first.gold), (0, 0));
+    assert!(first.xp > 0 && first.gold > 0);
     assert!(
         winner.xp > 0 && winner.gold > 0,
         "xp={} gold={}",
@@ -241,4 +244,101 @@ fn takeover_drops_queued_input_from_previous_controller() {
     let frames = next(&mut r);
     assert!(snapshot(&frames[0])[2]["combat"]["swing"].is_null());
     assert_eq!(frames[0].ack, 0);
+}
+
+#[test]
+fn four_chapters_restore_every_map_without_unlocking_a_peers_routes() {
+    let mut r = party();
+    let mut saved = next(&mut r)[0].saved.clone();
+    let mut chapters = std::collections::BTreeSet::new();
+    for (i, point) in crate::waypoints::Point::all().enumerate() {
+        chapters.insert(point.chapter);
+        let mut rec: Record = serde_json::from_str(&saved.profile).unwrap();
+        rec.scene = point.scene;
+        rec.point = point.pos;
+        rec.height = None;
+        rec.peace = 220;
+        rec.profile.discovery = crate::waypoints::Discovery::tour();
+        saved.profile = serde_json::to_string(&rec).unwrap();
+        r.join(1, i as u32 + 2, "行者1".into(), saved).unwrap();
+        let frames = next(&mut r);
+        saved = frames[0].saved.clone();
+        let restored: Record = serde_json::from_str(&saved.profile).unwrap();
+        assert_eq!(restored.scene, point.scene);
+        assert!(restored.peace >= 217);
+        assert!(r.players[&1].travel.known(point.scene));
+        if point.scene != Scene::Town {
+            assert!(!r.players[&2].travel.known(point.scene));
+        }
+    }
+    assert_eq!(chapters.len(), 4);
+}
+
+#[test]
+fn travel_checks_level_discovery_and_individual_progress_at_each_city() {
+    use crate::waypoints::{Discovery, Point};
+    let mut r = party();
+    let e = r.players[&1].entity;
+    let actor = r.players.get_mut(&1).unwrap();
+    actor.travel.discovery = Discovery::tour();
+    r.app
+        .world_mut()
+        .entity_mut(e)
+        .insert(Hero::in_town(Point::at(Scene::Town).unwrap().pos));
+    next(&mut r);
+    let transfer = |r: &mut Realm, scene| {
+        operate(
+            r.app.world_mut(),
+            r.players.get_mut(&1).unwrap(),
+            Operation::Waypoint(scene),
+        )
+    };
+    transfer(&mut r, Scene::Tianque);
+    assert_eq!(r.app.world().get::<Visit>(e).unwrap().scene, Scene::Town);
+    r.app.world_mut().get_mut::<Progress>(e).unwrap().level = 200;
+    next(&mut r);
+    for scene in [Scene::Chixia, Scene::Beiming, Scene::Tianque, Scene::Town] {
+        transfer(&mut r, scene);
+        let frames = next(&mut r);
+        let rec: Record = serde_json::from_str(&frames[0].saved.profile).unwrap();
+        assert_eq!(rec.scene, scene);
+        assert_eq!(rec.profile.city, scene.home());
+        assert_eq!(snapshot(&frames[1])[1]["scene"], "Town");
+    }
+    transfer(&mut r, Scene::Field(Region::Gorge));
+    assert_eq!(r.app.world().get::<Visit>(e).unwrap().scene, Scene::Town);
+}
+#[test]
+fn damage_outweighs_last_hit_and_dead_or_distant_players_are_excluded() {
+    let mut r = party();
+    for (i, expected) in [1, 2, 2].into_iter().enumerate() {
+        field(&mut r, 1);
+        field(&mut r, 2);
+        let mut mob = Demon::new(0., 102.2, 15, 240);
+        mob.kind = Kind::Fox;
+        let id = mob.id();
+        let w = r.app.world_mut();
+        w.resource_mut::<Arenas>().get_mut(FIELD).mobs = vec![mob];
+        for actor in 1..=2 {
+            let mut h = w.get_mut::<Hero>(r.players[&actor].entity).unwrap();
+            if actor == 1 && i == 1 {
+                h.combat.life = 0
+            }
+            if actor == 1 && i == 2 {
+                *h = Hero::field(Region::Chama, vec2(30., 5.))
+            }
+            h.combat
+                .damage_log
+                .push((id, if actor == 1 { 14 } else { 1 }));
+            if actor == 2 {
+                h.combat.kills.push(id);
+            }
+        }
+        use bevy::ecs::system::RunSystemOnce;
+        w.run_system_once(super::rewards::distribute).unwrap();
+        for actor in 1..=2 {
+            let h = w.get::<Hero>(r.players[&actor].entity).unwrap();
+            assert_eq!(h.combat.kills.contains(&id), actor == expected);
+        }
+    }
 }

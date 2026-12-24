@@ -239,6 +239,8 @@ pub struct Combat {
     pub tick: u64,
     pub chain: u16,
     pub kills: Vec<MobId>,
+    #[serde(skip)]
+    pub damage_log: Vec<(MobId, i32)>,
     chain_time: u8,
     held: Option<Strike>,
     queue: VecDeque<Strike>,
@@ -264,6 +266,7 @@ impl Default for Combat {
             tick: 0,
             chain: 0,
             kills: Vec::new(),
+            damage_log: vec![],
             chain_time: 0,
             held: None,
             queue: VecDeque::new(),
@@ -617,6 +620,7 @@ impl Hero {
         let bonus = a.skill.bonus(a.kind, central, !m.grounded);
         let amount = a.stats.damage(a.kind, m.defense(), a.chain, bonus, a.crit);
         m.critical = a.crit;
+        let before = m.hp;
         m.hit(
             a.kind,
             origin,
@@ -624,6 +628,9 @@ impl Hero {
             amount,
             contact == Contact::Path,
         );
+        if m.hp < before {
+            self.combat.damage_log.push((m.id(), before - m.hp));
+        }
         self.combat.chain = self.combat.chain.saturating_add(1);
         self.combat.chain_time = 66;
         if m.hp == 0 && self.combat.field {

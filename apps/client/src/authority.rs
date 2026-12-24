@@ -37,6 +37,10 @@ struct Record {
     profile: Profile,
     scene: Scene,
     point: Vec2,
+    #[serde(default)]
+    peace: u16,
+    #[serde(default)]
+    line: u16,
     life: i32,
     cooldown: [u8; 3],
     #[serde(default)]
@@ -44,7 +48,10 @@ struct Record {
     #[serde(default)]
     drops: Vec<crate::loot::Drop>,
 }
+mod district;
+mod rewards;
 struct Player {
+    social: crate::multiplayer::Community,
     entity: Entity,
     binding: Binding,
     last: u64,
@@ -54,6 +61,7 @@ struct Player {
 struct Realm {
     app: App,
     players: BTreeMap<u64, Player>,
+    line: u16,
     tick: u64,
 }
 impl Realm {
@@ -76,6 +84,12 @@ impl Realm {
                 crate::terrain::colliders,
             ),
         );
+        app.init_resource::<rewards::Credit>().add_systems(
+            FixedUpdate,
+            rewards::distribute
+                .after(crate::movement::step)
+                .before(crate::loot::settle),
+        );
         app.finish();
         app.cleanup();
         for _ in 0..4 {
@@ -84,6 +98,7 @@ impl Realm {
         Self {
             app,
             players: default(),
+            line: 1,
             tick: 0,
         }
     }
@@ -109,6 +124,8 @@ impl Realm {
                 profile,
                 scene: Scene::Town,
                 point: crate::town::SPAWN,
+                peace: 0,
+                line: 1,
                 life: crate::combat::LIFE,
                 cooldown: default(),
                 height: None,
@@ -140,6 +157,7 @@ impl Realm {
         hero.combat.cooldown = record.cooldown;
         let mut travel = crate::waypoints::Travel::default();
         travel.restore(&p);
+        travel.combat = record.peace;
         let character = Character {
             id: p.id,
             name,
@@ -169,6 +187,7 @@ impl Realm {
         self.players.insert(
             id,
             Player {
+                social: default(),
                 entity,
                 binding: Binding {
                     actor: p.id,
@@ -235,10 +254,16 @@ impl Realm {
                     .release_input();
             }
         }
+        self.app.world_mut().resource_mut::<rewards::Credit>().teams = self
+            .players
+            .iter()
+            .filter_map(|(id, p)| p.social.party.first().map(|x| (*id, x.0)))
+            .collect();
         self.app.update();
-        let state = self.app.world();
+        let state = self.app.world_mut();
         for player in self.players.values_mut() {
             let e = state.entity(player.entity);
+            let mut notice = None;
             crate::waypoints::observe_actor(
                 &mut player.travel,
                 (
@@ -249,8 +274,11 @@ impl Realm {
                 ),
                 false,
                 state.resource::<Arenas>(),
-                |_| {},
+                |msg| notice = Some(msg),
             );
+            if let Some(msg) = notice {
+                state.get_mut::<Journal>(player.entity).unwrap().notice = Some((self.tick, msg));
+            }
         }
         if !self.tick.is_multiple_of(3) {
             return Ok(vec![]);
@@ -262,23 +290,37 @@ impl Realm {
             }
         }
         let world = self.app.world();
-        let actors: Vec<_> = self
-            .players
-            .values()
-            .map(|p| {
-                let e = world.entity(p.entity);
-                (
-                    e.get::<Character>().unwrap(),
-                    e.get::<Visit>().unwrap(),
+        // Encode the crowd once per occupied scene, independent of viewer count.
+        use base64::Engine;
+        let mut groups = BTreeMap::<Scene, Vec<_>>::new();
+        for p in self.players.values() {
+            let e = world.entity(p.entity);
+            let c = e.get::<Character>().unwrap();
+            groups
+                .entry(e.get::<Visit>().unwrap().scene)
+                .or_default()
+                .push((
+                    c.id,
+                    &c.name,
                     e.get::<Hero>().unwrap(),
                     e.get::<Progress>().unwrap(),
                     e.get::<Bag>()
                         .unwrap()
                         .unlocked
                         .contains(&crate::inventory::Product::Tassel),
-                )
-            })
-            .collect();
+                ));
+        }
+        let mut packed = BTreeMap::new();
+        for (scene, group) in &groups {
+            if group.len() > 6 {
+                let bytes = serde_json::to_vec(group)?;
+                let payload = miniz_oxide::deflate::compress_to_vec(&bytes, 1);
+                packed.insert(
+                    *scene,
+                    base64::engine::general_purpose::STANDARD.encode(payload),
+                );
+            }
+        }
         let mut frames = vec![];
         for (&actor, player) in &mut self.players {
             let e = world.entity(player.entity);
@@ -297,13 +339,16 @@ impl Realm {
             profile.discovery = player.travel.discovery.clone();
             let scene = v.scene;
             let mobs = &world.resource::<Arenas>().get(scene).mobs;
-            let nearby: Vec<_> = actors
-                .iter()
-                .filter(|(other, visit, ..)| other.id != c.id && visit.scene == scene)
-                .map(|(other, _, hero, progress, tassel)| {
-                    (other.id, &other.name, *hero, *progress, *tassel)
-                })
-                .collect();
+            let nearby = if let Some(block) = packed.get(&scene) {
+                serde_json::Value::String(block.clone())
+            } else {
+                serde_json::to_value(
+                    groups[&scene]
+                        .iter()
+                        .filter(|x| x.0 != c.id)
+                        .collect::<Vec<_>>(),
+                )?
+            };
             let visible: Vec<_> = mobs
                 .iter()
                 .filter(|m| {
@@ -317,6 +362,8 @@ impl Realm {
                 profile,
                 scene,
                 point,
+                line: self.line,
+                peace: player.travel.combat,
                 life: h.combat.life,
                 cooldown: h.combat.cooldown,
                 height: Some(metres(h.feet(1.).y)),
@@ -329,7 +376,15 @@ impl Realm {
                 gold: bag.gold as i64,
             };
             record.profile.bag.rng = 0;
-            let data = serde_json::to_string(&(&record.profile, v, h, log, nearby, visible))?;
+            let data = serde_json::to_string(&(
+                &record.profile,
+                v,
+                h,
+                log,
+                nearby,
+                visible,
+                &player.social,
+            ))?;
             frames.push(Report {
                 actor,
                 epoch: player.binding.epoch,
@@ -370,6 +425,7 @@ fn operate(world: &mut World, player: &mut Player, op: Operation) {
             return;
         };
         match op {
+            Operation::Social(_) => {}
             Operation::Waypoint(scene) => {
                 match crate::waypoints::destination(
                     &player.travel,
@@ -421,7 +477,7 @@ fn operate(world: &mut World, player: &mut Player, op: Operation) {
     });
 }
 pub fn run() -> io::Result<()> {
-    let mut realm = Realm::new();
+    let mut realm = district::District::default();
     let mut out = io::BufWriter::new(io::stdout().lock());
     for line in io::stdin().lock().lines() {
         let frames = realm.step(serde_json::from_str(&line?)?)?;

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Operation {
+    Social(Social),
     Order(Order),
     Waypoint(crate::scene::Scene),
     Options {
@@ -46,6 +47,7 @@ pub(crate) struct Other {
 struct Label(CharacterId);
 #[derive(Resource, Default)]
 pub(crate) struct Network {
+    social: Community,
     epoch: u32,
     sequence: u32,
     receipt: u32,
@@ -88,7 +90,9 @@ impl Bridge {
 #[cfg(not(target_arch = "wasm32"))]
 use crate::native_online::Bridge;
 
+mod hall;
 pub fn install(app: &mut App) {
+    hall::install(app);
     app.insert_resource(Time::<Fixed>::from_hz(game_core::TICK_HZ.into()))
         .init_resource::<Network>()
         .init_resource::<InputQueue>()
@@ -111,14 +115,35 @@ type LocalState<'a> = (
     &'a mut Quests,
     &'a mut Journal,
 );
-type Snapshot = (
-    Profile,
-    Visit,
-    Hero,
-    Journal,
-    Vec<(CharacterId, String, Hero, Progress, bool)>,
-    Vec<Demon>,
-);
+type Peer = (CharacterId, String, Hero, Progress, bool);
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Crowd {
+    Packed(String),
+    Local(Vec<Peer>),
+}
+impl Crowd {
+    fn unpack(self, me: CharacterId) -> Option<Vec<Peer>> {
+        use base64::Engine;
+        match self {
+            Self::Local(v) => Some(v),
+            Self::Packed(encoded) => {
+                let compressed = base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .ok()?;
+                let bytes = miniz_oxide::inflate::decompress_to_vec_with_limit(
+                    &compressed,
+                    protocol::MAX_FRAME,
+                )
+                .ok()?;
+                let mut peers: Vec<Peer> = serde_json::from_slice(&bytes).ok()?;
+                peers.retain(|x| x.0 != me);
+                Some(peers)
+            }
+        }
+    }
+}
+type Snapshot = (Profile, Visit, Hero, Journal, Crowd, Vec<Demon>, Community);
 
 #[allow(clippy::too_many_arguments)]
 fn receive(
@@ -152,7 +177,7 @@ fn receive(
     if wire.is_empty() {
         return;
     }
-    let (profile, mut visit, hero, journal, nearby, mobs) =
+    let (profile, mut visit, hero, journal, nearby, mobs, social) =
         match serde_json::from_str::<Snapshot>(&wire) {
             Ok(value) => value,
             Err(e) => {
@@ -160,6 +185,10 @@ fn receive(
                 return;
             }
         };
+    let Some(nearby) = nearby.unpack(profile.id) else {
+        return;
+    };
+    net.social = social;
     let (mut c, mut h, mut v, mut p, mut b, mut q, mut j) = local.into_inner();
     if c.id == profile.id && v.scene == visit.scene {
         visit.map = v.map;
@@ -294,4 +323,56 @@ fn transmit(
         };
         link.send(serde_json::to_string(&request).unwrap());
     }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) enum Social {
+    Line(u16),
+    Invite(String),
+    Accept,
+    Reject,
+    Leave,
+    Lead(String),
+    Disband,
+    Block(String),
+    Say(Channel, String),
+}
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub(crate) enum Channel {
+    #[default]
+    Nearby,
+    World,
+    Team,
+    Direct(String),
+}
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Community {
+    pub line: u16,
+    pub name: String,
+    pub party: Vec<(u64, String)>,
+    pub invite: Option<(u64, String)>,
+    pub messages: std::collections::VecDeque<String>,
+    #[serde(skip)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub muted: BTreeSet<u64>,
+    #[serde(skip)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub next_chat: u64,
+    #[serde(skip)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub expires: u64,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl Community {
+    pub fn note(&mut self, s: &str) {
+        if self.messages.len() >= 6 {
+            self.messages.pop_front();
+        }
+        self.messages.push_back(s.into());
+    }
+}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn peer_count(data: &str) -> usize {
+    let (p, _, _, _, crowd, _, _) = serde_json::from_str::<Snapshot>(data).unwrap();
+    crowd.unpack(p.id).unwrap().len()
 }

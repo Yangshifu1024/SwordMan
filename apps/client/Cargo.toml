@@ -13,6 +13,8 @@ name = "online"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+base64 = "0.22"
+miniz_oxide = {version = "0.8",default-features=false,features=["with-alloc"]}
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "complex_script_segmentation", "system_clipboard"] }
 avian3d = { version = "0.8", default-features = false, features = ["3d", "parry-f32"] }
 

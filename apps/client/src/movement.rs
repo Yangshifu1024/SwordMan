@@ -334,6 +334,7 @@ pub(crate) fn step(
     for (character, visit, hero, progress) in &mut actors {
         let h = hero.into_inner();
         h.stats = character.school.stats(progress);
+        h.combat.damage_log.clear();
         h.previous = h.center;
         let alive = !input.paused && h.combat.life > 0;
         let moving = alive && h.combat.stop == 0;
