@@ -57,8 +57,8 @@ def bake(files):
             x[:len(layer)] += layer[:len(x)]
         fade = min(ms // 3, 55) * 24
         x[-fade:] *= np.linspace(1, 0, fade) ** 2
-        if name in ("open", "level"):
-            # Tame isolated paper and bell transients before matching the UI bus.
+        if name in ("open", "level", "plunge"):
+            # Soften isolated paper, bell and gravel transients before matching levels.
             x = np.tanh(x * (rms / ceiling / loudest(x)))
         x *= min(rms / loudest(x), ceiling / np.max(np.abs(x)))
         with wave.open(str(OUT / (name + ".wav")), "wb") as out:
@@ -90,14 +90,25 @@ def bake(files):
          take("sword-unsheathe", .42, .87, 7), take("metal-ringing", .26, .82, 8, 22))
     clip("heavy", 355, .146, .64, take("swing", 1, .62, 32),
          take("drawKnife2", .48, .63), take("cloth-heavy", .58, .83, 20))
-    clip("plunge", 480, .158, .68, take("impactSoft_heavy_001", 1, .72),
-         take("impactPunch_heavy_000", .92, .82, 8), take("impactMetal_medium_000", .56, .72),
-         take("impactWood_heavy_001", .43, .82, 0, 34), take("cloth3", .27, .83, 22, 30))
-    clip("rush", 328, .125, .59, take("swing2", .9, .63, 14),
-         take("cloth3", .7, 1.04, 30), take("knifeSlice2", .48, .9, 12, 60))
-    for i in range(2):
-        clip(f"hit{i}", 180, .114, .58, take(f"impactPunch_medium_00{i}"),
-             take(f"impactMetal_light_00{i}", .54, .8), take("chop", .51, .93, 44))
+    # The sword and the ground have separate attacks. Stone first, then a
+    # much quieter rolling tail. Keep the crack audible on small speakers.
+    clip("plunge", 548, .162, .67,
+         take("impactMining_001", 1, 1.14),
+         take("gravel", .43, .79, 174),
+         take("impactMetal_medium_000", .44, .68),
+         take("lowFrequency_explosion_001", .64, 1.08, 32, 21))
+    # The travel window is eight ticks. A continuous sweep leaves room
+    # for an independent hit anywhere along the path.
+    clip("rush", 184, .114, .54, take("swing3", .95, 1.18, 31),
+         take("swing", .66, .82, 30, 15), take("swing2", .42, .68, 12, 46),
+         take("sword-unsheathe2", .23, .83, 53, 10))
+    # Trim the blade recordings independently, then soften their top end
+    # by slowing the ring. A short contact layer anchors both variations.
+    for i, (name, trim, speed) in enumerate([
+        ("sword-impact-1", 159, .58), ("sword-impact-2", 40, .65)
+    ]):
+        clip(f"hit{i}", 119, .105, .52, take(name, .81, speed, trim),
+             take("chop", .57, 1.2, 48), take("impactGeneric_light_000", .65, .84 + .06 * i))
     clip("hurt", 283, .136, .61, take("impactPunch_heavy_001", 1, .91, 6),
          take("impactWood_heavy_000", .77, .84), take("dropLeather", .38, .92, 8))
     clip("enemy", 245, .081, .41, take("swing3", .82, .64, 27),
