@@ -1,12 +1,12 @@
 //! Presentation-only audio. The simulation raises events even if the machine
 //! has no audio device. A single bounded output queue feeds a background mixer.
 mod device;
+mod events;
 mod mix;
 mod score;
 
 use crate::{
     character::LocalPlayer,
-    combat::Strike,
     loot::Journal,
     movement::Hero,
     panels::Panels,
@@ -16,6 +16,7 @@ use crate::{
     town::Visit,
 };
 use bevy::prelude::*;
+use events::Samples;
 use mix::{Cue, Message as Sound};
 use score::Music;
 const RATE: u32 = 24_000;
@@ -32,16 +33,6 @@ struct Playback {
     levels: Option<[u8; 4]>,
     state: Option<Samples>,
     menu: bool,
-}
-#[derive(Default)]
-struct Samples {
-    scene: Scene,
-    health: i32,
-    level: u16,
-    step: i32,
-    strike: Option<u64>,
-    hit: bool,
-    enemy: bool,
 }
 impl Playback {
     fn send(&self, m: Sound) -> bool {
@@ -120,6 +111,7 @@ fn play(
         return;
     }
     let Ok((visit, h, p, mut log)) = player.single_mut() else {
+        output.state = None;
         return;
     };
     if log.sand_chime {
@@ -129,51 +121,30 @@ fn play(
     if output.output.is_none() {
         return;
     }
-    let mut now = Samples {
-        scene: visit.scene,
-        health: h.combat.life,
-        level: p.level,
-        step: (h.stride_at(1.) / 0.93) as i32,
-        ..default()
-    };
+    let mut enemy = false;
     let mut boss = false;
+    let feet = h.feet(1.);
     for m in &arenas.get(visit.scene).mobs {
-        if m.pos.distance_squared(h.feet(1.)) > 144. {
+        if m.pos.distance_squared(feet) > 144. {
             continue;
         }
         boss |= m.kind.is_boss() && m.hp > 0;
-        now.hit |= m.flash > 0;
-        now.enemy |= m.slash > 0;
+        enemy |= m.slash > 0;
+        if boss && enemy {
+            break;
+        }
     }
     output.set(theme(visit.scene, boss), settings.volumes);
-    let prev = output.state.as_ref().filter(|prev| prev.scene == now.scene);
-    if let Some(prev) = prev {
-        if prev.health > now.health || now.hit && !prev.hit {
-            output.trigger(Cue::Hit);
-        }
-        if prev.level < now.level {
-            output.trigger(Cue::Level);
-        }
-        if now.enemy && !prev.enemy {
-            output.trigger(Cue::Enemy);
-        }
-        if h.grounded && now.step > prev.step && h.combat.swing.is_none() {
-            output.trigger(Cue::Step);
-        }
-    }
-    if let Some(s) = &h.combat.swing {
-        let frame = s.frame();
-        if s.active(frame) || s.traveling(frame) || frame >= s.kind.data().end {
-            now.strike = Some(s.started_at);
-            if prev.is_none_or(|p| p.strike != now.strike) {
-                output.trigger(match s.kind {
-                    Strike::Dash => Cue::Rush,
-                    Strike::Plunge | Strike::Heavy => Cue::Heavy,
-                    _ => Cue::Blade,
-                });
-            }
-        }
-    }
+    let now = Samples::observe(
+        output.state.as_ref(),
+        visit.scene,
+        h,
+        p.level,
+        enemy,
+        |cue| {
+            output.trigger(cue);
+        },
+    );
     output.state = Some(now);
 }
 #[cfg(test)]

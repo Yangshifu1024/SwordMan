@@ -62,6 +62,8 @@ pub struct Hero {
     pub support_y: f32,
     pub placement: u64,
     pub air_step_origin: Option<(Vec3, u8)>,
+    /// Last successful jump (simulation tick, stage), independent of buffered inputs and launches.
+    pub(crate) takeoff: Option<(u64, u8)>,
 }
 
 impl Default for Hero {
@@ -90,6 +92,7 @@ impl Default for Hero {
             support_y: 0.,
             placement: 0,
             air_step_origin: None,
+            takeoff: None,
         }
     }
 }
@@ -231,6 +234,7 @@ impl Hero {
             self.air_jumps -= 1;
             self.air_step_origin = Some((self.feet(1.), 0));
         }
+        self.takeoff = Some((self.combat.tick, MAX_JUMPS - self.jumps()));
         self.buffered = 0;
         self.combat.hang = 0;
         self.velocity.y = speed;

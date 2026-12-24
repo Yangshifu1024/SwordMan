@@ -4,26 +4,54 @@ use super::{
     RATE,
     score::{self, Music},
 };
-use std::{f32::consts::TAU, sync::mpsc::Receiver};
+use std::sync::mpsc::Receiver;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(usize)]
-pub(super) enum Cue {
-    Step,
-    Blade,
-    Heavy,
-    Rush,
-    Hit,
-    Confirm,
-    Open,
-    Sand,
-    Level,
-    Enemy,
+// tools/bake-foley.py writes canonical 44-byte WAV headers followed by 24 kHz
+// mono PCM16. Include the same bytes on desktop and Web. No startup decoding.
+macro_rules! bank {
+    ($($cue:ident => [$($name:literal),+]),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(usize)]
+        pub(super) enum Cue { $($cue),+ }
+
+        const CUES: &[Cue] = &[$(Cue::$cue),+];
+
+        impl Cue {
+            fn takes(self) -> &'static [&'static [u8]] {
+                match self {
+                    $(Cue::$cue => &[$(include_bytes!(concat!(
+                        "../../assets/foley/", $name, ".wav"
+                    ))),+]),+
+                }
+            }
+        }
+    };
+}
+
+bank! {
+    StepStone => ["stone0", "stone1", "stone2"],
+    StepEarth => ["earth0", "earth1", "earth2"],
+    StepSnow => ["snow0", "snow1", "snow2"],
+    Jump => ["jump"],
+    DoubleJump => ["double"],
+    Flip => ["flip"],
+    Land => ["land"],
+    Blade => ["blade"],
+    Return => ["return"],
+    Rising => ["rising"],
+    Heavy => ["heavy"],
+    Plunge => ["plunge"],
+    Rush => ["rush"],
+    Hit => ["hit0", "hit1"],
+    Hurt => ["hurt"],
+    Enemy => ["enemy"],
+    Confirm => ["confirm"],
+    Open => ["open"],
+    Sand => ["sand"],
+    Level => ["level"],
 }
 use Cue::*;
-const CUES: [Cue; 10] = [
-    Step, Blade, Heavy, Rush, Hit, Confirm, Open, Sand, Level, Enemy,
-];
+
 #[derive(Clone, Copy)]
 pub(super) enum Message {
     Track(Music),
@@ -31,94 +59,31 @@ pub(super) enum Message {
     Trigger(Cue),
 }
 
-fn effect(cue: Cue) -> Vec<f32> {
-    let duration = match cue {
-        Step => 0.085,
-        Blade => 0.24,
-        Heavy => 0.51,
-        Rush => 0.37,
-        Hit => 0.15,
-        Confirm => 0.23,
-        Open => 0.31,
-        Sand => 0.5,
-        Level => 1.2,
-        Enemy => 0.48,
-    };
-    let count = (duration * RATE as f32) as usize;
-    let mut seed = 75421_u32;
-    let mut lo = 0.;
-    let mut mid = 0.;
-    (0..count)
-        .map(|i| {
-            let t = i as f32 / RATE as f32;
-            let p = t * TAU;
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let noise = seed as f32 / u32::MAX as f32 * 2. - 1.;
-            lo += (noise - lo) * 0.065;
-            mid += (noise - mid) * 0.47;
-            let air = mid - lo;
-            let bell = |hz: f32, lag: f32| {
-                let dt = t - lag;
-                if dt <= 0. {
-                    return 0.;
-                }
-                let u = dt * TAU * hz;
-                (dt * 420.).min(1.)
-                    * (-9. * dt).exp()
-                    * (u.sin()
-                        + (-17. * dt).exp() * (0.37 * (u * 2.64).sin() + 0.14 * (u * 4.1).sin()))
-            };
-            let sound = match cue {
-                Step => {
-                    ((-44. * t).exp() * (lo * 1.1 + 0.11 * (p * 136.).sin())
-                        + air * 0.12 * (-27. * t).exp())
-                        * 0.65
-                }
-                Blade => {
-                    ((t * 13.).min(1.) * air * 0.9 + 0.17 * (p * (800. - 900. * t)).sin())
-                        * (-10. * t).exp()
-                }
-                Heavy => {
-                    (lo * 1.9 + (p * (116. - 90. * t)).sin() * 0.47 + air * 0.25) * (-9. * t).exp()
-                        + 0.14 * bell(381., 0.028)
-                }
-                Rush => {
-                    ((p * (310. + 900. * t)).sin() * 0.09 + air * 0.65 + lo * 0.46)
-                        * (t * 9.).min(1.)
-                        * (-6. * t).exp()
-                }
-                Hit => {
-                    (air * 0.44 + lo * 1.35 + (p * (226. - 273. * t)).sin() * 0.34)
-                        * (-29. * t).exp()
-                }
-                Open => {
-                    0.16 * (bell(392., 0.) + 0.7 * bell(587., 0.055))
-                        + air * 0.19 * (-13. * t).exp()
-                }
-                Confirm => 0.18 * bell(784., 0.) + 0.1 * bell(988., 0.052),
-                Sand => 0.223 * (bell(880., 0.) + 0.75 * bell(1320., 0.087)),
-                Level => [392., 494., 587., 784., 988., 1175.]
-                    .iter()
-                    .enumerate()
-                    .map(|(j, hz)| 0.17 * bell(*hz, j as f32 * 0.085))
-                    .sum(),
-                Enemy => ((p * (88. - 47. * t)).sin() * 0.3 + lo * 1.2) * (-7. * t).exp(),
-            };
-            let release = if cue == Sand { 0.03 } else { 0.013 };
-            let remaining = (count - 1 - i) as f32 / RATE as f32;
-            sound * (t * 540.).min(1.) * (remaining / release).min(1.)
-        })
-        .collect()
+fn pcm(bytes: [u8; 2]) -> f32 {
+    f32::from(i16::from_le_bytes(bytes)) / 32768.
 }
+
 #[derive(Clone, Copy)]
 struct Voice {
     cue: Cue,
+    samples: &'static [[u8; 2]],
     cursor: f32,
+}
+
+impl Voice {
+    fn next(&mut self, step: f32) -> Option<f32> {
+        let i = self.cursor as usize;
+        let a = pcm(*self.samples.get(i)?);
+        let b = self.samples.get(i + 1).copied().map_or(0., pcm);
+        let sample = a + (b - a) * (self.cursor - i as f32);
+        self.cursor += step;
+        Some(sample)
+    }
 }
 
 pub(super) struct Mixer {
     tracks: Vec<Vec<f32>>,
-    sounds: Vec<Vec<f32>>,
+    next_take: [usize; CUES.len()],
     levels: [f32; 4],
     time: f64,
     weights: [f32; score::TRACKS.len()],
@@ -131,10 +96,9 @@ pub(super) struct Mixer {
 impl Mixer {
     pub fn new() -> Self {
         let tracks = score::TRACKS.into_iter().map(score::music).collect();
-        let sounds = CUES.into_iter().map(effect).collect();
         Self {
             tracks,
-            sounds,
+            next_take: [0; CUES.len()],
             levels: [0.; 4],
             time: 0.,
             weights: [0.; score::TRACKS.len()],
@@ -163,7 +127,15 @@ impl Mixer {
                     return;
                 }
                 if let Some(channel) = self.voices.iter_mut().find(|v| v.is_none()) {
-                    *channel = Some(Voice { cue, cursor: 0. });
+                    let takes = cue.takes();
+                    let index = &mut self.next_take[cue as usize];
+                    let samples = takes[*index][44..].as_chunks::<2>().0;
+                    *index = (*index + 1) % takes.len();
+                    *channel = Some(Voice {
+                        cue,
+                        samples,
+                        cursor: 0.,
+                    });
                 }
             }
         }
@@ -189,13 +161,11 @@ impl Mixer {
         let mut ui = 0.;
         for channel in &mut self.voices {
             if let Some(v) = channel {
-                let samples = &self.sounds[v.cue as usize];
-                if let Some(&sample) = samples.get(v.cursor as usize) {
+                if let Some(sample) = v.next(step) {
                     match v.cue {
                         Confirm | Open | Sand | Level => ui += sample,
                         _ => fx += sample,
                     }
-                    v.cursor += step;
                 } else {
                     *channel = None;
                 }
@@ -220,16 +190,72 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cue_is_half_a_second_of_unclipped_audio_with_silent_edges() {
-        let data = effect(Cue::Sand);
-        assert_eq!(data.len(), RATE as usize / 2);
-        let peak = |v: &[f32]| v.iter().map(|s| s.abs()).fold(0., f32::max);
-        assert_eq!(data[0], 0.);
-        assert_eq!(*data.last().unwrap(), 0.);
-        assert!(peak(&data) < 0.485);
-        assert!(peak(&data[..240]) > 0.12);
-        assert!(peak(&data[2160..2400]) > 0.09);
-        assert!(peak(&data[data.len() - 480..]) < 0.007);
+    fn embedded_clips_have_the_expected_format_peak_and_silent_edges() {
+        for &cue in CUES {
+            for wav in cue.takes() {
+                assert_eq!(&wav[..4], b"RIFF");
+                assert_eq!(&wav[8..16], b"WAVEfmt ");
+                assert_eq!(&wav[16..24], &[16, 0, 0, 0, 1, 0, 1, 0]);
+                assert_eq!(wav[24..28], RATE.to_le_bytes());
+                assert_eq!(&wav[32..40], b"\x02\x00\x10\x00data");
+                assert_eq!(wav[40..44], ((wav.len() - 44) as u32).to_le_bytes());
+                let (frames, remainder) = wav[44..].as_chunks::<2>();
+                assert!(remainder.is_empty());
+                let peak =
+                    |samples: &[[u8; 2]]| samples.iter().map(|x| pcm(*x).abs()).fold(0., f32::max);
+                assert_eq!(frames[0], [0; 2]);
+                assert_eq!(frames.last(), Some(&[0; 2]));
+                assert!((0.1..0.7).contains(&peak(frames)), "{cue:?}");
+                assert!(peak(&frames[..960]) > 0.02, "late {cue:?}");
+                if cue == Sand {
+                    assert_eq!(frames.len(), RATE as usize / 2);
+                    assert!(peak(frames) < 0.485);
+                    assert!(peak(&frames[..240]) > 0.12);
+                    assert!(peak(&frames[2160..2400]) > 0.09);
+                    assert!(peak(&frames[frames.len() - 480..]) < 0.007);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn variants_share_limits_and_ui_and_game_levels_are_independent() {
+        let mut mixer = Mixer::new();
+        for rate in [24_000, 44_100, 48_000] {
+            let step = RATE as f32 / rate as f32;
+            mixer.apply(Message::Levels([0, 0, 0, 100]));
+            for _ in 0..1000 {
+                mixer.apply(Message::Trigger(StepSnow));
+            }
+            assert_eq!(mixer.voices.iter().flatten().count(), 1);
+            assert!((0..rate / 16).all(|_| mixer.sample(step) == 0.));
+            mixer.apply(Message::Trigger(StepSnow));
+            let a = mixer.voices[0].unwrap();
+            let b = mixer.voices[1].unwrap();
+            assert_ne!(a.samples, b.samples);
+            mixer.apply(Message::Levels([0, 0, 100, 0]));
+            assert!(
+                (0..rate / 16)
+                    .map(|_| mixer.sample(step).abs())
+                    .fold(0., f32::max)
+                    > 0.04
+            );
+            mixer.apply(Message::Trigger(StepSnow));
+            assert_eq!(mixer.voices.iter().flatten().count(), 2);
+            for _ in 0..rate / 4 {
+                mixer.sample(step);
+            }
+            mixer.apply(Message::Trigger(Confirm));
+            assert!((0..rate / 40).all(|_| mixer.sample(step) == 0.));
+            mixer.apply(Message::Levels([0, 0, 0, 100]));
+            assert!(
+                (0..rate / 4)
+                    .map(|_| mixer.sample(step).abs())
+                    .fold(0., f32::max)
+                    > 0.01
+            );
+            assert!(mixer.voices.iter().all(Option::is_none));
+        }
     }
 
     #[test]
@@ -244,13 +270,13 @@ mod tests {
                 samples.len() as f32 / RATE as f32
             );
         }
-        for cue in CUES {
+        for &cue in CUES {
             mixer.apply(Message::Trigger(cue));
         }
         for _ in 0..1000 {
             mixer.apply(Message::Trigger(Hit));
         }
-        assert_eq!(mixer.voices.iter().flatten().count(), 10);
+        assert_eq!(mixer.voices.iter().flatten().count(), mixer.voices.len());
         assert!((0..512).all(|_| mixer.sample(0.5) == 0.));
         mixer.apply(Message::Levels([100; 4]));
         let mut peak = 0_f32;
