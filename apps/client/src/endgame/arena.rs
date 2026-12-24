@@ -49,8 +49,8 @@ impl Trial {
     }
 }
 
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Phase {
     #[default]
     Explore,
     Fight,
@@ -59,15 +59,18 @@ enum Phase {
     Cleared,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Run {
-    pub(super) floor: u8,
+    pub(crate) shared: bool,
+    pub(crate) raid: bool,
+    pub(crate) contribution: u64,
+    pub(crate) floor: u8,
     pub(crate) home: Vec2,
-    phase: Phase,
+    pub(crate) phase: Phase,
     pub(super) stage: u8,
-    pub(super) tick: u32,
-    pub(super) cooldown: [u16; 3],
-    pub(super) route: u8,
+    pub(crate) tick: u32,
+    pub(crate) cooldown: [u16; 3],
+    pub(crate) route: u8,
     pub(super) ward: u16,
     pub(super) right: bool,
     pub(super) warning: u8,
@@ -155,7 +158,13 @@ fn begin(
     arena.trial = Some(run);
 }
 
-fn spawn(mobs: &mut Vec<Demon>, t: Trial, kind: Kind, local: Vec2, hp: i32) -> &mut Demon {
+pub(crate) fn spawn(
+    mobs: &mut Vec<Demon>,
+    t: Trial,
+    kind: Kind,
+    local: Vec2,
+    hp: i32,
+) -> &mut Demon {
     let p = t.origin().xz() + local;
     // Keep elites and bosses at least as tough as their final-chapter counterparts.
     let hp = hp.max(kind.rank().life(crate::progression::MAX_LEVEL));
@@ -183,7 +192,7 @@ pub fn travel(
     let Some(r) = arena.trial.as_mut() else {
         return;
     };
-    let home = r.home;
+    let home = v.return_point.unwrap_or(r.home);
     if key == Travel::ReturnToTown {
         *v = Visit::in_city(v.home());
         h.reset_to(Hero::in_city(v.scene, home));
@@ -195,6 +204,10 @@ pub fn travel(
     }
     if r.phase == Phase::Blocked {
         r.phase = Phase::Pay;
+        return;
+    }
+    // An individual retry must never reset another participant's room.
+    if r.shared && (h.combat.life == 0 || r.phase == Phase::Cleared || key == Travel::Restart) {
         return;
     }
     if h.combat.life == 0 || r.phase == Phase::Cleared || key == Travel::Restart {
@@ -298,6 +311,9 @@ impl Run {
         t == Flood || (t == Tower && (self.floor <= 5 || self.floor > 15))
     }
     pub fn subtitle(&self, t: Trial) -> String {
+        if self.raid {
+            return format!("世界首领 · 天衡执令使    贡献 {}", self.contribution);
+        }
         match t {
             Tower => format!("试炼塔   ·   第 {} 层", self.floor),
             Wind => format!(
@@ -317,6 +333,12 @@ impl Run {
         }
     }
     pub fn result(&self, t: Trial, dead: bool, e: &str, back: &str) -> String {
+        if self.shared && (dead || self.phase == Phase::Cleared) {
+            return format!(
+                "{}       {back}  回镇",
+                if dead { "败北" } else { "挑战结束" }
+            );
+        }
         let status = match self.phase {
             Phase::Blocked => "未能保存 · 重试结算",
             _ if dead => "败北 · 重试",
@@ -327,6 +349,9 @@ impl Run {
         format!("{e}  {status}       {back}  回镇")
     }
     pub fn hint(&self, t: Trial, e: &str) -> String {
+        if self.raid {
+            return "参与击败天衡执令使 · 存活并靠近首领可领奖".into();
+        }
         if !self.exploring() && !self.fighting() {
             return String::new();
         }
@@ -367,15 +392,23 @@ impl Run {
         }
     }
 
-    fn step(&mut self, scene: Scene, h: &mut Hero, mobs: &mut Vec<Demon>) {
+    pub(crate) fn step_actor(
+        &mut self,
+        scene: Scene,
+        h: &mut Hero,
+        mobs: &mut Vec<Demon>,
+        first: bool,
+    ) {
         let Scene::Trial(_, t) = scene else { return };
         if h.combat.life <= 0 || (!self.exploring() && !self.fighting()) {
             return;
         }
-        self.tick = self.tick.wrapping_add(1);
-        self.warning = self.warning.saturating_sub(1);
+        if first {
+            self.tick = self.tick.wrapping_add(1);
+            self.warning = self.warning.saturating_sub(1);
+        }
         let pos = h.feet(1.).xz() - t.origin().xz();
-        if self.fighting() && mobs.iter().all(|m| m.hp == 0) {
+        if first && self.fighting() && mobs.iter().all(|m| m.hp == 0) {
             if t == Snow && self.stage < 2 {
                 self.phase = Phase::Explore;
                 self.stage += 1;
@@ -473,7 +506,7 @@ pub fn advance(
         let arena = arenas.get_mut(v.scene);
         let Some(r) = &mut arena.trial else { continue };
         h.combat.kills.clear();
-        r.step(v.scene, &mut h, &mut arena.mobs);
+        r.step_actor(v.scene, &mut h, &mut arena.mobs, true);
         if r.phase != Phase::Pay {
             continue;
         }

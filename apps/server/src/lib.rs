@@ -222,7 +222,7 @@ async fn connected(socket: &mut WebSocket, lease: &mut Lease, hub: &Hub) -> Resu
                 match decode(message)? {
                     Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
                     Request::Ping {nonce} => Reply::Pong {nonce},
-                    mode @ (Request::Enter | Request::EnterCompact) if seat.is_none()=> {compact=matches!(mode,Request::EnterCompact);seat=Some(hub.world.join(lease.entry())?);continue;}
+                    mode @ (Request::Enter | Request::EnterCompact) if seat.is_none()=> {compact=matches!(mode,Request::EnterCompact);seat=Some(hub.world.join(lease.entry(),hub.db.as_ref().ok_or(ErrorCode::Unavailable)?.clone())?);continue;}
                     Request::Enter|Request::EnterCompact=>return Err(ErrorCode::Unsupported),
                     Request::Intent(intent)=> {
                         if !intent.valid_for(lease.epoch as u32, sequence) {return Err(ErrorCode::InvalidIntent);}

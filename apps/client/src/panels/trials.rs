@@ -6,10 +6,17 @@ use crate::endgame::{
 };
 use bevy::prelude::*;
 
-pub(super) fn render(ui: &mut Canvas, book: &Ledger, i: usize, status: &str) {
+pub(super) fn render(ui: &mut Canvas, book: &Ledger, online: bool, i: usize, status: &str) {
     let t = Trial::ALL[i];
     let h = Honor::ALL[[0, 1, 2, 3, 7, 8][i]];
-    ui.title("问鼎江湖", "单人挑战    /    满级开放    /    不限次数");
+    ui.title(
+        "问鼎江湖",
+        if online {
+            "单人 / 组队    ·    满级开放    ·    不限次数"
+        } else {
+            "单人挑战    /    满级开放    /    不限次数"
+        },
+    );
     for (j, k) in Trial::ALL.iter().enumerate() {
         let y = 85. + j as f32 * 56.;
         let focus = i == j;
@@ -128,6 +135,11 @@ pub(super) fn render(ui: &mut Canvas, book: &Ledger, i: usize, status: &str) {
             status
         },
     );
+    if online && !matches!(t, Tower | Wind) {
+        ui.key(300., 384., 45., "G");
+        ui.text(358., 385., 16., PAPER, "发起组队挑战");
+        ui.hit(296., 374., 245., 40., Action::Key(KeyCode::KeyG));
+    }
     if t == Tower && book.resume() > 1 {
         ui.key(300., 384., 45., "R");
         ui.text(358., 385., 16., PAPER, "从第一层开始");

@@ -203,7 +203,10 @@ fn equip(
     mut cmd: Commands,
     player: Single<(&Progress, &Bag), With<LocalPlayer>>,
     mut slots: Query<EquipmentSlot>,
-    session: Option<Res<crate::save::Session>>,
+    (session, net): (
+        Option<Res<crate::save::Session>>,
+        Option<Res<crate::multiplayer::Network>>,
+    ),
     (children, names, parents, peers): (
         Query<&Children>,
         Query<&Name>,
@@ -214,7 +217,10 @@ fn equip(
     mut wardrobe: Local<Wardrobe>,
 ) {
     let (local, bag) = player.into_inner();
-    let honor = session.as_ref().and_then(|s| s.ledger().ornament);
+    let honor = session
+        .as_ref()
+        .and_then(|s| s.ledger().ornament)
+        .or_else(|| net.as_ref()?.ledger.ornament);
     for (id, &slot, mut transform, parent, old, layer) in &mut slots {
         let peer = if peers.is_empty() {
             None
@@ -224,7 +230,7 @@ fn equip(
                 .find_map(|owner| peers.get(owner).ok())
         };
         let (progress, tassel, honor) = match peer {
-            Some(other) => (&other.progress, other.tassel, None),
+            Some(other) => (&other.progress, other.tassel, other.ornament),
             None => (local, bag.unlocked.contains(&Product::Tassel), honor),
         };
         let step = if slot == Slot::Aura {

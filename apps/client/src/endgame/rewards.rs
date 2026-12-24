@@ -62,7 +62,7 @@ impl Ledger {
 }
 
 /// Stage all mutations in a private profile. No live state changes until commit.
-pub(super) fn award(
+pub(crate) fn award(
     data: &mut Profile,
     trial: Trial,
     floor: u8,

@@ -359,6 +359,14 @@ impl Arenas {
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn active_group(&self, scene: Scene) -> bool {
+        self.rooms
+            .get(&scene)
+            .and_then(|a| a.trial.as_ref())
+            .is_some_and(|r| r.shared && r.phase != crate::endgame::arena::Phase::Cleared)
+    }
+
     pub fn trial(&mut self, kind: crate::endgame::Trial) -> Scene {
         let scene = Scene::Trial(self.next, kind);
         self.next += 1;

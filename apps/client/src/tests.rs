@@ -1,7 +1,7 @@
 mod auto;
 mod auto_long;
 mod campaign;
-mod endgame;
+pub(crate) mod endgame;
 mod input;
 mod instances;
 mod journey;

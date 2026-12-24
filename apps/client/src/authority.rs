@@ -34,6 +34,8 @@ fn metres(value: f32) -> f32 {
 
 #[derive(Serialize, Deserialize)]
 struct Record {
+    #[serde(default)]
+    last_raid: u64,
     profile: Profile,
     scene: Scene,
     point: Vec2,
@@ -48,9 +50,12 @@ struct Record {
     #[serde(default)]
     drops: Vec<crate::loot::Drop>,
 }
+mod challenges;
 mod district;
 mod rewards;
 struct Player {
+    last_raid: u64,
+    ledger: crate::endgame::Ledger,
     social: crate::multiplayer::Community,
     entity: Entity,
     binding: Binding,
@@ -59,6 +64,9 @@ struct Player {
     travel: crate::waypoints::Travel,
 }
 struct Realm {
+    raid: challenges::Raid,
+    // Live worker only. A persisted room number cannot authorize re-entry.
+    reservations: BTreeMap<u64, (Scene, u64)>,
     app: App,
     players: BTreeMap<u64, Player>,
     line: u16,
@@ -97,6 +105,8 @@ impl Realm {
         }
         Self {
             app,
+            raid: default(),
+            reservations: default(),
             players: default(),
             line: 1,
             tick: 0,
@@ -121,6 +131,7 @@ impl Realm {
             profile.bag.gold = saved.gold as u64;
             profile.weapon = profile.school.starter(WeaponId(id));
             Record {
+                last_raid: 0,
                 profile,
                 scene: Scene::Town,
                 point: crate::town::SPAWN,
@@ -140,10 +151,16 @@ impl Realm {
         }
         let world = self.app.world_mut();
         if let Some(old) = self.players.remove(&id) {
+            let scene = world.get::<Visit>(old.entity).unwrap().scene;
+            self.reservations.insert(id, (scene, self.tick + 3600));
             world.despawn(old.entity);
         }
-        // Temporary private instances are never resumed with a reused id.
-        if matches!(record.scene, Scene::Court(_) | Scene::Trial(..)) {
+        let resume = self.reservations.remove(&id).is_some_and(|(room, until)| {
+            room == record.scene
+                && self.tick < until
+                && world.resource::<Arenas>().active_group(room)
+        });
+        if !resume && matches!(record.scene, Scene::Court(_) | Scene::Trial(..)) {
             record.scene = p.city.scene();
             record.point = p.safe.into();
             record.height = None;
@@ -173,6 +190,7 @@ impl Realm {
                 Visit {
                     scene: record.scene,
                     court_origin: p.city,
+                    return_point: resume.then(|| p.safe.into()),
                     ..default()
                 },
                 p.progress,
@@ -187,6 +205,8 @@ impl Realm {
         self.players.insert(
             id,
             Player {
+                last_raid: record.last_raid,
+                ledger: p.endgame,
                 social: default(),
                 entity,
                 binding: Binding {
@@ -229,10 +249,14 @@ impl Realm {
             Change::Operation { sequence, data } if sequence > player.binding.accepted => {
                 player.binding.accepted = sequence;
                 if let Ok(order) = serde_json::from_str::<Operation>(&data) {
-                    operate(world, player, order);
+                    operate(world, player, order, self.tick);
                 }
             }
             Change::Leave => {
+                let room = world.get::<Visit>(player.entity).unwrap().scene;
+                if world.resource::<Arenas>().active_group(room) {
+                    self.reservations.insert(actor, (room, self.tick + 3600));
+                }
                 world.despawn(player.entity);
                 self.players.remove(&actor);
             }
@@ -242,6 +266,7 @@ impl Realm {
     }
     fn step(&mut self, events: Vec<Event>) -> io::Result<Vec<Report>> {
         self.tick += 1;
+        self.reservations.retain(|_, (_, until)| *until > self.tick);
         for event in events {
             self.command(event)?;
         }
@@ -260,6 +285,8 @@ impl Realm {
             .filter_map(|(id, p)| p.social.party.first().map(|x| (*id, x.0)))
             .collect();
         self.app.update();
+        self.advance_raid();
+        self.advance_challenges();
         let state = self.app.world_mut();
         for player in self.players.values_mut() {
             let e = state.entity(player.entity);
@@ -308,6 +335,7 @@ impl Realm {
                         .unwrap()
                         .unlocked
                         .contains(&crate::inventory::Product::Tassel),
+                    p.ledger.ornament,
                 ));
         }
         let mut packed = BTreeMap::new();
@@ -335,9 +363,14 @@ impl Realm {
             if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
                 player.safe = profile.safe.map(metres).into();
             }
-            profile.safe = player.safe.to_array();
+            profile.safe = v.return_point.unwrap_or(player.safe).to_array();
             profile.discovery = player.travel.discovery.clone();
+            profile.endgame = player.ledger.clone();
             let scene = v.scene;
+            player.social.run = world.resource::<Arenas>().get(scene).trial.clone();
+            if let Some(run) = player.social.run.as_mut().filter(|r| r.raid) {
+                run.contribution = self.raid.damage(actor);
+            }
             let mobs = &world.resource::<Arenas>().get(scene).mobs;
             let nearby = if let Some(block) = packed.get(&scene) {
                 serde_json::Value::String(block.clone())
@@ -359,6 +392,7 @@ impl Realm {
                 .collect();
             let point = v.position(h).map(metres);
             let mut record = Record {
+                last_raid: player.last_raid,
                 profile,
                 scene,
                 point,
@@ -407,7 +441,7 @@ impl Realm {
         Ok(frames)
     }
 }
-fn operate(world: &mut World, player: &mut Player, op: Operation) {
+fn operate(world: &mut World, player: &mut Player, op: Operation, tick: u64) {
     let entity = player.entity;
     world.resource_scope(|world, mut arenas: Mut<Arenas>| {
         let mut q = world.query::<(
@@ -426,6 +460,41 @@ fn operate(world: &mut World, player: &mut Player, op: Operation) {
         };
         match op {
             Operation::Social(_) => {}
+            Operation::Challenge(action) => {
+                use crate::multiplayer::Challenge::*;
+                let msg = match action {
+                    Enter(t, resume) => {
+                        let floor = if t == crate::endgame::Trial::Tower && resume {
+                            player.ledger.resume()
+                        } else {
+                            1
+                        };
+                        match crate::endgame::enter(&mut v, &mut h, &p, &mut arenas, t, floor) {
+                            Ok(()) => return,
+                            Err(err) => err,
+                        }
+                    }
+                    _ if !v.in_town() || p.level != 200 => return,
+                    Cycle(adorn) => {
+                        let old = player.ledger.clone();
+                        player.ledger.cycle(adorn);
+                        if old == player.ledger {
+                            "尚未解锁，完成挑战后可穿戴".into()
+                        } else {
+                            "穿戴已保存".into()
+                        }
+                    }
+                    Claim => {
+                        let got = player.ledger.claim(&mut bag);
+                        if got == 0 {
+                            "暂无待领材料，或行囊已满".into()
+                        } else {
+                            format!("已领取淬锋砂 × {got}")
+                        }
+                    }
+                };
+                log.notice = Some((tick, msg));
+            }
             Operation::Waypoint(scene) => {
                 match crate::waypoints::destination(
                     &player.travel,
@@ -479,9 +548,17 @@ fn operate(world: &mut World, player: &mut Player, op: Operation) {
 pub fn run() -> io::Result<()> {
     let mut realm = district::District::default();
     let mut out = io::BufWriter::new(io::stdout().lock());
-    for line in io::stdin().lock().lines() {
+    let mut lines = io::stdin().lock().lines();
+    let Some(initial) = lines.next() else {
+        return Ok(());
+    };
+    realm.directory = serde_json::from_str(&initial?)?;
+    for line in lines {
         let frames = realm.step(serde_json::from_str(&line?)?)?;
-        serde_json::to_writer(&mut out, &frames)?;
+        let store = std::mem::take(&mut realm.dirty)
+            .then(|| serde_json::to_string(&realm.directory))
+            .transpose()?;
+        serde_json::to_writer(&mut out, &(frames, store))?;
         out.write_all(b"\n")?;
         out.flush()?;
     }

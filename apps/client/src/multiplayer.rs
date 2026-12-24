@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Operation {
+    Challenge(Challenge),
     Social(Social),
     Order(Order),
     Waypoint(crate::scene::Scene),
@@ -18,6 +19,13 @@ pub(crate) enum Operation {
         auto: u8,
         sort: bool,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Challenge {
+    Enter(crate::endgame::Trial, bool),
+    Cycle(bool),
+    Claim,
 }
 
 use crate::{
@@ -42,11 +50,13 @@ pub(crate) struct Other {
     pub hero: Hero,
     pub progress: Progress,
     pub tassel: bool,
+    pub ornament: Option<crate::endgame::Honor>,
 }
 #[derive(Component)]
 struct Label(CharacterId);
 #[derive(Resource, Default)]
 pub(crate) struct Network {
+    pub ledger: crate::endgame::Ledger,
     social: Community,
     refill: Option<(Order, u64)>,
     waiting: Option<(u32, u64)>,
@@ -122,7 +132,14 @@ type LocalState<'a> = (
     &'a mut Quests,
     &'a mut Journal,
 );
-type Peer = (CharacterId, String, Hero, Progress, bool);
+type Peer = (
+    CharacterId,
+    String,
+    Hero,
+    Progress,
+    bool,
+    Option<crate::endgame::Honor>,
+);
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Crowd {
@@ -196,8 +213,21 @@ fn receive(
         return;
     };
     let same_line = net.social.line == social.line;
+    if social.proposal.is_some() && net.social.proposal.is_none() {
+        panels.notify("秘境准备 · 按 Enter 打开江湖确认".into());
+    }
+    if let Some(message) = social.messages.back()
+        && net.social.messages.back() != Some(message)
+        && !message.starts_with('〔')
+    {
+        panels.notify(message.clone());
+    }
+    net.ledger = profile.endgame;
     net.social = social;
     let (mut c, mut h, mut v, mut p, mut b, mut q, mut j) = local.into_inner();
+    if v.scene != visit.scene && matches!(visit.scene, crate::scene::Scene::Trial(..)) {
+        *panels = default();
+    }
     if c.id == profile.id && v.scene == visit.scene {
         if same_line {
             hero.reconcile(&h);
@@ -246,19 +276,22 @@ fn receive(
         panels.notify(text);
     }
     let scene = v.scene;
-    arenas.get_mut(scene).mobs = mobs;
+    let arena = arenas.get_mut(scene);
+    arena.mobs = mobs;
+    arena.trial = net.social.run.take();
     arenas.retain_occupied(|s| s == scene);
     for (entity, other) in &others {
         if !nearby.iter().any(|(id, ..)| *id == other.id) {
             cmd.entity(entity).despawn();
         }
     }
-    for (id, name, hero, progress, tassel) in nearby {
+    for (id, name, hero, progress, tassel, ornament) in nearby {
         let mut next = Other {
             id,
             hero,
             progress,
             tassel,
+            ornament,
         };
         if let Some((_, mut other)) = others.iter_mut().find(|(_, o)| o.id == id) {
             if same_line {
@@ -366,6 +399,10 @@ fn transmit(
 
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) enum Social {
+    Raid,
+    Directory(game_core::community::Action, String),
+    Propose(crate::endgame::Trial),
+    Ready(u64, bool),
     Line(u16),
     Invite(String),
     Accept,
@@ -381,19 +418,26 @@ pub(crate) enum Channel {
     #[default]
     Nearby,
     World,
+    Guild,
     Team,
     Direct(String),
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Community {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<crate::endgame::Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<(u64, crate::endgame::Trial, bool)>,
     pub line: u16,
     pub name: String,
+    #[serde(default, skip_serializing_if = "game_core::community::Roster::empty")]
+    pub roster: game_core::community::Roster,
     pub party: Vec<(u64, String)>,
     pub invite: Option<(u64, String)>,
     pub messages: std::collections::VecDeque<String>,
     #[serde(skip)]
     #[cfg(not(target_arch = "wasm32"))]
-    pub muted: BTreeSet<u64>,
+    pub next_change: u64,
     #[serde(skip)]
     #[cfg(not(target_arch = "wasm32"))]
     pub next_chat: u64,

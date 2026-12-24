@@ -1,8 +1,14 @@
 use super::*;
 use crate::multiplayer::{Community, Social};
+mod parties;
 const LIMIT: usize = 100;
 #[derive(Default)]
 pub(super) struct District {
+    pub(super) directory: game_core::community::Directory,
+    pub(super) dirty: bool,
+    refresh: bool,
+    serial: u64,
+    votes: BTreeMap<u64, parties::Vote>,
     lines: BTreeMap<u16, Realm>,
     routes: BTreeMap<u64, u16>,
     tick: u64,
@@ -111,6 +117,8 @@ impl District {
                 .get_mut(&line)
                 .unwrap()
                 .join(id, event.epoch, name.clone(), saved)?;
+            self.directory.names.insert(id, name.clone());
+            self.refresh = true;
             self.routes.insert(id, line);
             self.edit(id).social = Community {
                 line,
@@ -142,6 +150,7 @@ impl District {
             self.depart(id);
             self.pending.remove(&id);
             self.routes.remove(&id);
+            self.refresh = true;
         }
         self.lines.get_mut(&line).unwrap().command(event)
     }
@@ -153,6 +162,14 @@ impl District {
             self.dispatch(event)?;
         }
         self.tick += 1;
+        self.resolve_votes();
+        if std::mem::take(&mut self.refresh) {
+            for r in self.lines.values_mut() {
+                for (&id, p) in &mut r.players {
+                    p.social.roster = self.directory.roster(id, |i| self.routes.contains_key(&i));
+                }
+            }
+        }
         let mut frames = vec![];
         for r in self.lines.values_mut() {
             for p in r.players.values_mut() {
@@ -203,6 +220,23 @@ impl District {
             .unwrap()
             .scene
     }
+    fn change(&mut self, id: u64, op: game_core::community::Action, text: &str) {
+        if self.tick < self.player(id).social.next_change {
+            self.edit(id).social.note("操作过快");
+            return;
+        }
+        let until = self.tick + 15;
+        self.edit(id).social.next_change = until;
+        let message = match self.directory.act(id, op, text) {
+            Ok(msg) => {
+                self.refresh = true;
+                self.dirty = true;
+                msg
+            }
+            Err(err) => err,
+        };
+        self.edit(id).social.note(message);
+    }
     fn social(&mut self, id: u64, action: Social) {
         use Social::*;
         let me = &self.player(id).social;
@@ -210,11 +244,24 @@ impl District {
         let mut group = me.party.clone();
         let leader = group.first().is_none_or(|x| x.0 == id);
         match action {
+            Raid => {
+                let line = self.routes[&id];
+                if self.eligible(id, line) {
+                    self.lines.get_mut(&line).unwrap().join_raid(id);
+                } else {
+                    self.edit(id)
+                        .social
+                        .note("请满级后在城内脱战，手动参加世界首领");
+                }
+            }
+            Propose(trial) => self.propose(id, trial),
+            Ready(token, accept) => self.ready(id, token, accept),
             Invite(who) if leader && group.len() < 4 => {
                 if let Some(other) = self.find(&who).filter(|&i| {
                     i != id
                         && self.player(i).social.party.is_empty()
-                        && !self.player(i).social.muted.contains(&id)
+                        && !self.directory.blocks(i, id)
+                        && !self.directory.blocks(id, i)
                 }) {
                     let expires = self.tick + 1800;
                     let p = &mut self.edit(other).social;
@@ -233,7 +280,8 @@ impl District {
                 };
                 if !self.routes.contains_key(&owner)
                     || self.tick >= self.player(id).social.expires
-                    || self.player(id).social.muted.contains(&owner)
+                    || self.directory.blocks(id, owner)
+                    || self.directory.blocks(owner, id)
                 {
                     return;
                 }
@@ -266,17 +314,8 @@ impl District {
                 }
                 self.depart(id);
             }
-            Block(who) => {
-                if let Some(other) = self.find(&who).filter(|&x| x != id) {
-                    let p = &mut self.edit(id).social;
-                    if p.muted.remove(&other) {
-                        p.note("已解除屏蔽")
-                    } else if p.muted.len() < 100 {
-                        p.muted.insert(other);
-                        p.note("已屏蔽该角色")
-                    }
-                }
-            }
+            Block(who) => self.change(id, game_core::community::Action::Block, &who),
+            Directory(op, text) => self.change(id, op, &text),
             Say(channel, body) => {
                 let body = body.trim();
                 if body.is_empty()
@@ -301,6 +340,20 @@ impl District {
                             })
                             .collect(),
                     ),
+                    Channel::Guild => {
+                        let Some(members) = self.directory.members(id) else {
+                            self.edit(id).social.note("尚未入会");
+                            return;
+                        };
+                        (
+                            "公会".into(),
+                            members
+                                .iter()
+                                .filter(|i| self.routes.contains_key(i))
+                                .copied()
+                                .collect(),
+                        )
+                    }
                     Channel::World => ("世界".into(), self.routes.keys().copied().collect()),
                     Channel::Team if !group.is_empty() => {
                         ("队伍".into(), group.iter().map(|m| m.0).collect())
@@ -321,9 +374,8 @@ impl District {
                 let next = self.tick + 60;
                 self.edit(id).social.next_chat = next;
                 for i in ids {
-                    let inbox = &mut self.edit(i).social;
-                    if !inbox.muted.contains(&id) {
-                        inbox.note(&message)
+                    if !self.directory.blocks(i, id) && !self.directory.blocks(id, i) {
+                        self.edit(i).social.note(&message)
                     }
                 }
             }
@@ -497,3 +549,6 @@ mod tests {
         assert_eq!(d.player(1).binding.accepted, 0);
     }
 }
+
+#[cfg(test)]
+mod acceptance;

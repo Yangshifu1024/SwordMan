@@ -208,7 +208,7 @@ pub fn input(
     };
     let trial_key = keys.just_pressed(KeyV) && (clicked || !settings.bindings().any(|k| k == KeyV));
     if active.is_none() {
-        if trial_key && v.in_town() && p.level == 200 && session.is_some() {
+        if trial_key && v.in_town() && p.level == 200 && (session.is_some() || net.is_some()) {
             panels.page = Some(Page::Trials);
             panels.inspect = Some(v.home() as usize);
         } else if pressed(10) {
@@ -258,16 +258,45 @@ pub fn input(
             panels.close();
             return;
         }
-        let Some(s) = session.as_deref_mut() else {
-            panels.close();
-            return;
-        };
         let i = panels.inspect.unwrap_or(0);
         let t = crate::endgame::Trial::ALL[i];
         if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
             panels.inspect = Some((i + if keys.just_pressed(ArrowUp) { 5 } else { 1 }) % 6);
             panels.status.clear();
-        } else if enter || (t == crate::endgame::Trial::Tower && keys.just_pressed(KeyR)) {
+            return;
+        }
+        let start = enter || (t == crate::endgame::Trial::Tower && keys.just_pressed(KeyR));
+        if let Some(net) = net.as_deref_mut() {
+            use crate::multiplayer::{Challenge, Operation};
+            if keys.just_pressed(KeyG)
+                && !matches!(
+                    t,
+                    crate::endgame::Trial::Tower | crate::endgame::Trial::Wind
+                )
+            {
+                net.operations
+                    .push(Operation::Social(crate::multiplayer::Social::Propose(t)));
+                panels.close();
+                return;
+            }
+            let action = if start {
+                panels.close();
+                Challenge::Enter(t, enter)
+            } else if keys.just_pressed(KeyF) {
+                Challenge::Claim
+            } else if keys.any_just_pressed([KeyB, KeyC]) {
+                Challenge::Cycle(keys.just_pressed(KeyB))
+            } else {
+                return;
+            };
+            net.operations.push(Operation::Challenge(action));
+            return;
+        }
+        let Some(s) = session.as_deref_mut() else {
+            panels.close();
+            return;
+        };
+        if start {
             let floor = if t == crate::endgame::Trial::Tower && enter {
                 s.ledger().resume()
             } else {
@@ -667,13 +696,16 @@ impl SheetAssets<'_> {
     }
 }
 
+type SheetState<'w> = (
+    Res<'w, Panels>,
+    Res<'w, crate::settings::Settings>,
+    Option<Res<'w, Session>>,
+    Option<Res<'w, crate::multiplayer::Network>>,
+);
+
 fn draw(
     mut cmd: Commands,
-    (panels, settings, session): (
-        Res<Panels>,
-        Res<crate::settings::Settings>,
-        Option<Res<Session>>,
-    ),
+    (panels, settings, session, net): SheetState,
     window: Single<&Window>,
     root: Single<(Entity, &mut Node), With<Overlay>>,
     local: Single<SheetPlayer, With<LocalPlayer>>,
@@ -695,6 +727,9 @@ fn draw(
         return;
     }
     let mut profile = snapshot(c, h, v, p, b, q, session.as_deref());
+    if let Some(net) = &net {
+        profile.endgame = net.ledger.clone();
+    }
     // Saving a defeated character requires a respawn. Show their actual HP here.
     profile.life = h.combat.life;
     let sheet = Sheet {
@@ -735,6 +770,7 @@ fn draw(
                 Page::Trials => trials::render(
                     &mut ui,
                     &sheet.profile.endgame,
+                    net.is_some(),
                     sheet.inspect.unwrap_or(0),
                     &sheet.status,
                 ),

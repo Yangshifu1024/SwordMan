@@ -35,6 +35,8 @@ pub const OVERHEAD: f32 = 64_f32.to_radians();
 pub struct Visit {
     pub scene: Scene,
     pub court_origin: City,
+    #[serde(skip)]
+    pub return_point: Option<Vec2>,
     pub map: bool,
     pub reading: bool,
 }

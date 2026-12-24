@@ -25,7 +25,7 @@ pub struct Seat {
     pub rx: watch::Receiver<Option<Arc<Update>>>,
 }
 impl Host {
-    pub fn join(&self, cmd: Command) -> Result<Seat, ErrorCode> {
+    pub fn join(&self, cmd: Command, db: sqlx::PgPool) -> Result<Seat, ErrorCode> {
         let mut host = self.0.lock().map_err(|_| ErrorCode::Unavailable)?;
         let (output, rx) = watch::channel(None);
         let actor = cmd.actor;
@@ -47,10 +47,11 @@ impl Host {
         }
         let (tx, events) = mpsc::sync_channel(512);
         tx.try_send(event).map_err(|_| ErrorCode::Unavailable)?;
+        let runtime = tokio::runtime::Handle::current();
         std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
-                if let Err(err) = run(events) {
+                if let Err(err) = run(events, db, runtime) {
                     eprintln!("world stopped: {err}");
                 }
             })
@@ -79,7 +80,11 @@ impl Seat {
     }
 }
 
-fn run(events: mpsc::Receiver<Event>) -> io::Result<()> {
+fn run(
+    events: mpsc::Receiver<Event>,
+    db: sqlx::PgPool,
+    runtime: tokio::runtime::Handle,
+) -> io::Result<()> {
     let path = std::env::var_os("SWORDMAN_WORLD")
         .map(std::path::PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name(if cfg!(windows) {
@@ -96,7 +101,7 @@ fn run(events: mpsc::Receiver<Event>) -> io::Result<()> {
         .spawn()?;
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap());
-    let result = exchange(events, &mut input, &mut output);
+    let result = exchange(events, &mut input, &mut output, &db, &runtime);
     drop(input);
     let _ = child.kill();
     let _ = child.wait();
@@ -106,7 +111,27 @@ fn exchange(
     events: mpsc::Receiver<Event>,
     input: &mut impl Write,
     output: &mut impl BufRead,
+    db: &sqlx::PgPool,
+    runtime: &tokio::runtime::Handle,
 ) -> io::Result<()> {
+    // Only the host can access PostgreSQL. Never expose a changed roster
+    // until the district revision has committed.
+    let (mut revision, raw): (i64, String) = runtime
+        .block_on(
+            sqlx::query_as("SELECT revision,directory FROM district_community WHERE shard=1")
+                .fetch_one(db),
+        )
+        .map_err(io::Error::other)?;
+    let mut directory: game_core::community::Directory = serde_json::from_str(&raw)?;
+    let names: Vec<(i64, String)> = runtime
+        .block_on(sqlx::query_as("SELECT id,name FROM characters WHERE shard=1").fetch_all(db))
+        .map_err(io::Error::other)?;
+    directory
+        .names
+        .extend(names.into_iter().map(|(i, n)| (i as u64, n)));
+    serde_json::to_writer(&mut *input, &directory)?;
+    input.write_all(b"\n")?;
+    input.flush()?;
     let mut seats = BTreeMap::<u64, (u32, Output)>::new();
     let mut line = String::new();
     let mut next = Instant::now();
@@ -151,7 +176,11 @@ fn exchange(
         if output.read_line(&mut line)? == 0 {
             return Err(io::Error::other("worker exited"));
         }
-        for state in serde_json::from_str::<Vec<Update>>(&line)? {
+        let (updates, changed): (Vec<Update>, Option<String>) = serde_json::from_str(&line)?;
+        if let Some(directory) = changed {
+            revision=runtime.block_on(sqlx::query_scalar("UPDATE district_community SET directory=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(directory).bind(revision).fetch_one(db)).map_err(io::Error::other)?;
+        }
+        for state in updates {
             if let Some((epoch, sink)) = seats.get(&state.actor)
                 && *epoch == state.epoch
             {

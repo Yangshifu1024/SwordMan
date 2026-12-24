@@ -291,6 +291,7 @@ fn travel_checks_level_discovery_and_individual_progress_at_each_city() {
             r.app.world_mut(),
             r.players.get_mut(&1).unwrap(),
             Operation::Waypoint(scene),
+            r.tick,
         )
     };
     transfer(&mut r, Scene::Tianque);

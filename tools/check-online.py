@@ -84,14 +84,45 @@ def world(page, ticket):
                 window.epoch = msg.epoch;
                 ws.send(JSON.stringify({kind:'Enter'}));
             } else if (msg.kind === 'Frame') {
-                const [profile, visit, hero, log, peers] = JSON.parse(msg.data);
-                window.state = {profile, visit, hero, log, peers, ack:msg.ack};
+                const [profile, visit, hero, log, peers, , community] = JSON.parse(msg.data);
+                window.state = {profile, visit, hero, log, peers, community, ack:msg.ack};
             }
         };
         window.move = x => ws.send(JSON.stringify({kind:'Intent', version:1, epoch,
             sequence:++seq, axis:[x,0], pressed:0, held:0, jump:false, medicine:false}));
     }""", ticket)
     page.wait_for_function("state !== null", timeout=15000)
+
+
+def social(page, action):
+    # Leave enough simulation time between directory writes for the rate limit.
+    page.wait_for_timeout(400)
+    page.evaluate("""action => session.send(JSON.stringify({
+        kind:'Operation', epoch, sequence:++seq,
+        data:JSON.stringify({Social:action})
+    }))""", action)
+    page.wait_for_function("state.ack === seq")
+
+
+def check_community(owner, peer):
+    name = peer.evaluate("state.profile.name")
+    guild = secrets.token_hex(4)
+    social(owner, {"Directory": ["Request", name]})
+    peer.wait_for_function("state.community.roster?.contacts[0]?.[1] === '待确认'")
+    social(peer, {"Directory": ["Accept", role]})
+    owner.wait_for_function("state.community.roster?.contacts[0]?.[1] === '在线'")
+    social(owner, {"Directory": ["Found", guild]})
+    social(peer, {"Directory": ["Apply", guild]})
+    social(owner, {"Directory": ["Approve", name]})
+    peer.wait_for_function("state.community.roster.members.length === 2")
+    social(peer, {"Directory": ["Notice", "无权发公告"]})
+    assert not peer.evaluate("state.community.roster.notice")
+    social(owner, {"Directory": ["Promote", name]})
+    social(peer, {"Directory": ["Notice", "风雷原见"]})
+    owner.wait_for_function("state.community.roster.notice === '风雷原见'")
+    social(owner, {"Say": ["Guild", "集合"]})
+    peer.wait_for_function("state.community.messages.some(line => line.includes('集合'))")
+    return guild
 
 
 def check_world(owner, replacement, char):
@@ -128,6 +159,7 @@ def check_world(owner, replacement, char):
     peer.wait_for_function("""([id,x]) => state.peers.some(p =>
         String(p[0]) === id && p[2].center[0] > x)""", arg=[char, x])
 
+    guild = check_community(owner, peer)
     confirm = api(replacement, "play", {"id": char})["confirm"]
     world(replacement, api(replacement, "play", {"id": char, "confirm": confirm})["ticket"])
     owner.wait_for_function("closedWorld")
@@ -150,6 +182,8 @@ def check_world(owner, replacement, char):
     assert owner.evaluate("state.hero.center[0]") > x
     assert owner.evaluate("state.profile.bag.gold + state.profile.progress.xp") == 0
     assert owner.evaluate("state.profile.bag.auto") == 30
+    assert owner.evaluate("state.community.roster.guild") == guild
+    owner.wait_for_function("state.community.roster.contacts[0][1] === '离线'")
     owner.evaluate("session.close()")
     wait_for_release(owner)
 
@@ -234,5 +268,5 @@ with sync_playwright() as pw:
     admin.get_by_text("操作记录", exact=True).click()
     expect(admin.locator("tbody")).to_contain_text("停用账号")
     assert not errors, errors
-    print("PASS: operator, signup, sessions, character creation, profile, takeover, refresh, revocation, peers, movement and persisted re-entry")
+    print("PASS: operator, signup, sessions, character creation, profile, takeover, refresh, revocation, peers, friends, guild permissions and chat, movement and persisted re-entry")
     browser.close()

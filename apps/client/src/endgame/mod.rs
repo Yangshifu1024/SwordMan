@@ -1,7 +1,7 @@
-//! Single-player instances. The only durable state is a character's ledger.
-mod arena;
+//! Challenge instances. The only durable state is a character's ledger.
+pub(crate) mod arena;
 mod art;
-mod rewards;
+pub(crate) mod rewards;
 #[cfg(test)]
 mod tests;
 pub(crate) use arena::{Run, advance, enter, travel};

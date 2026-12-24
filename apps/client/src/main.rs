@@ -68,7 +68,13 @@ use bevy::prelude::*;
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     if std::env::args().nth(1).as_deref() == Some("--world-worker") {
-        authority::run().expect("server simulation");
+        // The host may shut down between the worker reading a batch and
+        // publishing its last frame. Its closed output pipe ends this worker.
+        if let Err(error) = authority::run()
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            panic!("server simulation: {error}");
+        }
         return;
     }
     #[cfg(not(target_arch = "wasm32"))]

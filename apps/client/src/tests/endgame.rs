@@ -25,34 +25,11 @@ fn play(app: &mut App, t: Trial, tick: &mut u32) {
     let initial = app.world().resource::<Session>().ledger().clears[t as usize];
     for _ in 0..45_000 {
         let arena = arena_for(app, local_entity(app));
-        let r = arena.trial.as_ref().unwrap();
         let b = app.world().resource::<Session>().ledger();
         if b.clears[t as usize] - initial >= if t == Wind { 4 } else { 1 } {
             return;
         }
-        let h = hero(app);
-        assert!(h.combat.life > 0, "{t:?} {:?}", r.hint(t, "E"));
-        let p = visit(app).position(h);
-        let a = if let Some(m) = arena
-            .mobs
-            .iter()
-            .filter(|m| m.hp > 0)
-            .min_by_key(|m| (100. * m.pos.distance_squared(feet(app))) as i32)
-        {
-            attack(h, m, (m.pos - feet(app)).xz())
-        } else if let Some(goal) = r.objective(t, p, b.routes) {
-            let d = goal - p;
-            if d.length() < 0.55 && t != Wind {
-                act(Travel::Interact)
-            } else {
-                Actions {
-                    direction: d.normalize_or_zero().round(),
-                    ..default()
-                }
-            }
-        } else {
-            act(Travel::Interact)
-        };
+        let a = challenge_action(t, hero(app), visit(app), arena, b);
         *tick += 1;
         step(app, *tick, a, false);
     }
@@ -165,4 +142,36 @@ fn death_restart_pause_and_transaction_retry() {
     assert_eq!(saved.progress.current_xp(), 500);
     assert_eq!(progress(&app), &saved.progress);
     std::fs::remove_dir_all(path).unwrap();
+}
+
+pub(crate) fn challenge_action(
+    t: Trial,
+    h: &Hero,
+    visit: &town::Visit,
+    arena: &crate::enemy::Arena,
+    b: &endgame::Ledger,
+) -> Actions {
+    let r = arena.trial.as_ref().unwrap();
+    assert!(h.combat.life > 0, "{t:?} {:?}", r.hint(t, "E"));
+    let p = visit.position(h);
+    if let Some(m) = arena
+        .mobs
+        .iter()
+        .filter(|m| m.hp > 0)
+        .min_by_key(|m| (100. * m.pos.distance_squared(h.feet(1.))) as i32)
+    {
+        attack(h, m, (m.pos - h.feet(1.)).xz())
+    } else if let Some(goal) = r.objective(t, p, b.routes) {
+        let d = goal - p;
+        if d.length() < 0.55 && t != Wind {
+            act(Travel::Interact)
+        } else {
+            Actions {
+                direction: d.normalize_or_zero().round(),
+                ..default()
+            }
+        }
+    } else {
+        act(Travel::Interact)
+    }
 }

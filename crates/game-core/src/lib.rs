@@ -76,3 +76,4 @@ pub fn validate_name(name: &str) -> Result<String, String> {
         _ => Ok(name.to_owned()),
     }
 }
+pub mod community;
