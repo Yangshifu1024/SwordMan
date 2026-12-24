@@ -194,6 +194,7 @@ pub(crate) fn install_tour(app: &mut App) {
     let mut session = Session::default();
     session.write(data).expect("valid map tour profile");
     session.name = Some(session.data.name.clone());
+    app.insert_resource(crate::waypoints::Travel::for_tour());
     install_session(app, session);
 }
 

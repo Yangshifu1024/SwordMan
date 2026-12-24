@@ -113,6 +113,8 @@ impl Discovery {
 
 #[derive(Resource, Default)]
 pub(crate) struct Travel {
+    // A runtime privilege, never inferred from a player's level or discoveries.
+    tour: bool,
     pub discovery: Discovery,
     combat: u16,
     source: Option<Scene>,
@@ -124,8 +126,24 @@ pub(crate) struct Travel {
     previous_invulnerability: u8,
 }
 impl Travel {
+    pub(crate) fn for_tour() -> Self {
+        Self {
+            tour: true,
+            ..default()
+        }
+    }
+    pub(crate) fn is_tour(&self) -> bool {
+        self.tour
+    }
     pub fn restore(&mut self, data: &Profile) {
-        *self = Self::default();
+        *self = Self {
+            tour: self.tour,
+            ..default()
+        };
+        if self.tour {
+            self.level = data.progress.level;
+            self.north = data.quests.north_open();
+        }
         let d = &mut self.discovery;
         *d = data.discovery.clone();
         d.cities.extend([City::Qingmo, data.city, data.inn.city()]);
@@ -174,6 +192,9 @@ impl Travel {
         }
         if let Some(r) = self.restriction {
             return Some(r);
+        }
+        if self.tour {
+            return None;
         }
         if self.combat > 0 {
             return Some("请连续脱战五秒");
@@ -232,6 +253,12 @@ fn observe(
         return;
     }
     let (h, v, q, p, pilot) = *local;
+    if travel.tour {
+        // A court has no travel marker. It can be an origin, never a destination.
+        travel.source = Some(v.scene);
+        travel.restriction = (h.combat.life <= 0).then_some("败北后无法传送");
+        return;
+    }
     let Some(point) = Point::at(v.scene) else {
         travel.source = None;
         return;
@@ -278,7 +305,7 @@ type Passenger<'a> = (
     &'a Progress,
     &'a Bag,
     &'a Quests,
-    &'a Pilot,
+    &'a mut Pilot,
 );
 fn transfer(
     mut t: ResMut<Travel>,
@@ -289,19 +316,21 @@ fn transfer(
     menu: Res<crate::settings::Menu>,
 ) {
     let Some(s) = t.request else { return };
-    let (c, mut h, mut v, p, b, q, pilot) = actor.into_inner();
+    let (c, mut h, mut v, p, b, q, mut pilot) = actor.into_inner();
     if !v.map || panels.blocks() || menu.blocks_game() {
         t.cancel();
         return;
     }
+    let invalid_departure = !t.tour
+        && (t.source != Some(v.scene)
+            || !Point::at(v.scene).is_some_and(|a| a.near(v.position(&h)))
+            || !h.grounded
+            || h.combat.swing.is_some()
+            || h.recall.ticks > 0
+            || pilot.enabled());
     if t.blocked(s).is_some()
-        || t.source != Some(v.scene)
-        || !Point::at(v.scene).is_some_and(|a| a.near(v.position(&h)))
-        || !h.grounded
+        || invalid_departure
         || h.combat.life <= 0
-        || h.combat.swing.is_some()
-        || h.recall.ticks > 0
-        || pilot.enabled()
         || p.level < s.home().coach_level()
         || s == Scene::Field(Region::Gorge) && !q.north_open()
     {
@@ -343,6 +372,11 @@ fn transfer(
             panels.notify(error);
             return;
         }
+    }
+    // Stop an ongoing patrol only after a successful tour transfer. Relocation
+    // also clears the old attack and recall without resetting life or cooldowns.
+    if t.tour && pilot.enabled() {
+        pilot.stop("巡览传送，已停止挂机");
     }
     h.relocate(match region {
         Some(r) => Hero::field(r, pos),
@@ -561,9 +595,9 @@ fn prepared_passage_is_atomic_and_cancelable() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-#[test]
-fn tour_visits_every_playable_destination_with_a_fresh_temporary_hero() {
-    use crate::{input, progression::MAX_LEVEL, save, terrain, town};
+#[cfg(test)]
+fn tour_app() -> (App, Entity) {
+    use crate::{input, save, terrain, town};
     let mut app = crate::tests::simulation();
     app.add_plugins(input::LocalControls)
         .init_resource::<ButtonInput<KeyCode>>()
@@ -578,6 +612,13 @@ fn tour_visits_every_playable_destination_with_a_fresh_temporary_hero() {
         app.update();
     }
     let id = app.world().resource_entity::<LocalPlayer>().unwrap();
+    (app, id)
+}
+
+#[test]
+fn tour_visits_every_playable_destination_with_a_fresh_temporary_hero() {
+    use crate::progression::MAX_LEVEL;
+    let (mut app, id) = tour_app();
     let actor = app.world().entity(id);
     let progress = actor.get::<Progress>().unwrap();
     assert_eq!(actor.get::<Character>().unwrap().name, "隼");
@@ -619,4 +660,113 @@ fn tour_visits_every_playable_destination_with_a_fresh_temporary_hero() {
         assert_eq!(session.snapshot().city, point.scene.home());
         assert_eq!(session.snapshot().discovery, Discovery::tour());
     }
+}
+
+#[test]
+fn only_tour_can_leave_mid_attack_away_from_a_marker() {
+    let (mut app, id) = tour_app();
+    let dest = Scene::Field(Region::Palace);
+    let start = Scene::Town;
+    let mut h = app.world_mut().get_mut::<Hero>(id).unwrap();
+    h.relocate(Hero::in_town(crate::town::SPAWN));
+    let hp = h.combat.life - 5;
+    h.combat.life = hp;
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::Space);
+    keys.press(KeyCode::KeyJ);
+    app.update();
+    let hero = app.world().get::<Hero>(id).unwrap();
+    assert!(!hero.grounded && hero.combat.swing.is_some());
+    assert!(!Point::at(start).unwrap().near(Visit::local(hero)));
+    let cooldown = hero.combat.cooldown;
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.reset_all();
+    keys.press(KeyCode::KeyM);
+    app.update();
+    assert!(app.world().get::<Visit>(id).unwrap().map);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
+
+    // An identical profile in normal play does not confer tour privileges.
+    let snapshot = app.world().resource::<Session>().snapshot();
+    let mut normal = Travel::default();
+    normal.restore(&snapshot);
+    normal.level = snapshot.progress.level;
+    normal.north = snapshot.quests.north_open();
+    normal.request(dest);
+    assert!(!normal.pending());
+    normal.source = Some(start);
+    normal.tick(true);
+    normal.request(dest);
+    assert!(!normal.pending());
+    // Even if conditions change after the original confirmation, the
+    // pre-transfer check still rejects leaving an invalid source.
+    normal.combat = 0;
+    normal.request(dest);
+    assert!(normal.pending());
+    normal.prepared = Some(dest);
+    let tour = app.world_mut().remove_resource::<Travel>().unwrap();
+    app.insert_resource(normal);
+    app.update();
+    assert_eq!(app.world().get::<Visit>(id).unwrap().scene, start);
+    assert!(!app.world().resource::<Travel>().pending());
+
+    app.insert_resource(tour);
+    let mut travel = app.world_mut().resource_mut::<Travel>();
+    travel.tick(true);
+    travel.request(Scene::Court(42));
+    assert!(!travel.pending());
+    travel.request(dest);
+    assert!(travel.pending());
+    app.update();
+    assert_eq!(app.world().get::<Visit>(id).unwrap().scene, start);
+    app.world_mut().resource_mut::<Travel>().prepared = Some(dest);
+    app.update();
+    let visit = app.world().get::<Visit>(id).unwrap();
+    let h = app.world().get::<Hero>(id).unwrap();
+    assert_eq!(visit.scene, dest);
+    assert!(!visit.map && h.combat.swing.is_none() && h.combat.wave.is_none());
+    assert_eq!(h.combat.life, hp);
+    assert!(
+        h.combat
+            .cooldown
+            .iter()
+            .zip(cooldown)
+            .all(|(&after, before)| after == before.saturating_sub(1))
+    );
+}
+
+#[test]
+fn tour_can_open_the_map_from_a_court_and_cancel_before_leaving() {
+    let (mut app, id) = tour_app();
+    let scene = app.world_mut().resource_mut::<Arenas>().enter(true);
+    app.world_mut().entity_mut(id).insert((
+        Visit {
+            scene,
+            court_origin: City::Beiming,
+            ..default()
+        },
+        Hero::default(),
+    ));
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyM);
+    app.update();
+    assert!(app.world().get::<Visit>(id).unwrap().map);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
+    let mut travel = app.world_mut().resource_mut::<Travel>();
+    travel.request(Scene::Field(Region::Gorge));
+    assert!(travel.pending());
+    travel.cancel();
+    app.update();
+    assert_eq!(app.world().get::<Visit>(id).unwrap().scene, scene);
+    app.world_mut()
+        .resource_mut::<Travel>()
+        .request(Scene::Beiming);
+    app.update();
+    assert_eq!(app.world().get::<Visit>(id).unwrap().scene, Scene::Beiming);
 }

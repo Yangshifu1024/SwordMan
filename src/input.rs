@@ -196,6 +196,7 @@ impl Keyboard {
 #[derive(SystemParam)]
 pub struct ClientState<'w, 's> {
     controls: ResMut<'w, Controls>,
+    travel: Option<Res<'w, crate::waypoints::Travel>>,
     halt: Option<ResMut<'w, Halt>>,
     menu: ResMut<'w, Menu>,
     login: Option<Res<'w, crate::login::Login>>,
@@ -249,7 +250,11 @@ pub fn read_keys(
     // Map and menu are local UI. They must respond even on a frame with no tick.
     if focused
         && !blocked
-        && !matches!(visit.scene, crate::scene::Scene::Court(_))
+        && (!matches!(visit.scene, crate::scene::Scene::Court(_))
+            || client
+                .travel
+                .as_deref()
+                .is_some_and(crate::waypoints::Travel::is_tour))
         && (keys.just_pressed(settings.extra[9]) || visit.map && keys.just_pressed(KeyCode::Escape))
     {
         visit.map = !visit.map;

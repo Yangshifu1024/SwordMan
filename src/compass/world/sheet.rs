@@ -4,6 +4,7 @@ use paper::{ACTIVE, Canvas, DARK, GOLD, INK, JADE, LINE, MUTED, PAPER, RED};
 fn name(scene: Scene) -> &'static str {
     match scene {
         Scene::Field(r) => r.name(),
+        Scene::Court(_) => "演武场",
         _ => scene.home().name(),
     }
 }
@@ -71,7 +72,9 @@ impl View {
                     90.,
                     13.,
                     if known { JADE } else { GOLD },
-                    if known {
+                    if travel.is_tour() {
+                        "地图巡览   ·   随时传送"
+                    } else if known {
                         "已开通   ·   脱战后靠近可传送"
                     } else {
                         "已到访   ·   靠近路标开通"
@@ -80,14 +83,16 @@ impl View {
             }
             (right - 329., 14.)
         };
-        button(ui, [x, y, 86., 32.], "区域图", !world, Action::Regional);
-        button(
-            ui,
-            [x + 91., y, 106., 32.],
-            &format!("世界图  {switch}"),
-            world,
-            Action::World,
-        );
+        if !matches!(self.at, Scene::Court(_)) {
+            button(ui, [x, y, 86., 32.], "区域图", !world, Action::Regional);
+            button(
+                ui,
+                [x + 91., y, 106., 32.],
+                &format!("世界图  {switch}"),
+                world,
+                Action::World,
+            );
+        }
         button(
             ui,
             [x + 202., y, 127., 32.],
@@ -205,7 +210,9 @@ impl View {
             );
             ui.text(628., 268., 14., PAPER, format!("安全点   {}", city.name()));
         } else {
-            let from = if self.at.home() != city {
+            let from = if travel.is_tour() {
+                format!("巡览直达    {}", p.name)
+            } else if self.at.home() != city {
                 format!("{}  →  驿车至{}", self.at.home().name(), city.name())
             } else if let Scene::Field(current) = self.at
                 && p.scene != self.at
@@ -216,7 +223,7 @@ impl View {
             };
             ui.text(628., 242., 14., PAPER, from);
             let route = match p.scene {
-                Scene::Field(r) if self.at != p.scene => {
+                Scene::Field(r) if self.at != p.scene && !travel.is_tour() => {
                     let gate = r.gate();
                     format!("入口  ({:.0}, {:.0})  →  {}", gate.x, gate.y, r.name())
                 }
@@ -267,7 +274,16 @@ impl View {
                 Action::Confirm,
             );
         } else {
-            ui.center([623., 328., 204., 34.], 14., JADE, "已脱战   ·   可传送");
+            ui.center(
+                [623., 328., 204., 34.],
+                14.,
+                JADE,
+                if travel.is_tour() {
+                    "地图巡览   ·   随时传送"
+                } else {
+                    "已脱战   ·   可传送"
+                },
+            );
             button(
                 ui,
                 [628., 373., 194., 37.],

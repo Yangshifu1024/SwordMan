@@ -171,7 +171,7 @@ fn update(
 
     for (role, mut text, mut color) in &mut labels {
         let (content, tint) = match role {
-            Line::Region if matches!(scene, Scene::Court(_)) => {
+            Line::Region if matches!(scene, Scene::Court(_)) && !travel.is_tour() => {
                 (format!("{map}     ·     ↑ 北"), GOLD)
             }
             Line::Region => (

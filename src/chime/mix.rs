@@ -6,6 +6,9 @@ use super::{
 };
 use std::sync::mpsc::Receiver;
 
+// Attenuate only repeated footfalls, before the user effects level and limiter.
+const FOOTSTEP_GAIN: f32 = 0.30;
+
 // tools/bake-foley.py writes canonical 44-byte WAV headers followed by 24 kHz
 // mono PCM16. Include the same bytes on desktop and Web. No startup decoding.
 macro_rules! bank {
@@ -164,6 +167,7 @@ impl Mixer {
                 if let Some(sample) = v.next(step) {
                     match v.cue {
                         Confirm | Open | Sand | Level => ui += sample,
+                        StepStone | StepEarth | StepSnow => fx += sample * FOOTSTEP_GAIN,
                         _ => fx += sample,
                     }
                 } else {
@@ -214,6 +218,27 @@ mod tests {
                     assert!(peak(&frames[2160..2400]) > 0.09);
                     assert!(peak(&frames[frames.len() - 480..]) < 0.007);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn only_footsteps_are_at_thirty_percent_before_the_limiter() {
+        let mut mixer = Mixer::new();
+        mixer.apply(Message::Levels([0, 0, 45, 35]));
+        for &cue in CUES {
+            let level = match cue {
+                StepStone | StepEarth | StepSnow => 0.30 * 0.45,
+                Confirm | Open | Sand | Level => 0.35,
+                _ => 0.45,
+            };
+            for wav in cue.takes() {
+                mixer.apply(Message::Trigger(cue));
+                for &frame in wav[44..].as_chunks::<2>().0 {
+                    let expected = (pcm(frame) * level).tanh();
+                    assert!((mixer.sample(1.) - expected).abs() < 1e-6, "{cue:?}");
+                }
+                assert_eq!(mixer.sample(1.), 0.);
             }
         }
     }

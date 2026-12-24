@@ -158,7 +158,7 @@ pub(crate) fn navigate(
     if recording.is_none() && !window.focused
         || menu.blocks_game()
         || panels.blocks()
-        || matches!(visit.scene, Scene::Court(_))
+        || matches!(visit.scene, Scene::Court(_)) && !travel.is_tour()
     {
         return;
     }
@@ -196,6 +196,10 @@ pub(crate) fn navigate(
         return;
     };
     if travel.pending() && action != Action::Close {
+        return;
+    }
+    if matches!(visit.scene, Scene::Court(_)) && matches!(action, Action::Regional | Action::World)
+    {
         return;
     }
     if action == Action::Confirm
@@ -260,6 +264,10 @@ fn draw(
             page.set_if_neq(Page::default());
         }
         return;
+    }
+    if travel.is_tour() && matches!(visit.scene, Scene::Court(_)) && page.target.is_none() {
+        // Courts have no regional atlas or point of their own.
+        page.target = Some(visit.home().scene());
     }
     let view = View {
         screen: window.resolution.size(),
