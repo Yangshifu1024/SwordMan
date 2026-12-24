@@ -6,7 +6,7 @@ use sites::Site;
 
 impl Region {
     pub(crate) fn expanded(self) -> bool {
-        false
+        self == Self::Chama
     }
     pub(crate) fn population(self) -> usize {
         if self.expanded() {
@@ -144,7 +144,7 @@ fn regular(r: Region, site: &Site, i: usize, kinds: &[Kind]) -> Kind {
         .unwrap_or(fallback)
 }
 
-pub(super) fn populate(r: Region) -> Arena {
+pub(crate) fn populate(r: Region) -> Arena {
     let sites = sites::camps(r);
     let (enhanced, quota, _) = r.roster();
     let mut a = Arena::default();

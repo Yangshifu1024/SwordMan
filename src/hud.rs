@@ -557,10 +557,18 @@ fn update(
             }
             Field::Guide if let Some(r) = region => {
                 let pos = (h.feet(1.) - r.origin()).xz();
-                if let Some(boss) = arena.mobs.iter().find(|m| {
-                    m.kind.is_boss() && m.hp > 0 && m.pos.distance_squared(h.feet(1.)) < 144.
-                }) {
-                    if boss.windup > 0 || boss.slash > 0 {
+                if let Some(boss) = duel::engaged(arena, h.feet(1.)) {
+                    if boss.kind.is_leader() && (boss.windup > 0 || boss.slash > 0) {
+                        use crate::wild::species::Area;
+                        let hint = match boss.attack().area {
+                            Area::Lane(_) => "向侧面闪避",
+                            Area::Ring(_) => "避开圆环",
+                            Area::Drop(_) => "离开落点",
+                            Area::Sector(deg) if deg < 300. => "绕至身后",
+                            Area::Sector(_) => "退至圈外",
+                        };
+                        format!("{}   ·   {hint}", boss.leader_cue())
+                    } else if boss.windup > 0 || boss.slash > 0 {
                         boss.sequence.pattern.cue().into()
                     } else {
                         "留意红色预警    ·    避开后反击".into()

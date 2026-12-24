@@ -219,9 +219,6 @@ impl Home {
     fn choose(self, actors: &[Target<'_>], mobs: &[Demon], phase: f32) -> Option<Vec2> {
         // A blocked point stays pending. Never replace another life or warp a
         // player just to satisfy the nominal population count.
-        if self.leader || self.region.expanded() {
-            return self.valid(self.pos, actors, mobs).then_some(self.pos);
-        }
         (0..25)
             .map(|i| {
                 let radius = 1.45 * ((i + 7) / 8) as f32;
@@ -487,7 +484,12 @@ impl Population {
             home.wait -= 1;
             if home.wait == 0 {
                 let phase = self.random() as f32 / u32::MAX as f32 * TAU;
-                if let Some(point) = home.choose(targets, mobs, phase) {
+                let spawn = if home.leader || self.region.expanded() {
+                    home.valid(home.pos, targets, mobs).then_some(home.pos)
+                } else {
+                    home.choose(targets, mobs, phase)
+                };
+                if let Some(point) = spawn {
                     mobs[i] = home.spawn(point, m.kind, m.level, 18);
                     continue;
                 }
@@ -736,8 +738,8 @@ mod tests {
     }
 
     #[test]
-    fn chama_has_the_planned_ninety_ordinary_and_three_elite_homes() {
-        let arena = Arena::wild(Region::Chama);
+    fn legacy_chama_had_ninety_ordinary_and_three_elite_homes() {
+        let arena = Arena::legacy(Region::Chama);
         let mut counts = [0; 8];
         let mut elites = Vec::new();
         for m in &arena.mobs {
@@ -825,10 +827,10 @@ mod tests {
         pop.prepare(&mut arena.mobs, std::slice::from_ref(&hero));
         assert_eq!(
             arena.mobs.iter().filter(|m| m.can_target(hero.pos)).count(),
-            2
+            8
         );
-        assert!((2..93).contains(&pop.full_ai));
-        assert!(pop.visible >= 2 && pop.visible <= pop.full_ai);
+        assert!((8..289).contains(&pop.full_ai));
+        assert!(pop.visible >= 8 && pop.visible <= pop.full_ai);
         let before = arena.mobs[0].pos;
         arena.mobs[0].pos.x += 3.;
         hero.pos = origin + vec3(65., 0., 128.);
@@ -895,7 +897,7 @@ mod tests {
         let m = arena.mobs.last().unwrap();
         assert_ne!(old, m.id());
         assert_eq!(m.hp, m.max);
-        assert_eq!(arena.remaining(), 93);
+        assert_eq!(arena.remaining(), 289);
     }
 
     #[test]
@@ -919,6 +921,6 @@ mod tests {
 #[cfg(test)]
 mod baseline;
 #[cfg(test)]
-mod survey;
-#[cfg(test)]
 mod site_checks;
+#[cfg(test)]
+mod survey;

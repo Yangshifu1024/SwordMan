@@ -37,7 +37,10 @@ const SOUTH: &[Vec2] = &[
     vec2(-73., 56.),
     vec2(-78., 61.),
     vec2(-68., 72.),
+    // Use the same terrace opening as the pure hunting route.
+    vec2(-57., 84.),
     vec2(-52., 81.),
+    vec2(-57., 84.),
     vec2(-68., 72.),
     vec2(-73., 56.),
     vec2(-61., 48.),
@@ -72,9 +75,9 @@ impl Patrol {
             Region::Chama => {
                 let last = match level {
                     1..=3 => 4,
-                    4..=6 => 11,
-                    7..=14 => 20,
-                    _ if q.needs_cargo() => 20,
+                    4..=6 => 12,
+                    7..=14 => 22,
+                    _ if q.needs_cargo() => 22,
                     _ => SOUTH.len() - 1,
                 };
                 (SOUTH, 3, last)

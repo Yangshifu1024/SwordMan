@@ -1002,7 +1002,7 @@ fn town_gates_enter_real_fields_collect_and_recall_without_resetting_spawns() {
     }
     stand(&mut app, Region::Chama.gate());
     advance(&mut app, 1, &[KeyE]);
-    assert_eq!(mobs(&app).len(), 93);
+    assert_eq!(mobs(&app).len(), 289);
     let target = mobs(&app)[0].pos;
     let id = mobs(&app)[0].id();
     // Position at the first cart. Run the actual 60 Hz controller against Avian's floor.

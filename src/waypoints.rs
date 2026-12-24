@@ -183,6 +183,9 @@ impl Travel {
             _ => self.discovery.cities.contains(&s.home()),
         }
     }
+    pub(crate) fn knows_territory(&self, r: Region) -> bool {
+        r.expanded() && self.discovery.territories.contains(&r)
+    }
     pub fn blocked(&self, s: Scene) -> Option<&'static str> {
         if Point::at(s).is_none() {
             return Some("此处未开放");

@@ -339,19 +339,26 @@ fn proactive_targeting_accepts_ten_levels_below_but_not_eleven() {
     // Keep the real level-one wolf pack; outside its 5.8 m alert and within
     // the 10 m hunt radius only the pilot can initiate this engagement.
     for (level, label) in [(11, "ten"), (12, "eleven")] {
-        let mut run = Hunt::start(label, Region::Chama, vec2(-20., 42.), level, Bag::default());
+        let mut run = Hunt::start(
+            label,
+            Region::Chama,
+            vec2(-20., 39.5),
+            level,
+            Bag::default(),
+        );
         let scene = run.scene();
         let pos = run.get::<Hero>().feet(1.);
         let mut arenas = run.app.world_mut().resource_mut::<Arenas>();
         let arena = arenas.get_mut(scene);
         arena.mobs.retain(|m| m.level == 1);
         assert!(!arena.mobs.is_empty());
-        assert!(
-            arena
-                .mobs
-                .iter()
-                .all(|m| (5.8..10.).contains(&pos.distance(m.pos)))
-        );
+        // The nearest of eight wolves is huntable. None can alert its pack first.
+        let nearest = arena
+            .mobs
+            .iter()
+            .map(|m| pos.distance(m.pos))
+            .fold(f32::INFINITY, f32::min);
+        assert!((5.8..10.).contains(&nearest), "nearest wolf at {nearest} m");
         if level == 11 {
             run.until(600, |s| s.pilot().stats.kills > 0);
             assert!(run.pilot().stats.xp > 0);

@@ -11,6 +11,8 @@ pub fn beast(k: Kind) -> bool {
     matches!(
         k,
         Wolf | Fox
+            | FrostFang
+            | PackFang
             | WolfKing
             | Beast
             | Tusk

@@ -42,7 +42,8 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
             BackgroundColor(Color::srgb_u8(12, 32, 39)),
         ));
     }
-    for i in 0..=label_count() {
+    // One road marker, one dynamic leader territory and the authored stops.
+    for i in 0..label_count() + 2 {
         let stem = cmd
             .spawn((
                 Stem,
@@ -228,8 +229,10 @@ impl FieldLabels {
         self.0.clear();
         self.0.extend([
             player.inflate(2.),
-            Rect::new(x - 124. * unit, 0., x + 124. * unit, 49. * unit),
-            Rect::new(x - 100. * unit, y - 112. * unit, x + 100. * unit, y),
+            Rect::new(0., 0., 286. * unit, 112. * unit),
+            Rect::new(x - 202. * unit, 0., x + 202. * unit, 49. * unit),
+            Rect::new(screen.x - 350. * unit, 0., screen.x, 121. * unit),
+            Rect::new(x - 165. * unit, y - 112. * unit, x + 165. * unit, y),
             Rect::new(0., y - 76. * unit, screen.x, y),
         ]);
     }
@@ -238,11 +241,24 @@ impl FieldLabels {
         let base = anchor - size * 0.5;
         let bounds = (screen - size).max(Vec2::ZERO);
         let mut pos = base.clamp(Vec2::ZERO, bounds);
-        for row in [0., 1., -1., 2., -2., 3., -3.] {
-            let p = (base + Vec2::Y * row * 25.).clamp(Vec2::ZERO, bounds);
-            let rect = Rect::from_corners(p, p + size);
-            if self.0.iter().all(|other| other.intersect(rect).is_empty()) {
-                pos = p;
+        // At the sealed courts several labels lie on a single north/south
+        // axis just above the hotbar. Allow a second column on either side.
+        let mut cost = f32::INFINITY;
+        for col in [0., 1., -1., 2., -2.] {
+            for row in [0., 1., -1., 2., -2., 3., -3., 4., -4., 5., -5., 6., -6.] {
+                let p = (base + vec2(col * (size.x + 5.), row * 25.)).clamp(Vec2::ZERO, bounds);
+                let distance = p.distance_squared(base);
+                if distance >= cost {
+                    continue;
+                }
+                let rect = Rect::from_corners(p, p + size);
+                if self.0.iter().all(|other| other.intersect(rect).is_empty()) {
+                    pos = p;
+                    cost = distance;
+                    break;
+                }
+            }
+            if cost == 0. {
                 break;
             }
         }
@@ -257,10 +273,14 @@ pub(super) fn landscape(
     player: Single<(&Hero, &Visit, &Character), With<LocalPlayer>>,
     mut layout: Local<FieldLabels>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
-    panels: Res<crate::panels::Panels>,
-    mut labels: Query<(&Stop, &mut Text, &mut Node)>,
+    (panels, travel, arenas): (
+        Res<crate::panels::Panels>,
+        Res<crate::waypoints::Travel>,
+        Res<crate::scene::Arenas>,
+    ),
+    mut labels: Query<(&Stop, &mut Text, &mut Node, &mut BackgroundColor)>,
     mut sides: Query<(&Border, &mut Node), Without<Stop>>,
-    mut stems: Query<&mut Node, StemFilter>,
+    mut stems: Query<(&mut Node, &mut UiTransform), StemFilter>,
 ) {
     let (cam, tr) = *camera;
     let (hero, player, actor) = player.into_inner();
@@ -289,16 +309,24 @@ pub(super) fn landscape(
             node.display = Display::None;
         }
     }
-    for (Stop(i, stem), mut label, mut node) in &mut labels {
-        let mut stem = stems.get_mut(*stem).unwrap();
+    let den = region.and_then(|r| {
+        crate::compass::Territory::known(player.scene, &travel, &arenas).map(|t| {
+            (
+                format!("首领   {}", t.label()),
+                crate::wild::sites::leader(r),
+            )
+        })
+    });
+    for (Stop(i, stem), mut label, mut node, mut background) in &mut labels {
+        let (mut stem, mut rotation) = stems.get_mut(*stem).unwrap();
         if stem.display != Display::None {
             stem.display = Display::None;
         }
         let dest = if let Some(r) = region {
-            let field = if *i == 0 {
-                crate::waypoints::Point::at(player.scene).map(|p| (p.name, p.pos))
-            } else {
-                stop(r, *i - 1)
+            let field = match *i {
+                0 => crate::waypoints::Point::at(player.scene).map(|p| (p.name, p.pos)),
+                1 => den.as_ref().map(|(label, pos)| (label.as_str(), *pos)),
+                n => stop(r, n - 2),
             };
             field.map(|(n, p)| (n, r.origin() + at(p.x, p.y), *i == 0))
         } else if player.map
@@ -318,8 +346,23 @@ pub(super) fn landscape(
             && let Ok(p) = cam.world_to_viewport(tr, pos)
         {
             node.display = Display::Flex;
+            if *i == 1 {
+                background.set_if_neq(BackgroundColor(if region.is_some() {
+                    Color::srgb_u8(103, 42, 27)
+                } else {
+                    Color::srgba_u8(8, 29, 32, 221)
+                }));
+            }
             let size = vec2(
-                12. + 13. * name.chars().count() as f32 + if mark { 18. } else { 0. },
+                12. + name
+                    .chars()
+                    .map(|c| match c {
+                        ' ' | '.' | ':' => 4.,
+                        c if c.is_ascii() => 8.,
+                        _ => 13.,
+                    })
+                    .sum::<f32>()
+                    + if mark { 18. } else { 0. },
                 22.,
             );
             let pos = if region.is_some() {
@@ -331,13 +374,18 @@ pub(super) fn landscape(
             node.top = px(pos.y);
             // A label displaced around another tag or the HUD still points
             // to its true location. Keep these lines behind the HUD.
-            let edge = p.y.clamp(pos.y, pos.y + size.y);
-            let length = (p.y - edge).abs();
+            let edge = p.clamp(pos, pos + size);
+            let delta = edge - p;
+            let length = delta.length();
             if length > 1. {
+                let middle = p.midpoint(edge);
                 stem.display = Display::Flex;
-                stem.left = px(p.x.round() - 1.);
-                stem.top = px(p.y.min(edge));
+                stem.left = px(middle.x.round() - 1.);
+                stem.top = px(middle.y - length * 0.5);
                 stem.height = px(length);
+                rotation.set_if_neq(UiTransform::from_rotation(Rot2::radians(
+                    (-delta.x).atan2(delta.y),
+                )));
             }
             if mark {
                 label.set_if_neq(Text::new(format!("◆ {name}")));
@@ -366,13 +414,21 @@ fn map_labels_follow_the_authored_stops_without_spilling_into_another_map() {
 
 #[test]
 fn elite_and_boss_markers_match_their_actual_encounters() {
+    use crate::wild::Kind::{AxeChief, Boss, Claw, Warden};
     for region in [Region::Pine, Region::Reed, Region::Gorge] {
         let stops = crate::terrain::stops(region);
         assert!(!stops.is_empty(), "no map labels for {region:?}");
         let arena = crate::enemy::Arena::wild(region);
         let mut elites = 0;
         let mut boss_found = false;
-        for enemy in arena.mobs.iter().filter(|m| m.elite()) {
+        // These are the authored story pins. New deputies have no static pin,
+        // and a leader territory appears only as the dynamic label above.
+        for enemy in arena
+            .mobs
+            .iter()
+            .filter(|m| matches!(m.kind, AxeChief | Claw | Warden | Boss))
+        {
+            assert!(enemy.elite());
             elites += 1;
             let point = (enemy.pos - region.origin()).xz();
             assert!(
@@ -385,11 +441,8 @@ fn elite_and_boss_markers_match_their_actual_encounters() {
                 assert!(point.distance(crate::wild::BOSS_HOME) < 0.1);
             }
         }
-        assert!(elites > 0);
+        assert_eq!(elites, if region == Region::Gorge { 4 } else { 1 });
         assert_eq!(boss_found, region == Region::Gorge);
-        if region == Region::Gorge {
-            assert_eq!(elites, 4);
-        }
     }
 }
 
@@ -410,6 +463,29 @@ fn field_names_avoid_long_player_tags_and_the_map_controls() {
                     .all(|r| r.intersect(rect).is_empty())
             );
             assert!(rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(screen).all());
+        }
+    }
+}
+
+#[test]
+fn a_crowded_court_keeps_the_boss_marker_above_the_action_bar() {
+    for screen in [vec2(960., 540.), vec2(1152., 648.), vec2(1920., 1080.)] {
+        let mut layout = FieldLabels::default();
+        let gate = screen * vec2(0.5, 0.83);
+        layout.begin(screen, player_tag(gate, screen, "临渊"));
+        for size in [
+            vec2(183., 22.),
+            vec2(38., 22.),
+            vec2(64., 22.),
+            vec2(64., 22.),
+        ] {
+            let pos = layout.pin(screen, gate, size);
+            let rect = Rect::from_corners(pos, pos + size);
+            assert!(
+                layout.0[..layout.0.len() - 1]
+                    .iter()
+                    .all(|r| r.intersect(rect).is_empty())
+            );
         }
     }
 }

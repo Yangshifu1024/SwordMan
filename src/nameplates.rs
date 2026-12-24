@@ -82,7 +82,7 @@ impl Label {
                 m.kind.name()
             },
             level: m.level,
-            rank: if m.kind.is_boss() {
+            rank: if m.kind.is_boss() || m.kind.is_leader() {
                 Rank::Boss
             } else if m.elite() {
                 Rank::Elite
@@ -347,7 +347,11 @@ mod tests {
             for mut mob in Arena::wild(region).mobs {
                 let label = Label::enemy(&mob).unwrap();
                 assert_eq!((label.name, label.level), (mob.kind.name(), mob.level));
-                assert!(matches!(label.rank, Rank::Boss | Rank::Elite) == mob.elite());
+                assert_eq!(
+                    matches!(label.rank, Rank::Boss),
+                    mob.kind.is_boss() || mob.kind.is_leader()
+                );
+                assert_eq!(matches!(label.rank, Rank::Boss | Rank::Elite), mob.elite());
                 mob.hp = 0;
                 assert!(Label::enemy(&mob).is_none());
             }

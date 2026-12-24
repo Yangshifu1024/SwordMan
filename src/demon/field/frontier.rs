@@ -9,6 +9,7 @@ use std::f32::consts::TAU;
 
 mod canyon;
 mod dunes;
+pub(in crate::demon) mod leader;
 pub(in crate::demon) mod north;
 mod sun;
 mod sun_lord;
@@ -31,7 +32,7 @@ pub(super) fn draw(s: &mut Stonework, k: Kind, part: Part) -> bool {
         SandRam | Blowgun | DuneChief => dunes::draw(s, k, part),
         BronzeGuard | SunMirror | SealKeeper => sun::draw(s, k, part),
         SunLord => sun_lord::draw(s, part),
-        _ => return north::draw(s, k, part),
+        _ => return north::draw(s, k, part) || leader::draw(s, k, part, false),
     }
     true
 }

@@ -239,6 +239,7 @@ struct View {
     key: KeyCode,
     pending: bool,
     blocked: Option<&'static str>,
+    territory: Option<super::Territory>,
 }
 
 type Actor<'a> = (&'a Visit, &'a Character, &'a Progress, &'a Quests);
@@ -250,7 +251,12 @@ fn draw(
     (panels, menu, settings): (Res<Panels>, Res<Menu>, Res<Settings>),
     (window, player): (Single<&Window>, Single<Actor, With<LocalPlayer>>),
     overlay: Single<Root, With<Overlay>>,
-    (assets, relief, travel): (SheetAssets, Res<Relief>, Res<Travel>),
+    (assets, relief, travel, arenas): (
+        SheetAssets,
+        Res<Relief>,
+        Res<Travel>,
+        Res<crate::scene::Arenas>,
+    ),
     mut last: Local<Option<View>>,
 ) {
     let (entity, mut node, mut tint) = overlay.into_inner();
@@ -280,6 +286,9 @@ fn draw(
         key: settings.extra[9],
         pending: travel.pending(),
         blocked: page.target.and_then(|s| travel.blocked(s)),
+        territory: page
+            .target
+            .and_then(|s| super::Territory::known(s, &travel, &arenas)),
     };
     if view.screen.min_element() <= 0. || last.as_ref() == Some(&view) {
         return;

@@ -1,5 +1,6 @@
 //! A north-up local chart. Static roads and live markers share map-local
 //! metres, with a single texture instead of one UI entity per enemy.
+pub(crate) mod preview;
 mod world;
 use crate::{
     character::LocalPlayer,
@@ -27,6 +28,39 @@ const GOLD: Color = Color::srgb_u8(254, 216, 146);
 const JADE: Color = Color::srgb_u8(110, 240, 219);
 const GREEN: Color = Color::srgb_u8(135, 255, 148);
 const PAPER: Color = Color::srgb_u8(240, 238, 212);
+
+/// Both charts present the same simulation state, even when the field has
+/// never been instantiated in this session. The atlas freezes game time.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Territory {
+    region: Region,
+    seconds: u16,
+}
+
+impl Territory {
+    pub(crate) fn known(
+        scene: Scene,
+        travel: &crate::waypoints::Travel,
+        arenas: &Arenas,
+    ) -> Option<Self> {
+        let Scene::Field(region) = scene else {
+            return None;
+        };
+        travel.knows_territory(region).then(|| Self {
+            region,
+            seconds: arenas.leader_wait(region).div_ceil(60),
+        })
+    }
+
+    pub(crate) fn label(self) -> String {
+        let (kind, level) = self.region.leader();
+        let name = kind.name();
+        match self.seconds {
+            0 => format!("{name}  Lv.{level}   存活"),
+            n => format!("{name}  Lv.{level}   {}:{:02}", n / 60, n % 60),
+        }
+    }
+}
 
 #[derive(Component)]
 struct Compass;
@@ -497,7 +531,12 @@ impl<'a> Map<'a> {
                 continue;
             }
             let p = self.point(mob.pos.xz() - origin(self.scene));
-            if mob.elite() {
+            if mob.kind.is_leader() {
+                self.diamond(p, 8, DARK);
+                self.diamond(p, 7, BRASS);
+                self.diamond(p, 5, DARK);
+                self.diamond(p, 3, 0xff4a54);
+            } else if mob.elite() {
                 self.diamond(p, 6, DARK);
                 self.diamond(p, 5, BRASS);
                 self.diamond(p, 3, 0xff4a54);
@@ -616,6 +655,36 @@ fn surface(scene: Scene, p: Vec2) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leader_chart_hides_unexplored_dens_and_rounds_the_last_tick_up() {
+        use crate::{
+            save::Profile,
+            waypoints::{Discovery, Travel},
+        };
+        let mut travel = Travel::for_tour();
+        travel.restore(&Profile {
+            discovery: Discovery::tour(),
+            ..default()
+        });
+        let mut arenas = Arenas::default();
+        for r in Region::ALL.into_iter().filter(|r| r.expanded()) {
+            let scene = Scene::Field(r);
+            assert!(Territory::known(scene, &Travel::default(), &arenas).is_none());
+            let (kind, level) = r.leader();
+            for (ticks, state) in [(18000, "5:00"), (61, "0:02"), (1, "0:01"), (0, "存活")] {
+                let waits = if ticks > 0 {
+                    crate::scene::LeaderWaits::from([(r, ticks)])
+                } else {
+                    default()
+                };
+                arenas.restore_leaders(&waits);
+                let label = Territory::known(scene, &travel, &arenas).unwrap().label();
+                assert!(label.contains(kind.name()) && label.contains(&format!("Lv.{level}")));
+                assert!(label.ends_with(state));
+            }
+        }
+    }
 
     #[test]
     fn bearing_is_north_up_at_the_edge_and_at_full_range() {

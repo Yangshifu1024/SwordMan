@@ -149,13 +149,23 @@ fn buffers(scene: Scene, mobs: &[Demon]) -> impl Iterator<Item = Buffer> + '_ {
                 .filter(|m| {
                     m.hp > 0
                         && m.protected_pack()
-                        && (!m.home.is_some_and(|h| h.guarded) || m.home.is_some_and(|h| h.chase))
+                        && !m
+                            .home
+                            .is_some_and(|h| h.guarded && h.destination() == m.pos.xz())
                 })
                 .map(move |m| Buffer {
                     pos: m.pos.xz() - origin,
                     radius: 6.8,
                 }),
         )
+}
+
+// A hunt may evaluate dozens of nearby candidates on the same tick.
+// Resolve the live threats once, always discarding them before the next tick.
+pub(super) fn exclusions(scene: Scene, mobs: &[Demon]) -> impl Fn(Vec2) -> bool {
+    let mut zones = Vec::with_capacity(14);
+    zones.extend(buffers(scene, mobs));
+    move |p| zones.iter().any(|b| b.contains(p))
 }
 
 pub(super) fn protected(scene: Scene, local: Vec2, mobs: &[Demon]) -> bool {
@@ -388,7 +398,13 @@ mod tests {
     use crate::{enemy::Arena, inventory::EnemyRank, quests::Npc};
 
     fn ordinary(r: Region, mobs: &[Demon]) -> Vec<Vec2> {
-        if let Some(camps) = terrain::camps(r) {
+        if r.expanded() {
+            wild::sites::camps(r)
+                .iter()
+                .filter(|s| !s.elite)
+                .map(|s| s.center)
+                .collect()
+        } else if let Some(camps) = terrain::camps(r) {
             camps
                 .iter()
                 .filter(|c| {
@@ -432,9 +448,14 @@ mod tests {
                 check(scene, region.entry(), p, &mobs);
                 check(scene, p, region.entry(), &mobs);
             }
-            for m in mobs.iter().filter(|m| m.elite()) {
+            for m in mobs.iter().filter(|m| m.protected_pack()) {
                 let p = m.pos.xz() - region.origin().xz();
                 assert!(plan(scene, region.entry(), p, 1., &mobs).is_none());
+                // A dead officer and all seven dead escorts still reserve the
+                // camp. Natural respawns must never strand a returning pilot.
+                if region.expanded() {
+                    assert!(protected(scene, p, &[]), "{region:?} {:?}", m.kind);
+                }
             }
             let shop = Npc::Herbalist.position();
             check(region.city(), region.gate(), shop, &[]);
@@ -559,7 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn avian_walks_all_seven_approaches_and_returns_on_eight_way_commands() {
+    fn avian_walks_every_approach_and_returns_on_eight_way_commands() {
         use crate::{
             character::{Character, CharacterId, WeaponId},
             input::{Actions, InputQueue, PlayerCommand},

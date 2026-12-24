@@ -27,6 +27,12 @@ const GROUPS: &[(&str, [Kind; 3], u16)] = &[
 ];
 
 pub fn install(app: &mut App) {
+    if std::env::args().any(|a| a == "--leader-hud") {
+        return crate::compass::preview::install(app);
+    }
+    if std::env::args().any(|a| a == "--leaders") {
+        return crate::demon::gallery::install(app);
+    }
     app.insert_resource(TimeUpdateStrategy::ManualDuration(crate::demo::interval()))
         .init_resource::<crate::demo::Recording>()
         .add_systems(

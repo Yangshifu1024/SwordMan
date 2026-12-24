@@ -1,5 +1,6 @@
 //! Faceted lacquered armour, horned helmets and articulated cleavers.
 mod field;
+pub(crate) mod gallery;
 use crate::wild::Kind::{self, *};
 use crate::{
     character::LocalPlayer, court::geometry::Stonework, movement::Hero, scene::Arenas, town::Visit,
@@ -168,6 +169,10 @@ struct ModelsByKind {
     // Stage one is the regular Puppeteer model. Both later shoulder
     // assemblies are built alongside it, never at a health threshold.
     bells: [Handle<Mesh>; 2],
+    // A second back/torso silhouette for each field leader. No new geometry,
+    // material or pipeline is allocated when the player crosses half life.
+    awakened: Vec<Option<Handle<Mesh>>>,
+    glints: [Handle<StandardMaterial>; 3],
 }
 // One immutable material for each tick of hit flash, shared across all
 // actors and armour pieces. Simultaneous hits never re-upload materials.
@@ -342,7 +347,26 @@ fn spawn(
     }
     cmd.insert_resource(armour);
     let bells = [2, 3].map(|stage| meshes.add(shared_mesh(field::frontier::north::frame(stage))));
+    let mut awakened = vec![None; models.len()];
+    for kind in Kind::FIELD.into_iter().filter(|k| k.is_leader()) {
+        awakened[kind as usize + 1] =
+            Some(meshes.add(shared_mesh(field::frontier::leader::awakened(kind))));
+    }
+    let glints = [
+        LinearRgba::rgb(0.02, 0.126, 0.204), // raised ice shield
+        LinearRgba::rgb(0.25, 0.069, 0.007), // iron furnace
+        LinearRgba::rgb(0.146, 0.104, 0.04), // weapon catches light on release
+    ]
+    .map(|emissive| {
+        mats.add(StandardMaterial {
+            emissive,
+            perceptual_roughness: 0.8,
+            ..default()
+        })
+    });
     cmd.insert_resource(ModelsByKind {
+        awakened,
+        glints,
         parts: models,
         bells,
     });
@@ -428,7 +452,13 @@ fn animate(
             continue;
         }
         let flash = (m.flash as f32 / 10.).powi(2);
-        let material = &armour.0[m.flash as usize];
+        let leader = m.kind.is_leader();
+        let awakened = leader && m.leader_phase();
+        let breathing = if leader {
+            (fixed.elapsed_secs() * 2.63).sin()
+        } else {
+            0.
+        };
         let wind = m.windup as f32 / m.charge() as f32;
         let strike = m.slash as f32 / 10.;
         let bob = 0.032 * walk.abs() - 0.085 * strike;
@@ -441,17 +471,35 @@ fn animate(
             let Ok((part, mut t, mut model, mut paint)) = parts.get_mut(child) else {
                 continue;
             };
+            let material = if m.flash > 0 || !leader {
+                &armour.0[m.flash as usize]
+            } else if matches!(part, Part::Body) && m.shielding() {
+                &models.glints[0]
+            } else if matches!(part, Part::Body) && m.kind == IronGiant && awakened {
+                &models.glints[1]
+            } else if matches!(part, Part::Arm(_)) && (matches!(m.windup, 1..=8) || m.slash > 6) {
+                &models.glints[2]
+            } else {
+                &armour.0[0]
+            };
             if paint.0 != *material {
                 paint.0 = material.clone();
             }
-            let handle = if m.kind == Puppeteer && matches!(part, Part::Body) && m.boss_phase() > 1
-            {
+            let handle = if awakened && matches!(part, Part::Body) {
+                models.awakened[kind]
+                    .as_ref()
+                    .expect("missing field leader")
+            } else if m.kind == Puppeteer && matches!(part, Part::Body) && m.boss_phase() > 1 {
                 &models.bells[usize::from(m.boss_phase() - 2)]
             } else {
                 &models.parts[kind][i]
             };
             if model.0 != *handle {
                 model.0 = handle.clone();
+            }
+            if leader {
+                t.set_if_neq(field::frontier::leader::pose(m, *part, walk, breathing));
+                continue;
             }
             if let Some(pose) = field::frontier::pose(m, *part, walk, bob, lift, strike, flash) {
                 t.set_if_neq(pose);

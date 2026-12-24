@@ -195,7 +195,18 @@ impl View {
         ui.text(628., 175., 14., JADE, state);
         ui.rect(628., 204., 194., 1., LINE);
         let (a, b) = p.grade;
-        ui.text(628., 215., 14., MUTED, format!("推荐   Lv.{a}–{b}"));
+        if let Some(territory) = self.territory {
+            ui.right([628., 84., 194., 24.], 13., MUTED, format!("Lv.{a}–{b}"));
+            ui.text(
+                628.,
+                215.,
+                14.,
+                GOLD,
+                format!("首领   {}", territory.label()),
+            );
+        } else {
+            ui.text(628., 215., 14., MUTED, format!("推荐   Lv.{a}–{b}"));
+        }
         if self.page.confirm || self.pending {
             ui.text(
                 628.,
