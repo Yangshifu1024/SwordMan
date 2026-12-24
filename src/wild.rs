@@ -847,3 +847,8 @@ mod tests {
         assert!(!arena.reset_boss());
     }
 }
+
+#[cfg(test)]
+mod baseline;
+#[cfg(test)]
+mod survey;
