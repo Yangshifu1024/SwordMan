@@ -4,6 +4,10 @@
 
 [源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [构建与发布](#推送标签构建) · [构建空间](#管理构建空间) · [Sculta](#sculta)
 
+## Web 与网络版
+
+在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。优先验证浏览器和联机服务。构建、运行、协议范围与回归步骤见 [M18.2](m18-2.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+
 ## 从源码启动
 
 项目使用 Rust 2024、Bevy 0.20.1 和 Avian3D 0.8。安装 Rust stable，在仓库根目录运行下列命令。Linux 系统依赖可参考 [Linux 构建工作流](../.github/workflows/linux.yml)。
@@ -12,7 +16,7 @@
 cargo run --release --locked
 ```
 
-编译完成后可直接运行 `./target/release/swordman`。游戏入口为 [src/main.rs](../src/main.rs)。[隼的 GLB](../assets/kestrel.glb) 在编译时嵌入程序，包含角色、双手重剑和 14 段动画。日常开发可使用已导出的模型。
+编译完成后可直接运行 `./target/release/swordman`。游戏入口为 [apps/client/src/main.rs](../apps/client/src/main.rs)。[隼的 GLB](../assets/kestrel.glb) 在编译时嵌入程序，包含角色、双手重剑和 14 段动画。日常开发可使用已导出的模型。
 
 | 启动目标 | 命令 |
 | --- | --- |
@@ -63,16 +67,16 @@ cargo run --release --locked -- --field-profile
 
 ## 代码导览
 
-- [固定模拟入口](../src/simulation.rs) 与 [双端协议边界](m18-boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../src/save/profile.rs)，本机存储通过 Store 提交。
-- [问鼎江湖](../src/endgame/) 使用独立场景和每次挑战的临时状态。只有材料、巅峰、通关与穿戴记录进入原版角色存档。操作见[满级挑战](playing.md#问鼎江湖)。用 `cargo test --release --locked endgame` 复测单人输入、满包、暂停、写入冲突和重试，用 `cargo test --release --locked protocol::tests` 复测协议。
+- [固定模拟入口](../apps/client/src/simulation.rs) 与 [双端协议边界](m18-boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../apps/client/src/save/profile.rs)，本机存储通过 Store 提交。
+- [问鼎江湖](../apps/client/src/endgame/) 使用独立场景和每次挑战的临时状态。只有材料、巅峰、通关与穿戴记录进入原版角色存档。操作见[满级挑战](playing.md#问鼎江湖)。用 `cargo test --release --locked endgame` 复测单人输入、满包、暂停、写入冲突和重试，用 `cargo test --release --locked protocol::tests` 复测协议。
 
-- [本地输入](../src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../src/character.rs)解析。[场景](../src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
-- [移动](../src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
-- [角色与镜头](../src/view.rs) 沿用「隼」与「破晓」的基础外观和原有 13 段动画，新增一段收腿抱剑的前滚翻。跑步按实际移动距离采样，朝镜头纵向移动时略侧身持剑。镇内从水平向下俯视 47°，大地图为 64°，演武场为 39°。镜头随台面高度变化，空中只跟随跳跃高度的 20%。
-- [青墨镇](../src/town/mod.rs) 使用固定布局的三维网格。地形、河道和通行碰撞见 [landscape.rs](../src/town/landscape.rs)，民居与普通门楼见 [buildings.rs](../src/town/buildings.rs)，独立地标及锻造道具见 [models.rs](../src/town/models.rs)，布景与居民见 [streets.rs](../src/town/streets.rs)，特色道具见 [props.rs](../src/town/props.rs)。[全镇地图](../src/town/atlas.rs) 使用同一场景的正交远景。
-- [青岚庭](../src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art-style-guide.md)。
-- [战斗](../src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。
-- [测试](../src/tests.rs) 覆盖移动与跳跃、八方向群攻、93 个目标的命中去重、追击登台、跳跃躲刀、连段衔接和重开。另有[输入时序](../src/tests/input.rs)和[双角色与切图](../src/tests/instances.rs)回归。[演示](../src/demo.rs) 将模拟按键送入实际输入系统，使用每秒 30 帧的固定采样。战斗路线检查九种剑招均有命中且成功清场。
+- [本地输入](../apps/client/src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../apps/client/src/character.rs)解析。[场景](../apps/client/src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
+- [移动](../apps/client/src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
+- [角色与镜头](../apps/client/src/view.rs) 沿用「隼」与「破晓」的基础外观和原有 13 段动画，新增一段收腿抱剑的前滚翻。跑步按实际移动距离采样，朝镜头纵向移动时略侧身持剑。镇内从水平向下俯视 47°，大地图为 64°，演武场为 39°。镜头随台面高度变化，空中只跟随跳跃高度的 20%。
+- [青墨镇](../apps/client/src/town/mod.rs) 使用固定布局的三维网格。地形、河道和通行碰撞见 [landscape.rs](../apps/client/src/town/landscape.rs)，民居与普通门楼见 [buildings.rs](../apps/client/src/town/buildings.rs)，独立地标及锻造道具见 [models.rs](../apps/client/src/town/models.rs)，布景与居民见 [streets.rs](../apps/client/src/town/streets.rs)，特色道具见 [props.rs](../apps/client/src/town/props.rs)。[全镇地图](../apps/client/src/town/atlas.rs) 使用同一场景的正交远景。
+- [青岚庭](../apps/client/src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art-style-guide.md)。
+- [战斗](../apps/client/src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../apps/client/src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../apps/client/src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../apps/client/src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。
+- [测试](../apps/client/src/tests.rs) 覆盖移动与跳跃、八方向群攻、93 个目标的命中去重、追击登台、跳跃躲刀、连段衔接和重开。另有[输入时序](../apps/client/src/tests/input.rs)和[双角色与切图](../apps/client/src/tests/instances.rs)回归。[演示](../apps/client/src/demo.rs) 将模拟按键送入实际输入系统，使用每秒 30 帧的固定采样。战斗路线检查九种剑招均有命中且成功清场。
 
 [双城交付报告](m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](m17-report.md)
 

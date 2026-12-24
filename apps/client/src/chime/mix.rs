@@ -23,7 +23,7 @@ macro_rules! bank {
             fn takes(self) -> &'static [&'static [u8]] {
                 match self {
                     $(Cue::$cue => &[$(include_bytes!(concat!(
-                        "../../assets/foley/", $name, ".wav"
+                        "../../../../assets/foley/", $name, ".wav"
                     ))),+]),+
                 }
             }

@@ -2,7 +2,7 @@
 
 [标签工作流](../.github/workflows/build-tag.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
 
-在仓库根目录执行对应平台的命令。下例使用与 [Cargo.toml](../Cargo.toml) 一致的版本号 `0.4.0`。打包只生成文件，不会执行安装。
+在仓库根目录执行对应平台的命令。下例沿用已发布版本 `0.4.0`。打包开发版时使用工作区 [Cargo.toml](../Cargo.toml) 的版本号。打包只生成文件，不会执行安装。
 
 ## Windows x64
 

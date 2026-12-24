@@ -37,7 +37,7 @@ jobs:
           PACKAGE_VERSION: ${{ inputs.package_version }}
         run: |
           if [[ -z "$PACKAGE_VERSION" ]]; then
-            PACKAGE_VERSION=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+            PACKAGE_VERSION=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "client") | .version')
           fi
           desktop-file-validate packaging/linux/swordman.desktop
           bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb

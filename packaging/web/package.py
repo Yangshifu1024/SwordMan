@@ -32,6 +32,12 @@ for key, value in names.items():
     html = html.replace("@" + key + "@", value)
 html = html.replace("@VERSION@", hashlib.sha256(html.encode()).hexdigest()[:20])
 (site / "index.html").write_text(html)
+# A separate lightweight entry point keeps network initialization and the
+# offline game (including all embedded assets) out of each other's startup.
+trial = (src / "online.html").read_text()
+trial = trial.replace("@LINK@", asset("js", (stage / "online.js").read_bytes()))
+trial = trial.replace("@WIRE@", asset("wasm", (stage / "online_bg.wasm").read_bytes()))
+(site / "online.html").write_text(trial)
 for name in ["sw.js", "OFL.txt"]:
     shutil.copyfile(src / name, site / name)
 

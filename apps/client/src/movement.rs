@@ -13,7 +13,7 @@ use bevy::prelude::*;
 
 pub const HALF_HEIGHT: f32 = 0.9;
 pub const JUMP_SPEED: f32 = 9.25;
-pub const SPEED: f32 = 5.4;
+pub use game_core::SPEED;
 pub(crate) const MAX_JUMPS: u8 = 3;
 pub(crate) const FLIP_TICKS: u8 = 24;
 const FLIP_DISTANCE: f32 = 3.;
@@ -272,7 +272,7 @@ impl Hero {
     }
 
     pub fn apply_input(&mut self, actions: &Actions, slots: [Strike; 3]) {
-        self.aim = actions.direction.normalize_or_zero();
+        self.aim = actions.heading();
         if self.aim != Vec2::ZERO {
             self.combat.face = self.aim;
             if self.combat.swing.is_some() && self.flip.is_none() {

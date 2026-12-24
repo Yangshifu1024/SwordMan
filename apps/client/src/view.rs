@@ -85,7 +85,7 @@ impl Plugin for Presentation {
             .insert_asset(
                 "assets/kestrel.glb".into(),
                 Path::new("swordman/kestrel.glb"),
-                &include_bytes!("../assets/kestrel.glb")[..],
+                &include_bytes!("../../../assets/kestrel.glb")[..],
             );
         app.insert_resource(GlobalAmbientLight {
             brightness: 670.,

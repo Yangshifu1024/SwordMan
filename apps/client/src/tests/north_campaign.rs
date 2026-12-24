@@ -540,7 +540,7 @@ fn sky_returning() {
 // A balance change that invalidates it should trigger a fresh long run.
 #[test]
 fn recorded_routes_match_live_rewards_and_level_thresholds() {
-    let routes = include_str!("../../docs/world/m17/routes.csv");
+    let routes = include_str!("../../../../docs/world/m17/routes.csv");
     for (route, remainder) in [("hunt", 25), ("mixed", 60)] {
         let mut player = Progress::default();
         let mut rows = routes

@@ -35,7 +35,7 @@ cargo run --locked --release -- --bestiary-preview --leaders --offscreen --mute-
 cargo run --locked --release -- --bestiary-preview --leader-hud --offscreen --mute-output
 ```
 
-- [图鉴](../../src/demon/gallery.rs)在启动预热结束后生成 `target/leaders-00.png` 到 `19.png`。00～07 是基础形态的八个方向，08～15 是半血形态的相同朝向。16、17 分别对照护卫和副手。18、19 对照各首招的蓄势与命中姿势。
-- [实战预览](../../src/compass/preview.rs)进入各已扩容地图，截取交战、区域图和山河舆图。两组预览均走隔离角色。离屏抓帧只用于检查外观，无法说明窗口实际上屏时序。
-- [模型预热](../../src/demon.rs)启动时统一建立五个部件、各首领第二形态、冰甲、炉心和武器高光材质。四肢和武器保持同一挂点，沿用现有受光顶点色管线。[姿态](../../src/demon/field/frontier/leader/stance.rs)读取实际出招、受击和倒地计时，不修改命中判定。地面危险区由[反馈系统](../../src/feedback.rs)绘制。
-- [自动检查](../../src/demon/field/frontier/leader/tests.rs)覆盖几何法线、躯干差异、八方向起手、命中、受击和倒地，以及转阶段时网格和材质资源数量。图鉴静帧与自动化检查没有覆盖每种招式全部帧的人工逐帧穿模复核。
+- [图鉴](../../apps/client/src/demon/gallery.rs)在启动预热结束后生成 `target/leaders-00.png` 到 `19.png`。00～07 是基础形态的八个方向，08～15 是半血形态的相同朝向。16、17 分别对照护卫和副手。18、19 对照各首招的蓄势与命中姿势。
+- [实战预览](../../apps/client/src/compass/preview.rs)进入各已扩容地图，截取交战、区域图和山河舆图。两组预览均走隔离角色。离屏抓帧只用于检查外观，无法说明窗口实际上屏时序。
+- [模型预热](../../apps/client/src/demon.rs)启动时统一建立五个部件、各首领第二形态、冰甲、炉心和武器高光材质。四肢和武器保持同一挂点，沿用现有受光顶点色管线。[姿态](../../apps/client/src/demon/field/frontier/leader/stance.rs)读取实际出招、受击和倒地计时，不修改命中判定。地面危险区由[反馈系统](../../apps/client/src/feedback.rs)绘制。
+- [自动检查](../../apps/client/src/demon/field/frontier/leader/tests.rs)覆盖几何法线、躯干差异、八方向起手、命中、受击和倒地，以及转阶段时网格和材质资源数量。图鉴静帧与自动化检查没有覆盖每种招式全部帧的人工逐帧穿模复核。

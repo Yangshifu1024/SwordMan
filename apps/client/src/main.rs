@@ -20,6 +20,8 @@ mod field_profile;
 mod hud;
 mod input;
 mod inventory;
+#[cfg(test)]
+mod isolation;
 mod loading;
 mod login;
 mod loot;
@@ -32,7 +34,6 @@ mod pacing;
 mod panels;
 mod profile;
 mod progression;
-mod protocol;
 mod quests;
 mod recall;
 mod residents;

@@ -20,7 +20,11 @@ impl Model {
             ($path:literal) => {
                 (
                     concat!("swordman/environment/", $path, ".glb"),
-                    include_bytes!(concat!("../../assets/models/environment/", $path, ".glb")),
+                    include_bytes!(concat!(
+                        "../../../../assets/models/environment/",
+                        $path,
+                        ".glb"
+                    )),
                 )
             };
         }

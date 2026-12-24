@@ -8,9 +8,9 @@ use bevy::{
 };
 use std::{path::Path, time::Duration};
 
-const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/demo");
-const BATTLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/battle-demo");
-const FLIP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/flip-demo");
+const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/demo");
+const BATTLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/battle-demo");
+const FLIP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/flip-demo");
 const FLIP_FRAMES: usize = 60;
 #[derive(Resource, Default)]
 pub enum Recording {

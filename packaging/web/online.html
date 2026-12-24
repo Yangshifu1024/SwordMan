@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SwordMan · 联机演武场</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color: #f7e3bb; background: radial-gradient(ellipse at top,#153c42,#07171e 80%);
+    font: 16px/1.6 system-ui,sans-serif; min-height: 100svh; display: grid; place-items: center }
+  main { width: min(90vw, 500px); padding: 20px 0 }
+  h1 { font: 600 30px serif; letter-spacing: .16em; margin: 4px 0 }
+  small, a { color: #d0b583; letter-spacing: .12em }
+  p { margin: 8px 0; font-size: 14px; color: #b3cbc6 }
+  header,footer,aside { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap }
+  aside { margin: 18px 0 6px; color: #7be7ce; font-size: 14px }
+  #court { position: relative; width: min(100%, 51svh); aspect-ratio: 1; margin: 12px auto;
+    background-color: #0b272c; background-image: linear-gradient(#b6dfce20 1px,transparent 1px),
+    linear-gradient(90deg,#b6dfce20 1px,transparent 1px); background-size: 10% 10%;
+    outline: 1px solid #bba16a; outline-offset: 4px; border: 1px solid #987a4e }
+  #court::before { content: ''; position: absolute; inset: 26%; border: 1px solid #98c9b849; border-radius: 50% }
+  #actor { position: absolute; width: 13px; height: 13px; background: #8df9d9;
+    box-shadow: 0 0 14px #70dcbc; border: 2px solid #fff2c4; transform: translate(-50%,-50%) rotate(45deg) }
+  output { display: block; color: #a2c5c3; font: 14px monospace; padding: 9px 0; text-align: center }
+  button { background: #194749; border: 1px solid #b5955e; color: inherit; padding: 7px 18px; cursor: pointer }
+  button:hover,button:focus-visible { background: #256062 }
+</style>
+<main>
+  <header><small>SwordMan　/　联机测试</small><a href="./">进入单机</a></header>
+  <h1>演武场</h1>
+  <p>按住 WASD 或方向键移动。每格两米，光点显示服务器确认的位置。</p>
+  <aside><span id="status" role="status">正在加载…</span><span id="latency"></span></aside>
+  <div id="court"><i id="actor" hidden></i></div>
+  <output>等待服务器快照</output>
+  <footer><p>临时角色，重连后重置。单机存档独立保留。</p><button disabled>连接</button></footer>
+</main>
+<script type="module">
+  const status = document.querySelector('#status');
+  const latency = document.querySelector('#latency');
+  const actor = document.querySelector('#actor');
+  const output = document.querySelector('output');
+  const button = document.querySelector('button');
+  const keys = new Set();
+  const directions = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight'];
+  const down = (a,b) => Number(keys.has(a) || keys.has(b));
+  let update = () => {};
+  for (const type of ['keydown', 'keyup']) {
+    addEventListener(type, e => {
+      if (!directions.includes(e.code) || e.repeat) return;
+      e.preventDefault();
+      if (type === 'keydown') keys.add(e.code);
+      else keys.delete(e.code);
+      update();
+    });
+  }
+  function release() { keys.clear(); update(); }
+  addEventListener('blur', release);
+  document.addEventListener('visibilitychange', release);
+
+  function connect(Link) {
+    const url = new URL('./ws', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(url);
+    const link = new Link();
+    let ready = false, moving = false, error = '';
+    let last = performance.now(), pingAt = 0, nonce = 0, measured = 0;
+    actor.hidden = true;
+    status.textContent = '正在连接…';
+    latency.textContent = '';
+    output.textContent = '等待服务器快照';
+    button.disabled = false;
+    button.textContent = '断开';
+    button.onclick = () => ws.close();
+    ws.onopen = () => ws.send(link.hello());
+    ws.onmessage = event => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      try { link.receive(event.data); }
+      catch (reason) { error = String(reason); ws.close(); return; }
+      last = performance.now();
+      if (!ready) {
+        ready = true;
+        status.textContent = '已连接 · 剑客 ' + link.actor();
+        pingAt = last;
+        ws.send(link.ping(++nonce));
+      }
+      if (link.pong === nonce && measured !== nonce) {
+        measured = nonce;
+        latency.textContent = '往返 ' + Math.round(last - pingAt) + ' ms';
+      }
+      if (!link.tick) return;
+      actor.hidden = false;
+      actor.style.left = (50 + 50 * link.x / link.limit()) + '%';
+      actor.style.top = (50 + 50 * link.z / link.limit()) + '%';
+      output.textContent = '模拟步 ' + link.tick + ' · 确认 ' + link.ack + ' · (' +
+        (link.x / 1000).toFixed(2) + ', ' + (link.z / 1000).toFixed(2) + ') 米';
+    };
+    update = () => {
+      if (!ready || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 4096) return;
+      const x = down('KeyD','ArrowRight') - down('KeyA','ArrowLeft');
+      const z = down('KeyS','ArrowDown') - down('KeyW','ArrowUp');
+      if (moving || x || z) ws.send(link.movement(x,z));
+      moving = Boolean(x || z);
+    };
+    const timer = setInterval(() => {
+      const now = performance.now();
+      if (now - last > 8000) { error = '连接超时'; ws.close(); return; }
+      update();
+      if (ready && ws.readyState === WebSocket.OPEN && now - pingAt > 3000 && !ws.bufferedAmount) {
+        pingAt = now;
+        ws.send(link.ping(++nonce));
+      }
+    }, 100);
+    ws.onclose = () => {
+      clearInterval(timer);
+      update = () => {};
+      keys.clear();
+      link.free();
+      actor.hidden = true;
+      latency.textContent = '';
+      status.textContent = error || (ready ? '已断开' : '无法连接演武场，请检查服务器');
+      button.textContent = '重新连接';
+      button.onclick = () => connect(Link);
+    };
+  }
+
+  try {
+    const {default: init, Link} = await import('./@LINK@');
+    await init({module_or_path: './@WIRE@'});
+    connect(Link);
+  } catch (reason) {
+    status.textContent = '联机组件载入失败，请刷新页面。';
+    console.error(reason);
+  }
+</script>

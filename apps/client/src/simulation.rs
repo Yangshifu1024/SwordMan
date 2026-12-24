@@ -10,7 +10,7 @@ pub struct Simulation;
 impl Plugin for Simulation {
     fn build(&self, app: &mut App) {
         crate::auto::simulation(app);
-        app.insert_resource(Time::<Fixed>::from_hz(60.))
+        app.insert_resource(Time::<Fixed>::from_hz(game_core::TICK_HZ.into()))
             .init_resource::<InputQueue>()
             .init_resource::<Arenas>()
             .add_systems(Startup, crate::endgame::colliders)

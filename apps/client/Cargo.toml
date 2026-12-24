@@ -1,0 +1,37 @@
+[package]
+name = "client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "swordman"
+path = "src/main.rs"
+
+[lib]
+name = "online"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "complex_script_segmentation", "system_clipboard"] }
+avian3d = { version = "0.8", default-features = false, features = ["3d", "parry-f32"] }
+
+# Persist Bevy physical key codes by name across keyboard layouts.
+bevy_input = { version = "0.20.1", default-features = false, features = ["serialize"] }
+game-core.workspace = true
+protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+web-time = "1"
+cpal = "0.17.3"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["web"] }
+cpal = { version = "0.17.3", features = ["wasm-bindgen"] }
+web-sys = { version = "0.3", features = ["Storage", "Window"] }
+wasm-bindgen = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
+raw-window-handle = "0.6.2"

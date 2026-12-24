@@ -66,7 +66,7 @@ work=$(mktemp -d "$PWD/target/capacity.XXXXXX")
 git archive dc2ae55 Cargo.toml Cargo.lock src | tar -xf - -C "$work"
 ln -s "$PWD/assets" "$work/assets"
 ln -s "$PWD/docs" "$work/docs"
-cp src/capacity.rs src/capture.rs "$work/src/"
+cp apps/client/src/capacity.rs apps/client/src/capture.rs "$work/src/"
 sed -i '' 's/^name = "swordman"$/name = "basepilot"/' "$work/Cargo.toml" "$work/Cargo.lock"
 cargo build --offline --locked --release --manifest-path "$work/Cargo.toml" --target-dir "$PWD/target"
 cargo build --release --offline --locked

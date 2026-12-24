@@ -24,7 +24,7 @@ Lv.65～85 的商路经过双绿洲，沙羚近身、吹管手远射，双月将
 
 Lv.80～100 日轮遗址有铜枢卫、镜轮、镇闸力士和[日轮闸主](world/screens/chixia-sun-lord-90-high-warning.png)。从驿丞的信追到闸门，按 T 在本章的六项委托间切换。先击败闸主也会记得这次战果。最后一单交付后，回到驼铃桥可见[干渠](world/screens/chixia-dry.png)变成[流水](world/screens/chixia-wet.png)。两城独立记住追踪与隐藏状态。
 
-使用 `cargo test --release --locked --offline -- --ignored tests::sun_campaign:: --nocapture` 从 Lv.50 跑两条路线。固定 60 Hz，城内办理服务和转场用测试定位，野外实战。两条路线各击败一次章末首领，均无死亡。测试装备和加点见 [sun_campaign.rs](../src/tests/sun_campaign.rs)，不是新手平均时长。
+使用 `cargo test --release --locked --offline -- --ignored tests::sun_campaign:: --nocapture` 从 Lv.50 跑两条路线。固定 60 Hz，城内办理服务和转场用测试定位，野外实战。两条路线各击败一次章末首领，均无死亡。测试装备和加点见 [sun_campaign.rs](../apps/client/src/tests/sun_campaign.rs)，不是新手平均时长。
 
 | 路线 | 到达 Lv.100 并返回 | 击杀 | 战斗经验 | 委托经验 | 结余金 | 结余砂 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -46,7 +46,7 @@ Lv.80～100 日轮遗址有铜枢卫、镜轮、镇闸力士和[日轮闸主](wo
 
 272 项常规测试全部通过。七图各从中段营地以零药出发，购药 5 份，回原地重新击杀，用时 54～84.22 个模拟秒。另测连续两趟、恰够一份与少一金、同帧拾药和服药、部分入包、真实碰撞挡路、存档冲突、等级差 10 与 11。运行 `--auto-background --mute-output` 读取原生焦点和最小化状态。失焦手动 1 秒推进 0 个战斗步，开启后 3.003 秒记 180 步，最小化 3.065 秒记 185 步，约 15 次重绘/秒。停机后 1 秒战斗不再推进。分别注入 2 秒时间间隔，以及系统时间前进 10 分钟而游戏单调时钟仅走 17 毫秒的情形，未让整机实际睡眠。
 
-运行 `cargo test --release --locked --offline -- --ignored --nocapture tests::auto_long::`。以下为按 60 Hz 固定步加速的独立半小时样本，预置装备与营地见[长测代码](../src/tests/auto_long.rs)。三项长测并行用时 12.36 秒，不含编译。普通输入对照由脚本发出玩家指令。
+运行 `cargo test --release --locked --offline -- --ignored --nocapture tests::auto_long::`。以下为按 60 Hz 固定步加速的独立半小时样本，预置装备与营地见[长测代码](../apps/client/src/tests/auto_long.rs)。三项长测并行用时 12.36 秒，不含编译。普通输入对照由脚本发出玩家指令。
 
 | 场景 | 起始等级 | 击杀 | 经验 | 净金 | 砂 |
 | --- | ---: | ---: | ---: | ---: | ---: |

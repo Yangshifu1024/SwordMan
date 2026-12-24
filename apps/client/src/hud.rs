@@ -190,7 +190,7 @@ fn setup(
 ) {
     #[cfg(target_arch = "wasm32")]
     let font = Some(fonts.add(Font::from_bytes(
-        include_bytes!("../packaging/web/NotoSansSC-Regular.ttf").to_vec(),
+        include_bytes!("../../../packaging/web/NotoSansSC-Regular.ttf").to_vec(),
     )));
     #[cfg(not(target_arch = "wasm32"))]
     let font = [
@@ -214,7 +214,7 @@ fn setup(
     .map(|b| fonts.add(Font::from_bytes(b)))
     .unwrap_or_else(|| font.clone().unwrap_or_default());
     let dawn = Image::from_buffer(
-        include_bytes!("../docs/ui/qingmo-dawn.png"),
+        include_bytes!("../../../docs/ui/qingmo-dawn.png"),
         ImageType::Format(ImageFormat::Png),
         CompressedImageFormats::NONE,
         true,

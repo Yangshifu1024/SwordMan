@@ -1,48 +1,29 @@
-//! M18 wire boundary. No socket, token or online persistence in the offline client.
-#![cfg_attr(not(test), allow(dead_code))]
-use crate::{
-    character::{CharacterId, InnId},
-    input::{Actions, PlayerCommand, SlotInput, Travel},
-    inventory::Bag,
-    progression::Progress,
-    quests::Quests,
-};
-use bevy::prelude::*;
+//! Versioned transport types shared by the headless server and clients.
+use game_core::{Actions, CharacterId, PlayerCommand, SlotInput, Travel};
 use serde::{Deserialize, Serialize};
 
-/// Assigned by the account service. Never a FileStore key or an input field.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub struct OnlineKey {
-    pub shard: u32,
-    pub account: u64,
-    pub slot: u16,
-}
-
-#[derive(Default)]
-pub struct OnlineCharacter {
-    pub name: String,
-    pub progress: Progress,
-    pub endgame: crate::endgame::Ledger,
-    pub bag: Bag,
-    pub quests: Quests,
-    pub discovery: crate::waypoints::Discovery,
-    pub inn: Option<InnId>,
-}
-
-impl OnlineKey {
-    pub fn create(self, name: &str) -> Result<(Self, OnlineCharacter), String> {
-        Ok((
-            self,
-            OnlineCharacter {
-                name: crate::login::validate_name(name)?,
-                inn: Some(InnId::RAIN),
-                ..default()
-            },
-        ))
-    }
-}
-
 pub const VERSION: u16 = 1;
+pub const MAX_BYTES: usize = 4096;
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum Request {
+    Hello { version: u16 },
+    Intent(Intent),
+    Ping { nonce: u32 },
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub enum ErrorCode {
+    ExpectedHello,
+    Version,
+    Malformed,
+    InvalidIntent,
+    Unsupported,
+    RateLimit,
+    Timeout,
+}
+
 /// JSON over WSS. An axis is a signed digital key, slots are three-bit masks.
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -80,7 +61,7 @@ impl Binding {
             actor: self.actor,
             sequence: (u64::from(i.epoch) << 32) | u64::from(i.sequence),
             actions: Actions {
-                direction: vec2(i.axis[0] as f32, i.axis[1] as f32),
+                direction: [i.axis[0] as f32, i.axis[1] as f32].into(),
                 jump: i.jump,
                 medicine: i.medicine,
                 travel: i.travel,
@@ -94,8 +75,21 @@ impl Binding {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[serde(tag = "kind")]
+#[serde(tag = "kind", deny_unknown_fields)]
 pub enum Reply {
+    Welcome {
+        version: u16,
+        epoch: u32,
+        actor: String,
+        instance: String,
+        tick_hz: u32,
+    },
+    Pong {
+        nonce: u32,
+    },
+    Error {
+        code: ErrorCode,
+    },
     Snapshot {
         epoch: u32,
         tick: u32,
@@ -111,6 +105,7 @@ pub enum Reply {
     Expired,
 }
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Pose {
     pub actor: String,
     pub millimetres: [i32; 3],
@@ -158,35 +153,5 @@ mod tests {
             serde_json::from_slice::<Reply>(&serde_json::to_vec(&r).unwrap()).unwrap(),
             r
         );
-    }
-
-    #[test]
-    fn same_name_and_slot_do_not_import_local_or_other_shard() {
-        let mut local = crate::save::Session::default();
-        local.enter("知秋").unwrap();
-        let mut old = local.snapshot();
-        old.progress.level = 200;
-        old.bag.gold += 200;
-        old.endgame.clears[0] = 3;
-        local.write(old.clone()).unwrap();
-        let k = OnlineKey {
-            shard: 1,
-            account: 1,
-            slot: 1,
-        };
-        let (_, mut a) = k.create(&old.name).unwrap();
-        let (other, b) = OnlineKey { shard: 2, ..k }.create(&old.name).unwrap();
-        assert_ne!(k, other);
-        assert_eq!(a.name, old.name);
-        assert_eq!(a.inn, Some(InnId::RAIN));
-        assert_eq!(a.progress.level, 1);
-        assert!(a.endgame.empty());
-        assert_eq!(a.quests, b.quests);
-        assert_eq!(a.discovery, b.discovery);
-        a.progress.gain(5000);
-        a.bag.gold += 1;
-        assert_eq!(b.progress.level, 1);
-        assert_ne!(a.bag.gold, b.bag.gold);
-        assert_eq!(local.snapshot(), old);
     }
 }

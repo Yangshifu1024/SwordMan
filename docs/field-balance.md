@@ -2,7 +2,7 @@
 
 ## 复测方式
 
-在项目根目录运行三项半小时[长时回归](../src/tests/endurance.rs)。文末另有两项从新角色升至 Lv.15 的独立回归。默认测试套件会跳过这五项。
+在项目根目录运行三项半小时[长时回归](../apps/client/src/tests/endurance.rs)。文末另有两项从新角色升至 Lv.15 的独立回归。默认测试套件会跳过这五项。
 
 ```sh
 cargo test --release --offline --locked endurance::endurance_ -- --ignored --nocapture
@@ -61,7 +61,7 @@ cargo test --release --offline --locked endurance::endurance_ -- --ignored --noc
 
 ## 前台实机渲染
 
-另用[野外压测入口](../src/field_profile.rs)运行完整游戏，使用实际经过时间和 60 Hz 固定模拟。程序沿用[分段计时](../src/profile.rs)与正常窗口节奏，不加载玩家存档。保持游戏窗口聚焦直到自动退出。
+另用[野外压测入口](../apps/client/src/field_profile.rs)运行完整游戏，使用实际经过时间和 60 Hz 固定模拟。程序沿用[分段计时](../apps/client/src/profile.rs)与正常窗口节奏，不加载玩家存档。保持游戏窗口聚焦直到自动退出。
 
 ```sh
 cargo build --release --offline --locked
@@ -131,7 +131,7 @@ cargo test --release --offline --locked milestone_15_ -- --ignored --nocapture
 
 **实测到达 Lv.15。以下 Lv.50 至 Lv.200 均为固定速率估算。** [玩法基线](game-design.md#decisions)要求前期较快、后期放缓，普通满级约 200～300 小时。首版按每分钟击杀 20 只普通怪、每只 10 经验估计，满级的 2,975,050 经验约需 248 小时。实测自动巡猎每小时约 22,100～22,300 经验，按这个速度外推首版只需 134.65 或 133.69 小时。
 
-[当前经验表](../src/progression.rs)保留茶马古道前 15 级的门槛。由普通等级 `L` 升一级需 `100 + 150 × (L − 1) + 100 × max(0, L − 15)` 经验。第一次变化是从 Lv.16 升至 Lv.17。普通满级共需 4,677,050 经验。巅峰每阶仍需 30,000。旧档存的是等级和本级已取得的经验，均原样保留，不重发气功点。Lv.16～199 角色的本级经验条占比可能下降。
+[当前经验表](../apps/client/src/progression.rs)保留茶马古道前 15 级的门槛。由普通等级 `L` 升一级需 `100 + 150 × (L − 1) + 100 × max(0, L − 15)` 经验。第一次变化是从 Lv.16 升至 Lv.17。普通满级共需 4,677,050 经验。巅峰每阶仍需 30,000。旧档存的是等级和本级已取得的经验，均原样保留，不重发气功点。Lv.16～199 角色的本级经验条占比可能下降。
 
 | 目标等级 | 累计经验 | 震地纯刷估算（小时） | 兼交狼患估算（小时） | 混合情景估算（小时） |
 |---|---:|---:|---:|---:|

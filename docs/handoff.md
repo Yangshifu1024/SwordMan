@@ -1,13 +1,13 @@
 # SwordMan 开发交接
 
-**v0.5.0 开发版**　已接入 [M18.0 与 M18.1](m18-report.md)。满级后在城内按 V 打开[问鼎江湖](playing.md#问鼎江湖)。联网仍处于[接口准备阶段](m18-boundary.md)。
+**v0.5.0 开发版**　已接入 [M18.0 与 M18.1](m18-report.md)。满级后在城内按 V 打开[问鼎江湖](playing.md#问鼎江湖)。[M18.2-A 与 M18.2-B](m18-2.md) 已接入 Web 流式加载、离线缓存和独立服务器。联机演武场使用临时角色，下一步为账号、角色与持久化。
 
 **[v0.4.0](releases/v0.4.0.md)**　离线单角色剑客。四城十七野、四座演武场、二十八项委托、十七位野外首领与四位章末首领。[M15](m15-report.md) 增加舆图、路标和据点传送。[M16](m16-report.md) 开放北溟关。[M17](m17-report.md) 开放天阙城与五处野外，Lv.150 可乘车。普通等级上限为 Lv.200，随后转入巅峰。其他门派与联网仍在预研。
 
 <a id="field-expansion"></a>
 ### 十二野区扩容与独立野外 Boss · P0～P7
 
-[交付报告](world/field-report.md)汇总分阶段提交、前台性能、平台验证和收益变化。[数量与八只编制](world/field-expansion.md#counts)从 1,074 个存活点扩至 3,431 个。布点、身份与单次生命分别见[实地热图](world/survey.md)、[固定营地](../src/wild/sites.rs)和[地图实例约定](gameplay-architecture.md#field-population)。巡览模式 `cargo run --release --locked -- tour` 开放所有现有路标与领地，不写正式角色。
+[交付报告](world/field-report.md)汇总分阶段提交、前台性能、平台验证和收益变化。[数量与八只编制](world/field-expansion.md#counts)从 1,074 个存活点扩至 3,431 个。布点、身份与单次生命分别见[实地热图](world/survey.md)、[固定营地](../apps/client/src/wild/sites.rs)和[地图实例约定](gameplay-architecture.md#field-population)。巡览模式 `cargo run --release --locked -- tour` 开放所有现有路标与领地，不写正式角色。
 
 - **存档**　升级前备份角色与设置。旧档已到访的野外不代开路标或领地。野外首领重生等待保留剩余模拟时间，离线不推进。章末挑战独立重开。
 - **复测**　优先看[同级决斗与收支](world/p6/README.md)。复查茶马古道早期升级速度和沉砚峡旧挂机点，增加锚点时保留原点对照。[实机图鉴](world/field-art.md)用于模型、动作和预热回归。
@@ -17,7 +17,7 @@
 
 **双城版本**　[游戏 v0.2.0](releases/v0.2.0.md) 以[玩法设计 v1.3](game-design.md)为基线。该版本可玩内容是离线单角色剑客、双城、两地演武场和七张野外地图，含十二项委托、两位章末首领和主动挂机。成长规则覆盖普通等级 1～200 及巅峰。地图和委托按 1～100 级制作。第三、四章、其他门派、账号与联网服务仍属扩展方向。
 
-**双城交付与性能**　[交付报告](m14-report.md)列出各里程碑版本、实测路线和已知限制。[同屏实战容量专项](capacity.md)提供测试入口与逐帧记录。[前台实战基准与优化](foreground-capacity.md)记录了真实上屏时间、运行命令和压测数据。[Metal 呈现与前台容量复测](metal-timing.md)对齐 GPU 完工、呈现请求和上屏时间。100 倍容量尚未达成。原始玩法版空场未稳定达标，事务呈现版本连续重绘时空场和 246 只均连续三轮通过。247～926 只为额外加密诊断。升级 Bevy 或增加透明渲染前的中间效果时，需复核 [macOS 主世界绘制](../src/world_pass.rs) 的适用条件。
+**双城交付与性能**　[交付报告](m14-report.md)列出各里程碑版本、实测路线和已知限制。[同屏实战容量专项](capacity.md)提供测试入口与逐帧记录。[前台实战基准与优化](foreground-capacity.md)记录了真实上屏时间、运行命令和压测数据。[Metal 呈现与前台容量复测](metal-timing.md)对齐 GPU 完工、呈现请求和上屏时间。100 倍容量尚未达成。原始玩法版空场未稳定达标，事务呈现版本连续重绘时空场和 246 只均连续三轮通过。247～926 只为额外加密诊断。升级 Bevy 或增加透明渲染前的中间效果时，需复核 [macOS 主世界绘制](../apps/client/src/world_pass.rs) 的适用条件。
 
 **M14 验收**　见[赤霞城、两条百级路线和挂机测试](chixia.md)。Lv.50 后找书吏乘驿车，赤霞城由驿丞负责返程。H 或左上角开启挂机。场景、客栈和最后安全点独立保存。退出后不恢复挂机。切后台只放行主动挂机，暂停菜单与地图照常冻结战斗。压测均使用独立预览进程，避免启动正式档。
 
@@ -33,7 +33,7 @@ cargo build --release --locked
 ```
 
 - **登录和预热**　输入或随机生成 1～8 字名号，回车进入。输入法选字期间先处理候选字。预热从启动开始，提前确认时显示章节加载页。角色档案和场景均就绪才接受游戏输入。正式角色档案与设置文件并存，目录见[运行说明](../README.md)。
-- **Web 版**　按[WebAssembly 打包与回归](../packaging/README.md#webassembly)通过 HTTP 加载 `SwordMan-web.zip` 的解压内容。桌面浏览器需支持 WebGL 2。默认低画质，首次按键或点击后启动音频。[浏览器存储](../src/web.rs)和原生版共用 JSON 格式，档案与设置按站点存入当前浏览器的 `localStorage`，不会自动同步到桌面。清除站点数据会删除进度。避免多个标签页同时写入同一角色。
+- **Web 版**　按[WebAssembly 打包与回归](../packaging/README.md#webassembly)通过 HTTP 加载 `SwordMan-web.zip` 的解压内容。桌面浏览器需支持 WebGL 2。默认低画质，首次按键或点击后启动音频。[浏览器存储](../apps/client/src/web.rs)和原生版共用 JSON 格式，档案与设置按站点存入当前浏览器的 `localStorage`，不会自动同步到桌面。清除站点数据会删除进度。避免多个标签页同时写入同一角色。
 - **键盘退出**　登录页按 Esc、Enter。游戏内先收起面板和地图，按 Esc、↑ 选中退出游戏，回车打开确认，再按回车退出。Esc 取消确认。Ctrl+Q 等快捷键也可从面板直接打开退出确认。
 - **初战**　按 M 查看地图。从南门按 E 进入茶马古道。断辕坡击杀十只灰脊狼，拾取物品，按 R 站定 5 秒回听雨客栈。靠近顾三娘按 E 交付。方向键选择，Enter 查看或确认，Esc 逐层返回。委托自动接取。按 T 打开委托簿，可直接按 Enter 轮换追踪，也可点选任务或按上下键查阅后单独追踪或取消。
 - **补给与成长**　B 行囊，Q 快捷药，按 C 查看人物，按住鼠标左键左右拖动旋转模型，Enter 切换武功。P 可直接查看三门七阶，点选或用方向键查阅每一式。按 G 查阅十六门气功，点选或用方向键预览属性变化，再确认投点。到鸣铁铺强化，百草集买药，青岚庭找教头洗点。强化与换装相互独立。常用服务与任务交付分开选择。
@@ -44,26 +44,26 @@ cargo build --release --locked
 
 | 阶段 | 已接入的功能 | 回归时注意 |
 | --- | --- | --- |
-| P0 · `f1044ee` | [输入命令](../src/input.rs)、[角色身份](../src/character.rs)、[场景实例](../src/scene.rs)、[挥击](../src/combat.rs) | 固定模拟 60 Hz。每条怪物生命使用新 MobId，单段攻击跨有效帧去重。两名测试角色同场不重复推进，分场不互相伤害 |
-| A · `951d662` | [登录](../src/login.rs)、[启动预热](../src/loading/mod.rs)、[角色档案](../src/save.rs)、[文件存储](../src/storage.rs) | 名号不作存档键。写入检查角色 ID 和预期修订号，原生版先写临时文件再替换。未知版本、损坏或冲突保留原档。客栈失效时进入后回退并提示 |
-| B · `f496a72` | [归燕诀](../src/recall.rs)、[七档武功](../src/skills.rs)、[行囊](../src/satchel.rs)、[库存和掉落](../src/inventory.rs) | 归燕诀第 300 帧先判伤害再传送。三槽各冷却 30 帧。满包保留地面余量，金币独立。手动与自动服药共享一次消耗和冷却 |
-| C · `aa21591` | [野外地形](../src/terrain.rs)、[分群与重生](../src/wild.rs)、[敌人模型](../src/demon/field.rs)、[城门与演武切换](../src/town/mod.rs) | 地图使用局部坐标。茶马古道 90 个普通点和 3 个精英点。离图保留重生计时，复活后的怪物不会继承上次命中 |
-| D · `1e1ddf1` | [成长](../src/progression.rs)、[装备](../src/outfit.rs)、[居民](../src/residents.rs)、[委托](../src/quests.rs)、[服务](../src/services.rs)、[面板](../src/panels.rs)、[小地图](../src/compass.rs) | 交易校验距离、前置、库存、费用与整单容量，再保存完整角色快照，成功后更新场上组件。修订冲突时不能提前扣钱或发奖 |
-| E · 经验校准 | [实测与推算](field-balance.md#经验曲线校准与高等级推算)、[成长曲线](../src/progression.rs) | 保留前 15 级门槛和旧档经验。Lv.16 升 17 开始调整需求。委托与战斗共用升级及武功进阶提示 |
-| 探索镜头 · `810cbc0` | [镜头模式](../src/view.rs) | 青墨镇和四处野外共用 47° 俯角，最小纵向视野 16.2 m。过门、归燕诀和开关地图后复核。演武与全景独立 |
-| macOS 呈现 | [Metal 事务呈现](../src/metal_present.rs) | 单屏、至少 120 Hz、垂直同步开启且窗口可见并聚焦时启用。失焦时保留当前路径，恢复焦点后重读刷新率。多屏或刷新率未知时沿用原路径 |
-| 三段跳 | [移动与碰撞](../src/movement.rs)、[实机前翻](world/screens/triple-jump.mp4) | 二段跳后再按 Space，沿按键瞬间的方向或当前朝向前翻。松键后按二段跳速率减速，碰墙保留沿墙分量。前翻没有伤害或无敌时间 |
-| 姓名等级 | [随动名牌](../src/nameplates.rs) | 怪物等级取自战斗实例。服务人物和普通居民的等级只作显示。名牌底边中点始终跟随头顶，怪物名牌在血条正上方。相邻名牌可重叠，首领、服务人物、精英优先绘制在上层。屏幕边缘按视口裁切 |
-| 前景遮挡 · `f3f365b` | [透明材质与深度处理](../src/town/occlusion.rs) | 预热时绘制表层深度和半透明材质。遮挡时 140 ms 降到 36% 不透明度，离开后 220 ms 恢复投影与原材质。开地图与切场景时重算 |
-| 动作条与武功 | [图标](../src/hud/icons.rs)、[武功总览](../src/panels/manual.rs)、[改键](../src/settings/mod.rs) | 启动时缓存 43 张图标，包含 21 式、14 个空中变招、跳跃、归燕诀和 6 种药品。详情保留当前气功加成，查阅其他阶位不改变实战招式。旧设置保留原绑定 |
-| 角色模型 | [预览场景](../src/panels/model.rs)、[拖动](../src/panels/spin.rs)、[装备](../src/outfit.rs) | 复用剑客模型、装备与剑光，独立播放待机。离屏相机仅在场景预热和人物页启用。[Lv.50 +15](world/screens/seals.png) · [Lv.200 +100 背面](world/screens/character-back.png) |
-| 游戏界面 | [常驻 HUD](../src/hud/bar.rs)、[人物与委托](../src/panels/sheets.rs)、[对话](../src/panels/dialogue.rs)、[报价](../src/services/quote.rs) | 鼠标和键盘共用交易与修炼校验。改数量重新报价，确认后才扣费。预热和登录共用原有启动流程。名号、属性与追踪按本地角色状态更新 |
+| P0 · `f1044ee` | [输入命令](../apps/client/src/input.rs)、[角色身份](../apps/client/src/character.rs)、[场景实例](../apps/client/src/scene.rs)、[挥击](../apps/client/src/combat.rs) | 固定模拟 60 Hz。每条怪物生命使用新 MobId，单段攻击跨有效帧去重。两名测试角色同场不重复推进，分场不互相伤害 |
+| A · `951d662` | [登录](../apps/client/src/login.rs)、[启动预热](../apps/client/src/loading/mod.rs)、[角色档案](../apps/client/src/save.rs)、[文件存储](../apps/client/src/storage.rs) | 名号不作存档键。写入检查角色 ID 和预期修订号，原生版先写临时文件再替换。未知版本、损坏或冲突保留原档。客栈失效时进入后回退并提示 |
+| B · `f496a72` | [归燕诀](../apps/client/src/recall.rs)、[七档武功](../apps/client/src/skills.rs)、[行囊](../apps/client/src/satchel.rs)、[库存和掉落](../apps/client/src/inventory.rs) | 归燕诀第 300 帧先判伤害再传送。三槽各冷却 30 帧。满包保留地面余量，金币独立。手动与自动服药共享一次消耗和冷却 |
+| C · `aa21591` | [野外地形](../apps/client/src/terrain.rs)、[分群与重生](../apps/client/src/wild.rs)、[敌人模型](../apps/client/src/demon/field.rs)、[城门与演武切换](../apps/client/src/town/mod.rs) | 地图使用局部坐标。茶马古道 90 个普通点和 3 个精英点。离图保留重生计时，复活后的怪物不会继承上次命中 |
+| D · `1e1ddf1` | [成长](../apps/client/src/progression.rs)、[装备](../apps/client/src/outfit.rs)、[居民](../apps/client/src/residents.rs)、[委托](../apps/client/src/quests.rs)、[服务](../apps/client/src/services.rs)、[面板](../apps/client/src/panels.rs)、[小地图](../apps/client/src/compass.rs) | 交易校验距离、前置、库存、费用与整单容量，再保存完整角色快照，成功后更新场上组件。修订冲突时不能提前扣钱或发奖 |
+| E · 经验校准 | [实测与推算](field-balance.md#经验曲线校准与高等级推算)、[成长曲线](../apps/client/src/progression.rs) | 保留前 15 级门槛和旧档经验。Lv.16 升 17 开始调整需求。委托与战斗共用升级及武功进阶提示 |
+| 探索镜头 · `810cbc0` | [镜头模式](../apps/client/src/view.rs) | 青墨镇和四处野外共用 47° 俯角，最小纵向视野 16.2 m。过门、归燕诀和开关地图后复核。演武与全景独立 |
+| macOS 呈现 | [Metal 事务呈现](../apps/client/src/metal_present.rs) | 单屏、至少 120 Hz、垂直同步开启且窗口可见并聚焦时启用。失焦时保留当前路径，恢复焦点后重读刷新率。多屏或刷新率未知时沿用原路径 |
+| 三段跳 | [移动与碰撞](../apps/client/src/movement.rs)、[实机前翻](world/screens/triple-jump.mp4) | 二段跳后再按 Space，沿按键瞬间的方向或当前朝向前翻。松键后按二段跳速率减速，碰墙保留沿墙分量。前翻没有伤害或无敌时间 |
+| 姓名等级 | [随动名牌](../apps/client/src/nameplates.rs) | 怪物等级取自战斗实例。服务人物和普通居民的等级只作显示。名牌底边中点始终跟随头顶，怪物名牌在血条正上方。相邻名牌可重叠，首领、服务人物、精英优先绘制在上层。屏幕边缘按视口裁切 |
+| 前景遮挡 · `f3f365b` | [透明材质与深度处理](../apps/client/src/town/occlusion.rs) | 预热时绘制表层深度和半透明材质。遮挡时 140 ms 降到 36% 不透明度，离开后 220 ms 恢复投影与原材质。开地图与切场景时重算 |
+| 动作条与武功 | [图标](../apps/client/src/hud/icons.rs)、[武功总览](../apps/client/src/panels/manual.rs)、[改键](../apps/client/src/settings/mod.rs) | 启动时缓存 43 张图标，包含 21 式、14 个空中变招、跳跃、归燕诀和 6 种药品。详情保留当前气功加成，查阅其他阶位不改变实战招式。旧设置保留原绑定 |
+| 角色模型 | [预览场景](../apps/client/src/panels/model.rs)、[拖动](../apps/client/src/panels/spin.rs)、[装备](../apps/client/src/outfit.rs) | 复用剑客模型、装备与剑光，独立播放待机。离屏相机仅在场景预热和人物页启用。[Lv.50 +15](world/screens/seals.png) · [Lv.200 +100 背面](world/screens/character-back.png) |
+| 游戏界面 | [常驻 HUD](../apps/client/src/hud/bar.rs)、[人物与委托](../apps/client/src/panels/sheets.rs)、[对话](../apps/client/src/panels/dialogue.rs)、[报价](../apps/client/src/services/quote.rs) | 鼠标和键盘共用交易与修炼校验。改数量重新报价，确认后才扣费。预热和登录共用原有启动流程。名号、属性与追踪按本地角色状态更新 |
 
 [门派和联机扩展设计](gameplay-architecture.md)说明后续权威模拟边界。目前双角色只用于本进程回归，交易尚未接入网络操作 ID 和跨客户端重试。
 
 ## 3. 验证记录
 
-**v0.2.0 历史回归**　Apple M4 上通过 311 项原生常规测试和 18 项专项与长时测试。原生与 `wasm32-unknown-unknown` 的开发版、发布版全目标 Clippy 均通过。Web 测试使用 `cargo +stable test --locked --release --target wasm32-unknown-unknown --no-run` 编译并链接，未在浏览器内执行 Rust 测试套件。临时文件、文件锁和原子替换在原生平台验证，设置迁移测试共用[编解码逻辑](../src/settings/mod.rs)。
+**v0.2.0 历史回归**　Apple M4 上通过 311 项原生常规测试和 18 项专项与长时测试。原生与 `wasm32-unknown-unknown` 的开发版、发布版全目标 Clippy 均通过。Web 测试使用 `cargo +stable test --locked --release --target wasm32-unknown-unknown --no-run` 编译并链接，未在浏览器内执行 Rust 测试套件。临时文件、文件锁和原子替换在原生平台验证，设置迁移测试共用[编解码逻辑](../apps/client/src/settings/mod.rs)。
 
 **桌面升级**　用 v0.1.0 发布的 macOS 便携版运行 `--service-preview` 生成隔离存档，再用 v0.2.0 以 `--login-preview --resume-test=<旧预览进程号>` 连续读档并用键盘退出两次。角色资料的 13 个顶层字段均通过比对，安全点坐标容差为 0.001 米。
 
@@ -84,7 +84,7 @@ python3 tools/check-grip.py
 python3 tools/bake-environment.py --check
 ```
 
-M1 验收覆盖 169 项常规与 8 项长时回归。[六项委托联测](../src/quests.rs)用分批经验模拟中间狩猎，按两种线索顺序分别完成全章，各经过四次文件写入和重载。[两条新档路线及四图半小时巡猎](chapter-route.md)另以实际击杀升至 Lv.50，详见分段收支和计时范围。握剑检查 776 项通过，11 个烘焙环境模型与源文件一致。以下参数逐项传给 `./target/release/swordman`。预览和压测自动退出，截图及统计留在 `target/`。
+M1 验收覆盖 169 项常规与 8 项长时回归。[六项委托联测](../apps/client/src/quests.rs)用分批经验模拟中间狩猎，按两种线索顺序分别完成全章，各经过四次文件写入和重载。[两条新档路线及四图半小时巡猎](chapter-route.md)另以实际击杀升至 Lv.50，详见分段收支和计时范围。握剑检查 776 项通过，11 个烘焙环境模型与源文件一致。以下参数逐项传给 `./target/release/swordman`。预览和压测自动退出，截图及统计留在 `target/`。
 
 | 实机入口 | 本轮检查内容 |
 | --- | --- |

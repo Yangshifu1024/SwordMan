@@ -54,36 +54,7 @@ pub fn start_in_town(app: &mut App) {
         .insert((Visit::start(), Hero::in_town(crate::town::SPAWN)));
 }
 
-#[derive(Clone, Copy, Default, Debug)]
-pub struct SlotInput {
-    pub pressed: bool,
-    pub held: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-pub enum Travel {
-    Interact,
-    Practice,
-    ReturnToTown,
-    ReturnToInn,
-    Restart,
-}
-
-#[derive(Clone, Copy, Default, Debug)]
-pub struct Actions {
-    pub direction: Vec2,
-    pub jump: bool,
-    pub medicine: bool,
-    pub slots: [SlotInput; 3],
-    pub travel: Option<Travel>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct PlayerCommand {
-    pub actor: CharacterId,
-    pub sequence: u64,
-    pub actions: Actions,
-}
+pub use game_core::{Actions, PlayerCommand, SlotInput, Travel};
 
 /// Per-character watermark survives respawns, retries and transitions.
 #[derive(Component, Default)]
@@ -128,16 +99,6 @@ impl InputQueue {
     fn clear(&mut self) {
         self.pending.clear();
         self.automatic.clear();
-    }
-}
-
-impl Actions {
-    fn manual(self) -> bool {
-        self.direction != Vec2::ZERO
-            || self.jump
-            || self.medicine
-            || self.travel.is_some()
-            || self.slots.iter().any(|k| k.pressed || k.held)
     }
 }
 

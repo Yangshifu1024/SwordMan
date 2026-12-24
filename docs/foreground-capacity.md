@@ -122,7 +122,7 @@ python3 tools/test-capacity-report.py
 
 ## 第六阶段 · 主世界的多重采样
 
-[最终前台对照、独立实验及汇总](benchmarks/live-final.zip) · [渲染路径](../src/world_pass.rs) · [Mac 上的复测步骤](../tools/metal/README.md)
+[最终前台对照、独立实验及汇总](benchmarks/live-final.zip) · [渲染路径](../apps/client/src/world_pass.rs) · [Mac 上的复测步骤](../tools/metal/README.md)
 
 在 macOS 上，主世界有透明物体且启用 MSAA 时，连续绘制不透明物体、遮罩物体和透明物体，最后只将多重采样结果合成单张图一次。仍使用原有的三组渲染队列、顺序、颜色和深度附件、MSAA 等级及阴影。由于中途没有读取场景颜色，原先不透明物体完成时产生的中间结果可省去。没有透明物体、角色预览、自定义视口、非 MSAA、屏幕空间透射、大气、天空盒和顺序无关透明等视图继续用 Bevy 原路径。以后添加需要在不透明与透明之间读取画面的效果，须同步更新条件。升级 Bevy 时要重新检查 Core3d 的阶段顺序与附件。
 

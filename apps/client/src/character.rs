@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 #[require(crate::auto::Pilot)]
 pub struct LocalPlayer;
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CharacterId(pub u64);
+pub use game_core::CharacterId;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeaponId(pub u64);
