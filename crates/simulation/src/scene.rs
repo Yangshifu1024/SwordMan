@@ -354,6 +354,9 @@ impl Arenas {
             *wait > 0
         });
         for (&scene, arena) in &mut self.rooms {
+            if !occupied(scene) {
+                arena.arrows.clear();
+            }
             if matches!(scene, Scene::Field(_)) && !occupied(scene) {
                 arena.vacant_tick();
             }

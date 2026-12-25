@@ -318,7 +318,11 @@ fn pose(
         let mut next = *model;
         next.translation = hero.display_feet(alpha);
         // A slight side-on guard keeps the blade visible when running along the view axis.
-        let guard_angle = 0.36 * hero.yaw.sin().powi(6);
+        let guard_angle = if progress.school == crate::character::School::Archer {
+            0.
+        } else {
+            0.36 * hero.yaw.sin().powi(6)
+        };
         let flip = hero.flip_at(alpha);
         let attack = hero.visible_swing();
         let dir = hero.combat.face;

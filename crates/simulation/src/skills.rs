@@ -199,8 +199,19 @@ impl Stats {
             Strike::Plunge => self.wave,
             _ => 1.,
         };
+        self.scaled_damage(kind.data().damage as f32, armor, chain, skill, bonus, crit)
+    }
+    pub(crate) fn scaled_damage(
+        self,
+        base: f32,
+        armor: i32,
+        chain: u16,
+        skill: f32,
+        bonus: f32,
+        crit: bool,
+    ) -> i32 {
         let defense = armor.max(0) as f32 * (1. - self.penetration);
-        let raw = kind.data().damage as f32 * self.attack as f32 / 20.;
+        let raw = base * self.attack as f32 / 20.;
         let scale =
             self.chain_multiplier(chain) * skill * bonus * if crit { self.crit_damage } else { 1. };
         (raw * scale * 100. / (100. + defense)).round().max(1.) as i32

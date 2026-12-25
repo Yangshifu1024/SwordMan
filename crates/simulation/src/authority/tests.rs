@@ -639,18 +639,19 @@ fn drop_ttl_and_nonlethal_hp_are_coalesced_in_durable() {
 
     // Spawning a ground drop is immediately durable, but its per-tick ttl
     // countdown must not flip durable on subsequent snapshots.
-    let drop_pos = r
-        .app
-        .world()
-        .get::<Hero>(entity)
+    let drop_pos = r.app.world().get::<Hero>(entity).unwrap().feet(1.) + vec3(10., 0., 0.);
+    r.app
+        .world_mut()
+        .get_mut::<Journal>(entity)
         .unwrap()
-        .feet(1.)
-        + vec3(10., 0., 0.);
-    r.app.world_mut().get_mut::<Journal>(entity).unwrap().scatter(
-        FIELD,
-        drop_pos,
-        vec![crate::inventory::Stack::new(crate::inventory::Item::Sand, 1)],
-    );
+        .scatter(
+            FIELD,
+            drop_pos,
+            vec![crate::inventory::Stack::new(
+                crate::inventory::Item::Sand,
+                1,
+            )],
+        );
     let dropped = next(&mut r).remove(0);
     assert_ne!(dropped.durable, med_later.durable);
     let ticked = next(&mut r).remove(0);
@@ -666,4 +667,41 @@ fn drop_ttl_and_nonlethal_hp_are_coalesced_in_durable() {
         .life = 0;
     let dead = next(&mut r).remove(0);
     assert_ne!(dead.durable, ticked.durable);
+}
+
+#[test]
+fn archer_arrow_travels_once_in_shared_court() {
+    use crate::character::School;
+    let mut r = party();
+    let e = r.players[&1].entity;
+    let world = r.app.world_mut();
+    let school = School::Archer;
+    world.entity_mut(e).insert((
+        Character::new(school, CharacterId(1), "行者1", WeaponId(1)),
+        Progress {
+            school,
+            ..default()
+        },
+        Hero::default(),
+        Visit::default(),
+    ));
+    world
+        .entity_mut(r.players[&2].entity)
+        .insert((Hero::default(), Visit::default()));
+    let scene = Scene::default();
+    world.resource_mut::<Arenas>().get_mut(scene).mobs = vec![Demon::new(5., 0., 100, 240)];
+    let mut hit = None;
+    for t in 0..24 {
+        r.step(if t == 0 { vec![keys(1, 1, 1)] } else { vec![] })
+            .unwrap();
+        let arena = r.app.world().resource::<Arenas>().get(scene);
+        if t == 5 {
+            assert_eq!(arena.arrows.len(), 1);
+            assert!((arena.arrows[0].distance - 0.4).abs() < 0.001);
+        }
+        if arena.mobs[0].hp < 100 {
+            hit.get_or_insert((t, arena.mobs[0].hp));
+        }
+    }
+    assert_eq!(hit, Some((15, 85)));
 }

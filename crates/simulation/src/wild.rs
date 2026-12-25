@@ -594,6 +594,10 @@ impl Demon {
         self.elite() || self.home.is_some_and(|h| h.guarded)
     }
 
+    // A first hit can alert an idle camp, but never from outside its leash.
+    pub(crate) fn in_archery_bounds(&self, pos: Vec3) -> bool {
+        self.home.is_none_or(|h| h.in_bounds(h.local(pos)))
+    }
     pub(crate) fn can_target(&self, pos: Vec3) -> bool {
         self.home.is_none_or(|h| h.accepts(pos))
     }

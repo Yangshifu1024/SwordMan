@@ -199,6 +199,11 @@ impl Realm {
         if let Some(old) = self.players.remove(&id) {
             let scene = world.get::<Visit>(old.entity).unwrap().scene;
             self.reservations.insert(id, (scene, self.tick + 3600));
+            world
+                .resource_mut::<Arenas>()
+                .get_mut(scene)
+                .arrows
+                .retain(|a| a.owner.0 != id);
             world.despawn(old.entity);
         }
         let resume = self.reservations.remove(&id).is_some_and(|(room, until)| {
@@ -320,6 +325,11 @@ impl Realm {
                 if world.resource::<Arenas>().active_group(room) {
                     self.reservations.insert(actor, (room, self.tick + 3600));
                 }
+                world
+                    .resource_mut::<Arenas>()
+                    .get_mut(room)
+                    .arrows
+                    .retain(|a| a.owner.0 != actor);
                 world.despawn(player.entity);
                 self.players.remove(&actor);
             }
@@ -816,13 +826,7 @@ impl TestAuthority {
             .push(mob);
     }
     pub(crate) fn mob_hp(&self, scene: Scene, idx: usize) -> i32 {
-        self.0
-            .app
-            .world()
-            .resource::<Arenas>()
-            .get(scene)
-            .mobs[idx]
-            .hp
+        self.0.app.world().resource::<Arenas>().get(scene).mobs[idx].hp
     }
     pub(crate) fn hero_feet(&self, id: u64) -> Vec3 {
         let entity = self.0.players[&id].entity;

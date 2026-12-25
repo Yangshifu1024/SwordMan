@@ -173,3 +173,62 @@ fn a_new_player_can_restart_an_empty_court_after_its_last_visitor_left() {
     assert!(!app.world().get::<town::Visit>(other).unwrap().in_town());
     assert!(arena_for(&app, other).mobs.is_empty());
 }
+
+fn bow_world() -> App {
+    use crate::{character::School, progression::Progress};
+    let mut app = world();
+    let e = local_entity(&app);
+    let school = School::Archer;
+    app.world_mut().entity_mut(e).insert((
+        Character::new(school, CharacterId(1), "逐月", WeaponId(1)),
+        Progress {
+            school,
+            ..default()
+        },
+        Hero::default(),
+    ));
+    arena_mut(&mut app).mobs = vec![Demon::new(5., 0., 100, 240)];
+    app
+}
+
+#[test]
+fn archer_local_travel_agrees_with_realm_and_walls_block() {
+    use avian3d::prelude::{Collider, RigidBody};
+    for blocked in [false, true] {
+        let mut app = bow_world();
+        if blocked {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.1, 3., 4.),
+                Transform::from_xyz(2., 1., 0.),
+            ));
+        }
+        let mut hit = None;
+        for t in 0..24 {
+            advance(&mut app, 1, if t == 0 { &[KeyJ] } else { &[] });
+            if t == 5 {
+                assert_eq!(arena_mut(&mut app).arrows.len(), 1);
+            }
+            if mobs(&app)[0].hp < 100 {
+                hit.get_or_insert((t, mobs(&app)[0].hp));
+            }
+        }
+        assert_eq!(hit, if blocked { None } else { Some((15, 85)) });
+        assert!(arena_mut(&mut app).arrows.is_empty());
+    }
+}
+
+#[test]
+fn archer_overlap_priority_and_vacating_clear_old_flights() {
+    let mut app = bow_world();
+    let arena = arena_mut(&mut app);
+    arena.mobs.push(Demon::new(5., 0., 100, 240));
+    arena.mobs.reverse();
+    advance(&mut app, 6, &[KeyJ]);
+    let target = hero(&app).combat.bow.as_ref().unwrap().target;
+    assert_eq!(target, Some(mobs(&app)[1].id()));
+    advance(&mut app, 1, &[Tab]);
+    assert!(visit(&app).in_town());
+    advance(&mut app, 1, &[KeyE]);
+    assert!(arena_mut(&mut app).arrows.is_empty());
+}

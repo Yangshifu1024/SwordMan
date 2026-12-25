@@ -112,6 +112,32 @@ fn record(
     }
     *keys = match *mode {
         Recording::Movement => keys_at(i),
+        Recording::Battle if player.1.school == crate::character::School::Archer => {
+            use KeyCode::*;
+            let mut pressed = ButtonInput::default();
+            let key = match i {
+                3..=28 | 85..=111 | 145..=169 => Some(KeyJ),
+                31..=50 | 114..=135 => Some(KeyK),
+                55 | 138 => Some(KeyL),
+                _ => None,
+            };
+            if let Some(k) = key {
+                pressed.press(k);
+                if !matches!(i, 3 | 31 | 55 | 85 | 114 | 138 | 145) {
+                    pressed.clear_just_pressed(k);
+                }
+            }
+            if matches!(i,5..=18|87..=98) {
+                pressed.press(KeyS);
+            }
+            if matches!(i,56..=75|140..=155) {
+                pressed.press(KeyW);
+            }
+            if i == 144 {
+                pressed.press(Space);
+            }
+            pressed
+        }
         Recording::Battle => battle_keys(i),
         Recording::Flip => {
             use KeyCode::*;

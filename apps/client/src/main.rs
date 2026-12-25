@@ -16,6 +16,7 @@ mod hud;
 mod isolation;
 mod loading;
 mod login;
+mod longbow;
 #[cfg(target_os = "macos")]
 mod metal_present;
 mod nameplates;
@@ -196,6 +197,35 @@ fn main() {
             save::install(&mut app);
             login::install(&mut app);
         }
+    }
+    longbow::install(&mut app);
+    if !connected && (practice || battle || battle_demo) && flag("--archer") {
+        use character::{Character, LocalPlayer, School, WeaponId};
+        let e = app.world().resource_entity::<LocalPlayer>().unwrap();
+        if battle_demo {
+            app.world_mut()
+                .resource_mut::<scene::Arenas>()
+                .get_mut(default())
+                .mobs = vec![
+                enemy::Demon::new(5., 0., 180, 240),
+                enemy::Demon::new(6., 0., 200, 240),
+                enemy::Demon::new(7., 0., 240, 240),
+            ];
+        }
+        let school = School::Archer;
+        let p = progression::Progress {
+            school,
+            ..default()
+        };
+        let id = app.world().get::<Character>(e).unwrap().id;
+        app.world_mut()
+            .get_mut::<movement::Hero>(e)
+            .unwrap()
+            .combat
+            .life = p.stats().max_life;
+        app.world_mut()
+            .entity_mut(e)
+            .insert((Character::new(school, id, "逐月", WeaponId(id.0)), p));
     }
     terrain::install(&mut app);
     residents::install(&mut app);

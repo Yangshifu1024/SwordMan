@@ -220,10 +220,10 @@ impl Hero {
             Some(_) => 4.,
             None => self.stats.speed,
         };
-        let flat = self
-            .velocity
-            .xz()
-            .move_towards(self.aim * speed, acceleration * dt);
+        let flat = self.velocity.xz().move_towards(
+            self.aim * speed * self.combat.bow.as_ref().map_or(1., |b| b.speed()),
+            acceleration * dt,
+        );
         self.velocity.x = flat.x;
         self.velocity.z = flat.y;
         if self.aim != Vec2::ZERO && self.flip.is_none() {
@@ -388,6 +388,11 @@ pub(crate) fn step(
     for group in players.chunk_by_mut(|a, b| a.scene == b.scene) {
         let scene = group[0].scene;
         let arena = arenas.get_mut(scene);
+        arena.arrows.retain(|a| {
+            group.iter().any(|p| {
+                p.id == a.owner && p.hero.placement == a.placement && p.hero.combat.life > 0
+            })
+        });
         if !group.iter().any(|p| p.advancing) {
             for m in &mut arena.mobs {
                 m.previous = m.pos;
@@ -408,12 +413,15 @@ pub(crate) fn step(
             arena.advance(&mut targets, &slide, time.delta());
             ai += t.elapsed().as_micros() as u64;
         }
-        for player in group {
+        for player in group.iter_mut() {
             let h = &mut *player.hero;
             if !player.advancing || h.combat.life == 0 {
                 continue;
             }
             integrate(h, &mut arena.mobs, &slide, &time);
+            if let Some(arrow) = crate::archery::shoot(h, player.id, &arena.mobs, &slide) {
+                arena.arrows.push(arrow);
+            }
             if h.center.y < -5. {
                 h.relocate(if let Scene::Field(r) = scene {
                     Hero::field(r, r.entry())
@@ -426,6 +434,12 @@ pub(crate) fn step(
                 });
             }
         }
+        arena.arrows.sort_by_key(|a| (a.owner, a.start));
+        arena.arrows.retain_mut(|arrow| {
+            group
+                .binary_search_by_key(&arrow.owner, |p| p.id)
+                .is_ok_and(|i| arrow.step(group[i].hero, &mut arena.mobs, &slide))
+        });
     }
     if let Some(ref mut c) = costs {
         c.0[2] = ai;
@@ -574,7 +588,7 @@ impl Hero {
         }
         self.recall.landing = self.recall.landing.saturating_sub(1);
         if self.recall.ticks > 0 {
-            if !self.grounded || self.combat.stop > 0 || self.combat.swing.is_some() {
+            if !self.grounded || self.combat.stop > 0 || self.combat.busy() {
                 self.recall.ticks = 0;
             } else if self.recall.ticks < crate::recall::TICKS - 1 {
                 self.recall.ticks += 1;
