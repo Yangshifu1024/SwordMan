@@ -1,6 +1,6 @@
 const PEER_BUFFER_DEFAULT: f32 = 0.075;
 const PEER_BUFFER_MIN: f32 = 0.060;
-const PEER_BUFFER_MAX: f32 = 0.120;
+const PEER_BUFFER_MAX: f32 = 0.200;
 const PEER_EXTRAPOLATE_MAX: f32 = 0.100;
 
 pub(crate) struct PeerClock {
@@ -149,7 +149,7 @@ impl PeerTimeline {
         while self.samples.len() > 2 && self.samples[1].tick as f64 <= render_tick {
             self.samples.pop_front();
         }
-        while self.samples.len() > 12 {
+        while self.samples.len() > 16 {
             self.samples.pop_front();
         }
         if was_extrapolating
@@ -802,10 +802,126 @@ mod prediction_tests {
 
     #[test]
     fn prediction_converges_under_simulated_rtt_with_holds_jumps_swings_and_operations() {
-        for (up, down) in [(1, 1), (1, 2), (2, 3), (3, 3), (4, 5), (6, 6)] {
+        for (up, down) in [(1, 1), (1, 2), (2, 3), (3, 3), (4, 5), (6, 6), (8, 8)] {
             run_rtt_scenario(up, down, false);
         }
         run_rtt_scenario(2, 1, true);
+    }
+
+    #[test]
+    fn prediction_stays_smooth_under_high_rtt_and_uplink_retransmit_jitter() {
+        use protocol::world::{Change, Command as WireCmd};
+        let mut server = crate::authority::TestAuthority::new();
+        server.join(1, 1, "行者1");
+        server.place_in_town(1, crate::town::SPAWN);
+
+        let (mut app, entity) = client_app();
+        let mut to_server: std::collections::VecDeque<(usize, WireCmd)> = Default::default();
+        let mut to_client: std::collections::VecDeque<(usize, u32, u64, u32, Snapshot)> =
+            Default::default();
+
+        let init = loop {
+            let frames = server.step(vec![]);
+            if !frames.is_empty() {
+                break frames;
+            }
+        };
+        let snap: Snapshot = serde_json::from_str(&init[0].data).unwrap();
+        app.world()
+            .resource::<Bridge>()
+            .inject(init[0].epoch, init[0].tick, init[0].ack, snap);
+        app.update();
+
+        let up_delay = 8usize; // ~133 ms one-way
+        let down_delay = 8usize; // ~133 ms one-way (~267 ms base RTT)
+        let mut last_up_at = 0usize;
+        let mut last_down_at = 0usize;
+        let mut local_seq = 0u64;
+        let mut max_steady_error = 0.0f32;
+
+        // Hold movement continuously across a simulated 367 ms (22-tick) TCP
+        // retransmit stall on the uplink (t=18..=39) plus bursty downlink
+        // jitter, then release and settle.
+        for t in 1..=140usize {
+            let mut latest = None;
+            while to_client.front().is_some_and(|(at, ..)| *at <= t) {
+                latest = to_client.pop_front();
+            }
+            if let Some((_, epoch, tick, ack, snap)) = latest {
+                app.world()
+                    .resource::<Bridge>()
+                    .inject(epoch, tick, ack, snap);
+            }
+
+            let mut actions = Actions::default();
+            let send = match t {
+                1..=80 => {
+                    actions.direction = Vec2::X;
+                    true
+                }
+                81 => true,
+                _ => false,
+            };
+            if send {
+                local_seq += 1;
+                submit_actions(&mut app, local_seq, actions);
+            }
+
+            app.update();
+            if (10..=78).contains(&t) {
+                max_steady_error = max_steady_error.max(app.world().resource::<Network>().last_error);
+            }
+
+            for raw in app.world().resource::<Bridge>().take_pending() {
+                if let Request::Intent(intent) = serde_json::from_str::<Request>(&raw).unwrap() {
+                    // Simulate a 22-tick (~367 ms) TCP uplink stall around t=18..=39
+                    // that releases all stalled keepalives in one burst at t=40+up_delay.
+                    let stall_until = if (18..=39).contains(&t) {
+                        40 + up_delay
+                    } else {
+                        t + up_delay + [0, 3, 1, 5][t % 4]
+                    };
+                    last_up_at = last_up_at.max(stall_until);
+                    to_server.push_back((
+                        last_up_at,
+                        WireCmd {
+                            actor: 1,
+                            epoch: intent.epoch,
+                            change: Change::Keys(intent),
+                        },
+                    ));
+                }
+            }
+
+            let mut arriving = Vec::new();
+            while to_server.front().is_some_and(|(at, _)| *at <= t) {
+                arriving.push(to_server.pop_front().unwrap().1);
+            }
+            for rep in server.step(arriving) {
+                let snap: Snapshot = serde_json::from_str(&rep.data).unwrap();
+                let arrive = t + down_delay + [0, 4, 1, 6][(rep.tick as usize / 3) % 4];
+                last_down_at = last_down_at.max(arrive);
+                to_client.push_back((last_down_at, rep.epoch, rep.tick, rep.ack, snap));
+            }
+        }
+
+        let net = app.world().resource::<Network>();
+        let client_feet = app.world().get::<Hero>(entity).unwrap().feet(1.);
+        let server_feet = server.hero_feet(1);
+        let dist = client_feet.distance(server_feet);
+        assert_eq!(
+            net.corrections, 0,
+            "high-RTT jitter triggered hard snap, last_error={}",
+            net.last_error
+        );
+        assert!(
+            max_steady_error < 0.05,
+            "steady hold drifted under uplink retransmit stall: max_steady_error={max_steady_error}"
+        );
+        assert!(
+            dist < 0.005,
+            "failed to converge after jitter: client={client_feet:?} server={server_feet:?} dist={dist}"
+        );
     }
 
     #[test]
@@ -860,8 +976,20 @@ mod prediction_tests {
             middle.decay_visual_offset(1. / 60.);
         }
         assert!(middle.display_feet(1.).distance(middle.feet(1.)) < 0.005);
+
+        // High-RTT discrepancy (1.45 m < SNAP_DISTANCE): smooth via visual_offset, zero hard snaps.
+        let mut high_rtt = Hero::in_town(crate::town::SPAWN + vec2(1.60, 0.));
+        high_rtt.placement = small.placement;
+        let high_err = high_rtt.reconcile_predicted(&small, 1.);
+        assert!((high_err - 1.45).abs() < 0.001);
+        assert!(high_rtt.display_feet(1.).distance(small.feet(1.)) < 0.001);
+        for _ in 0..45 {
+            high_rtt.decay_visual_offset(1. / 60.);
+        }
+        assert!(high_rtt.display_feet(1.).distance(high_rtt.feet(1.)) < 0.01);
+
         // Large discrepancy (beyond the correction window): immediate snap, increments corrections.
-        let mut large = Hero::in_town(crate::town::SPAWN + vec2(1.60, 0.));
+        let mut large = Hero::in_town(crate::town::SPAWN + vec2(3.20, 0.));
         large.placement = small.placement;
         app.world().resource::<Bridge>().inject(
             1,
@@ -882,6 +1010,7 @@ mod prediction_tests {
                 .push_back(PredictedTick {
                     seq: 9,
                     actions: vec![],
+                    state_changed: false,
                 });
         };
 
@@ -1053,5 +1182,110 @@ mod prediction_tests {
         assert!(tl.push(304, tp, true, out.display_feet(1.), 304.));
         tl.sample_into(&mut out, 304., 0.);
         assert!((out.display_feet(1.).x - origin_x - 5.).abs() < 0.002);
+    }
+
+    #[test]
+    fn online_panels_settings_and_map_never_pause_world_or_autopilot() {
+        let (mut app, entity) = client_app();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::settings::Settings>()
+            .init_resource::<crate::input::Controls>()
+            .add_systems(
+                RunFixedMainLoop,
+                crate::input::read_keys.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            );
+        let window = app
+            .world_mut()
+            .spawn(Window {
+                focused: true,
+                ..default()
+            })
+            .id();
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(crate::input::InputCursor::default());
+
+        let base = Hero::in_town(crate::town::SPAWN);
+        app.world().resource::<Bridge>().inject(
+            1,
+            10,
+            0,
+            make_snapshot(base, Visit::start(), vec![], false, 0),
+        );
+        app.update();
+        let _ = app.world().resource::<Bridge>().take_pending();
+
+        // Hold D to run right.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        app.update();
+        let msgs = app.world().resource::<Bridge>().take_pending();
+        assert!(
+            msgs.iter().any(|raw| matches!(
+                serde_json::from_str::<Request>(raw),
+                Ok(Request::Intent(i)) if i.axis == [1, 0]
+            )),
+            "expected move-right intent, got {msgs:?}"
+        );
+
+        // Opening settings menu in online mode must NOT pause InputQueue or Time<Virtual>,
+        // must cleanly release held manual keys, and must keep stepping prediction.
+        let tick_before = app.world().get::<Hero>(entity).unwrap().combat.tick;
+        app.world_mut()
+            .resource_mut::<crate::settings::Menu>()
+            .set_open(true);
+        app.update();
+        assert!(!app.world().resource::<InputQueue>().paused);
+        assert!(!app.world().resource::<Time<Virtual>>().is_paused());
+        assert!(app.world().get::<Hero>(entity).unwrap().combat.tick > tick_before);
+        let msgs = app.world().resource::<Bridge>().take_pending();
+        assert!(
+            msgs.iter().any(|raw| matches!(
+                serde_json::from_str::<Request>(raw),
+                Ok(Request::Intent(i)) if i.axis == [0, 0] && i.held == 0
+            )),
+            "expected neutral release intent when opening settings, got {msgs:?}"
+        );
+
+        // World map and unfocused window also keep InputQueue unpaused.
+        app.world_mut()
+            .resource_mut::<crate::settings::Menu>()
+            .set_open(false);
+        app.world_mut().get_mut::<Visit>(entity).unwrap().map = true;
+        app.update();
+        assert!(!app.world().resource::<InputQueue>().paused);
+
+        app.world_mut().get_mut::<Visit>(entity).unwrap().map = false;
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        app.update();
+        assert!(!app.world().resource::<InputQueue>().paused);
+
+        // Autopilot remains unpaused and actively ticks in the field when settings open online.
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        let field_scene = Visit {
+            scene: Scene::Field(crate::scene::Region::Chama),
+            ..default()
+        };
+        let field_hero = Hero::field(crate::scene::Region::Chama, vec2(0., 5.));
+        app.world().resource::<Bridge>().inject(
+            1,
+            20,
+            0,
+            make_snapshot(field_hero, field_scene, vec![], false, 0),
+        );
+        app.update();
+        app.world_mut()
+            .get_mut::<crate::auto::Pilot>(entity)
+            .unwrap()
+            .toggle();
+        app.world_mut()
+            .resource_mut::<crate::settings::Menu>()
+            .set_open(true);
+        app.update();
+        assert!(!app.world().resource::<InputQueue>().paused);
+        let pilot = app.world().get::<crate::auto::Pilot>(entity).unwrap();
+        assert!(pilot.enabled(), "autopilot should stay active while settings open");
+        assert!(pilot.stats.ticks > 0, "autopilot should keep ticking while settings open");
     }
 }

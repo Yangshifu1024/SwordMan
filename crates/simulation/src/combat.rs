@@ -8,7 +8,7 @@ use crate::{
     skills::{Control, DASH_END, DASH_START, PATH_HALF_WIDTH, Skill, in_line},
 };
 use bevy::prelude::*;
-use std::collections::{HashMap, VecDeque, hash_map::Entry};
+use std::collections::{BTreeMap, VecDeque, btree_map::Entry};
 
 #[cfg(test)]
 mod hit_cost;
@@ -109,7 +109,7 @@ pub struct Swing {
     pub t: u8,
     pub skill: Skill,
     stats: Stats,
-    hits: HashMap<MobId, Contact>,
+    hits: BTreeMap<MobId, Contact>,
     frame: u8,
     speed_remainder: u8,
     crit: bool,
@@ -480,7 +480,7 @@ impl Combat {
                 kind,
                 t: 0,
                 started_at: self.tick,
-                hits: HashMap::new(),
+                hits: BTreeMap::new(),
                 skill: kind.resolve(progress.tier(), self.stats),
                 stats: self.stats,
                 frame: 0,

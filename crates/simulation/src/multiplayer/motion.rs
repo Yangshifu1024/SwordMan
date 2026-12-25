@@ -28,12 +28,12 @@ impl Tracks {
             let path = self.paths.entry(m.id()).or_default();
             if m.hp <= 0
                 || path.back().is_some_and(|s| {
-                    tick.saturating_sub(s.tick) > 12 || s.pos.distance_squared(m.pos) > 4.
+                    tick.saturating_sub(s.tick) > 24 || s.pos.distance_squared(m.pos) > 4.
                 })
             {
                 path.clear();
             }
-            if path.len() == 8 {
+            if path.len() == 16 {
                 path.pop_front();
             }
             path.push_back(Sample {

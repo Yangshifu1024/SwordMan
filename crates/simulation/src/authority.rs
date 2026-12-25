@@ -335,8 +335,11 @@ impl Realm {
         for event in events {
             self.command(event)?;
         }
+        // Hold active input across transient cross-region jitter / TCP
+        // retransmits (750 ms at 60 Hz) while still braking stalled clients.
+        const STALE_INPUT_TICKS: u64 = 45;
         for p in self.players.values() {
-            if self.tick - p.last >= 15 {
+            if self.tick - p.last >= STALE_INPUT_TICKS {
                 self.app
                     .world_mut()
                     .get_mut::<Hero>(p.entity)
@@ -528,16 +531,28 @@ impl Realm {
                 xp: p.xp as i64,
                 gold: bag.gold as i64,
             };
-            // Coalesce position and countdown ticks only. Persist transitions
-            // to/from active immediately. All new fields default to durable.
+            // Coalesce position, drop countdown/magnet ticks, medicine cooldown
+            // ticks, and non-lethal combat HP ticks. Persist transitions to/from
+            // active/alive and drop spawn/pickup/expiry immediately. All new
+            // fields default to durable.
             let safe = record.profile.safe;
+            let profile_life = record.profile.life;
+            let medicine_cd = record.profile.bag.medicine_cd;
             record.profile.safe = [0.; 2];
+            record.profile.life = i32::from(record.profile.life > 0);
+            record.profile.bag.medicine_cd = u16::from(record.profile.bag.medicine_cd != 0);
             record.point = Vec2::ZERO;
             record.height = None;
             record.peace = u16::from(record.peace != 0);
+            record.life = i32::from(record.life > 0);
             record.cooldown = record.cooldown.map(|n| u8::from(n != 0));
+            for drop in &mut record.drops {
+                drop.coalesce_for_durable();
+            }
             let durable = serde_json::to_string(&record)?;
             record.profile.safe = safe;
+            record.profile.life = profile_life;
+            record.profile.bag.medicine_cd = medicine_cd;
             record.profile.bag.rng = 0;
             // Build the array in parts, recording the exact byte offset. This
             // avoids copying and searching a base64 crowd string per recipient.

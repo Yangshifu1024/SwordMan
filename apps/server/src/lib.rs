@@ -466,6 +466,7 @@ async fn write(
     let mut output: Option<(watch::Receiver<Frame>, encoding::Codec)> = None;
     loop {
         let message = tokio::select! {
+            biased;
             command = commands.recv() => match command {
                 Some(Control::Seat(rx, codec)) => {
                     output = Some((rx, codec));

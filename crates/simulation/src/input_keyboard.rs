@@ -148,19 +148,48 @@ pub fn read_keys(
         // Acknowledge the interruption. Starting a new run requires a new press.
         halt.0 = false;
     }
-    queue.paused = blocked || visit.map || halted || (!focused && !automatic);
-    if queue.paused {
-        queue.clear();
-        keyboard.direction = Vec2::ZERO;
-        for mut hero in &mut heroes {
-            hero.release_input();
+    let online = client.network.is_some();
+    if online {
+        // Online worlds keep advancing while settings, panels, or the map are
+        // open (or when unfocused). Only suppress manual gameplay keys and
+        // cleanly release held manual input; never pause simulation or autopilot.
+        let pre_world = client.loading.is_some() || client.login.is_some();
+        queue.paused = pre_world;
+        if pre_world {
+            queue.clear();
+            keyboard.direction = Vec2::ZERO;
+            for mut hero in &mut heroes {
+                hero.release_input();
+            }
+            return;
         }
-        return;
-    }
-    if !focused {
-        // Never interpret another application's keys as gameplay commands.
-        keyboard.direction = Vec2::ZERO;
-        return;
+        if blocked || visit.map || halted || !focused {
+            keyboard.direction = Vec2::ZERO;
+            if !automatic {
+                keyboard.sequence = keyboard.sequence.max(cursor.0).saturating_add(1);
+                queue.submit(PlayerCommand {
+                    actor: character.id,
+                    sequence: keyboard.sequence,
+                    actions: Actions::default(),
+                });
+            }
+            return;
+        }
+    } else {
+        queue.paused = blocked || visit.map || halted || (!focused && !automatic);
+        if queue.paused {
+            queue.clear();
+            keyboard.direction = Vec2::ZERO;
+            for mut hero in &mut heroes {
+                hero.release_input();
+            }
+            return;
+        }
+        if !focused {
+            // Never interpret another application's keys as gameplay commands.
+            keyboard.direction = Vec2::ZERO;
+            return;
+        }
     }
     let mut actions = keyboard.sample(&keys, &settings, shortcut);
     if client.menu.take_restart() {
