@@ -1,4 +1,4 @@
-# SwordMan 开发指南
+# 青墨行（SwordMan）开发指南
 
 [下载与游玩](../README.md) · [开发手册](README.md) · [项目交接](handoff.md) · [游戏设计](game-design.md)
 
@@ -82,7 +82,7 @@ cargo run --release --locked -- --field-profile
 
 ## 推送标签构建
 
-推送到 `main` 会触发 [Build SwordMan client](../.github/workflows/client.yml) 和 [Build SwordMan server](../.github/workflows/server.yml) 执行编译与测试（含客户端三平台编译检查与服务端 PostgreSQL/Docker 校验），不发布新版本。推送 `v0.5.0` 这类版本标签会同时触发两个工作流的发布任务：客户端并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）并发布 GitHub Release，服务端完成联机回归后推送同标签 GHCR 镜像。删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 未通过验证时，客户端 Release 会停止发布。
+推送到 `main` 或发起 PR 会触发 [Build SwordMan client](../.github/workflows/client.yml) 和 [Build SwordMan server](../.github/workflows/server.yml)：客户端执行完整单测（含 `login::` 与 `native_online::`）及 Windows / macOS `cargo check` 快速编译检查（Linux 由 `clippy --all-targets` 覆盖），服务端执行编译与 PostgreSQL 联机回归，均不发布新版本。同一提交同时推送 `main` 与 `v*.*.*` 标签时自动双向去重：若 `main` 启动时发现当前 commit 已有 `v*.*.*` 标签则直接跳过；若先推 `main` 后推标签，标签工作流会自动取消同一 commit 上未完成的 `main` 任务并优先使用构建机。推送 `v*.*.*` 标签时触发发布流程：客户端并行执行 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）的 `--release` 安装包构建与签名公证并发布 GitHub Release，服务端完成联机回归后推送同标签 GHCR 镜像并自动滚动部署至生产服务器。删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 未通过验证时，客户端 Release 会停止发布。
 
 四个桌面安装包（EXE、DMG、DEB、RPM）全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将四个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 

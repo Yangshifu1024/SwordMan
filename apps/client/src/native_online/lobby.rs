@@ -1,6 +1,6 @@
 //! The account pages use the same artwork, text metrics and button face as local login.
 use super::{Panel, Step, valid_password, valid_username};
-use crate::login::ui::{Caption, at, brand_font, button_face, diamond, header, label, unit};
+use crate::login::ui::{Caption, at, button_face, diamond, header, label, unit};
 use bevy::{
     prelude::*,
     ui::{FocusPolicy, RelativeCursorPosition},
@@ -463,13 +463,11 @@ impl Panel {
 
 pub(super) fn setup(
     mut cmd: Commands,
-    mut fonts: ResMut<Assets<Font>>,
     ink: Res<crate::hud::Ink>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let font = FontSource::Handle(ink.body.clone());
     let serif = FontSource::Handle(ink.serif.clone());
-    let brand = brand_font(&mut fonts, &font);
     let full = || Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -524,7 +522,7 @@ pub(super) fn setup(
             ..default()
         })
         .with_children(|p| {
-            header(p, &serif, &brand);
+            header(p, &serif);
             use Control::*;
             for (control, y, h, size, tint) in [
                 (Hint, 196., 28., 14.5, MUTED),

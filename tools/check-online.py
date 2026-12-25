@@ -1,9 +1,12 @@
 """Run only against a disposable test database. Creates two player accounts and characters."""
 import os
 import secrets
+import time
 from playwright.sync_api import sync_playwright, expect
 
 url = os.environ.get("TEST_ORIGIN", "http://127.0.0.1:8080")
+admin_path = "/" + (os.environ.get("ADMIN_PATH", "/admin").strip().strip("/") or "admin")
+admin_api = admin_path.lstrip("/")
 username = "test_" + secrets.token_hex(4)
 password = secrets.token_urlsafe(20)
 role = secrets.token_hex(4)
@@ -61,8 +64,10 @@ def join(page, ticket):
 
 
 def wait_for_release(page):
-    page.wait_for_function("""async () => !(await (await fetch('/api/characters',{cache:'no-store'})).json())[0].online""",
-                           polling=100, timeout=7000)
+    deadline = time.monotonic() + 7.0
+    while any(row["online"] for row in api(page, "characters")):
+        assert time.monotonic() < deadline, "character lease was not released in time"
+        time.sleep(0.05)
 
 
 
@@ -131,8 +136,8 @@ def check_world(owner, replacement, char):
     api(peer, "register", {**friend, "password": "short"}, status=400)
     api(peer, "register", friend)
     api(peer, "register", friend, status=409)
-    api(peer, "admin/overview", status=401)
-    api(peer, "admin/performance", status=401)
+    api(peer, f"{admin_api}/overview", status=401)
+    api(peer, f"{admin_api}/performance", status=401)
     api(peer, "characters", {"slot": 1, "name": secrets.token_hex(4)})
     other = api(peer, "characters")[0]["id"]
     world(owner, admission(owner, char))
@@ -147,7 +152,7 @@ def check_world(owner, replacement, char):
     peer.wait_for_function("""([id,x]) => state.peers.some(p =>
         String(p[0]) === id && p[2].center[0] > x)""", arg=[char, x])
 
-    samples = api(admin, "admin/performance")
+    samples = api(admin, f"{admin_api}/performance")
     assert any(row["name"] == "整区单步 μs" and row["n"] > 0 for row in samples)
     assert all(row["p50"] <= row["p95"] <= row["p99"] for row in samples)
     guild = check_community(owner, peer)
@@ -166,6 +171,7 @@ def check_world(owner, replacement, char):
     }""")
     replacement.wait_for_function("state.ack === 2 && state.profile.bag.auto === 30")
     replacement.evaluate("session.close()")
+    replacement.wait_for_function("closedWorld")
     peer.wait_for_function("id => !state.peers.some(p => String(p[0]) === id)", arg=char)
     peer.close()
     wait_for_release(replacement)
@@ -194,14 +200,14 @@ with sync_playwright() as pw:
     errors = []
     admin = browser.new_page()
     admin.on("pageerror", lambda e: errors.append(str(e)))
-    admin.goto(url + "/admin")
+    admin.goto(url + admin_path)
     fill(admin, "#login", os.environ["TEST_ADMIN"], os.environ["TEST_PASSWORD"])
     admin.locator("#add").click()
     fill(admin, "#edit", username, password)
     row = admin.locator("tbody tr").filter(has_text=username)
     expect(row).to_be_visible()
     first = player()
-    api(first, "admin/overview", status=401)
+    api(first, f"{admin_api}/overview", status=401)
     api(first, "characters", {"slot": 1, "name": role}, csrf=False, status=403)
     api(first, "characters", {"slot": 1, "name": role, "gold": 10000}, status=422)
     api(first, "characters", {"slot": 1, "name": role})

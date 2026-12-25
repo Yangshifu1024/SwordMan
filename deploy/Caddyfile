@@ -1,6 +1,6 @@
 {$GAME_HOST} {
 	@blocked_admin {
-		path /admin /admin/* /api/admin /api/admin/*
+		path {$ADMIN_GUARD_PATH:/admin} {$ADMIN_GUARD_PATH:/admin}/* /api{$ADMIN_GUARD_PATH:/admin} /api{$ADMIN_GUARD_PATH:/admin}/*
 		not remote_ip 127.0.0.1/32 ::1/128 {$ADMIN_ALLOW:127.0.0.1/32}
 	}
 	respond @blocked_admin 404

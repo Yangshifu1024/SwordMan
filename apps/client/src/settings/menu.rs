@@ -911,7 +911,7 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     nav.spawn(column(160., 134.)).with_children(|c| {
                         crest(c);
                         c.spawn(s.text("江 湖 暂 歇", "PAUSED", 21., GOLD));
-                        c.spawn(s.text("S W O R D M A N", "S W O R D M A N", 11., MUTED));
+                        c.spawn(s.text("青 墨 行 · 破 晓", "S W O R D M A N", 12., MUTED));
                     });
                     line(nav, 146.);
                     nav.spawn(Node {

@@ -134,15 +134,15 @@ pub(crate) fn diamond(
     ));
 }
 
-pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource, brand: &FontSource) {
+pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource) {
     diamond(ui, 20., 20., 27., GOLD, Color::NONE);
     diamond(ui, 20., 20., 21., JADE, Color::srgb_u8(21, 88, 83));
     ui.spawn((at(18., 2., 4., 24.), BackgroundColor(PAPER)));
     ui.spawn((at(9., 22., 22., 3.), BackgroundColor(GOLD)));
     ui.spawn((at(18., 23., 4., 16.), BackgroundColor(GOLD)));
     diamond(ui, 20., 24., 6., GOLD, Color::srgb_u8(228, 89, 53));
-    ui.spawn(at(52., 0., 300., 42.))
-        .with_child(label("S W O R D M A N", brand, 18., GOLD));
+    ui.spawn(at(52., 0., 340., 42.))
+        .with_child(label("青 墨 行  ·  破 晓", serif, 19., GOLD));
     ui.spawn(at(0., 59., 315., 99.)).with_child((
         Caption::Title,
         label("", serif, 72., PAPER),
@@ -182,21 +182,8 @@ pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource, brand: &
     ));
 }
 
-pub(crate) fn brand_font(fonts: &mut Assets<Font>, fallback: &FontSource) -> FontSource {
-    let paths = [
-        "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
-        "C:/Windows/Fonts/georgiab.ttf",
-    ];
-    paths
-        .iter()
-        .find_map(|path| std::fs::read(path).ok())
-        .map(|data| FontSource::Handle(fonts.add(Font::from_bytes(data))))
-        .unwrap_or_else(|| fallback.clone())
-}
-
 pub(super) fn spawn(
     mut cmd: Commands,
-    mut fonts: ResMut<Assets<Font>>,
     mut images: ResMut<Assets<Image>>,
     ink: Res<crate::hud::Ink>,
     mut login: ResMut<Login>,
@@ -206,7 +193,6 @@ pub(super) fn spawn(
     login.sync(&session);
     let body = FontSource::Handle(ink.body.clone());
     let serif = FontSource::Handle(ink.serif.clone());
-    let brand = brand_font(&mut fonts, &body);
     let full = || Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -266,7 +252,7 @@ pub(super) fn spawn(
             ..default()
         })
         .with_children(|panel| {
-            header(panel, &serif, &brand);
+            header(panel, &serif);
             panel
                 .spawn((Region::FieldTitle, at(0., 213., 200., 38.)))
                 .with_child(label("江 湖 名 号", &serif, 20., PAPER));

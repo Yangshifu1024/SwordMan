@@ -86,7 +86,8 @@ async fn main() -> io::Result<()> {
         }
         return Ok(());
     }
-    let (app, shutdown) = server::service(db);
+    let admin_path = server::admin_path_from_env().map_err(io::Error::other)?;
+    let (app, shutdown) = server::service_with_admin_path(db, &admin_path);
     let listener = TcpListener::bind(addr).await?.tap_io(|socket| {
         // An acknowledgement or control frame should not wait for the next snapshot.
         if let Err(err) = socket.set_nodelay(true) {

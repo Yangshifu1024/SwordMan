@@ -1,8 +1,8 @@
-# SwordMan 安装包
+# 青墨行（SwordMan）安装包
 
 [客户端工作流](../.github/workflows/client.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
 
-推送 `main` 时，[客户端工作流](../.github/workflows/client.yml)与[服务端工作流](../.github/workflows/server.yml)分别执行编译和测试，不发布新版本。推送版本标签时，前者打包三端并发布 GitHub Release，后者完成临时 PostgreSQL 联机回归后推送同标签服务镜像到 GHCR。桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
+推送 `main` 或发起 PR 时，[客户端工作流](../.github/workflows/client.yml)执行完整单测与三平台 `cargo check` 快速编译检查，[服务端工作流](../.github/workflows/server.yml)执行编译与 PostgreSQL 联机回归，均不发布新版本。同一提交同时推送分支与 `v*.*.*` 标签时自动双向去重（分支跳过或被后到的标签任务取消）。推送版本标签时，前者执行三端 `--release` 安装包构建、macOS 签名公证并发布 GitHub Release，后者完成联机回归后推送同标签服务镜像到 GHCR 并自动滚动部署。桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
 
 在仓库根目录执行对应平台的命令。下例使用版本 `0.5.2`。打包开发版时使用工作区 [Cargo.toml](../Cargo.toml) 的版本号。打包只生成文件，不会执行安装。
 

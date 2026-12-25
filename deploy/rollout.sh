@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Usage: deploy/rollout.sh <server-image> <version-tag>
+# Usage: deploy/rollout.sh [--env-stdin] <server-image> <version-tag>
 set -euo pipefail
 umask 077
+
+env_stdin=false
+if [[ "${1:-}" == "--env-stdin" ]]; then
+  env_stdin=true
+  shift
+fi
 
 image=${1:?Specify the target server image}
 tag=${2:?Specify the release version tag}
@@ -10,6 +16,50 @@ if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][[:alnum:].+-]+)?$ ]]; then
   exit 1
 fi
 safe_tag=${tag//[^A-Za-z0-9._+-]/_}
+
+normalize_admin_path() {
+  local raw=${1:-}
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  if [[ -z "$raw" ]]; then
+    printf ''
+    return 0
+  fi
+  local stripped="$raw"
+  while [[ "$stripped" == /* ]]; do stripped="${stripped#/}"; done
+  while [[ "$stripped" == */ ]]; do stripped="${stripped%/}"; done
+  if [[ -z "$stripped" ]]; then
+    return 1
+  fi
+  local normalized="/$stripped"
+  if (( ${#normalized} > 64 )) || [[ ! "$normalized" =~ ^(/[A-Za-z0-9_-]+)+$ ]]; then
+    return 1
+  fi
+  local first="${stripped%%/*}"
+  case "${first,,}" in
+    api|ws|healthz|mode|register|login|logout|me|characters|play) return 1 ;;
+  esac
+  printf '%s' "$normalized"
+}
+
+stdin_admin_path=""
+stdin_admin_allow=""
+if [[ "$env_stdin" == true ]]; then
+  while IFS='=' read -r k v; do
+    case "$k" in
+      ADMIN_PATH) stdin_admin_path=$v ;;
+      ADMIN_ALLOW) stdin_admin_allow=$v ;;
+    esac
+  done
+  if ! stdin_admin_path=$(normalize_admin_path "$stdin_admin_path"); then
+    echo "Invalid ADMIN_PATH value." >&2
+    exit 1
+  fi
+  if [[ -n "$stdin_admin_allow" && ! "$stdin_admin_allow" =~ ^[0-9A-Fa-f.:/]+$ ]]; then
+    echo "Invalid ADMIN_ALLOW value." >&2
+    exit 1
+  fi
+fi
 
 cd "$(dirname "$0")/.."
 
@@ -73,9 +123,44 @@ else
   echo "Fresh database detected; skipping pre-migration backup."
 fi
 
+existing_admin_path=$(grep -E '^ADMIN_PATH=' .env | tail -n 1 | cut -d= -f2- || true)
+existing_admin_allow=$(grep -E '^ADMIN_ALLOW=' .env | tail -n 1 | cut -d= -f2- || true)
+
+if [[ "$env_stdin" == true ]]; then
+  final_admin_path="$stdin_admin_path"
+  if [[ -n "$stdin_admin_allow" ]]; then
+    final_admin_allow="$stdin_admin_allow"
+  else
+    final_admin_allow="$existing_admin_allow"
+  fi
+else
+  if ! final_admin_path=$(normalize_admin_path "$existing_admin_path"); then
+    echo "Invalid ADMIN_PATH in $PWD/.env." >&2
+    exit 1
+  fi
+  final_admin_allow="$existing_admin_allow"
+fi
+
+effective_admin_path="${final_admin_path:-/admin}"
+if [[ -n "$final_admin_allow" ]]; then
+  admin_guard_path="$effective_admin_path"
+else
+  admin_guard_path="/admin"
+fi
+
 tmp_env=$(mktemp .env.XXXXXX)
-grep -Ev '^SERVER_IMAGE=' .env > "$tmp_env" || true
+grep -Ev '^(SERVER_IMAGE|ADMIN_PATH|ADMIN_ALLOW|ADMIN_GUARD_PATH)=' .env > "$tmp_env" || true
 printf 'SERVER_IMAGE=%s\n' "$image" >> "$tmp_env"
+if [[ -n "$final_admin_path" ]]; then
+  printf 'ADMIN_PATH=%s\n' "$final_admin_path" >> "$tmp_env"
+  echo "Configured custom ADMIN_PATH."
+else
+  echo "Using default ADMIN_PATH (/admin)."
+fi
+if [[ -n "$final_admin_allow" ]]; then
+  printf 'ADMIN_ALLOW=%s\n' "$final_admin_allow" >> "$tmp_env"
+fi
+printf 'ADMIN_GUARD_PATH=%s\n' "$admin_guard_path" >> "$tmp_env"
 chmod 600 "$tmp_env"
 mv "$tmp_env" .env
 tmp_env=""

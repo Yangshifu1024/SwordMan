@@ -1,4 +1,4 @@
-# SwordMan 美术规范
+# 青墨行（SwordMan）美术规范
 
 **东方武侠幻想 · 风格化低多边形（Stylized Low-Poly Wuxia）**
 

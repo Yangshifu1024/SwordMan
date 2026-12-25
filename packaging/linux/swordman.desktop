@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=SwordMan
-Name[zh_CN]=SwordMan · 青墨镇与赤霞城
+Name[zh_CN]=青墨行 · 破晓
 Exec=swordman
 Icon=swordman
 StartupWMClass=swordman

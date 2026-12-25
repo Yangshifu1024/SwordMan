@@ -61,9 +61,9 @@ fn main() {
                     focused: !background,
                     name: Some("swordman".into()),
                     title: if tour {
-                        "SwordMan   /   地图巡览 · 临时角色".into()
+                        "青墨行 · 破晓   /   地图巡览 · 临时角色".into()
                     } else {
-                        "SwordMan   /   青墨镇 · 赤霞城 · 北溟关 · 天阙城".into()
+                        "青墨行 · 破晓   /   青墨镇 · 赤霞城 · 北溟关 · 天阙城".into()
                     },
                     resolution: if flag("--service-preview") && flag("--narrow") {
                         (800, 600)

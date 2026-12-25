@@ -34,15 +34,53 @@ jobs:
   version:
     if: github.event.deleted != true
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
     outputs:
       number: ${{ steps.tag.outputs.number }}
       origin: ${{ steps.endpoint.outputs.origin }}
+      run: ${{ steps.dedup.outputs.run }}
     steps:
+      - name: Deduplicate branch and release tag runs
+        id: dedup
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" != "tag" ]]; then
+            matched=$(git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*.*.*' | awk -v sha="$GITHUB_SHA" '
+              $1 == sha {
+                ref = $2
+                sub(/^refs\/tags\//, "", ref)
+                sub(/\^\{\}$/, "", ref)
+                if (ref ~ /^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$/) print ref
+              }
+            ' | head -n 1)
+            if [[ -n "$matched" ]]; then
+              echo "Commit $GITHUB_SHA already has release tag $matched; skipping branch CI."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=30" \
+              --jq '.workflow_runs[] | select(.name == env.GITHUB_WORKFLOW and .id != (env.GITHUB_RUN_ID | tonumber) and .head_branch == "main" and .status != "completed") | .id')
+            for id in $ids; do
+              echo "Cancelling superseded main CI run $id for commit $GITHUB_SHA"
+              gh run cancel "$id" -R "$GITHUB_REPOSITORY" || true
+            done
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.dedup.outputs.run == 'true'
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
       - id: tag
+        if: steps.dedup.outputs.run == 'true'
         shell: bash
         run: |
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
@@ -59,6 +97,7 @@ jobs:
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
       - name: Validate native server address and port
+        if: steps.dedup.outputs.run == 'true'
         id: endpoint
         env:
           SWORDMAN_SERVER_HOST: ${{ vars.SWORDMAN_SERVER_HOST }}
@@ -67,7 +106,8 @@ jobs:
 
   test:
     name: Test client and shared simulation
-    if: github.event.deleted != true
+    needs: version
+    if: needs.version.outputs.run == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -108,13 +148,54 @@ jobs:
           cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings
           cargo +stable test --locked -p game-core -p protocol -p swordman-simulation
           cargo +stable test --locked -p client --lib
-          cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: tests::endgame tests::instances
+          cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: login:: native_online:: tests::endgame tests::instances
+
+      - name: Clean workspace artifacts before caching
+        run: cargo +stable clean --offline --workspace
+
+  windows-check:
+    name: Check Windows x64 build
+    if: needs.version.outputs.run == 'true' && (github.event_name != 'push' || github.ref_type != 'tag')
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        id: rustc
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'Rust installation failed' }
+          $ver = ((rustc +stable --version) -join ' ').Trim() -replace '[^A-Za-z0-9._-]', '_'
+          "key=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+            target/.rustc_info.json
+          key: windows-client-check-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            windows-client-check-${{ steps.rustc.outputs.key }}-
+
+      - name: Check Windows binary
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+        run: cargo +stable check --locked -p client --bin swordman
 
       - name: Clean workspace artifacts before caching
         run: cargo +stable clean --offline --workspace
 
   windows:
     name: Build Windows x64 installer
+    if: needs.version.outputs.run == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
     needs: version
     runs-on: windows-latest
     steps:
@@ -168,6 +249,7 @@ jobs:
 
   linux:
     name: Build Linux x86_64 DEB and RPM
+    if: needs.version.outputs.run == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
     needs: version
     runs-on: ubuntu-24.04
     steps:
@@ -233,7 +315,7 @@ jobs:
 
   macos-check:
     name: Check macOS arm64 build
-    if: github.event_name != 'push' || github.ref_type != 'tag'
+    if: needs.version.outputs.run == 'true' && (github.event_name != 'push' || github.ref_type != 'tag')
     needs: version
     runs-on: macos-latest
     steps:
@@ -254,25 +336,25 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
             target/.rustc_info.json
-          key: macos-client-release-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
+          key: macos-client-check-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            macos-client-release-${{ steps.rustc.outputs.key }}-
+            macos-client-check-${{ steps.rustc.outputs.key }}-
 
-      - name: Build macOS binary
+      - name: Check macOS binary
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
-        run: cargo +stable build --release --locked --bin swordman
+        run: cargo +stable check --locked -p client --bin swordman
 
       - name: Clean workspace artifacts before caching
         run: cargo +stable clean --offline --workspace
 
   macos:
     name: Build, sign and notarize macOS arm64
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: needs.version.outputs.run == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
     needs: version
     runs-on: macos-latest
     environment: macos-release

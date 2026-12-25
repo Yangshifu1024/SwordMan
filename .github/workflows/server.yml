@@ -32,9 +32,52 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  gate:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      run: ${{ steps.dedup.outputs.run }}
+    steps:
+      - name: Deduplicate branch and release tag runs
+        id: dedup
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" != "tag" ]]; then
+            matched=$(git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*.*.*' | awk -v sha="$GITHUB_SHA" '
+              $1 == sha {
+                ref = $2
+                sub(/^refs\/tags\//, "", ref)
+                sub(/\^\{\}$/, "", ref)
+                if (ref ~ /^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$/) print ref
+              }
+            ' | head -n 1)
+            if [[ -n "$matched" ]]; then
+              echo "Commit $GITHUB_SHA already has release tag $matched; skipping branch CI."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=30" \
+              --jq '.workflow_runs[] | select(.name == env.GITHUB_WORKFLOW and .id != (env.GITHUB_RUN_ID | tonumber) and .head_branch == "main" and .status != "completed") | .id')
+            for id in $ids; do
+              echo "Cancelling superseded main CI run $id for commit $GITHUB_SHA"
+              gh run cancel "$id" -R "$GITHUB_REPOSITORY" || true
+            done
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   verify:
     name: Build and test server with PostgreSQL
-    if: github.event.deleted != true
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -178,6 +221,8 @@ jobs:
           DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER || 'swordman' }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/swordman' }}
+          ADMIN_PATH: ${{ vars.ADMIN_PATH || secrets.ADMIN_PATH }}
+          ADMIN_ALLOW: ${{ vars.ADMIN_ALLOW }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
@@ -199,6 +244,28 @@ jobs:
           fi
           if [[ ! "$DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::Invalid DEPLOY_PATH"
+            exit 1
+          fi
+          admin_path="${ADMIN_PATH:-}"
+          admin_path="${admin_path#"${admin_path%%[![:space:]]*}"}"
+          admin_path="${admin_path%"${admin_path##*[![:space:]]}"}"
+          if [[ -n "$admin_path" ]]; then
+            stripped="$admin_path"
+            while [[ "$stripped" == /* ]]; do stripped="${stripped#/}"; done
+            while [[ "$stripped" == */ ]]; do stripped="${stripped%/}"; done
+            admin_path="/$stripped"
+            first="${stripped%%/*}"
+            if [[ -z "$stripped" ]] || (( ${#admin_path} > 64 )) || [[ ! "$admin_path" =~ ^(/[A-Za-z0-9_-]+)+$ ]] \
+              || [[ "${first,,}" =~ ^(api|ws|healthz|mode|register|login|logout|me|characters|play)$ ]]; then
+              echo "::error::Invalid ADMIN_PATH (use 1-63 chars of letters, digits, _, -, / without reserved prefixes)"
+              exit 1
+            fi
+          fi
+          admin_allow="${ADMIN_ALLOW:-}"
+          admin_allow="${admin_allow#"${admin_allow%%[![:space:]]*}"}"
+          admin_allow="${admin_allow%"${admin_allow##*[![:space:]]}"}"
+          if [[ -n "$admin_allow" && ! "$admin_allow" =~ ^[0-9A-Fa-f.:/]+$ ]]; then
+            echo "::error::Invalid ADMIN_ALLOW (expected IP or CIDR)"
             exit 1
           fi
           if [[ -z "$DEPLOY_SSH_KEY" || -z "$DEPLOY_KNOWN_HOSTS" ]]; then
@@ -229,8 +296,9 @@ jobs:
           printf '%s\n' "$GH_TOKEN" | ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
             "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin >/dev/null"
           status=0
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd '$DEPLOY_PATH' && ./deploy/rollout.sh '$image' '$GITHUB_REF_NAME'" || status=$?
+          printf 'ADMIN_PATH=%s\nADMIN_ALLOW=%s\n' "$admin_path" "$admin_allow" | \
+            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+              "cd '$DEPLOY_PATH' && ./deploy/rollout.sh --env-stdin '$image' '$GITHUB_REF_NAME'" || status=$?
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
             "docker logout ghcr.io >/dev/null 2>&1 || true" || true
           exit "$status"

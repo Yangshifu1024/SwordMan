@@ -1,6 +1,6 @@
-# <img src="assets/icon.png" alt="" width="48" height="48" align="absmiddle"> SwordMan
+# <img src="assets/icon.png" alt="" width="48" height="48" align="absmiddle"> 青墨行 · 破晓
 
-一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
+**《青墨行》**（英文名 **SwordMan**，当前版本 **《破晓》**）是一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
 
 **[下载 v0.5.2](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.5.2)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.5.2.md)
 

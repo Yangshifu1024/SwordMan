@@ -108,7 +108,13 @@ pub fn application(db: Option<PgPool>) -> Router {
     service(db).0
 }
 
+pub use routes::{admin_path_from_env, parse_admin_path};
+
 pub fn service(db: Option<PgPool>) -> (Router, Shutdown) {
+    service_with_admin_path(db, "/admin")
+}
+
+pub fn service_with_admin_path(db: Option<PgPool>, admin_path: &str) -> (Router, Shutdown) {
     let persistent = db.is_some();
     let probe = db.clone();
     let (stop, closing) = watch::channel(false);
@@ -168,7 +174,7 @@ pub fn service(db: Option<PgPool>) -> (Router, Shutdown) {
         .with_state(hub.clone());
     let accounts = db.clone();
     let app = if let Some(db) = db {
-        app.merge(routes::api(auth::Accounts::new(db)))
+        app.merge(routes::api(auth::Accounts::new(db), admin_path))
     } else {
         app
     };
