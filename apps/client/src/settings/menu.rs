@@ -26,6 +26,7 @@ pub(super) enum Action {
     Rate(u16),
     Show(bool),
     Sync(bool),
+    Fullscreen(bool),
     Preset(Quality),
     Anti(Aa),
     Shadow(Shadows),
@@ -112,6 +113,7 @@ impl Menu {
             Rate(n) => v.fps_limit == n,
             Show(b) => v.show_fps == b,
             Sync(b) => v.vsync == b,
+            Fullscreen(b) => v.fullscreen == b,
             Preset(q) => v.quality == q,
             Anti(aa) => v.quality.aa == aa,
             Shadow(s) => v.quality.shadows == s,
@@ -448,6 +450,7 @@ pub(super) fn input(
         Rate(n) => menu.draft.fps_limit = n,
         Show(b) => menu.draft.show_fps = b,
         Sync(b) => menu.draft.vsync = b,
+        Fullscreen(b) => menu.draft.fullscreen = b,
         Preset(q) => menu.draft.quality = q,
         Anti(a) => menu.draft.quality.aa = a,
         Shadow(s) => menu.draft.quality.shadows = s,
@@ -551,7 +554,7 @@ const KEY_NAMES: [(&str, &str); 20] = [
     ("自动挂机", "Auto hunt"),
 ];
 type VideoRow = (&'static str, &'static str, &'static [Choice]);
-fn video_rows() -> [VideoRow; 6] {
+fn video_rows() -> [VideoRow; 7] {
     [
         (
             "帧率上限",
@@ -598,6 +601,14 @@ fn video_rows() -> [VideoRow; 6] {
                 (Shadow(Shadows::Low), "低", "Low"),
                 (Shadow(Shadows::Medium), "中", "Medium"),
                 (Shadow(Shadows::High), "高", "High"),
+            ],
+        ),
+        (
+            "显示模式",
+            "Display mode",
+            &[
+                (Fullscreen(false), "窗口化", "Windowed"),
+                (Fullscreen(true), "全屏", "Fullscreen"),
             ],
         ),
     ]
@@ -982,16 +993,16 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     body.spawn((Pane::Video, column(564., 272.)))
                         .with_children(|ui| {
                             for (index, (zh, en, items)) in video_rows().into_iter().enumerate() {
-                                ui.spawn(row(564., 40.)).with_children(|r| {
+                                ui.spawn(row(564., 36.)).with_children(|r| {
                                     if index == 3 {
                                         s.caption(r, Caption::Quality, 16., GOLD);
                                     } else {
                                         r.spawn(s.text(zh, en, 16., PAPER));
                                     }
-                                    r.spawn(row(380., 38.)).with_children(|buttons| {
+                                    r.spawn(row(380., 36.)).with_children(|buttons| {
                                         let width = 388. / items.len() as f32 - 8.;
                                         for &it in items {
-                                            s.button(buttons, it, width, 36.);
+                                            s.button(buttons, it, width, 34.);
                                         }
                                     });
                                 });
@@ -1423,6 +1434,39 @@ mod tests {
         }
         assert_eq!(app.world().resource::<Settings>().fps_limit, 60);
         assert_eq!(app.world().resource::<Menu>().notice, Notice::Temporary);
+    }
+
+    #[test]
+    fn display_mode_changes_only_on_apply_and_resets_to_windowed() {
+        let (mut app, _) = menu_app();
+        app.world_mut().remove_resource::<Store>();
+        app.add_systems(Update, apply_window.run_if(resource_changed::<Settings>));
+        let mut windows = app.world_mut().query::<&Window>();
+        let mut mode = |app: &App| windows.single(app.world()).unwrap().mode;
+
+        for key in [Escape, Tab, ArrowRight, ArrowUp, ArrowUp] {
+            press(&mut app, key);
+        }
+        assert!(app.world().resource::<Menu>().active(Fullscreen(false)));
+        for key in [ArrowRight, Enter] {
+            press(&mut app, key);
+        }
+        assert!(app.world().resource::<Menu>().active(Fullscreen(true)));
+        assert_eq!(mode(&app), WindowMode::Windowed);
+        for key in [ArrowDown, Enter] {
+            press(&mut app, key);
+        }
+        let fullscreen = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
+        assert_eq!(mode(&app), fullscreen);
+        for key in [ArrowLeft, Enter] {
+            press(&mut app, key);
+        }
+        assert!(app.world().resource::<Menu>().active(Fullscreen(false)));
+        assert_eq!(mode(&app), fullscreen);
+        for key in [ArrowRight, Enter] {
+            press(&mut app, key);
+        }
+        assert_eq!(mode(&app), WindowMode::Windowed);
     }
 
     #[test]
