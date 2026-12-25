@@ -1,6 +1,49 @@
 use axum::serve::{Listener, ListenerExt};
-use std::{env, io, net::SocketAddr};
+use std::{
+    env,
+    io::{self, Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
+    time::Duration,
+};
 use tokio::net::TcpListener;
+
+fn probe(bind: SocketAddr) -> io::Result<()> {
+    let ip = match bind.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    let target = SocketAddr::new(ip, bind.port());
+    let mut stream = TcpStream::connect_timeout(&target, Duration::from_secs(2))?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut response = [0_u8; 64];
+    let n = stream.read(&mut response)?;
+    let head = std::str::from_utf8(&response[..n]).unwrap_or("");
+    if head.starts_with("HTTP/1.1 200 ") || head.starts_with("HTTP/1.0 200 ") {
+        Ok(())
+    } else {
+        Err(io::Error::other("healthcheck failed"))
+    }
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                .expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => (),
+            _ = terminate.recv() => (),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
@@ -9,6 +52,9 @@ async fn main() -> io::Result<()> {
         .parse()
         .map_err(|_| io::Error::other("invalid SWORDMAN_BIND"))?;
     let command = env::args().nth(1);
+    if command.as_deref() == Some("healthcheck") {
+        return probe(addr);
+    }
     let db = match env::var("DATABASE_URL") {
         Ok(url) => Some(
             server::connect(&url)
@@ -40,7 +86,7 @@ async fn main() -> io::Result<()> {
         }
         return Ok(());
     }
-    let app = server::application(db);
+    let (app, shutdown) = server::service(db);
     let listener = TcpListener::bind(addr).await?.tap_io(|socket| {
         // An acknowledgement or control frame should not wait for the next snapshot.
         if let Err(err) = socket.set_nodelay(true) {
@@ -48,9 +94,13 @@ async fn main() -> io::Result<()> {
         }
     });
     println!("SwordMan listening on {}", listener.local_addr()?);
+    let stop = shutdown.stopper();
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            let _ = stop.send(true);
         })
-        .await
+        .await?;
+    shutdown.drain().await;
+    Ok(())
 }

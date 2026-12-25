@@ -31,7 +31,7 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 | 接口 | `GET /api/mode` 确认服务模式。玩家使用 `/api/register`、`/api/login`、`/api/logout`、`/api/me`、`/api/characters` 和 `/api/play`。管理接口在 `/api/admin/` 下。写请求带 `x-swordman: 1`，同源 JSON。账号、角色和后台响应禁止缓存。 |
 | 角色 | 青墨镇一区，每账号六个栏位。名字为 1～8 个汉字、英文字母或数字，区内唯一。新建仅接受名号、栏位和已开放的职业，初始等级、经验、金币、位置由服务端设置。 |
 | 控制权 | 选角签发绑定当前会话的 30 秒一次性票据。WebSocket 首帧为 `Join`。角色在线时先确认所见的控制代次。数据库原子消费票据并推进代次，重复票据和旧代次无法接管，旧连接不能继续写入或释放新连接。 |
-| 恢复 | 每秒续租并核对会话、代次和账号状态。异常中断后租期最长 5 秒。查看角色不会变更位置、经验、金币或存档修订号。 |
+| 恢复 | 每 5 秒批量续租并核对会话、代次和账号状态；优雅停机时主动关闭连接、落盘并释放租约，异常中断后租期最长 20 秒。查看角色不会变更位置、经验、金币或存档修订号。 |
 
 ## D1～D3 · 原版场景、战斗与成长
 
@@ -109,16 +109,16 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 ## 自建生产环境
 
-[swordman.io](https://swordman.io/) 继续由 GitHub Pages 提供介绍和下载。游戏服务应使用独立域名，例如 `game.example.org`，将其 DNS 指向自建主机，开放 TCP 80 和 443。确认管理后台的访问策略后再开放公网，默认 Caddy 同时代理 /admin、API 和 WebSocket。
+[swordman.io](https://swordman.io/) 继续由 GitHub Pages 提供介绍和下载。游戏服务使用独立域名 `game.swordman.io`，将其 `A` 记录直接指向自建主机公网 IP（仅 DNS 解析，勿开启七层 CDN 代理），开放 TCP 80 和 443。默认 Caddy 仅对本机回环及 `ADMIN_ALLOW`（可选 CIDR）放行 `/admin` 与 `/api/admin/*`，其余来源返回 `404`；日常可通过 `ssh -L 8080:127.0.0.1:8080` 访问 `http://127.0.0.1:8080/admin`。
 
-1. 在 GitHub 仓库 Actions 变量中设置 SWORDMAN_SERVER_HOST 和 SWORDMAN_SERVER_PORT（上述域名和 443）。[标签工作流](../.github/workflows/build-tag.yml)在构建时固定地址，打包三个桌面平台，联机回归通过后发布安装包和同标签的 Linux amd64 镜像。不会登录自建主机，也不会改动官网。
-2. 主机检出同一版本，在权限 600 的 .env 设置 POSTGRES_PASSWORD（首次生成并持续复用）、GAME_HOST 和 SERVER_IMAGE。镜像格式为 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`。私有镜像需先登录 ghcr.io。确认标签镜像存在后执行下列命令，首次按上文创建管理员。
+1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。[标签工作流](../.github/workflows/build-tag.yml)在构建时固定地址，打包三个桌面平台，联机回归通过后发布安装包和同标签的 Linux amd64 镜像。不会登录自建主机，也不会改动官网。
+2. 主机检出同一版本，在权限 600 的 `.env` 设置 `POSTGRES_PASSWORD`（首次生成并持续复用）、`GAME_HOST=game.swordman.io` 和 `SERVER_IMAGE`（如需直连管理后台可追加 `ADMIN_ALLOW=<管理IP>/32`）。镜像格式为 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`。私有镜像需先登录 ghcr.io。确认标签镜像存在后执行下列命令，首次按上文创建管理员。
 
 ```bash
 docker compose --profile production pull
 docker compose --profile production up -d --no-build
 docker compose ps
-curl -fsS https://game.example.org/healthz
+curl -fsS https://game.swordman.io/healthz
 ```
 
 3. 升级前停止接入并关闭服务，执行 `docker compose exec -T db pg_dump -U swordman -Fc swordman > before.dump`，异机保存并在隔离库检查可恢复性。迁移 0005 新增经济账本和托管期限，0006 将角色槽位扩至六个并补齐旧角色职业。服务启动自动迁移。单区只启动一个 server，模拟程序必须与其同版本。

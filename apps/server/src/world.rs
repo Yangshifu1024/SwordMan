@@ -49,8 +49,12 @@ fn publisher() -> io::Result<mpsc::SyncSender<Batch>> {
     Ok(tx)
 }
 type Event = (Command, Option<Output>, Instant);
+struct District {
+    tx: mpsc::SyncSender<Event>,
+    thread: std::thread::JoinHandle<()>,
+}
 #[derive(Default)]
-pub struct Host(Mutex<Option<mpsc::SyncSender<Event>>>);
+pub struct Host(Mutex<Option<District>>);
 pub struct Seat {
     actor: u64,
     epoch: u32,
@@ -75,13 +79,13 @@ impl Host {
             }),
             Instant::now(),
         );
-        if let Some(tx) = host.as_ref() {
-            match tx.try_send(event) {
+        if let Some(district) = host.as_ref() {
+            match district.tx.try_send(event) {
                 Ok(()) => {
                     return Ok(Seat {
                         actor,
                         epoch,
-                        tx: tx.clone(),
+                        tx: district.tx.clone(),
                         finished,
                         rx,
                     });
@@ -93,7 +97,7 @@ impl Host {
         let (tx, events) = mpsc::sync_channel(8192);
         tx.try_send(event).map_err(|_| ErrorCode::Unavailable)?;
         let runtime = tokio::runtime::Handle::current();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
                 if let Err(err) = run(events, db, runtime) {
@@ -101,7 +105,10 @@ impl Host {
                 }
             })
             .map_err(|_| ErrorCode::Unavailable)?;
-        *host = Some(tx.clone());
+        *host = Some(District {
+            tx: tx.clone(),
+            thread,
+        });
         Ok(Seat {
             actor,
             epoch,
@@ -109,6 +116,13 @@ impl Host {
             finished,
             rx,
         })
+    }
+    pub fn close(&self) -> Option<std::thread::JoinHandle<()>> {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|mut host| host.take())
+            .map(|district| district.thread)
     }
 }
 impl Seat {

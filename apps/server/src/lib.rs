@@ -36,13 +36,51 @@ use tokio::{
     time::{Instant, MissedTickBehavior, interval, timeout},
 };
 
+const SLOTS: usize = 2048;
+
 struct Hub {
     world: world::Host,
     encoders: encoding::Pool,
     renewals: Option<characters::Renewals>,
     db: Option<PgPool>,
-
+    closing: watch::Receiver<bool>,
     slots: Arc<Semaphore>,
+}
+
+pub struct Shutdown {
+    stop: Arc<watch::Sender<bool>>,
+    hub: Arc<Hub>,
+    accounts: Option<PgPool>,
+}
+
+impl Shutdown {
+    pub fn stopper(&self) -> Arc<watch::Sender<bool>> {
+        self.stop.clone()
+    }
+
+    pub async fn drain(self) {
+        let _ = self.stop.send(true);
+        let _ = timeout(
+            Duration::from_secs(10),
+            self.hub.slots.acquire_many(SLOTS as u32),
+        )
+        .await;
+        if let Some(thread) = self.hub.world.close() {
+            let _ = timeout(
+                Duration::from_secs(2),
+                tokio::task::spawn_blocking(move || {
+                    let _ = thread.join();
+                }),
+            )
+            .await;
+        }
+        if let Some(db) = &self.hub.db {
+            db.close().await;
+        }
+        if let Some(db) = &self.accounts {
+            db.close().await;
+        }
+    }
 }
 
 pub async fn connect(url: &str) -> Result<PgPool, Box<dyn std::error::Error>> {
@@ -67,8 +105,15 @@ pub fn router() -> Router {
 }
 
 pub fn application(db: Option<PgPool>) -> Router {
+    service(db).0
+}
+
+pub fn service(db: Option<PgPool>) -> (Router, Shutdown) {
     let persistent = db.is_some();
     let probe = db.clone();
+    let (stop, closing) = watch::channel(false);
+    let stop = Arc::new(stop);
+    let health_closing = closing.clone();
     // Bound game connections independently of account and admin traffic.
     let game = db.as_ref().map(|pool| {
         PgPoolOptions::new()
@@ -87,10 +132,21 @@ pub fn application(db: Option<PgPool>) -> Router {
             .acquire_timeout(Duration::from_secs(2))
             .connect_lazy_with(pool.connect_options().as_ref().clone())
     });
+    let hub = Arc::new(Hub {
+        world: Default::default(),
+        encoders: encoding::Pool::new(),
+        renewals: game.clone().map(characters::Renewals::new),
+        db: game,
+        closing,
+        slots: Arc::new(Semaphore::new(SLOTS)),
+    });
     let app = Router::new()
         .route(
             "/healthz",
             get(move || async move {
+                if *health_closing.borrow() {
+                    return (StatusCode::SERVICE_UNAVAILABLE, "shutting down");
+                }
                 if let Some(db) = probe
                     && sqlx::query("SELECT 1").execute(&db).await.is_err()
                 {
@@ -109,20 +165,21 @@ pub fn application(db: Option<PgPool>) -> Router {
             }),
         )
         .route("/ws", get(upgrade))
-        .with_state(Arc::new(Hub {
-            world: Default::default(),
-            encoders: encoding::Pool::new(),
-            renewals: game.clone().map(characters::Renewals::new),
-
-            db: game,
-
-            slots: Arc::new(Semaphore::new(2048)),
-        }));
-    if let Some(db) = db {
+        .with_state(hub.clone());
+    let accounts = db.clone();
+    let app = if let Some(db) = db {
         app.merge(routes::api(auth::Accounts::new(db)))
     } else {
         app
-    }
+    };
+    (
+        app,
+        Shutdown {
+            stop,
+            hub,
+            accounts,
+        },
+    )
 }
 
 async fn upgrade(
@@ -130,6 +187,9 @@ async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
+    if *hub.closing.borrow() {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     // Browsers send Origin. Permit native clients without it. A reverse
     // proxy must preserve the public Host header (including any port).
     if let Some(origin) = headers.get(ORIGIN) {
@@ -152,9 +212,17 @@ async fn upgrade(
         .max_frame_size(MAX_BYTES)
         .on_upgrade(move |mut socket| async move {
             let token = auth::from_cookie(&headers, false);
-            if let Err(code) = run(&mut socket, &hub, token).await {
-                send(&mut socket, Reply::Error { code }).await;
-                let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+            match run(&mut socket, &hub, token).await {
+                Ok(()) if *hub.closing.borrow() => {
+                    let _ =
+                        timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+                }
+                Ok(()) => (),
+                Err(code) => {
+                    send(&mut socket, Reply::Error { code }).await;
+                    let _ =
+                        timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+                }
             }
             drop(permit);
         }))
@@ -179,10 +247,23 @@ fn decode(message: Message) -> Result<Request, ErrorCode> {
     serde_json::from_str(&text).map_err(|_| ErrorCode::Malformed)
 }
 
+async fn wait_close(closing: &mut watch::Receiver<bool>) {
+    while !*closing.borrow_and_update() {
+        if closing.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Result<(), ErrorCode> {
-    let first = timeout(Duration::from_secs(5), socket.recv())
-        .await
-        .map_err(|_| ErrorCode::Timeout)?;
+    let mut closing = hub.closing.clone();
+    if *closing.borrow_and_update() {
+        return Ok(());
+    }
+    let first = tokio::select! {
+        msg = timeout(Duration::from_secs(5), socket.recv()) => msg.map_err(|_| ErrorCode::Timeout)?,
+        _ = wait_close(&mut closing) => return Ok(()),
+    };
     let Some(Ok(message)) = first else {
         return Ok(());
     };
@@ -226,6 +307,10 @@ async fn connected(
     hub: &Hub,
     seat: &mut Option<world::Seat>,
 ) -> Result<(), ErrorCode> {
+    let mut closing = hub.closing.clone();
+    if *closing.borrow_and_update() {
+        return Ok(());
+    }
     if !send(socket, lease.welcome()).await {
         return Ok(());
     }
@@ -239,6 +324,7 @@ async fn connected(
         result = read(stream, lease, hub, seat, control, &pending) => result,
         result = write(sink, hub, commands, &pending) => result,
         result = renew(lease, hub) => result,
+        _ = wait_close(&mut closing) => Ok(()),
     }
 }
 

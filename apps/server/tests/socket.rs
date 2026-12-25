@@ -121,3 +121,47 @@ async fn binary_and_oversize_messages_are_rejected() {
         None | Some(Err(_)) | Some(Ok(Message::Close(_)))
     ));
 }
+
+#[tokio::test]
+async fn graceful_shutdown_closes_sockets_and_drains() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (app, shutdown) = server::service(None);
+    let stop = shutdown.stopper();
+    let server_stop = stop.clone();
+    let serve = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let mut rx = server_stop.subscribe();
+                while !*rx.borrow_and_update() {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+    });
+
+    let url = format!("ws://{addr}/ws");
+    let mut ws = connect_async(&url).await.unwrap().0;
+    let _ = stop.send(true);
+    let closed = timeout(Duration::from_secs(1), ws.next()).await.unwrap();
+    assert!(matches!(
+        closed,
+        None | Some(Err(_)) | Some(Ok(Message::Close(_)))
+    ));
+    timeout(Duration::from_secs(1), shutdown.drain())
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(1), serve)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        timeout(Duration::from_secs(1), connect_async(&url))
+            .await
+            .unwrap()
+            .is_err()
+    );
+}

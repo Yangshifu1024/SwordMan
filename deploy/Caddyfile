@@ -1,3 +1,9 @@
 {$GAME_HOST} {
-    reverse_proxy server:8080
+	@blocked_admin {
+		path /admin /admin/* /api/admin /api/admin/*
+		not remote_ip 127.0.0.1/32 ::1/128 {$ADMIN_ALLOW:127.0.0.1/32}
+	}
+	respond @blocked_admin 404
+
+	reverse_proxy server:8080
 }
