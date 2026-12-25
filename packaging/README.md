@@ -1,6 +1,6 @@
 # SwordMan 安装包
 
-[标签工作流](../.github/workflows/build-tag.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
+[客户端工作流](../.github/workflows/client.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
 
 标签发布会先以临时 PostgreSQL 跑联机回归，发布 GitHub Release 后再推送同标签服务镜像到 GHCR。桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
 
@@ -31,7 +31,7 @@ hdiutil verify target/SwordMan-macos-arm64.dmg
 
 ## Linux x86_64 · DEB 和 RPM
 
-[Linux 工作流](../.github/workflows/linux.yml)在 Ubuntu 24.04 上编译一次，使用同一份可执行文件构建 DEB 和 RPM。也可以从 Actions 单独触发该工作流，无需 Apple 凭据，只向 Actions 上传这两个安装包，不创建 GitHub Release。
+[客户端工作流](../.github/workflows/client.yml) 的 `linux` 任务在 Ubuntu 24.04 上编译一次，使用同一份可执行文件构建 DEB 和 RPM。也可以从 Actions 手动触发该工作流，无需 Apple 凭据，只执行联机校验并向 Actions 上传 Linux DEB/RPM 与 Windows EXE 构建产物，不创建 GitHub Release 或推送镜像。
 
 两个包都包含 `/usr/bin/swordman`、应用菜单入口和图标。DEB 面向 Ubuntu 24.04，RPM 面向 Fedora。安装 RPM 时，DNF 会按依赖安装 Noto Sans CJK 和 Noto Serif CJK 字体。编译依赖见 Linux 工作流。打包和检查还需安装 `desktop-file-utils`、`rpm`、`rpm2cpio`、`cpio` 和 `binutils`。
 

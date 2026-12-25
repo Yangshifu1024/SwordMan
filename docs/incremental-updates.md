@@ -33,7 +33,7 @@
 | [启动入口](../apps/client/src/main.rs)、[服务端模拟进程](../apps/server/src/world.rs)、[登录连接](../apps/client/src/native_online.rs) | 快照里联机通过 `--online` 启动，服务端还调用同名程序的 `--world-worker`。启动器只放在玩家入口，CI、模拟进程及压测永不自更新。发布时要明确联机启动参数 |
 | [协议](../crates/protocol/src/lib.rs) 使用 `VERSION`、入场票据和严格反序列化；[服务端](../apps/server/src/lib.rs) 检查版本 | 协议号不能代替客户端构建号。直接给旧 Join 添加字段可能被拒，需显式设计过渡 |
 | [城镇模型](../crates/simulation/src/town/models.rs)、[视图](../apps/client/src/view.rs)、[界面](../apps/client/src/hud.rs) 使用嵌入资源 | 一张图或模型变化都可能重新链接整个程序。现阶段给 assets 目录发新文件并不会改变已嵌入的内容 |
-| [标签工作流](../.github/workflows/build-tag.yml)、[服务器地址校验](../.github/scripts/server-origin.mjs)、[官网](../website/index.html) | 数字安装版本会舍弃标签后缀。历史流程允许覆盖 Release 资产，官网写死版本链接。新链路必须防止相同版本名对应不同字节，官网继续提供独立恢复入口 |
+| [客户端工作流](../.github/workflows/client.yml)、[服务器地址校验](../.github/scripts/server-origin.mjs)、[官网](../website/index.html) | 数字安装版本会舍弃标签后缀。历史流程允许覆盖 Release 资产，官网写死版本链接。新链路必须防止相同版本名对应不同字节，官网继续提供独立恢复入口 |
 
 **部署约束**　保留 GitHub Pages 的 `swordman.io` 与浏览器管理后台。游戏服务与更新服务采用自建环境。下文的 `updates.swordman.io` 是建议新增的主机名，尚未分配。游戏源仍由 Actions 在编译期注入，客户端没有改服选项。补丁和公告均无权改变凭据提交地址。
 

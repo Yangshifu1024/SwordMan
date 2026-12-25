@@ -64,7 +64,7 @@ gh secret list --repo Yangshifu1024/SwordMan --env macos-release --json name --j
 
 ## 5. 发布与验收
 
-[Build SwordMan](../../.github/workflows/build-tag.yml) 的 `macos` 任务只申请一次 `macos-latest` 构建机。编译完成后，发布脚本直接使用本机的 `target/release/swordman`，无需上传和下载中间文件。
+[Build SwordMan client](../../.github/workflows/client.yml) 的 `macos` 任务只申请一次 `macos-latest` 构建机。编译完成后，发布脚本直接使用本机的 `target/release/swordman`，无需上传和下载中间文件。
 
 证书和 Apple 凭据仅在签名公证步骤注入。脚本在临时钥匙串中导入证书，只选择该团队的一张有效 Developer ID Application 证书，退出时清理钥匙串。编译与签名共享文件系统和进程环境，步骤级凭据限制不能提供独立机器的隔离。发布前应审核标签所指提交中的工作流、打包脚本和依赖变更。
 

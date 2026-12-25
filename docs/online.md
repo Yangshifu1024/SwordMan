@@ -111,7 +111,7 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 [swordman.io](https://swordman.io/) 继续由 GitHub Pages 提供介绍和下载。游戏服务使用独立域名 `game.swordman.io`，将其 `A` 记录直接指向自建主机公网 IP（仅 DNS 解析，勿开启七层 CDN 代理），开放 TCP 80 和 443。默认 Caddy 仅对本机回环及 `ADMIN_ALLOW`（可选 CIDR）放行 `/admin` 与 `/api/admin/*`，其余来源返回 `404`；日常可通过 `ssh -L 8080:127.0.0.1:8080` 访问 `http://127.0.0.1:8080/admin`。
 
-1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。[标签工作流](../.github/workflows/build-tag.yml)在构建时固定地址，打包三个桌面平台，联机回归通过后发布安装包和同标签的 Linux amd64 镜像。不会登录自建主机，也不会改动官网。
+1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。[客户端工作流](../.github/workflows/client.yml)在构建时固定地址，打包三个桌面平台，联机回归通过后发布安装包和同标签的 Linux amd64 镜像。不会登录自建主机，也不会改动官网。
 2. 主机检出同一版本，在权限 600 的 `.env` 设置 `POSTGRES_PASSWORD`（首次生成并持续复用）、`GAME_HOST=game.swordman.io` 和 `SERVER_IMAGE`（如需直连管理后台可追加 `ADMIN_ALLOW=<管理IP>/32`）。镜像格式为 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`。私有镜像需先登录 ghcr.io。确认标签镜像存在后执行下列命令，首次按上文创建管理员。
 
 ```bash

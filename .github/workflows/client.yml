@@ -1,34 +1,43 @@
-name: Build SwordMan
-run-name: Build SwordMan ${{ github.ref_name }}
+name: Build SwordMan client
+run-name: Build SwordMan client ${{ github.ref_name }}
 
 on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   version:
-    if: github.event.deleted == false
+    if: github.event.deleted != true
     runs-on: ubuntu-24.04
     outputs:
       number: ${{ steps.tag.outputs.number }}
       origin: ${{ steps.endpoint.outputs.origin }}
     steps:
-      - id: tag
-        shell: bash
-        run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ ]]; then
-            echo "::error::Expected a version tag such as v0.2.0"
-            exit 1
-          fi
-          echo "number=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
+      - id: tag
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF_TYPE" != "tag" ]]; then
+            number=$(sed -n 's/^version = "\([0-9]\+\.[0-9]\+\.[0-9]\+\)"$/\1/p' Cargo.toml | head -n 1)
+            if [[ -z "$number" ]]; then
+              echo "::error::Failed to read numeric workspace version from Cargo.toml"
+              exit 1
+            fi
+          elif [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ ]]; then
+            number="${BASH_REMATCH[1]}"
+          else
+            echo "::error::Expected a version tag such as v0.2.0"
+            exit 1
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
       - name: Validate native server address and port
         id: endpoint
         env:
@@ -68,14 +77,51 @@ jobs:
           if-no-files-found: error
 
   linux:
+    name: Build Linux x86_64 DEB and RPM
     needs: version
-    uses: ./.github/workflows/linux.yml
-    with:
-      package_version: ${{ needs.version.outputs.number }}
-      server_origin: ${{ needs.version.outputs.origin }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config desktop-file-utils libasound2-dev libudev-dev libx11-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 rpm rpm2cpio cpio binutils
+
+      - name: Build Linux binary
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable build --release --locked --bin swordman
+
+      - name: Package and verify both installers
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          desktop-file-validate packaging/linux/swordman.desktop
+          bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
+          bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/SwordMan-linux-amd64.deb
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/SwordMan-linux-x86_64.rpm
+          archive: false
+          if-no-files-found: error
 
   macos:
     name: Build, sign and notarize macOS arm64
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: version
     runs-on: macos-latest
     environment: macos-release
@@ -110,6 +156,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [windows, linux, macos, verify-online]
     runs-on: ubuntu-24.04
     permissions:
@@ -158,6 +205,7 @@ jobs:
 
   verify-online:
     name: Test online build with PostgreSQL
+    if: github.event.deleted != true
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -206,6 +254,7 @@ jobs:
           if-no-files-found: error
 
   image:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: release
     runs-on: ubuntu-24.04
     permissions:
