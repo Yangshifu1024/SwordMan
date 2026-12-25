@@ -97,7 +97,7 @@ impl Default for Hero {
     }
 }
 
-pub(crate) const SNAP_DISTANCE: f32 = 1.2;
+pub(crate) const SNAP_DISTANCE: f32 = 2.8;
 impl Hero {
     pub fn field(region: crate::scene::Region, local: Vec2) -> Self {
         let mut h = Hero::default();
@@ -611,8 +611,12 @@ impl Hero {
         err
     }
     pub(crate) fn decay_visual_offset(&mut self, dt: f32) {
-        // A medium correction should not overpower a walking step.
-        let rate = if self.visual_offset.length_squared() > 0.15 * 0.15 {
+        // Larger high-RTT corrections converge crisply; medium corrections stay
+        // gentle enough not to overpower a walking step.
+        let sq = self.visual_offset.length_squared();
+        let rate = if sq > 1.0 {
+            14.
+        } else if sq > 0.15 * 0.15 {
             10.
         } else {
             22.

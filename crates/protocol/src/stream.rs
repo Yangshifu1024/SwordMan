@@ -305,7 +305,7 @@ impl Encoder {
             (0, 0, &[][..])
         };
         let body = if self.sparse {
-            match diff(&self.personal, &state) {
+            match diff_personal(&self.personal, &state) {
                 Some(mut bytes) if bytes.len() <= 128 => {
                     bytes.insert(0, 1);
                     bytes
@@ -373,8 +373,16 @@ fn extend_to<'a>(
 
 // Relative byte offsets make repeating records compress alike even when
 // earlier fields grow. A span can split UTF-8. Validate only the final bytes.
+#[cfg(test)]
 fn diff(old: &str, new: &str) -> Option<Vec<u8>> {
-    changes(old, new, false)
+    changes_inner(old, new, false, false)
+}
+
+fn diff_personal(old: &str, new: &str) -> Option<Vec<u8>> {
+    if old.is_empty() {
+        return None;
+    }
+    changes_inner(old, new, false, true)
 }
 
 // SM03 peers: skip bytes, then a tag. 0..126 remove that many
@@ -477,6 +485,10 @@ fn literal(out: &mut Vec<u8>, skip: usize, remove: usize, bytes: &[u8], fields: 
 }
 
 fn changes(old: &str, new: &str, fields: bool) -> Option<Vec<u8>> {
+    changes_inner(old, new, fields, fields)
+}
+
+fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option<Vec<u8>> {
     if old.len() > MAX_FRAME || new.len() > MAX_FRAME {
         return None;
     }
@@ -491,7 +503,7 @@ fn changes(old: &str, new: &str, fields: bool) -> Option<Vec<u8>> {
     let mut skip = 0;
     while let Some(mut part) = current.next() {
         let Some(mut before) = prior.next() else {
-            if !fields {
+            if !allow_tail {
                 return None;
             }
             break;
@@ -541,14 +553,14 @@ fn changes(old: &str, new: &str, fields: bool) -> Option<Vec<u8>> {
         }
     }
     if !left.is_empty() || !right.is_empty() {
-        if !fields {
+        if !allow_tail {
             return None;
         }
-        if right.len() >= 96 {
+        if fields && right.len() >= 96 {
             dict.get_or_insert_with(|| Dictionary::new(old.as_bytes()))
                 .emit(&mut out, skip, left.len(), right);
         } else {
-            literal(&mut out, skip, left.len(), right, true);
+            literal(&mut out, skip, left.len(), right, fields);
         }
     }
     (out.len() <= MAX_FRAME).then_some(out)
@@ -830,6 +842,26 @@ mod tests {
         let active = format!(r#"{{"swing":{},"air_count":0,"stop":0}}"#, active["swing"]);
         for (old, new) in [(idle, active.as_str()), (active.as_str(), idle)] {
             assert_eq!(relative(old, &diff(old, new).unwrap()).unwrap(), new);
+        }
+    }
+    #[test]
+    fn personal_diff_handles_trailing_combat_array_changes() {
+        let base = format!(
+            r#"[{{"bag":"{}"}},{{"life":100}},[{{"id":1,"hp":20}}]]"#,
+            "item".repeat(120)
+        );
+        let more = format!(
+            r#"[{{"bag":"{}"}},{{"life":92}},[{{"id":1,"hp":10}},{{"id":2,"hp":20}}]]"#,
+            "item".repeat(120)
+        );
+        for (old, new) in [(&base, &more), (&more, &base)] {
+            let patch = diff_personal(old, new).unwrap();
+            assert!(
+                patch.len() < old.len() / 4,
+                "patch too large: {}",
+                patch.len()
+            );
+            assert_eq!(relative(old, &patch).as_ref(), Some(new));
         }
     }
     fn check(encoder: &mut Encoder) {

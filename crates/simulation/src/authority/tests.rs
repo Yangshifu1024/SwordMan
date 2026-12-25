@@ -605,3 +605,65 @@ fn countdown_changes_are_coalesced_but_inventory_is_durable() {
     assert_ne!(paid.durable, later.durable);
     assert_eq!(paid.saved.gold, later.saved.gold + 1);
 }
+
+#[test]
+fn drop_ttl_and_nonlethal_hp_are_coalesced_in_durable() {
+    let mut r = party();
+    field(&mut r, 1);
+    let entity = r.players[&1].entity;
+    let baseline = next(&mut r).remove(0);
+
+    // Non-lethal HP change coalesces; death (life -> 0) is immediately durable.
+    r.app
+        .world_mut()
+        .get_mut::<Hero>(entity)
+        .unwrap()
+        .combat
+        .life = 50;
+    let bruised = next(&mut r).remove(0);
+    assert_eq!(bruised.durable, baseline.durable);
+    assert_ne!(bruised.saved.profile, baseline.saved.profile);
+    assert_eq!(snapshot(&bruised)[0]["life"], 50);
+
+    // Medicine cooldown start is durable, but subsequent countdown ticks coalesce.
+    r.app
+        .world_mut()
+        .get_mut::<Bag>(entity)
+        .unwrap()
+        .medicine_cd = 60;
+    let med_start = next(&mut r).remove(0);
+    let med_later = next(&mut r).remove(0);
+    assert_ne!(med_start.durable, bruised.durable);
+    assert_eq!(med_later.durable, med_start.durable);
+    assert_ne!(med_later.saved.profile, med_start.saved.profile);
+
+    // Spawning a ground drop is immediately durable, but its per-tick ttl
+    // countdown must not flip durable on subsequent snapshots.
+    let drop_pos = r
+        .app
+        .world()
+        .get::<Hero>(entity)
+        .unwrap()
+        .feet(1.)
+        + vec3(10., 0., 0.);
+    r.app.world_mut().get_mut::<Journal>(entity).unwrap().scatter(
+        FIELD,
+        drop_pos,
+        vec![crate::inventory::Stack::new(crate::inventory::Item::Sand, 1)],
+    );
+    let dropped = next(&mut r).remove(0);
+    assert_ne!(dropped.durable, med_later.durable);
+    let ticked = next(&mut r).remove(0);
+    assert_eq!(ticked.durable, dropped.durable);
+    assert_ne!(ticked.saved.profile, dropped.saved.profile);
+
+    // Lethal damage (alive -> dead) is immediately durable.
+    r.app
+        .world_mut()
+        .get_mut::<Hero>(entity)
+        .unwrap()
+        .combat
+        .life = 0;
+    let dead = next(&mut r).remove(0);
+    assert_ne!(dead.durable, ticked.durable);
+}

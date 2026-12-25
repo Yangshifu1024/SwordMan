@@ -27,14 +27,18 @@ pub(crate) struct Other {
 struct Label(Entity);
 
 type SequencedAction = (u32, crate::input::Actions);
+type StagedAction = (u32, crate::input::Actions, bool);
 
 pub(crate) struct PredictedTick {
     // Latest intent at the end of the step, including steps with no new input.
     pub seq: u32,
     pub actions: Vec<SequencedAction>,
+    // True when this step introduced a new movement or edge state rather than a pure hold keepalive.
+    pub state_changed: bool,
 }
 
-const PREDICT_LIMIT: usize = 60;
+const PREDICT_LIMIT: usize = 120;
+const KEEPALIVE_SECS: f64 = 0.06;
 #[path = "multiplayer/motion.rs"]
 mod motion;
 
@@ -75,7 +79,7 @@ pub(crate) struct Network {
     intent_seq: u32,
     acked_seq: u32,
     acked_ticks: u64,
-    staged_inputs: Vec<SequencedAction>,
+    staged_inputs: Vec<StagedAction>,
     history: std::collections::VecDeque<PredictedTick>,
     pub(crate) corrections: u64,
     pub(crate) last_error: f32,
@@ -375,11 +379,19 @@ fn receive(
     net.server_placement = hero.placement;
     net.synced = true;
     if !can_predict || net.history.len() >= PREDICT_LIMIT {
+        let overflow = can_predict && net.history.len() >= PREDICT_LIMIT;
         net.history.clear();
         net.staged_inputs.clear();
         net.acked_seq = net.intent_seq.min(ack);
         net.acked_ticks = 0;
-        if !net.predict && same_actor_scene && same_line {
+        if overflow {
+            let err = hero.reconcile_predicted(&h, env.fixed.overstep_fraction());
+            net.last_error = err;
+            net.diagnostics.peak = net.diagnostics.peak.max(err);
+            if err >= crate::movement::SNAP_DISTANCE {
+                net.corrections += 1;
+            }
+        } else if !net.predict && same_actor_scene && same_line {
             hero.reconcile(&h);
         }
         *h = hero;
@@ -408,30 +420,55 @@ fn receive(
                 {
                     net.history.pop_front();
                 }
-                while net.history.front().is_some_and(|t| t.seq < target_seq) {
-                    net.history.pop_front();
-                }
-                let switched = target_seq != net.acked_seq;
-                if switched {
-                    net.acked_seq = target_seq;
-                    net.acked_ticks = 0;
-                }
-                let total = if ack_tick > 0 && tick >= ack_tick {
-                    tick - ack_tick + 1
-                } else if switched {
-                    1
+                let confirmed_change = net
+                    .history
+                    .iter()
+                    .any(|t| t.state_changed && t.actions.iter().any(|(seq, _)| *seq <= ack));
+                if confirmed_change {
+                    while net.history.front().is_some_and(|t| t.seq < target_seq) {
+                        net.history.pop_front();
+                    }
+                    let switched = target_seq != net.acked_seq;
+                    if switched {
+                        net.acked_seq = target_seq;
+                        net.acked_ticks = 0;
+                    }
+                    let total = if ack_tick > 0 && tick >= ack_tick {
+                        tick - ack_tick + 1
+                    } else if switched {
+                        1
+                    } else {
+                        net.acked_ticks + tick.saturating_sub(prev_server_tick)
+                    };
+                    let mut drop_now = total.saturating_sub(net.acked_ticks);
+                    while drop_now > 0
+                        && net
+                            .history
+                            .front()
+                            .is_some_and(|t| t.seq == target_seq || !t.state_changed)
+                    {
+                        net.history.pop_front();
+                        drop_now -= 1;
+                    }
+                    net.acked_ticks = total;
                 } else {
-                    net.acked_ticks + tick.saturating_sub(prev_server_tick)
-                };
-                let mut drop_now = total.saturating_sub(net.acked_ticks);
-                while drop_now > 0 && net.history.front().is_some_and(|t| t.seq == target_seq) {
-                    net.history.pop_front();
-                    drop_now -= 1;
+                    // Pure continuation / keepalive stream: retire by exact
+                    // server tick progress without snapping to a jittered
+                    // keepalive's arrival tick, and never cross an unconfirmed
+                    // state change.
+                    let mut drop_now = tick.saturating_sub(prev_server_tick);
+                    let mut dropped = 0u64;
+                    while drop_now > 0 && net.history.front().is_some_and(|t| !t.state_changed) {
+                        net.history.pop_front();
+                        drop_now -= 1;
+                        dropped += 1;
+                    }
+                    net.acked_seq = target_seq;
+                    net.acked_ticks = net.acked_ticks.saturating_add(dropped);
                 }
-                net.acked_ticks = total;
             }
         }
-        net.staged_inputs.retain(|(seq, _)| *seq > ack);
+        net.staged_inputs.retain(|(seq, _, _)| *seq > ack);
         let mut replayed = hero;
         let scene_arena = arenas.get(scene);
         for pt in &net.history {
@@ -611,7 +648,7 @@ impl Network {
         queue: &mut InputQueue,
         pilot_enabled: bool,
         now: f64,
-    ) -> Option<crate::input::Actions> {
+    ) -> Option<(crate::input::Actions, bool)> {
         let hold = queue.between_samples() && pilot_enabled && !self.restock_pending();
         let mut a = queue.drain_online();
         let mut intent = Intent::sample(a, self.epoch, self.sequence + 1);
@@ -625,20 +662,19 @@ impl Network {
             }
         }
         let sample = (intent.axis, intent.held);
-        let refresh = sample != ([0, 0], 0) && now - self.last >= 0.08;
-        if self.previous != sample
-            || refresh
+        let changed = self.previous != sample
             || intent.pressed != 0
             || a.jump
             || a.medicine
-            || a.travel.is_some()
-        {
+            || a.travel.is_some();
+        let refresh = sample != ([0, 0], 0) && now - self.last >= KEEPALIVE_SECS;
+        if changed || refresh {
             self.previous = sample;
             self.last = now;
             self.sequence = intent.sequence;
             self.intent_seq = intent.sequence;
             link.send(serde_json::to_string(&Request::Intent(intent)).unwrap());
-            return Some(a);
+            return Some((a, changed));
         }
         None
     }
@@ -695,12 +731,16 @@ fn predict_step(
         return;
     }
     let now = real_time.elapsed_secs_f64();
-    let mut tick_actions = std::mem::take(&mut net.staged_inputs);
+    let staged = std::mem::take(&mut net.staged_inputs);
+    let mut state_changed = staged.iter().any(|(_, _, changed)| *changed);
+    let mut tick_actions: Vec<SequencedAction> =
+        staged.into_iter().map(|(seq, a, _)| (seq, a)).collect();
     if !queue.between_samples() {
-        if let Some(a) = net.sample_and_send_intent(&link, &mut queue, false, now) {
+        if let Some((a, changed)) = net.sample_and_send_intent(&link, &mut queue, false, now) {
+            state_changed |= changed;
             tick_actions.push((net.intent_seq, a));
         }
-    } else if net.previous != ([0, 0], 0) && now - net.last >= 0.08 {
+    } else if net.previous != ([0, 0], 0) && now - net.last >= KEEPALIVE_SECS {
         let a = net.send_keepalive(&link, now);
         tick_actions.push((net.intent_seq, a));
     }
@@ -713,6 +753,7 @@ fn predict_step(
     net.history.push_back(PredictedTick {
         seq,
         actions: tick_actions,
+        state_changed,
     });
     if net.history.len() > PREDICT_LIMIT {
         net.history.pop_front();
@@ -743,14 +784,14 @@ fn transmit(
     let predicting = net.predict && net.synced && !net.social.hosting && !pilot.enabled();
     if predicting {
         if !queue.between_samples() {
-            if let Some(a) = net.sample_and_send_intent(&link, &mut queue, false, now) {
+            if let Some((a, changed)) = net.sample_and_send_intent(&link, &mut queue, false, now) {
                 let seq = net.intent_seq;
-                net.staged_inputs.push((seq, a));
+                net.staged_inputs.push((seq, a, changed));
             }
-        } else if net.previous != ([0, 0], 0) && now - net.last >= 0.08 {
+        } else if net.previous != ([0, 0], 0) && now - net.last >= KEEPALIVE_SECS {
             let a = net.send_keepalive(&link, now);
             let seq = net.intent_seq;
-            net.staged_inputs.push((seq, a));
+            net.staged_inputs.push((seq, a, false));
         }
     } else {
         net.sample_and_send_intent(&link, &mut queue, pilot.enabled(), now);

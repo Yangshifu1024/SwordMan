@@ -311,41 +311,80 @@ impl Api {
         let mut nonce = 0u32;
         let mut heartbeat = last;
         let mut awaiting = false;
+        let set_nonblocking =
+            |ws: &mut tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>, nb: bool| {
+                match ws.get_mut() {
+                    MaybeTlsStream::Plain(t) => t.set_nonblocking(nb),
+                    MaybeTlsStream::Rustls(t) => t.sock.set_nonblocking(nb),
+                    _ => Ok(()),
+                }
+            };
         loop {
-            match ws.read() {
-                Ok(message @ (Message::Text(_) | Message::Binary(_))) => {
-                    match message {
-                        Message::Text(text) => link.receive(text.as_str())?,
-                        Message::Binary(packet) => link.binary(&packet)?,
-                        _ => unreachable!(),
+            let mut latest_frame = String::new();
+            let mut draining = false;
+            for i in 0..32 {
+                match ws.read() {
+                    Ok(message @ (Message::Text(_) | Message::Binary(_))) => {
+                        match message {
+                            Message::Text(text) => link.receive(text.as_str())?,
+                            Message::Binary(packet) => link.binary(&packet)?,
+                            _ => unreachable!(),
+                        }
+                        last = Instant::now();
+                        if awaiting && link.pong == nonce {
+                            awaiting = false;
+                            leave
+                                .lock()
+                                .unwrap()
+                                .latency
+                                .observe(last, last.duration_since(heartbeat));
+                        }
+                        if !ready {
+                            if draining {
+                                let _ = set_nonblocking(&mut ws, false);
+                                draining = false;
+                            }
+                            *leave.lock().unwrap() = Transport::default();
+                            ws.send(Message::text(r#"{"kind":"EnterMotion"}"#))
+                                .map_err(|_| closed)?;
+                            ready = true;
+                            break;
+                        }
+                        let data = link.take_frame();
+                        if !data.is_empty() {
+                            latest_frame = data;
+                        }
+                        if i == 0 {
+                            set_nonblocking(&mut ws, true).map_err(|_| closed)?;
+                            draining = true;
+                        }
                     }
-                    last = Instant::now();
-                    if awaiting && link.pong == nonce {
-                        awaiting = false;
-                        leave
-                            .lock()
-                            .unwrap()
-                            .latency
-                            .observe(last, last.duration_since(heartbeat));
+                    Ok(Message::Close(_)) => return Err(closed.into()),
+                    Ok(_) => {
+                        if !draining {
+                            break;
+                        }
                     }
-                    if !ready {
-                        *leave.lock().unwrap() = Transport::default();
-                        ws.send(Message::text(r#"{"kind":"EnterMotion"}"#))
-                            .map_err(|_| closed)?;
-                        ready = true;
+                    Err(tungstenite::Error::Io(e))
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        break;
                     }
-                    let data = link.take_frame();
-                    if !data.is_empty() {
-                        // Decode on the transport thread, outside the critical
-                        // section. Only the newest complete picture crosses into ECS.
-                        let parsed =
-                            match serde_json::from_str::<crate::multiplayer::Snapshot>(&data) {
-                                Ok(frame) => Box::new(frame),
-                                Err(e) => {
-                                    error!("World frame rejected: {e}");
-                                    continue;
-                                }
-                            };
+                    Err(_) => return Err(closed.into()),
+                }
+            }
+            if draining {
+                set_nonblocking(&mut ws, false).map_err(|_| closed)?;
+            }
+            if !latest_frame.is_empty() {
+                // Decode on the transport thread, outside the critical section.
+                // Only the newest complete picture in a burst crosses into ECS.
+                match serde_json::from_str::<crate::multiplayer::Snapshot>(&latest_frame) {
+                    Ok(frame) => {
+                        let parsed = Box::new(frame);
                         let mut t = leave.lock().unwrap();
                         if t.epoch == 0 {
                             out.send(Event::Connected).map_err(|_| closed)?;
@@ -356,15 +395,8 @@ impl Api {
                         drop(t);
                         drop(obsolete);
                     }
+                    Err(e) => error!("World frame rejected: {e}"),
                 }
-                Ok(Message::Close(_)) => return Err(closed.into()),
-                Ok(_) => (),
-                Err(tungstenite::Error::Io(e))
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) => {}
-                Err(_) => return Err(closed.into()),
             }
             if last.elapsed() > Duration::from_secs(8) {
                 return Err("连接超时".into());

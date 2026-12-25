@@ -26,6 +26,15 @@ pub struct Drop {
     pub stack: Stack,
     ttl: u16,
 }
+impl Drop {
+    /// Strip per-tick countdown and flying coin movement from durability
+    /// comparisons while preserving scene, item stack, and active existence.
+    #[cfg(any(headless, test))]
+    pub(crate) fn coalesce_for_durable(&mut self) {
+        self.position = Vec3::ZERO;
+        self.ttl = u16::from(self.ttl != 0);
+    }
+}
 
 // Count the accepted portion only. Neither filtering nor surplus quest cargo
 // means the player has run out of space.
