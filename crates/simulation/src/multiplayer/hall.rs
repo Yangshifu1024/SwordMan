@@ -767,6 +767,38 @@ fn feed(net: &Network, channel: usize, offset: usize, n: usize, columns: usize) 
     visible
 }
 
+#[cfg(debug_assertions)]
+pub(super) fn preview_panel(app: &mut App) {
+    let Some(i) = std::env::args()
+        .find_map(|a| a.strip_prefix("--panel=")?.parse::<usize>().ok())
+        .filter(|i| *i < 6)
+    else {
+        return;
+    };
+    let mut h = Hall::default();
+    let mut n = app.world_mut().resource_mut::<Network>();
+    h.open_panel(i, &mut n);
+    let s = &mut n.social;
+    s.name = "隼".into();
+    s.remaining = 32654;
+    s.market="第1页 · 待领1笔 · 买0仅竞价\n#12 拍卖 淬锋砂×3 20金 买50 1860秒\n#9 我的 金疮药×10 35金 买0 86400秒\n#6 面交 破箭簇×8 10金 买10 49秒".into();
+    s.roster.contacts.extend([
+        ("山月".into(), "在线".into()),
+        ("长亭".into(), "离线".into()),
+    ]);
+    s.roster.guild = "白鹭盟".into();
+    s.roster.notice = "今晚戌时，青墨镇客栈集合。".into();
+    s.roster.members = vec![
+        ("隼".into(), "会长 · 在线".into()),
+        ("归云客".into(), "管理 · 在线".into()),
+        ("长亭".into(), "成员 · 离线".into()),
+    ];
+    if i == 4 {
+        h.click(hub::Click::Lot(12, 20), &mut n);
+    }
+    app.insert_resource(h);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -962,36 +994,4 @@ mod tests {
         assert!(!app.world().resource::<Hall>().open);
         assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
     }
-}
-
-#[cfg(debug_assertions)]
-pub(super) fn preview_panel(app: &mut App) {
-    let Some(i) = std::env::args()
-        .find_map(|a| a.strip_prefix("--panel=")?.parse::<usize>().ok())
-        .filter(|i| *i < 6)
-    else {
-        return;
-    };
-    let mut h = Hall::default();
-    let mut n = app.world_mut().resource_mut::<Network>();
-    h.open_panel(i, &mut n);
-    let s = &mut n.social;
-    s.name = "隼".into();
-    s.remaining = 32654;
-    s.market="第1页 · 待领1笔 · 买0仅竞价\n#12 拍卖 淬锋砂×3 20金 买50 1860秒\n#9 我的 金疮药×10 35金 买0 86400秒\n#6 面交 破箭簇×8 10金 买10 49秒".into();
-    s.roster.contacts.extend([
-        ("山月".into(), "在线".into()),
-        ("长亭".into(), "离线".into()),
-    ]);
-    s.roster.guild = "白鹭盟".into();
-    s.roster.notice = "今晚戌时，青墨镇客栈集合。".into();
-    s.roster.members = vec![
-        ("隼".into(), "会长 · 在线".into()),
-        ("归云客".into(), "管理 · 在线".into()),
-        ("长亭".into(), "成员 · 离线".into()),
-    ];
-    if i == 4 {
-        h.click(hub::Click::Lot(12, 20), &mut n);
-    }
-    app.insert_resource(h);
 }
