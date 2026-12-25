@@ -9,7 +9,7 @@
 | 接手开发、核对性能与上线条件 | [同区域 100 人性能验收](m18-6-i2-hij.md) · [I2-E～G](m18-6-i2-efg.md) · [I2-A～D](m18-6-i2.md) · [M18.4～18.6 交接](m18-6-handoff.md) |
 | 管理账号、选角、部署自建服务器 | [联网指南](online.md) |
 | 查看 v0.5.2 变化、平台支持和升级提示 | [版本说明](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [开发交接](handoff.md) |
-| 设计下一职业、外观成长与开发验收 | [《青墨行·逐月》弓手方案（评审稿）](archer.md) |
+| 设计下一职业、外观成长与开发验收 | [《青墨行·逐月》弓手方案（v0.5.2 基线）](archer.md) · [数值模拟](archer-balance.md) |
 | 构建桌面安装包 | [各平台打包](../packaging/README.md) · [macOS 签名与 Apple 公证](../packaging/macos/README.md) |
 | 查看第四章、四章升级路线与行囊改动 | [M17 天阙城与满级回归](m17-report.md) |
 | 核对 M15、M16 完成情况与性能缺口 | [开发总结与北溟收益对照](m15-m16-summary.md) |

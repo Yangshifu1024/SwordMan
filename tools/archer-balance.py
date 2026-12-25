@@ -1,4 +1,4 @@
-"""Offline design model. Run with Python 3 + numpy. No game saves are read."""
+"""v0.5.2 steady-state design model. Run with Python 3 + numpy. No game saves are read."""
 import csv
 import math
 from pathlib import Path
@@ -16,6 +16,9 @@ BUILDS = {
     '生存': [[4, 5, 9], [6, 7, 8], [0, 1, 2, 3, 13, 14, 15]],
     '专修': [[13, 14, 15], [0, 1, 2, 3], [12, 8, 11], [4, 5, 9]],
 }
+# Training.crit_damage in crates/simulation/src/character/swordsman.rs.
+SWORD_CRIT_STEP = .05
+ARCHER_CRIT_STEP = .042
 VERSIONS = ('剑客', '初稿', '高攻草案', '逐月')
 J3 = [15, 21, 21, 21, 21, 21, 21]
 FULL = [39, 49, 49, 49, 49, 49, 49]
@@ -40,7 +43,7 @@ def stats(version, level, forge, q):
         life = (100 + 12*n if sword else 90 + 11*n) + n*n//4
         armor = (5 if sword else 4) + n + 2*q[5]
         attack = 20 + 2*(n + q[0] + forge)
-        c, dc, m, dm, d, dd, hp = .05, .01, 1.5, .02, .03, .01, 2
+        c, dc, m, dm, d, dd, hp = .05, .01, 1.5, (SWORD_CRIT_STEP if sword else .02), .03, .01, 2
     elif version == '高攻草案':
         life = 80 + 9*n + n*n//4
         armor = 3 + 4*n//5 + q[5]
@@ -50,7 +53,7 @@ def stats(version, level, forge, q):
         life = 80 + 10*n + n*n//5
         armor = 3 + 9*n//10 + 2*q[5]
         attack = 25 + 5*(n + q[0] + forge)//2
-        c, dc, m, dm, d, dd, hp = .09, .012, 1.6, .025, .06, .01, 2
+        c, dc, m, dm, d, dd, hp = .09, .012, 1.6, ARCHER_CRIT_STEP, .06, .01, 2
     return (attack, int(life*(100+hp*q[4])//100), armor,
             F(c)+F(dc)*F(q[2]), F(m)+F(dm)*F(q[3]), F(d)+F(dd)*F(q[9]))
 
@@ -122,8 +125,11 @@ def run(version, level, forge, style):
         j, charged, mixed = rotation(6)
         scales = ([1,1,1] if tier>=4 else [1,.8,.6]) if final else [1,.8,.65 if tier>=4 else .60]
         pack = sum(k(m,s) for m,s in zip((4,5,6),scales))*60/charge
+        # Extra server ticks holding a full draw, not round-trip latency.
+        cycle = 2*frame(12) + frame(8) + charge
         # Repeating JJJ into K. Misses leave the cycle time unchanged.
-        result.update(miss10=mixed*.90,miss20=mixed*.80,
+        result.update(late3=mixed*cycle/(cycle+3), late6=mixed*cycle/(cycle+6),
+                      miss10=mixed*.90,miss20=mixed*.80,
                       partial=(volley(6)+k(6)*.8)*60/(2*frame(12)+frame(8)+charge),
                       j=j,k=charged,jjjk=mixed,near=max(rotation(2)),
                       far=max(rotation(8)),pack3=pack,single=max(j,charged,mixed))
@@ -144,7 +150,7 @@ def generate():
                             baseline = ref['single' if key in ('near','far') else key]
                             r[key+'_ratio'] = r[key]/baseline
                     if v != '剑客':
-                        for key in ('j','k','jjjk','miss10','miss20','partial'):
+                        for key in ('j','k','jjjk','miss10','miss20','partial','late3','late6'):
                             r[key+'_ratio'] = r[key]/ref['single']
                         r['exposure_limit'] = r['boss_seconds_ratio']
                     rows.append(r)
@@ -164,6 +170,9 @@ if __name__ == '__main__':
             assert 1.14 < r['single_ratio'] < 1.34
             assert .74 < r['ehp_ratio'] < .84
             assert .70 < r['pack3_ratio'] < .90
+    # v0.5.2 Stats::damage, 60/0 attack build, eight ranks in crit damage.
+    ref = run('剑客',60,0,'进攻')
+    assert ref['attack'] == 178 and abs(ref['single'] - 611.75675) < .001
     out = Path(__file__).resolve().parents[1]/'docs'/'archer-balance.csv'
     with out.open('w',encoding='utf-8-sig',newline='') as f:
         writer = csv.DictWriter(f,lineterminator='\n',fieldnames=list(dict.fromkeys(k for r in rows for k in r)))
@@ -172,6 +181,6 @@ if __name__ == '__main__':
             writer.writerow({k:round(float(v),5) if isinstance(v,(float,np.floating)) else v
                              for k,v in r.items()})
     for v in VERSIONS[1:]:
-        for key in ('single','far','pack3','ehp','boss_seconds'):
+        for key in ('single','far','pack3','ehp','boss_seconds','late3','late6'):
             data = [r[key+'_ratio'] for r in rows if r['version']==v]
             print(v,key,*(round(fn(data),3) for fn in (min,median,max)))
