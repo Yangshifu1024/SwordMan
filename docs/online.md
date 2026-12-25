@@ -111,15 +111,14 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 [swordman.io](https://swordman.io/) 继续由 GitHub Pages 提供介绍和下载。游戏服务使用独立域名 `game.swordman.io`，将其 `A` 记录直接指向自建主机公网 IP（仅 DNS 解析，勿开启七层 CDN 代理），开放 TCP 80 和 443。默认 Caddy 仅对本机回环及 `ADMIN_ALLOW`（可选 CIDR）放行 `/admin` 与 `/api/admin/*`，其余来源返回 `404`；日常可通过 `ssh -L 8080:127.0.0.1:8080` 访问 `http://127.0.0.1:8080/admin`。
 
-1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。[客户端工作流](../.github/workflows/client.yml)在构建时固定地址，打包三个桌面平台，联机回归通过后发布安装包和同标签的 Linux amd64 镜像。不会登录自建主机，也不会改动官网。
-2. 主机检出同一版本，在权限 600 的 `.env` 设置 `POSTGRES_PASSWORD`（首次生成并持续复用）、`GAME_HOST=game.swordman.io` 和 `SERVER_IMAGE`（如需直连管理后台可追加 `ADMIN_ALLOW=<管理IP>/32`）。镜像格式为 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`。私有镜像需先登录 ghcr.io。确认标签镜像存在后执行下列命令，首次按上文创建管理员。
+1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。推送 `main` 会分别触发[客户端工作流](../.github/workflows/client.yml)与[服务端工作流](../.github/workflows/server.yml)执行编译与测试（不发布）；推送版本标签时，前者固定地址打包三个桌面平台并发布 GitHub Release，后者依次执行 `verify`（PostgreSQL 联机回归与优雅停机校验）→ `release`（推送 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`）→ `deploy`（通过 SSH 同步编排文件并调用 [rollout.sh](../deploy/rollout.sh)）。不会改动官网。
+2. 生产主机准备专用部署用户（如 `swordman`，加入 `docker` 组）与目录 `/opt/swordman`，在权限 `600` 的 `/opt/swordman/.env` 中写入 `POSTGRES_PASSWORD`（首次生成并持续复用）和 `GAME_HOST=game.swordman.io`（如需按 IP 直连管理后台可追加 `ADMIN_ALLOW=<管理IP>/32`）。在 GitHub 仓库新建 `production` 环境并限制部署标签为 `v*.*.*`，配置 Secrets `DEPLOY_SSH_KEY`（部署私钥）、`DEPLOY_KNOWN_HOSTS`（主机指纹）以及可选 Variables `DEPLOY_HOST`（默认取 `SWORDMAN_SERVER_HOST`）、`DEPLOY_PORT`（默认 `22`）、`DEPLOY_USER`（默认 `swordman`）、`DEPLOY_PATH`（默认 `/opt/swordman`）。私有镜像需提前在主机登录 `ghcr.io`。
+3. 每次推送标签部署时，[rollout.sh](../deploy/rollout.sh) 会先在旧服务保持在线期间预拉镜像，再发送 `SIGTERM` 优雅停服落盘与释放租约；若库已初始化，自动执行 `pg_dump -U swordman -Fc swordman` 备份至 `/opt/swordman/backups/` 并校验非空，随后原子更新 `.env` 的 `SERVER_IMAGE`、拉起新容器、热重载 Caddy 并等待 `/usr/local/bin/server healthcheck` 通过。首次部署完成后按上文执行一次 `bootstrap-admin` 创建管理员，建议定期将 `backups/` 异机保存并在隔离库演练恢复。迁移 0005 新增经济账本和托管期限，0006 将角色槽位扩至六个并补齐旧角色职业。单区只启动一个 server，模拟程序必须与其同版本。
 
 ```bash
-docker compose --profile production pull
-docker compose --profile production up -d --no-build
-docker compose ps
+# 手动复查或首次创建管理员（在 /opt/swordman 下执行）
+docker compose --profile production ps
 curl -fsS https://game.swordman.io/healthz
 ```
 
-3. 升级前停止接入并关闭服务，执行 `docker compose exec -T db pg_dump -U swordman -Fc swordman > before.dump`，异机保存并在隔离库检查可恢复性。迁移 0005 新增经济账本和托管期限，0006 将角色槽位扩至六个并补齐旧角色职业。服务启动自动迁移。单区只启动一个 server，模拟程序必须与其同版本。
 4. 回退前停止写入，保留失败现场。旧版无法识别新数据时，将备份恢复到独立数据卷并配套回退客户端与镜像，确认角色和冻结款一致后恢复访问。恢复备份会舍弃备份后的写入，需先核对差额。不要使用 `docker compose down -v`。

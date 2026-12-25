@@ -1,26 +1,202 @@
-name: Check SwordMan server
+name: Build SwordMan server
+run-name: Build SwordMan server ${{ github.ref_name }}
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*.*.*'
   pull_request:
     paths:
       - Cargo.toml
       - Cargo.lock
+      - Dockerfile
+      - compose.yaml
+      - deploy/**
       - apps/server/**
       - crates/**
+      - tools/check-online.py
       - .github/workflows/server.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  headless:
+  verify:
+    name: Build and test server with PostgreSQL
+    if: github.event.deleted != true
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: swordman_ci
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 4s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
-      - run: cargo +stable clippy --locked -p server -p protocol -p game-core --all-targets -- -D warnings
-      - run: cargo +stable test --locked -p server -p protocol -p game-core
-      - run: cargo +stable build --locked --release -p server
+
+      - name: Lint, test and build headless server
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked -p server -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings
+          cargo +stable test --locked -p server -p swordman-simulation -p protocol -p game-core
+          cargo +stable build --release --locked -p server
+          python3 -m venv "$RUNNER_TEMP/online-test"
+          "$RUNNER_TEMP/online-test/bin/python" -m pip install playwright
+          "$RUNNER_TEMP/online-test/bin/python" -m playwright install --with-deps chromium
+
+      - name: Test login, takeover, revocation and graceful stop
+        env:
+          DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1/swordman_ci
+          TEST_ADMIN: keeper
+        run: |
+          export TEST_PASSWORD="$(openssl rand -hex 24)"
+          printf '%s\n' "$TEST_PASSWORD" | target/release/server bootstrap-admin "$TEST_ADMIN"
+          target/release/server &
+          server=$!
+          trap 'if [[ -n "${server:-}" ]]; then kill "$server" 2>/dev/null || true; fi' EXIT
+          for _ in $(seq 1 80); do
+            target/release/server healthcheck && break
+            sleep 0.25
+          done
+          target/release/server healthcheck
+          "$RUNNER_TEMP/online-test/bin/python" tools/check-online.py
+          kill -TERM "$server"
+          wait "$server"
+          server=""
+
+      - name: Build runtime image from verified binary
+        run: |
+          mkdir -p target/deploy
+          install -m755 target/release/server target/deploy/
+          docker build --target prebuilt -t swordman:verified .
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
+            docker save swordman:verified -o "$RUNNER_TEMP/runtime.tar"
+          fi
+
+      - if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: runtime-image
+          path: ${{ runner.temp }}/runtime.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Publish server image
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: runtime-image
+      - name: Validate tag and push server image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ ]]; then
+            echo "::error::Expected a version tag such as v0.2.0"
+            exit 1
+          fi
+          docker load -i runtime.tar
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/server:$GITHUB_REF_NAME"
+          docker tag swordman:verified "$image"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+
+  deploy:
+    name: Deploy server to production
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: release
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy
+
+      - name: Roll out verified server image over SSH
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST || vars.SWORDMAN_SERVER_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'swordman' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/swordman' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ ]]; then
+            echo "::error::Expected a version tag such as v0.2.0"
+            exit 1
+          fi
+          if [[ -z "$DEPLOY_HOST" || ! "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]]; then
+            echo "::error::Set DEPLOY_HOST (or SWORDMAN_SERVER_HOST) to a valid host or IP"
+            exit 1
+          fi
+          if [[ ! "$DEPLOY_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( DEPLOY_PORT > 65535 )); then
+            echo "::error::Set DEPLOY_PORT to a valid TCP port (1-65535)"
+            exit 1
+          fi
+          if [[ ! "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+            echo "::error::Invalid DEPLOY_USER"
+            exit 1
+          fi
+          if [[ ! "$DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid DEPLOY_PATH"
+            exit 1
+          fi
+          if [[ -z "$DEPLOY_SSH_KEY" || -z "$DEPLOY_KNOWN_HOSTS" ]]; then
+            echo "::error::Configure DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS in the production GitHub Environment"
+            exit 1
+          fi
+
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/ssh.XXXXXX")
+          chmod 700 "$ssh_dir"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/id"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id" "$ssh_dir/known_hosts"
+
+          ssh_opts=(
+            -i "$ssh_dir/id"
+            -p "$DEPLOY_PORT"
+            -o StrictHostKeyChecking=yes
+            -o BatchMode=yes
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -o ConnectTimeout=15
+          )
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/server:$GITHUB_REF_NAME"
+
+          tar -cf - compose.yaml deploy/Caddyfile deploy/rollout.sh | \
+            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+              "mkdir -p '$DEPLOY_PATH' && tar -xf - -C '$DEPLOY_PATH' && chmod 644 '$DEPLOY_PATH/compose.yaml' '$DEPLOY_PATH/deploy/Caddyfile' && chmod 755 '$DEPLOY_PATH/deploy/rollout.sh'"
+          printf '%s\n' "$GH_TOKEN" | ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin >/dev/null"
+          status=0
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_PATH' && ./deploy/rollout.sh '$image' '$GITHUB_REF_NAME'" || status=$?
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker logout ghcr.io >/dev/null 2>&1 || true" || true
+          exit "$status"

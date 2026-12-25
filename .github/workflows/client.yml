@@ -3,8 +3,20 @@ run-name: Build SwordMan client ${{ github.ref_name }}
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*.*.*'
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - apps/client/**
+      - crates/**
+      - assets/**
+      - packaging/**
+      - .github/scripts/**
+      - .github/workflows/client.yml
   workflow_dispatch:
 
 permissions:
@@ -25,7 +37,7 @@ jobs:
       - id: tag
         shell: bash
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF_TYPE" != "tag" ]]; then
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
             number=$(sed -n 's/^version = "\([0-9]\+\.[0-9]\+\.[0-9]\+\)"$/\1/p' Cargo.toml | head -n 1)
             if [[ -z "$number" ]]; then
               echo "::error::Failed to read numeric workspace version from Cargo.toml"
@@ -44,6 +56,31 @@ jobs:
           SWORDMAN_SERVER_HOST: ${{ vars.SWORDMAN_SERVER_HOST }}
           SWORDMAN_SERVER_PORT: ${{ vars.SWORDMAN_SERVER_PORT }}
         run: node .github/scripts/server-origin.mjs
+
+  test:
+    name: Test client and shared simulation
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config libasound2-dev libudev-dev libx11-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
+
+      - name: Lint and test client
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings
+          cargo +stable test --locked -p game-core -p protocol -p swordman-simulation
+          cargo +stable test --locked -p client --lib
+          cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: tests::endgame tests::instances
 
   windows:
     name: Build Windows x64 installer
@@ -119,6 +156,23 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  macos-check:
+    name: Check macOS arm64 build
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build macOS binary
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable build --release --locked --bin swordman
+
   macos:
     name: Build, sign and notarize macOS arm64
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -157,7 +211,7 @@ jobs:
   release:
     name: Publish GitHub Release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [windows, linux, macos, verify-online]
+    needs: [test, windows, linux, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -202,74 +256,3 @@ jobs:
             gh release create --verify-tag --generate-notes --title "SwordMan $GITHUB_REF_NAME" \
               -- "$GITHUB_REF_NAME" "${assets[@]}"
           fi
-
-  verify-online:
-    name: Test online build with PostgreSQL
-    if: github.event.deleted != true
-    runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: postgres:17-bookworm
-        env:
-          POSTGRES_PASSWORD: ci-only
-          POSTGRES_DB: swordman_ci
-        ports:
-          - 5432:5432
-        options: --health-cmd "pg_isready -U postgres" --health-interval 4s --health-timeout 5s --health-retries 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Build headless Linux server
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          cargo +stable test --locked -p server -p protocol -p game-core
-          cargo +stable build --release --locked -p server
-          python3 -m venv "$RUNNER_TEMP/online-test"
-          "$RUNNER_TEMP/online-test/bin/python" -m pip install playwright
-          "$RUNNER_TEMP/online-test/bin/python" -m playwright install --with-deps chromium
-      - name: Test login, takeover and revocation
-        env:
-          DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1/swordman_ci
-          TEST_ADMIN: keeper
-        run: |
-          export TEST_PASSWORD="$(openssl rand -hex 24)"
-          printf '%s\n' "$TEST_PASSWORD" | target/release/server bootstrap-admin "$TEST_ADMIN"
-          target/release/server &
-          server=$!
-          trap 'kill "$server"' EXIT
-          curl --retry 8 --retry-all-errors -fsS http://127.0.0.1:8080/healthz
-          "$RUNNER_TEMP/online-test/bin/python" tools/check-online.py
-      - name: Build runtime image from verified binaries
-        run: |
-          mkdir -p target/deploy
-          install -m755 target/release/server target/deploy/
-          docker build --target prebuilt -t swordman:verified .
-          docker save swordman:verified -o "$RUNNER_TEMP/runtime.tar"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: runtime-image
-          path: ${{ runner.temp }}/runtime.tar
-          retention-days: 1
-          if-no-files-found: error
-
-  image:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: release
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: runtime-image
-      - run: |
-          docker load -i runtime.tar
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/server:$GITHUB_REF_NAME"
-          docker tag swordman:verified "$image"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$image"
-        env:
-          GH_TOKEN: ${{ github.token }}

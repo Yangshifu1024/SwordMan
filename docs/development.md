@@ -82,7 +82,7 @@ cargo run --release --locked -- --field-profile
 
 ## 推送标签构建
 
-推送 `v0.4.0` 这类版本标签会触发 [Build SwordMan client](../.github/workflows/client.yml)，并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）。普通分支推送和删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 未通过验证时，工作流会停止发布。
+推送到 `main` 会触发 [Build SwordMan client](../.github/workflows/client.yml) 和 [Build SwordMan server](../.github/workflows/server.yml) 执行编译与测试（含客户端三平台编译检查与服务端 PostgreSQL/Docker 校验），不发布新版本。推送 `v0.4.0` 这类版本标签会同时触发两个工作流的发布任务：客户端并行构建 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）并发布 GitHub Release，服务端完成联机回归后推送同标签 GHCR 镜像。删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 未通过验证时，客户端 Release 会停止发布。
 
 四个桌面安装包（EXE、DMG、DEB、RPM）全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将四个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 
