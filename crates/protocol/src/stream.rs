@@ -117,9 +117,11 @@ impl Encoder {
         }
     }
     pub fn encode(&mut self, f: &Update) -> Vec<u8> {
-        let mut state = f.data.clone();
+        let mut state = std::borrow::Cow::Borrowed(f.data.as_str());
         let (at, mode, peers) = if let Some((pos, len, b)) = &f.block {
-            state.replace_range(*pos..pos + len, "[]");
+            if f.data.get(*pos..pos + len) != Some("[]") {
+                state.to_mut().replace_range(*pos..pos + len, "[]");
+            }
             let patch = if b.from != self.last {
                 None
             } else if self.sparse {
@@ -152,7 +154,8 @@ impl Encoder {
         } else {
             personal_delta(&self.personal, &state).into_bytes()
         };
-        self.personal = state;
+        self.personal.clear();
+        self.personal.push_str(&state);
         let mut out = Vec::with_capacity(29 + body.len() + peers.len());
         out.extend_from_slice(if self.sparse { b"SM02" } else { b"SM01" });
         out.extend_from_slice(&f.epoch.to_le_bytes());
@@ -183,9 +186,12 @@ fn extend_to<'a>(
     rest: &mut (impl Iterator<Item = &'a [u8]> + Clone),
 ) -> Option<&'a [u8]> {
     let field = field?;
+    // A swing includes an entire sampled dash path. When it appears or
+    // disappears the next field (air_count) lies beyond a short lookahead.
+    let budget = if field == b"air_count" { 256 } else { 24 };
     let ahead = rest
         .clone()
-        .take(24)
+        .take(budget)
         .position(|span| key(span) == Some(field))?;
     let size = first.len() + rest.take(ahead + 1).map(<[u8]>::len).sum::<usize>();
     source.get(..size)
@@ -397,6 +403,17 @@ mod tests {
         }
         for malformed in [&[255, 1][..], &[1, 0, 1], &[1, 0, 1, 255], &[0, 20, 0]] {
             assert!(relative("甲", malformed).is_none());
+        }
+    }
+    #[test]
+    fn swing_path_can_appear_and_disappear_without_a_full_block() {
+        let idle = r#"{"swing":null,"air_count":0,"stop":0}"#;
+        let path = vec![[1.0, 2.0, 3.0]; 36];
+        let active =
+            serde_json::json!({"swing":{"path":path,"kind":"Light"},"air_count":0,"stop":0});
+        let active = format!(r#"{{"swing":{},"air_count":0,"stop":0}}"#, active["swing"]);
+        for (old, new) in [(idle, active.as_str()), (active.as_str(), idle)] {
+            assert_eq!(relative(old, &diff(old, new).unwrap()).unwrap(), new);
         }
     }
     fn check(encoder: &mut Encoder) {

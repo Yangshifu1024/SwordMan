@@ -15,6 +15,7 @@ use tokio::sync::watch;
 type Output = (
     watch::Sender<Option<Arc<Update>>>,
     tokio::sync::oneshot::Sender<()>,
+    u64,
 );
 type Event = (Command, Option<Output>, Instant);
 #[derive(Default)]
@@ -27,13 +28,13 @@ pub struct Seat {
     pub rx: watch::Receiver<Option<Arc<Update>>>,
 }
 impl Host {
-    pub fn join(&self, cmd: Command, db: sqlx::PgPool) -> Result<Seat, ErrorCode> {
+    pub fn join(&self, cmd: Command, owner: u64, db: sqlx::PgPool) -> Result<Seat, ErrorCode> {
         let mut host = self.0.lock().map_err(|_| ErrorCode::Unavailable)?;
         let (output, rx) = watch::channel(None);
         let (done, finished) = tokio::sync::oneshot::channel();
         let actor = cmd.actor;
         let epoch = cmd.epoch;
-        let mut event = (cmd, Some((output, done)), Instant::now());
+        let mut event = (cmd, Some((output, done, owner)), Instant::now());
         if let Some(tx) = host.as_ref() {
             match tx.try_send(event) {
                 Ok(()) => {
@@ -165,7 +166,7 @@ fn exchange(
                 });
             }
         }
-        let first = if seats.is_empty() && commands.is_empty() && hosted.is_empty() {
+        let first = if seats.is_empty() && commands.is_empty() {
             match events.recv_timeout(if pending {
                 Duration::from_secs(1)
             } else {
@@ -185,16 +186,16 @@ fn exchange(
             None
         };
         let step = crate::metrics::Step::begin(next);
-        // A disconnected pilot still owns its place. Count a takeover once.
-        let mut active = seats.len() + hosted.iter().filter(|id| !seats.contains_key(*id)).count();
+        let mut active = seats.len();
         let mut oldest = 0;
+        let mut owners = vec![];
         for (mut cmd, sink, queued) in first.into_iter().chain(events.try_iter()).take(4096) {
             oldest = oldest.max(queued.elapsed().as_micros() as u64);
             if let Some(sink) = sink {
                 if seats.get(&cmd.actor).is_some_and(|(e, _)| *e >= cmd.epoch) {
                     continue;
                 }
-                if !seats.contains_key(&cmd.actor) && !hosted.contains(&cmd.actor) {
+                if !seats.contains_key(&cmd.actor) {
                     if active >= 2000 {
                         continue;
                     }
@@ -209,34 +210,13 @@ fn exchange(
                 {
                     writer.resume(frame, saved);
                 }
+                owners.push((cmd.actor, sink.2));
                 seats.insert(cmd.actor, (cmd.epoch, sink));
             }
             commands.push(cmd);
         }
         let batch = commands.len();
-        let ids: Vec<_> = commands
-            .iter()
-            .filter(|c| matches!(c.change, Change::Join { .. }))
-            .map(|c| c.actor as i64)
-            .collect();
-        let owners: Vec<(i64, i64)> = if ids.is_empty() {
-            vec![]
-        } else {
-            runtime
-                .block_on(
-                    sqlx::query_as("SELECT id,account FROM characters WHERE id=ANY($1)")
-                        .bind(&ids)
-                        .fetch_all(db),
-                )
-                .map_err(io::Error::other)?
-        };
-        let (updates, changed, settlement) = sim.advance(
-            commands,
-            owners
-                .into_iter()
-                .map(|(a, b)| (a as u64, b as u64))
-                .collect(),
-        )?;
+        let (updates, changed, settlement) = sim.advance(commands, owners)?;
         hosted = settlement.hosted.iter().copied().collect();
         pending = settlement.pending;
         let db_start = Instant::now();

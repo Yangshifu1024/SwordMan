@@ -29,9 +29,30 @@ impl Checkpoint {
     }
 }
 
+struct HotRow {
+    id: i64,
+    epoch: i32,
+    tick: u64,
+    profile: String,
+    prior: String,
+    hosted: bool,
+}
+type Pending = tokio::task::JoinHandle<Result<Vec<HotRow>, sqlx::Error>>;
+
+fn retryable(error: &sqlx::Error) -> bool {
+    // Only retry when the transaction was definitely rolled back or
+    // no connection was acquired. A lost commit response is ambiguous.
+    match error {
+        sqlx::Error::PoolTimedOut => true,
+        sqlx::Error::Database(e) => matches!(e.code().as_deref(), Some("40001" | "40P01")),
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub struct Writer {
     pub revision: i64,
+    pending: Option<Pending>,
     last: BTreeMap<u64, Checkpoint>,
     hosted: BTreeSet<u64>,
 }
@@ -52,8 +73,80 @@ impl Writer {
         change: &Settlement,
     ) -> Result<Vec<protocol::world::Command>, sqlx::Error> {
         let hosted: BTreeSet<_> = change.hosted.iter().copied().collect();
+        let frames = frames.into_iter().collect::<Vec<_>>();
+        // One in-flight hot batch per district. Coalesce by waiting for the
+        // next snapshot instead of queueing copies while storage is busy.
+        let hot = !force
+            && self.hosted == hosted
+            && change.ledger.is_none()
+            && change.journal.is_empty()
+            && change.required.is_empty()
+            && frames.iter().all(|f| {
+                self.last
+                    .get(&f.actor)
+                    .is_some_and(|last| last.same_gameplay(f))
+            });
+        if let Some(job) = self.pending.as_ref() {
+            if hot && !job.is_finished() {
+                return Ok(vec![]);
+            }
+            match self.pending.take().unwrap().await {
+                Ok(Ok(rows)) => {
+                    for row in rows {
+                        if let Some(last) = self.last.get_mut(&(row.id as u64))
+                            && last.epoch == row.epoch as u32
+                        {
+                            last.saved.profile = row.profile;
+                            last.tick = row.tick;
+                        }
+                    }
+                }
+                Ok(Err(e)) => eprintln!("hot checkpoint failed, retaining previous baseline: {e}"),
+                Err(e) => return Err(sqlx::Error::Protocol(e.to_string())),
+            }
+        }
+        if hot {
+            let rows: Vec<_> = frames
+                .iter()
+                .filter(|f| self.last[&f.actor].due(f, false))
+                .map(|f| HotRow {
+                    id: f.actor as i64,
+                    epoch: f.epoch as i32,
+                    tick: f.tick,
+                    profile: f.saved.profile.clone(),
+                    prior: self.last[&f.actor].saved.profile.clone(),
+                    hosted: hosted.contains(&f.actor),
+                })
+                .collect();
+            if !rows.is_empty() {
+                self.pending = Some(tokio::spawn(write_hot(db.clone(), rows)));
+            }
+            return Ok(vec![]);
+        }
+        // Stop at an economic or disconnect barrier. Never publish an update
+        // or release a lease before its dependent writes have committed.
+        for attempt in 0..=2 {
+            match self.commit(db, &frames, force, change, &hosted).await {
+                Err(e) if attempt < 2 && retryable(&e) => {
+                    eprintln!("checkpoint retry {}: {e}", attempt + 1);
+                    tokio::time::sleep(std::time::Duration::from_millis(5 << attempt)).await;
+                }
+                result => return result,
+            }
+        }
+        unreachable!()
+    }
+    async fn commit(
+        &mut self,
+        db: &sqlx::PgPool,
+        frames: &[&Update],
+        force: bool,
+        change: &Settlement,
+        hosted: &BTreeSet<u64>,
+    ) -> Result<Vec<protocol::world::Command>, sqlx::Error> {
         let batch = frames
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|f| {
                 change.required.contains(&f.actor)
                     || self.hosted.contains(&f.actor) != hosted.contains(&f.actor)
@@ -61,7 +154,7 @@ impl Writer {
                     || self
                         .last
                         .get(&f.actor)
-                        .is_none_or(|last| last.due(f, force || hosted.contains(&f.actor)))
+                        .is_none_or(|last| last.due(f, force))
             })
             .collect::<Vec<_>>();
         if batch.is_empty()
@@ -77,7 +170,7 @@ impl Writer {
             && change.ledger.is_none()
             && change.journal.is_empty()
             && change.required.is_empty()
-            && self.hosted == hosted
+            && &self.hosted == hosted
             && batch.iter().all(|f| {
                 !hosted.contains(&f.actor)
                     && self.last.get(&f.actor).is_some_and(|last| {
@@ -123,8 +216,8 @@ impl Writer {
         FROM unnest($1::bigint[],$2::int[],$3::text[],$4::int[],$5::bigint[],$6::bigint[],$7::bool[])
         AS b(actor,epoch,profile,lvl,xp,gold,host), accounts a,before old
         WHERE c.id=b.actor AND c.id=old.id AND c.epoch=b.epoch AND c.account=a.id AND a.enabled
-        AND (b.host OR c.hosted_until>now() OR (c.lease_until>now() AND EXISTS
-        (SELECT 1 FROM sessions s WHERE c.controller=s.digest AND s.expires>now())))
+        AND c.lease_until>now() AND EXISTS
+        (SELECT 1 FROM sessions s WHERE c.controller=s.digest AND s.expires>now())
         RETURNING c.id,old.gold,c.gold,b.host")
         .bind(batch.iter().map(|p|p.actor as i64).collect::<Vec<_>>())
         .bind(batch.iter().map(|p|p.epoch as i32).collect::<Vec<_>>())
@@ -161,7 +254,7 @@ impl Writer {
             self.revision=sqlx::query_scalar("UPDATE economy SET ledger=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(book).bind(self.revision).fetch_one(&mut *tx).await?;
         }
         tx.commit().await?;
-        crate::metrics::written(committed.len(), committed.intersection(&hosted).count());
+        crate::metrics::written(committed.len(), committed.intersection(hosted).count());
         let mut revoke = Vec::new();
         for f in batch {
             if committed.contains(&f.actor) {
@@ -182,7 +275,7 @@ impl Writer {
                 });
             }
         }
-        self.hosted = hosted;
+        self.hosted.clone_from(hosted);
         Ok(revoke)
     }
     pub fn forget(&mut self, id: u64) {
@@ -203,7 +296,7 @@ async fn insert(
 }
 
 #[test]
-fn only_motion_is_deferred_and_takeover_checks_the_committed_save() {
+fn only_hot_state_is_deferred_and_takeover_checks_the_committed_save() {
     let mut writer = Writer::default();
     let saved = Save {
         profile: "start".into(),
@@ -249,4 +342,34 @@ fn only_motion_is_deferred_and_takeover_checks_the_committed_save() {
     stale.xp = 9;
     writer.resume(&frame, &mut stale);
     assert_eq!(stale.profile, "start");
+}
+
+async fn write_hot(db: sqlx::PgPool, mut rows: Vec<HotRow>) -> Result<Vec<HotRow>, sqlx::Error> {
+    let written:BTreeSet<i64>=sqlx::query_scalar(
+        "WITH active AS MATERIALIZED (
+         SELECT c.id,b.profile FROM unnest($1::bigint[],$2::int[],$3::text[],$4::text[]) b(actor,epoch,profile,prior)
+         JOIN characters c ON c.id=b.actor AND c.epoch=b.epoch AND c.world_state=b.prior
+         JOIN accounts a ON a.id=c.account AND a.enabled
+         JOIN sessions s ON s.digest=c.controller AND s.account=c.account
+         WHERE c.lease_until>now() AND s.expires>now()
+         ORDER BY c.id FOR UPDATE OF c)
+         UPDATE characters c SET world_state=active.profile,revision=c.revision+1,updated=now()
+         FROM active WHERE c.id=active.id RETURNING c.id")
+        .bind(rows.iter().map(|r|r.id).collect::<Vec<_>>())
+        .bind(rows.iter().map(|r|r.epoch).collect::<Vec<_>>())
+        .bind(rows.iter().map(|r|r.profile.as_str()).collect::<Vec<_>>())
+        .bind(rows.iter().map(|r|r.prior.as_str()).collect::<Vec<_>>())
+        .fetch_all(&db).await?.into_iter().collect();
+    rows.retain(|r| written.contains(&r.id));
+    crate::metrics::written(rows.len(), rows.iter().filter(|r| r.hosted).count());
+    Ok(rows)
+}
+
+#[test]
+fn no_retry_for_ambiguous_commit_or_failed_fence() {
+    assert!(retryable(&sqlx::Error::PoolTimedOut));
+    assert!(!retryable(&sqlx::Error::RowNotFound));
+    assert!(!retryable(&sqlx::Error::Io(
+        std::io::ErrorKind::ConnectionReset.into()
+    )));
 }

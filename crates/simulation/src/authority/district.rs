@@ -117,13 +117,7 @@ impl District {
                 if self.player(id).binding.epoch >= event.epoch {
                     return Ok(());
                 }
-                if let Some(run) = self.hosts.get_mut(&id) {
-                    run.away = false;
-                    let p = self.edit(id);
-                    p.binding.epoch = event.epoch;
-                    p.binding.accepted = 0;
-                    return Ok(());
-                }
+                self.stop(id, "角色重新连接");
                 preferred = line;
                 self.pending.remove(&id);
             }
@@ -163,10 +157,7 @@ impl District {
         }
         if self.hosts.contains_key(&id) {
             match &event.change {
-                Change::Leave => {
-                    self.hosts.get_mut(&id).unwrap().away = true;
-                    return Ok(());
-                }
+                Change::Leave => self.stop(id, "连接断开，托管结束"),
                 Change::Keys(i) if i.sequence > self.player(id).binding.accepted => {
                     if i.axis == [0, 0]
                         && i.pressed == 0
@@ -224,7 +215,7 @@ impl District {
             self.second = now;
             self.book.expire(now, None);
         }
-        self.maintain(now)?;
+        self.maintain(now);
         for (id, to) in std::mem::take(&mut self.pending) {
             if self.hosts.contains_key(&id) {
                 continue;

@@ -90,6 +90,7 @@ include!("input_keyboard.rs");
 pub fn consume(
     mut queue: ResMut<InputQueue>,
     mut actors: Query<(
+        Entity,
         &Character,
         &mut InputCursor,
         &mut Visit,
@@ -108,10 +109,21 @@ pub fn consume(
     let InputQueue {
         pending, automatic, ..
     } = &mut *queue;
+    // Resolve bursts in linear time without changing manual/auto order or
+    // sorting commands. For a single player keep the allocation-free scan.
+    let index = (pending.len() + automatic.len() > 4).then(|| {
+        actors
+            .iter()
+            .map(|(entity, c, ..)| (c.id, entity))
+            .collect::<std::collections::HashMap<_, _>>()
+    });
     for cmd in pending.drain(..).chain(automatic.drain(..)) {
-        let Some((character, mut cursor, mut visit, mut hero, mut q, p)) =
-            actors.iter_mut().find(|(c, ..)| c.id == cmd.actor)
-        else {
+        let actor = if let Some(index) = &index {
+            index.get(&cmd.actor).and_then(|e| actors.get_mut(*e).ok())
+        } else {
+            actors.iter_mut().find(|(_, c, ..)| c.id == cmd.actor)
+        };
+        let Some((_, character, mut cursor, mut visit, mut hero, mut q, p)) = actor else {
             continue;
         };
         if cmd.sequence <= cursor.0 {

@@ -420,7 +420,10 @@ impl Realm {
                 self.blocks.insert(key, block);
             }
         }
-        let mut frames = vec![];
+        // All recipients see the same monster state for this tick. Lazily
+        // serialize each visible monster once, preserving per-observer culling.
+        let mut mob_cache = BTreeMap::<Scene, Vec<Option<String>>>::new();
+        let mut frames = Vec::with_capacity(self.players.len());
         for (&actor, player) in &mut self.players {
             let e = world.entity(player.entity);
             let c = e.get::<Character>().unwrap();
@@ -445,14 +448,6 @@ impl Realm {
             let mobs = &world.resource::<Arenas>().get(scene).mobs;
             let (x, z) = cell(h);
             let key = (scene, x, z);
-            let visible: Vec<_> = mobs
-                .iter()
-                .filter(|m| {
-                    v.in_town()
-                        || m.kind.is_leader()
-                        || m.pos.distance_squared(h.feet(1.)) < 35. * 35.
-                })
-                .collect();
             let point = v.position(h).map(metres);
             let mut record = Record {
                 last_raid: player.last_raid,
@@ -472,12 +467,14 @@ impl Realm {
                 xp: p.xp as i64,
                 gold: bag.gold as i64,
             };
-            // Only coordinates may be coalesced. New persistent fields default
-            // to synchronous durability, including any future economic state.
+            // Coalesce position and countdown ticks only. Persist transitions
+            // to/from active immediately. All new fields default to durable.
             let safe = record.profile.safe;
             record.profile.safe = [0.; 2];
             record.point = Vec2::ZERO;
             record.height = None;
+            record.peace = u16::from(record.peace != 0);
+            record.cooldown = record.cooldown.map(|n| u8::from(n != 0));
             let durable = serde_json::to_string(&record)?;
             record.profile.safe = safe;
             record.profile.bag.rng = 0;
@@ -495,8 +492,32 @@ impl Realm {
                 data.push_str(&serde_json::to_string(&peers)?);
                 None
             };
-            data.push(',');
-            data.push_str(&serde_json::to_string(&(visible, &player.social))?[1..]);
+            data.push_str(",[");
+            let cache = mob_cache
+                .entry(scene)
+                .or_insert_with(|| vec![None; mobs.len()]);
+            let feet = h.feet(1.);
+            let mut first = true;
+            for (mob, entry) in mobs.iter().zip(cache) {
+                if !(v.in_town()
+                    || mob.kind.is_leader()
+                    || mob.pos.distance_squared(feet) < 35. * 35.)
+                {
+                    continue;
+                }
+                if !first {
+                    data.push(',');
+                }
+                first = false;
+                let raw = match entry {
+                    Some(raw) => raw,
+                    None => entry.insert(serde_json::to_string(mob)?),
+                };
+                data.push_str(raw);
+            }
+            data.push_str("],");
+            data.push_str(&serde_json::to_string(&player.social)?);
+            data.push(']');
             frames.push(Report {
                 actor,
                 epoch: player.binding.epoch,

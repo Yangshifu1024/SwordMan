@@ -574,3 +574,26 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
         r.join(1, epoch + 1, "行者1".into(), saved).unwrap();
     }
 }
+
+#[test]
+fn countdown_changes_are_coalesced_but_inventory_is_durable() {
+    let mut r = party();
+    field(&mut r, 1);
+    let entity = r.players[&1].entity;
+    let idle = next(&mut r).remove(0);
+    r.app
+        .world_mut()
+        .get_mut::<Hero>(entity)
+        .unwrap()
+        .combat
+        .cooldown[0] = 45;
+    let start = next(&mut r).remove(0);
+    let later = next(&mut r).remove(0);
+    assert_ne!(idle.durable, start.durable);
+    assert_ne!(start.saved.profile, later.saved.profile);
+    assert_eq!(start.durable, later.durable);
+    r.app.world_mut().get_mut::<Bag>(entity).unwrap().gold += 1;
+    let paid = next(&mut r).remove(0);
+    assert_ne!(paid.durable, later.durable);
+    assert_eq!(paid.saved.gold, later.saved.gold + 1);
+}

@@ -3,6 +3,7 @@ mod admin;
 mod auth;
 mod characters;
 mod checkpoints;
+mod encoding;
 mod metrics;
 mod routes;
 mod world;
@@ -33,6 +34,7 @@ use tokio::{
 
 struct Hub {
     world: world::Host,
+    encoders: encoding::Pool,
     renewals: Option<characters::Renewals>,
     db: Option<PgPool>,
 
@@ -63,6 +65,13 @@ pub fn router() -> Router {
 pub fn application(db: Option<PgPool>) -> Router {
     let persistent = db.is_some();
     let probe = db.clone();
+    // Bound game connections independently of account and admin traffic.
+    let game = db.as_ref().map(|pool| {
+        PgPoolOptions::new()
+            .max_connections(8)
+            .acquire_timeout(Duration::from_secs(2))
+            .connect_lazy_with(pool.connect_options().as_ref().clone())
+    });
     let app = Router::new()
         .route(
             "/healthz",
@@ -87,9 +96,10 @@ pub fn application(db: Option<PgPool>) -> Router {
         .route("/ws", get(upgrade))
         .with_state(Arc::new(Hub {
             world: Default::default(),
-            renewals: db.clone().map(characters::Renewals::new),
+            encoders: encoding::Pool::new(),
+            renewals: game.clone().map(characters::Renewals::new),
 
-            db: db.clone(),
+            db: game,
 
             slots: Arc::new(Semaphore::new(2048)),
         }));
@@ -188,11 +198,7 @@ async fn connected(
     hub: &Hub,
     seat: &mut Option<world::Seat>,
 ) -> Result<(), ErrorCode> {
-    let mut compact = false;
-    let mut stream = None::<protocol::stream::Encoder>;
-    let mut delta = false;
-    let mut baseline = String::new();
-
+    let mut codec = encoding::Codec::Plain;
     let mut sequence = 0;
     if !send(socket, lease.welcome()).await {
         return Ok(());
@@ -216,19 +222,12 @@ async fn connected(
                 let latest=current.rx.borrow_and_update().clone();
                 latest.ok_or(ErrorCode::Unavailable)
             } => {
-                let frame=update?;
-                let start=std::time::Instant::now();
-
-                if let Some(encoder)=&mut stream{
-                    let bytes=encoder.encode(&frame);
-                    metrics::compression(start);
-                    if bytes.len()>protocol::MAX_FRAME || !matches!(timeout(Duration::from_secs(2),socket.send(Message::Binary(bytes.into()))).await,Ok(Ok(()))){return Err(ErrorCode::Unavailable);}
-                    continue;
+                let (next,message)=hub.encoders.encode(codec,update?).await?;
+                codec=next;
+                if !matches!(timeout(Duration::from_secs(2),socket.send(message)).await,Ok(Ok(()))){
+                    return Err(ErrorCode::Unavailable);
                 }
-                let data=frame.legacy();
-                let reply=Reply::Frame{epoch:frame.epoch,tick:frame.tick,ack:frame.ack,data:if delta{let patch=protocol::world::delta(&baseline,&data);baseline=data;patch}else if compact{protocol::world::compact(&data)}else{data}};
-                metrics::compression(start);
-                reply
+                continue;
             }
             message = socket.recv() => {
                 let Some(Ok(message)) = message else {return Ok(())};
@@ -250,15 +249,9 @@ async fn connected(
                     mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta
                             | Request::EnterStream | Request::EnterSparse) => {
                         if seat.is_some() { return Err(ErrorCode::Unsupported); }
-                        stream = match mode {
-                            Request::EnterStream => Some(Default::default()),
-                            Request::EnterSparse => Some(protocol::stream::Encoder::sparse()),
-                            _ => None,
-                        };
-                        delta = matches!(mode, Request::EnterDelta);
-                        compact = matches!(mode, Request::EnterCompact);
+                        codec=encoding::Codec::new(mode);
                         let db = hub.db.as_ref().ok_or(ErrorCode::Unavailable)?;
-                        *seat = Some(hub.world.join(lease.entry(), db.clone())?);
+                        *seat = Some(hub.world.join(lease.entry(), lease.account as u64, db.clone())?);
                         continue;
                     }
                     Request::Intent(intent)=> {

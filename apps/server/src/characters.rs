@@ -128,6 +128,7 @@ pub async fn play(
 pub struct Lease {
     db: PgPool,
     pub actor: i64,
+    pub account: i64,
     pub epoch: i32,
     name: String,
     saved: Save,
@@ -141,15 +142,15 @@ impl Lease {
         let token = token.ok_or(ErrorCode::Expired)?;
         // A single statement consumes the ticket and conditionally transfers
         // control. A second simultaneous join based on the old epoch fails.
-        let (actor,epoch,name,profile,level,xp,gold):(i64,i32,String,String,i32,i64,i64) = sqlx::query_as(
+        let (actor,epoch,name,profile,level,xp,gold,account):(i64,i32,String,String,i32,i64,i64,i64) = sqlx::query_as(
             "WITH admission AS (
             DELETE FROM entries WHERE ticket=$1 AND session=$2 AND expires>now() RETURNING *
-        ) UPDATE characters c SET epoch=c.epoch+1, controller=s.digest,
+        ) UPDATE characters c SET epoch=c.epoch+1, controller=s.digest, hosted_until=NULL,
             lease_until=now()+interval '5 seconds'
         FROM admission t JOIN sessions s ON t.session=s.digest JOIN accounts a ON s.account=a.id
         WHERE t.actor=c.id AND c.account=a.id AND c.epoch=t.expected_epoch
           AND NOT EXISTS(SELECT 1 FROM characters x WHERE x.account=c.account AND x.id<>c.id AND x.hosted_until>now())
-          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch,c.name,COALESCE(c.world_state,''),c.level,c.xp,c.gold",
+          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch,c.name,COALESCE(c.world_state,''),c.level,c.xp,c.gold,c.account",
         )
         .bind(auth::digest(ticket))
         .bind(token)
@@ -160,6 +161,7 @@ impl Lease {
         Ok(Self {
             db: db.clone(),
             actor,
+            account,
             epoch,
             name,
             saved: Save {
@@ -189,7 +191,7 @@ impl Lease {
     }
     pub async fn release(self) {
         let _ = sqlx::query(
-            "UPDATE characters SET controller=NULL,lease_until=NULL WHERE id=$1 AND epoch=$2",
+            "UPDATE characters SET controller=NULL,lease_until=NULL,hosted_until=NULL WHERE id=$1 AND epoch=$2",
         )
         .bind(self.actor)
         .bind(self.epoch)

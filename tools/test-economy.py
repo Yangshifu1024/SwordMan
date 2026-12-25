@@ -82,6 +82,37 @@ class Player:
         return await self.action({"Market":[nonce,cmd]})
 
 
+async def assert_online_only(player):
+    # Walk through the south gate with normal inputs. No test-only server APIs.
+    for _ in range(180):
+        if player.state[1]["scene"] == {"Field":"Chama"}:
+            break
+        z = player.state[2]["center"][2]
+        player.seq += 1
+        await player.ws.send_json(dict(kind="Intent", version=1, epoch=player.epoch,
+            sequence=player.seq, axis=[0, int(z < 54)], travel="Interact" if z >= 54 else None,
+            pressed=0, held=0, jump=False, medicine=False))
+        await player.frame()
+    assert player.state[1]["scene"] == {"Field":"Chama"}
+    assert (await player.action({"Host":True}))["hosting"]
+    await player.ws.close()
+    row = f"FROM characters WHERE id={player.actor}"
+    for _ in range(100):
+        if sql(f"SELECT controller IS NULL AND hosted_until IS NULL {row}") == "t":
+            break
+        await asyncio.sleep(.05)
+    else:
+        raise AssertionError("disconnect did not release the online pilot")
+    saved = sql(f"SELECT revision,world_state,gold {row}")
+    await asyncio.sleep(1.2)
+    assert sql(f"SELECT revision,world_state,gold {row}") == saved
+    await player.enter()
+    assert not player.state[6]["hosting"]
+    assert "连接断开" in player.state[6]["report"]
+    assert sql("SELECT sum(gold) FROM characters") == "300"
+    print("PASS online auto stops, releases lease and preserves assets after reconnect")
+
+
 async def main():
     host = os.getenv("PGHOST", "")
     if not (host.startswith("/") or host == "127.0.0.1") or any(c in host for c in "?&,#%") or os.getenv("PGHOSTADDR"):
@@ -124,6 +155,7 @@ async def main():
             assert sql("SELECT sum((s->>'count')::int) FROM characters,jsonb_array_elements(world_state::jsonb#>'{profile,bag,slots}') s WHERE s->>'item'='Sand'")=="12"
             assert sql("SELECT count(*) FROM economy_events WHERE detail LIKE '成交%'")=="1"
             assert sql("SELECT ledger::jsonb->'pending' FROM economy")=="{}"
+            await assert_online_only(a)
             print("PASS duplicate offer, outbid, concurrent buyout, restart, gold and item conservation")
         finally:
             for p in players:

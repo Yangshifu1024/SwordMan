@@ -386,7 +386,7 @@ fn stock_escrow_outbid_restart_and_exactly_once_delivery() {
     assert!(d.book.lots.is_empty() && d.book.pending.is_empty());
 }
 #[test]
-fn hosted_field_keeps_one_seat_and_manual_input_wins() {
+fn online_pilot_stops_on_manual_input_and_disconnect() {
     let mut d = setup(2);
     d.owners.insert(2, 1);
     social(&mut d, 1, Social::Host(true));
@@ -406,25 +406,31 @@ fn hosted_field_keeps_one_seat_and_manual_input_wins() {
         social(&mut d, id, Social::Host(true));
     }
     assert_eq!(d.hosts.len(), 1);
-    d.step(vec![Event {
-        actor: 1,
-        epoch: 1,
-        change: Change::Leave,
-    }])
-    .unwrap();
-    assert!(d.hosts[&1].away);
-    for _ in 0..15 {
-        d.step(vec![]).unwrap();
-    }
-    let f = frames(&mut d);
-    rejoin(&mut d, &f[0]);
-    assert_eq!(d.routes.len(), 2);
     let mut cmd = crate::authority::tests::keys(1, 1, 1);
-    cmd.epoch = 2;
     if let Change::Keys(ref mut i) = cmd.change {
-        i.epoch = 2
+        i.sequence = 10;
+        i.axis = [1, 0];
     }
     d.step(vec![cmd]).unwrap();
     assert!(d.hosts.is_empty());
     assert!(d.book.reports[&1].contains("手动接管"));
+    d.owners.remove(&2);
+    social(&mut d, 2, Social::Host(true));
+    assert!(d.hosts.contains_key(&2));
+    let last = frames(&mut d).into_iter().find(|f| f.actor == 2).unwrap();
+    d.step(vec![Event {
+        actor: 2,
+        epoch: 1,
+        change: Change::Leave,
+    }])
+    .unwrap();
+    assert!(d.hosts.is_empty());
+    assert!(d.book.reports[&2].contains("连接断开"));
+    for _ in 0..15 {
+        d.step(vec![]).unwrap();
+    }
+    assert!(!d.routes.contains_key(&2));
+    rejoin(&mut d, &last);
+    assert_eq!(d.routes.len(), 2);
+    assert!(d.hosts.is_empty());
 }

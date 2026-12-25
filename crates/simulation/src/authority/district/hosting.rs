@@ -1,7 +1,6 @@
 use super::*;
 use crate::{auto::Pilot, input::InputCursor};
 pub(crate) struct Run {
-    pub away: bool,
     pub second: u64,
 }
 impl District {
@@ -40,13 +39,7 @@ impl District {
         let mut bot = Pilot::default();
         bot.toggle();
         world.entity_mut(e).insert(bot);
-        self.hosts.insert(
-            id,
-            Run {
-                away: false,
-                second: now,
-            },
-        );
+        self.hosts.insert(id, Run { second: now });
         self.meter_dirty = true;
         self.edit(id).social.note("托管已开启，手动操作即接管");
     }
@@ -90,7 +83,7 @@ impl District {
         world.get_mut::<InputCursor>(e).unwrap().0 = seq;
         self.edit(id).social.note(why);
     }
-    pub(super) fn maintain(&mut self, now: u64) -> io::Result<()> {
+    pub(super) fn maintain(&mut self, now: u64) {
         for id in self.hosts.keys().copied().collect::<Vec<_>>() {
             let owner = self.owner(id);
             let pilot = self.lines[&self.routes[&id]]
@@ -112,16 +105,7 @@ impl District {
             } else {
                 continue;
             };
-            let away = self.hosts[&id].away;
             self.stop(id, why);
-            if away {
-                self.dispatch(Event {
-                    actor: id,
-                    epoch: self.player(id).binding.epoch,
-                    change: Change::Leave,
-                })?;
-            }
         }
-        Ok(())
     }
 }
