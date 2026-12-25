@@ -133,3 +133,46 @@ fn archer_school_isolated_from_legacy_saves_and_blade_forms() {
         School::Swordsman
     );
 }
+
+#[test]
+fn archer_grades_training_and_blacksmith_rounding() {
+    let mut p = crate::progression::Progress {
+        school: School::Archer,
+        ..default()
+    };
+    let [j, k, l] = p.school.definition().slots;
+    for (tier, level) in [1, 30, 60, 90, 120, 150, 180].into_iter().enumerate() {
+        p.level = level;
+        for skill in [j, k, l] {
+            assert_eq!(skill.skill(&p).tier, tier);
+        }
+        assert_eq!(crate::archery::cap(tier), [3, 3, 4, 4, 4, 5, 5][tier]);
+        assert_eq!(
+            crate::archery::full_at(tier),
+            [36, 36, 36, 34, 34, 34, 32][tier]
+        );
+        if tier > 0 {
+            p.level -= 1;
+            assert_eq!(p.tier(), tier - 1);
+        }
+    }
+    p.level = 200;
+    for i in 0..16 {
+        for r in 1..=20 {
+            p.train(i).unwrap();
+            assert_eq!(p.qigong[i], r);
+            p.validate().unwrap();
+        }
+        assert!(p.train(i).is_err());
+        assert_eq!(p.stats().chain_multiplier(100), 1.);
+        let mut life = p.stats().max_life;
+        let mut gold = u64::MAX;
+        p.respec(&mut gold, &mut life).unwrap();
+        assert_eq!(p.spent(), 0);
+    }
+    p.level = 1;
+    for e in 0..=100 {
+        p.enhancement = e;
+        assert_eq!(p.stats().attack, 25 + 5 * i32::from(e) / 2);
+    }
+}

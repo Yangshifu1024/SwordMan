@@ -50,7 +50,16 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
     ui.frame(28., 86., 314., 336., LINE);
     ui.rect(41., 86., 28., 58., Color::srgb_u8(152, 54, 36));
     ui.frame(44., 89., 22., 52., Color::srgb_u8(239, 156, 113));
-    ui.center([41., 88., 28., 54.], 17., PAPER, "剑\n客");
+    ui.center(
+        [41., 88., 28., 54.],
+        17.,
+        PAPER,
+        if p.school == crate::character::School::Archer {
+            "弓\n手"
+        } else {
+            "剑\n客"
+        },
+    );
     for (n, product) in SEALS
         .into_iter()
         .filter(|k| p.bag.unlocked.contains(k))
@@ -128,8 +137,18 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         16.,
         PAPER,
         format!(
-            "甲胄  {}  档      剑光  {}  档",
+            "{}  {}  档      {}  {}  档",
+            if p.school == crate::character::School::Archer {
+                "轻甲"
+            } else {
+                "甲胄"
+            },
             progress.look(),
+            if p.school == crate::character::School::Archer {
+                "弓光"
+            } else {
+                "剑光"
+            },
             progress.glow()
         ),
     );
@@ -269,14 +288,21 @@ pub fn training(ui: &mut Canvas, profile: &Profile, sel: usize, status: &str, fa
     }
     ui.center([x, 275., 242., 25.], 15., MUTED, def.traits[sel]);
     let mut next = p.clone();
+    let benefit = |r: u8, s| {
+        if sel == 15 && profile.school == crate::character::School::Archer {
+            format!("{:.2}%", 1.05 * f32::from(r))
+        } else {
+            effect(sel, s)
+        }
+    };
     let preview = if rank == MAX_RANK {
-        format!("{}    已满", effect(sel, profile.school.stats(p)))
+        format!("{}    已满", benefit(rank, profile.school.stats(p)))
     } else {
         next.qigong[sel] += 1;
         format!(
             "{}    →    {}",
-            effect(sel, profile.school.stats(p)),
-            effect(sel, profile.school.stats(&next))
+            benefit(rank, profile.school.stats(p)),
+            benefit(rank + 1, profile.school.stats(&next))
         )
     };
     ui.center([x, 306., 242., 27.], 19., JADE, preview);

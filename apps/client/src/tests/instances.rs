@@ -295,3 +295,69 @@ fn archer_pierce_uses_contact_order_and_wall_priority() {
         );
     }
 }
+
+#[test]
+fn archer_volley_timing_and_air_limits() {
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs.clear();
+    let mut shots = vec![];
+    for t in 0..50 {
+        advance(&mut app, 1, &[KeyJ]);
+        let c = &hero(&app).combat;
+        if c.bow.as_ref().unwrap().last_shot == c.tick {
+            shots.push(t);
+        }
+    }
+    assert_eq!(shots, [5, 17, 29, 49]);
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs.clear();
+    let mut shots = 0;
+    for t in 0..54 {
+        advance(
+            &mut app,
+            1,
+            if t == 0 || t == 23 {
+                &[Space, KeyJ]
+            } else {
+                &[KeyJ]
+            },
+        );
+        let c = &hero(&app).combat;
+        if c.bow.as_ref().unwrap().last_shot == c.tick {
+            shots += 1;
+        }
+    }
+    assert_eq!(shots, 3);
+}
+#[test]
+fn archer_retreat_cancels_draw_stops_at_walls_and_mobs() {
+    use avian3d::prelude::{Collider, RigidBody};
+    for mode in 0..3 {
+        let mut app = bow_world();
+        if mode == 1 {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.1, 4., 4.),
+                Transform::from_xyz(-1.6, 1., 0.),
+            ));
+        }
+        if mode == 2 {
+            arena_mut(&mut app)
+                .mobs
+                .push(Demon::new(-1.6, 0., 100, 240));
+        }
+        advance(&mut app, 20, &[KeyK]);
+        advance(&mut app, 1, &[KeyL]);
+        advance(&mut app, 3, &[]);
+        assert_eq!(arena_mut(&mut app).arrows.len(), 1);
+        assert_eq!(arena_mut(&mut app).arrows[0].draw.kind.slot(), 2);
+        advance(&mut app, 16, &[]);
+        let x = hero(&app).feet(1.).x;
+        if mode == 0 {
+            assert!((x + 2.4).abs() < 0.02, "{x}");
+        } else {
+            assert!((-1.55..-0.5).contains(&x), "{mode} {x}");
+        }
+        assert_eq!(mobs(&app)[0].hp, 87);
+    }
+}

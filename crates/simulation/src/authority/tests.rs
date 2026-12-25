@@ -65,8 +65,10 @@ fn snapshot(frame: &Report) -> serde_json::Value {
 }
 fn field(r: &mut Realm, id: u64) {
     let mut e = r.app.world_mut().entity_mut(r.players[&id].entity);
+    let mut h = Hero::field(Region::Chama, vec2(0., 5.));
+    h.combat.life = e.get::<Hero>().unwrap().combat.life;
     e.insert((
-        Hero::field(Region::Chama, vec2(0., 5.)),
+        h,
         Visit {
             scene: FIELD,
             ..default()
@@ -891,5 +893,50 @@ fn archer_chama_two_view_recording() {
             )
             .unwrap();
         }
+    }
+}
+
+#[test]
+fn archer_mixed_party_receives_one_kill_even_after_reentry() {
+    let mut r = archer_party();
+    for p in r.players.values_mut() {
+        p.social.party = vec![(1, "逐月".into()), (2, "行者2".into())];
+    }
+    field(&mut r, 1);
+    field(&mut r, 2);
+    {
+        let mut arenas = r.app.world_mut().resource_mut::<Arenas>();
+        let arena = arenas.get_mut(FIELD);
+        arena.wild = None;
+        let mut mob = Demon::new(0., 102.2, 20, 240);
+        mob.kind = Kind::Fox;
+        arena.mobs = vec![mob];
+    }
+    let mut j = charge(1, false);
+    let Change::Keys(ref mut i) = j.change else {
+        unreachable!()
+    };
+    i.pressed = 1;
+    i.held = 0;
+    r.command(j).unwrap();
+    for _ in 0..10 {
+        r.step(vec![]).unwrap();
+    }
+    assert_eq!(r.app.world().resource::<Arenas>().get(FIELD).mobs[0].hp, 5);
+    for _ in 0..2 {
+        r.command(keys(2, 1, 1)).unwrap();
+    }
+    for _ in 0..12 {
+        r.step(vec![]).unwrap();
+    }
+    let frames = next_all(&mut r);
+    for report in &frames {
+        assert!(report.saved.xp > 0 && report.saved.gold > 0);
+    }
+    r.join(1, 3, "逐月".into(), frames[0].saved.clone())
+        .unwrap();
+    let restored = next_all(&mut r);
+    for (a, b) in frames.iter().zip(restored) {
+        assert_eq!((a.saved.xp, a.saved.gold), (b.saved.xp, b.saved.gold));
     }
 }

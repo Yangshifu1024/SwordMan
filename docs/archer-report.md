@@ -22,3 +22,7 @@
 
 - [真实 WebSocket 测试](../tools/check-archer.py) 连接本机 PostgreSQL 服务，验证六栏、换角、v1 拒绝及两个独立连接。满弦箭两端各收到 6 帧，重合的 5 步坐标、编号、方向和满弦位均一致，销毁后列表清空。
 - 用 `SWORDMAN_RECORD_ARCHER=$PWD/target cargo test --locked --workspace -- archer_chama_two_view_recording` 生成同场两路 Realm 快照。开发版从仓库根目录用 `SWORDMAN_PREDICT=0 target/debug/swordman --online --archer-replay --battle-demo` 回放，加 `--observer` 切剑客视角。J 接 K 后三靶从 120 血降至 56、81、91，逐帧校验两人的怪物和箭数据。
+
+## E　武功与收益
+
+`cargo test --workspace --locked -- archer_ archery character::tests skills::tests loot:: authority::tests::party panels::tests` 通过 58 项，忽略 2 项。J 连射实测第 5/17/29/49 步，二段跳不刷新三箭上限。L 同步松 K 时舍弃蓄力，第 3 步出箭，空地退 2.4 米，后方墙体或敌人均挡住。等级边界、十六气功逐点至 20 与洗点、强化 0～100 的攻击取整已验证。远射按每次接触的实际距离结算，贯穿共用会心。剑弓混队对 20 血目标分别打掉 15 与剩余 5，重复按键和换 epoch 后两人所得经验与金钱保持不变。

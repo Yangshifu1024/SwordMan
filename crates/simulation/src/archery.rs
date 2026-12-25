@@ -26,6 +26,7 @@ pub struct Bow {
     release: bool,
     locked: bool,
     air_shots: u8,
+    air_retreat: bool,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -40,6 +41,7 @@ pub struct Draw {
     pub stats: Stats,
     critical: bool,
     range: f32,
+    far: f32,
 }
 
 pub fn cap(tier: usize) -> usize {
@@ -114,6 +116,7 @@ impl Bow {
     pub fn advance(&mut self, c: &mut Combat, p: &Progress, air: bool) {
         if !air {
             self.air_shots = 0;
+            self.air_retreat = false;
         }
         self.memory = self.memory.saturating_sub(1);
         if self.memory == 0 && self.draw.is_none() {
@@ -144,7 +147,16 @@ impl Bow {
             .draw
             .filter(|d| d.kind.slot() == 0)
             .map_or(0, |d| d.segment + 1);
-        let slot = if self.pending[1] > 0 && !self.locked && c.cooldown[1] == 0 && allowed(1) {
+        let slot = if self.pending[2] > 0
+            && c.cooldown[2] == 0
+            && allowed(2)
+            && (!air || !self.air_retreat)
+        {
+            self.air_retreat = air;
+            self.pending[1] = 0;
+            self.release = false;
+            Some(2)
+        } else if self.pending[1] > 0 && !self.locked && c.cooldown[1] == 0 && allowed(1) {
             Some(1)
         } else if (self.held || self.pending[0] > 0)
             && (!air || self.air_shots < 3)
@@ -172,6 +184,7 @@ impl Bow {
                 tier: p.tier(),
                 segment: if i == 0 { segment } else { 0 },
                 stats,
+                far: p.qigong[15] as f32 * 0.0105,
                 range: kind.skill(p).reach,
                 critical: c.roll(stats.crit),
                 fired: false,
@@ -199,6 +212,13 @@ impl Bow {
         if self.pending[1] == 0 {
             self.release = false;
         }
+    }
+    pub fn retreat(&self, tick: u64) -> Option<Vec2> {
+        let d = self.draw?;
+        (d.kind.slot() == 2 && (4..=15).contains(&d.age(tick))).then(|| {
+            -self.direction.xz().normalize_or(Vec2::X) * d.kind.resolve(d.tier, d.stats).distance
+                / 12.
+        })
     }
     pub fn speed(&self) -> f32 {
         self.draw.map_or(1., |d| match d.kind.slot() {
@@ -335,11 +355,15 @@ pub fn shoot(
     bow.mark = origin + dir * wall(slide, origin, dir * reach).unwrap_or(reach);
     d.full = k && q >= 1.;
     bow.draw = Some(d);
-    if if k {
-        age < d.at.unwrap_or(60)
+    let retreat = d.kind.slot() == 2;
+    let release = if retreat {
+        3
+    } else if k {
+        d.at.unwrap_or(60)
     } else {
-        age < d.frame(5)
-    } {
+        d.frame(5)
+    };
+    if age < release {
         return None;
     }
     d.fired = true;
@@ -355,7 +379,9 @@ pub fn shoot(
     if wall(slide, chest, origin - chest).is_some() {
         return None;
     }
-    let base = if k {
+    let base = if retreat {
+        [10., 11., 11., 12., 12., 13., 14.][d.tier] * d.stats.dash
+    } else if k {
         14. + if d.tier == 0 { 25. * q } else { 35. * q }
     } else {
         match d.segment {
@@ -371,7 +397,9 @@ pub fn shoot(
         start: c.tick,
         pos: origin,
         direction: dir,
-        speed: if k {
+        speed: if retreat {
+            26.
+        } else if k {
             36.
         } else if d.segment == 2 && d.tier >= 2 {
             28.
@@ -444,7 +472,7 @@ impl Arrow {
             }
         }
         contacts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        for (_, id, i) in contacts {
+        for (t, id, i) in contacts {
             let m = &mut mobs[i];
             self.hit.push(id);
             let d = self.draw;
@@ -461,7 +489,7 @@ impl Arrow {
                 m.defense(),
                 0,
                 if d.full { d.stats.wave } else { 1. },
-                coeff,
+                coeff * (1. + d.far * ((self.distance + t * len - 2.) / 6.).clamp(0., 1.)),
                 d.critical,
             );
             m.critical = d.critical;

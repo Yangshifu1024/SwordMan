@@ -54,7 +54,14 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
         || "已达当前最高阶".into(),
         |lv| format!("下一阶    Lv.{lv}"),
     );
-    ui.title("重 剑 武 诀", "");
+    ui.title(
+        if c.school == crate::character::School::Archer {
+            "逐 月 弓 诀"
+        } else {
+            "重 剑 武 诀"
+        },
+        "",
+    );
     ui.rect(225., 29., 1., 22., LINE);
     ui.text(
         245.,
@@ -149,6 +156,22 @@ fn ranges(kind: Strike, progress: &Progress) -> (String, String) {
     use Strike::*;
     let skill = kind.skill(progress);
     let (primary, secondary) = match kind {
+        Volley | SkyVolley => (
+            format!("射程   {:.2} 米", skill.reach),
+            "按住连射，空中最多三箭".into(),
+        ),
+        Pierce | SkyPierce => (
+            format!("满弦   {:.2} 米", skill.reach),
+            format!(
+                "{} 步蓄满  ·  最多 {} 人",
+                crate::archery::full_at(skill.tier),
+                crate::archery::cap(skill.tier)
+            ),
+        ),
+        Retreat | SkyRetreat => (
+            format!("箭程   {:.2} 米", skill.reach),
+            format!("后撤  {:.2} 米  ·  无无敌", skill.distance),
+        ),
         Heavy => (
             format!("剑锋  {:.2} 米", skill.reach),
             format!(

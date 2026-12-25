@@ -551,6 +551,7 @@ impl Demon {
         self.hang = 0;
         self.rest = 20;
         match kind {
+            Strike::Pierce | Strike::SkyPierce => {}
             Strike::Plunge | Strike::Rising => {
                 let (push, lift) = if kind == Strike::Rising {
                     (((1.5 - delta.length()) * 3.).clamp(0., 3.), JUMP_SPEED)

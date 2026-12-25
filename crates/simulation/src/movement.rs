@@ -266,6 +266,10 @@ impl Hero {
         {
             self.flip = None;
         } else if self.buffered > 0 && self.can_flip() {
+            if let Some(b) = &mut self.combat.bow {
+                b.cancel();
+                b.draw = None;
+            }
             self.jump(FLIP_LIFT);
             self.velocity.x = 0.;
             self.velocity.z = 0.;
@@ -499,7 +503,29 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
     };
     let mut sweep = h.velocity;
     let dash = h.combat.swing.as_ref().is_some_and(|a| a.traveling(a.t));
-    if dash {
+    let retreat = h.combat.bow.as_ref().and_then(|b| b.retreat(h.combat.tick));
+    if let Some(delta) = retreat {
+        let pos = h.feet(1.);
+        let dir = delta.normalize_or_zero();
+        let mut length = delta.length();
+        for m in mobs
+            .iter()
+            .filter(|m| m.hp > 0 && (m.pos.y - pos.y).abs() < 1.35)
+        {
+            let v = (m.pos - pos).xz();
+            let along = v.dot(dir);
+            let radius = 0.32 + 0.33 * m.scale();
+            let disc = radius * radius - v.perp_dot(dir).powi(2);
+            if along > 0. && disc > 0. {
+                length = length.min((along - disc.sqrt()).max(0.));
+            }
+        }
+        let speed = dir * length / dt;
+        sweep.x = speed.x;
+        sweep.z = speed.y;
+        h.velocity.x = 0.;
+        h.velocity.z = 0.;
+    } else if dash {
         let speed = h.combat.swing.as_ref().unwrap().dash_speed();
         sweep.x = h.combat.face.x * speed;
         sweep.z = h.combat.face.y * speed;
@@ -515,7 +541,7 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
     sweep += vec3(shove.x, 0., shove.y) / dt;
     // A grazing capsule-floor contact can consume an entire fast sweep.
     // Start just clear and include that clearance in the downward travel.
-    let lift = if dash && h.grounded && sweep.y <= 0. {
+    let lift = if (dash || retreat.is_some()) && h.grounded && sweep.y <= 0. {
         SKIN * 2.
     } else {
         0.
@@ -539,7 +565,7 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
         },
     );
     h.center = out.position;
-    let burst = dash || h.flip.is_some() || shove != Vec2::ZERO;
+    let burst = retreat.is_some() || dash || h.flip.is_some() || shove != Vec2::ZERO;
     if supported {
         if !h.grounded && h.velocity.y < -2. {
             h.landing = 7;
