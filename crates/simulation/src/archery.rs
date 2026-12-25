@@ -20,6 +20,9 @@ pub struct Bow {
     pub direction: Vec3,
     pub mark: Vec3,
     pub last_shot: u64,
+    #[cfg(all(test, not(headless)))]
+    #[serde(skip)]
+    pub hits: u32,
     #[serde(skip)]
     pub preview: Vec<MobId>,
     memory: u8,
@@ -40,10 +43,15 @@ pub struct Draw {
     pub fired: bool,
     pub at: Option<u8>,
     pub full: bool,
+    #[serde(default, skip_serializing_if = "default_stats")]
     pub stats: Stats,
     critical: bool,
     range: f32,
     far: f32,
+}
+
+fn default_stats(stats: &Stats) -> bool {
+    *stats == Stats::default()
 }
 
 pub fn cap(tier: usize) -> usize {
@@ -84,6 +92,24 @@ impl Draw {
     }
 }
 impl Bow {
+    // Remote avatars never predict controls or deal damage. Keep the exact
+    // draw start, pitch, animation phase and release identity for rendering.
+    #[cfg(any(test, headless))]
+    pub(crate) fn pose(&self) -> Self {
+        Self {
+            draw: self.draw.map(|mut d| {
+                d.stats = Stats::default();
+                d.critical = false;
+                d.far = 0.;
+                d.range = 0.;
+                d
+            }),
+            direction: self.direction,
+            last_shot: self.last_shot,
+            ..default()
+        }
+    }
+
     pub fn read(&mut self, input: [SlotInput; 3]) {
         self.held = input[0].held;
         if !input[1].held && !input[1].pressed {
@@ -520,6 +546,13 @@ impl Arrow {
                 amount,
                 !d.full,
             );
+            #[cfg(all(test, not(headless)))]
+            if count == 1
+                && before > m.hp
+                && let Some(bow) = &mut hero.combat.bow
+            {
+                bow.hits += 1;
+            }
             hero.combat.credit(m, before, d.stats);
             if count == cap {
                 return false;

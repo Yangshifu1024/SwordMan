@@ -36,6 +36,7 @@ impl District {
             self.edit(id).social.note("托管额度不足或操作过快");
             return;
         }
+        world.get_mut::<Hero>(e).unwrap().release_input();
         let mut bot = Pilot::default();
         bot.toggle();
         world.entity_mut(e).insert(bot);

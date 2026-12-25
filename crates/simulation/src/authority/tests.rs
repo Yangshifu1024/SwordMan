@@ -363,6 +363,15 @@ fn damage_outweighs_last_hit_and_dead_or_distant_players_are_excluded() {
 // decoded client snapshot, not just the server's ECS state.
 #[test]
 fn every_gate_matches_the_local_simulation_on_both_sides() {
+    compare_gates(crate::character::School::Swordsman);
+}
+
+#[test]
+fn archer_every_gate_matches_and_drops_in_flight_arrows() {
+    compare_gates(crate::character::School::Archer);
+}
+
+fn compare_gates(school: crate::character::School) {
     use crate::input::{Actions, PlayerCommand, Travel};
     let mut local = crate::tests::simulation();
     local.add_systems(
@@ -376,7 +385,7 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
     }
     let solo = local
         .world_mut()
-        .spawn(Character::swordsman(CharacterId(1), "行者1", WeaponId(1)))
+        .spawn(Character::new(school, CharacterId(1), "行者1", WeaponId(1)))
         .id();
     let mut online = Realm::new();
     online
@@ -385,7 +394,7 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
             1,
             "行者1".into(),
             Save {
-                school: "Swordsman".into(),
+                school: format!("{school:?}"),
                 profile: String::new(),
                 level: 1,
                 xp: 0,
@@ -402,7 +411,11 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
             world.entity_mut(id).insert((
                 Hero::in_city(city, r.gate()),
                 Visit::in_city(city.home()),
-                Progress { level, ..default() },
+                Progress {
+                    school,
+                    level,
+                    ..default()
+                },
                 crate::tests::regions::access(r, level),
             ));
         }
@@ -416,6 +429,11 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
                 },
                 ..default()
             };
+            let mut a = a;
+            if school == crate::character::School::Archer {
+                a.slots[0].pressed = tick == 17;
+                a.slots[0].held = tick == 17;
+            }
             sequence += 1;
             local
                 .world_mut()
@@ -441,6 +459,26 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
                 let (profile, v, h, _, _, _, _) =
                     serde_json::from_str::<crate::multiplayer::Snapshot>(&decoded).unwrap();
                 assert_eq!(v.scene, expected);
+                assert_eq!(profile.school, school);
+                if tick >= 27 {
+                    assert!(
+                        local
+                            .world()
+                            .resource::<Arenas>()
+                            .get(Scene::Field(r))
+                            .arrows
+                            .is_empty()
+                    );
+                    assert!(
+                        online
+                            .app
+                            .world()
+                            .resource::<Arenas>()
+                            .get(Scene::Field(r))
+                            .arrows
+                            .is_empty()
+                    );
+                }
                 let baseline = e.get::<Hero>().unwrap();
                 assert!(
                     baseline.feet(1.).distance(h.feet(1.)) < 0.001,
@@ -864,6 +902,15 @@ fn archer_chama_two_view_recording() {
             let b = snapshot(&frames[1]);
             assert_eq!(a[5], b[5]);
             assert_eq!(a[6]["flights"], b[6]["flights"]);
+            let local = &a[2]["combat"]["bow"];
+            let peer = &b[4][0][2]["combat"]["bow"];
+            assert_eq!(local["last_shot"], peer["last_shot"]);
+            assert_eq!(local["direction"], peer["direction"]);
+            for key in ["start", "segment", "tier", "full", "fired", "kind"] {
+                assert_eq!(local["draw"][key], peer["draw"][key]);
+            }
+            assert!(peer["draw"].get("stats").is_none());
+            serde_json::from_value::<Hero>(b[4][0][2].clone()).unwrap();
             if let Some(arrows) = a[6]["flights"].as_array() {
                 for arrow in arrows {
                     seen.insert(arrow[2].as_u64().unwrap());

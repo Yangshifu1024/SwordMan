@@ -55,12 +55,13 @@ impl Hunt {
             std::env::temp_dir().join(format!("swordman-auto-{}-{label}", std::process::id()));
         std::fs::create_dir(&folder).unwrap();
         let mut session = Session::open(folder.clone());
+        session.select_school(profile.school);
         session.enter(&profile.name).unwrap();
         session.write(profile.clone()).unwrap();
         let region = profile.region.unwrap();
         let mut hero = Hero::field(region, anchor);
         hero.combat.life = profile.life;
-        let mut character = Character::swordsman(profile.id, &profile.name, WeaponId(1));
+        let mut character = Character::new(profile.school, profile.id, &profile.name, WeaponId(1));
         character.inn = profile.inn;
 
         let mut app = super::simulation();
@@ -619,4 +620,64 @@ fn blocked_escape_pauses_in_the_field_but_a_blocked_city_route_stops_safely() {
         assert_eq!(run.get::<Bag>().gold, wallet);
         assert_eq!(run.disk().bag.gold, wallet);
     }
+}
+
+fn patrol(school: crate::character::School, minutes: usize) {
+    let (mut profile, anchor, _) = super::auto_long::setup(Region::Pine, 10);
+    profile.school = school;
+    profile.progress.school = profile.school;
+    profile.weapon = profile.school.starter(WeaponId(1));
+    profile.life = profile.progress.stats().max_life;
+    let mut run = Hunt::from_profile(&format!("{school:?}-{minutes}"), profile, anchor);
+    let (mut shots, mut last) = (0, 0);
+    for minute in 1..=minutes {
+        let mut costs = Vec::with_capacity(MINUTE);
+        let (mut peak, mut checks) = (0, 0);
+        for _ in 0..MINUTE {
+            let arena = run.app.world().resource::<Arenas>().get(run.scene());
+            peak = peak.max(arena.arrows.len());
+            checks += arena.arrows.len() * arena.mobs.len();
+            let start = std::time::Instant::now();
+            run.step();
+            costs.push(start.elapsed().as_micros());
+            if let Some(b) = &run.get::<Hero>().combat.bow
+                && last != b.last_shot
+            {
+                shots += 1;
+                last = b.last_shot;
+            }
+        }
+        costs.sort_unstable();
+        let s = run.pilot().stats;
+        eprintln!(
+            "school={school:?} minute={minute} kills={} xp={} gold={} spent={} alive={} active={} doses={} peak_arrows={peak} candidate_pairs={checks} p95_us={} shots={shots} hits={}",
+            s.kills,
+            s.xp,
+            s.gold,
+            s.spent,
+            run.get::<Hero>().combat.life,
+            run.pilot().enabled(),
+            s.doses,
+            costs[MINUTE * 95 / 100],
+            run.get::<Hero>().combat.bow.as_ref().map_or(0, |b| b.hits)
+        );
+        assert!(run.pilot().enabled(), "{school:?} minute {minute}");
+    }
+    assert!(!run.halted());
+    assert!(run.pilot().stats.kills > 0);
+    assert!(run.get::<Hero>().combat.life > 0);
+}
+#[test]
+fn archer_hunts_at_the_pine_camp() {
+    patrol(crate::character::School::Archer, 1);
+}
+#[test]
+#[ignore = "30 minutes of simulated patrol"]
+fn archer_half_hour_patrol() {
+    patrol(crate::character::School::Archer, 30);
+}
+#[test]
+#[ignore = "paired half-hour control at the same level, camp and enhancement"]
+fn swordsman_half_hour_control() {
+    patrol(crate::character::School::Swordsman, 30);
 }

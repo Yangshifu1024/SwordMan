@@ -91,7 +91,80 @@ impl Pilot {
                 self.switch(Phase::Hunt);
                 return action;
             }
-            if d.length() < 3.1
+            if let Some(b) = &hero.combat.bow
+                && d.length() <= 7.35
+                && (m.pos.y - hero.feet(1.).y).abs() < 2.7
+                && m.in_archery_bounds(hero.feet(1.))
+                && navigation::clear(scene, pos, target, mobs)
+            {
+                self.blocked = 0;
+                self.route = None;
+                let toward = d.normalize_or_zero();
+                let aim = toward.round();
+                let away = -aim.normalize_or_zero();
+                let safe = |distance: f32| {
+                    let end = pos + away * distance;
+                    end.distance(camp.pos) <= radius
+                        && navigation::clear(scene, pos, end, mobs)
+                        && !mobs.iter().any(|other| {
+                            let v = other.pos.xz() - origin - pos;
+                            other.hp > 0
+                                && (0. ..=distance + 0.55).contains(&v.dot(away))
+                                && v.perp_dot(away).abs() < 0.75
+                        })
+                };
+                let charge = b.draw.filter(|draw| draw.kind.slot() == 1 && !draw.fired);
+                let line = mobs
+                    .iter()
+                    .filter(|other| {
+                        let v = other.pos.xz() - origin - pos;
+                        other.hp > 0
+                            && !other.protected_pack()
+                            && other.in_archery_bounds(hero.feet(1.))
+                            && (0. ..=12.).contains(&v.dot(toward))
+                            && v.perp_dot(toward).abs() < 0.34
+                    })
+                    .count();
+                // Finish a lined-up draw while the pack closes. A genuine
+                // melee threat still takes priority over the charge.
+                let close = d.length() < if charge.is_some() { 1.55 } else { 2.1 };
+                if close && hero.combat.cooldown[2] == 0 && safe(3.) {
+                    action.direction = aim;
+                    action.slots[2].pressed = true;
+                } else if let Some(draw) = charge {
+                    if close || draw.age(hero.combat.tick) + 1 >= draw.full_at() {
+                        action.released = 2;
+                    } else {
+                        action.slots[1].held = true;
+                    }
+                } else if line >= 2
+                    && d.length() >= 3.8
+                    && hero.combat.cooldown[1] == 0
+                    && b.draw.is_none()
+                {
+                    action.direction = aim;
+                    action.slots[1] = SlotInput {
+                        pressed: true,
+                        held: true,
+                    };
+                } else {
+                    let aligned = b.target == Some(m.id());
+                    if !aligned {
+                        action.direction = aim;
+                    } else if d.length() < 3.2 && safe(0.85) {
+                        action.direction = away;
+                    } else if d.length() > 4.1 && d.length() < radius {
+                        // Stay near the coin pull radius rather than kiting
+                        // every normal mob all the way to the camp boundary.
+                        action.direction = aim;
+                    }
+                    action.slots[0] = SlotInput {
+                        held: true,
+                        pressed: !aligned && b.draw.is_none(),
+                    };
+                }
+            } else if hero.combat.bow.is_none()
+                && d.length() < 3.1
                 && (m.pos.y - hero.feet(1.).y).abs() < 1.4
                 && navigation::clear(scene, pos, target, mobs)
             {

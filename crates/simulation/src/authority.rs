@@ -85,6 +85,17 @@ impl LineWorld {
     }
 }
 type Cell = (Scene, i32, i32);
+fn peer_view(hero: &Hero) -> std::borrow::Cow<'_, Hero> {
+    if let Some(b) = hero.combat.bow.as_ref() {
+        let mut peer = hero.clone();
+        peer.combat.bow = Some(Box::new(b.pose()));
+        peer.combat.cooldown = [0; 3];
+        std::borrow::Cow::Owned(peer)
+    } else {
+        std::borrow::Cow::Borrowed(hero)
+    }
+}
+
 fn cell(h: &Hero) -> (i32, i32) {
     let pos = h.feet(1.);
     ((pos.x / 48.).floor() as i32, (pos.z / 48.).floor() as i32)
@@ -457,7 +468,7 @@ impl Realm {
                 .push((
                     c.id,
                     &c.name,
-                    e.get::<Hero>().unwrap(),
+                    peer_view(e.get::<Hero>().unwrap()),
                     e.get::<Progress>().unwrap(),
                     e.get::<Bag>()
                         .unwrap()
@@ -482,15 +493,27 @@ impl Realm {
             }
             let mut audiences = BTreeMap::new();
             for player in group {
-                let (x, z) = cell(player.2);
+                let (x, z) = cell(&player.2);
                 let key = (scene, x, z);
                 if self.blocks.contains_key(&key) || !cadence && !due(&player.0.0) {
+                    continue;
+                }
+                // Only remote bodies are interpolated at 10 Hz in large
+                // crowds. Keep local corrections, projectiles and mobs at
+                // 20 Hz. A newly visible cell still needs an immediate base.
+                if group.len() >= 48
+                    && cadence
+                    && !self.force_frame
+                    && !tick.is_multiple_of(6)
+                    && let Some(block) = previous.get(&key)
+                {
+                    self.blocks.insert(key, block.clone());
                     continue;
                 }
                 let peers: Vec<_> = group
                     .iter()
                     .filter(|p| {
-                        let (i, j) = cell(p.2);
+                        let (i, j) = cell(&p.2);
                         x.abs_diff(i) <= 1 && z.abs_diff(j) <= 1
                     })
                     .collect();

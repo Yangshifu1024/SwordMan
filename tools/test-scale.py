@@ -188,7 +188,7 @@ async def delayed_send(ws, message, delay):
     await ws.send_json(message)
 
 
-async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, stream_v3, rtt_ms, jitter_ms):
+async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, stream_v3, rtt_ms, jitter_ms, archers):
     workload = Workload(scenario, fixture_db) if scenario in ("mixed","raid") else None
     randomizer = random.Random(186)
 
@@ -221,7 +221,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 res.raise_for_status()
                 h = {'Cookie':res.cookies.output(header='',attrs=[]).strip().split(';')[0],
                      'x-swordman':'1'}
-            async with http.post(root+'/api/characters',headers=h,json=dict(slot=1,name=name)) as res:
+            async with http.post(root+'/api/characters',headers=h,json=dict(slot=1,name=name,school="Archer" if i<archers else "Swordsman")) as res:
                 res.raise_for_status()
                 return h,(await res.json())['id']
 
@@ -241,6 +241,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                             traffic["peers"] += len(msg.data)-29-size
                             traffic["header"] += 29
                             traffic["full"] += int(mode in (1,5))
+                            traffic["frames"] += 1
                         ticks[i]=tick
                         prev=personal(prev,msg.data[29:29+size])
                         # Validate an entire representative crowd stream. Avoid
@@ -263,6 +264,10 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         ack=frame['ack']
                     if i == 0 and not preparing:
                         arrivals.append(time.monotonic())
+                        if archers:
+                            flights = json.loads(prev)[6].get("flights", [])
+                            traffic["peak_arrows"] = max(traffic["peak_arrows"], len(flights))
+                            traffic["arrow_frames"] += int(bool(flights))
                     # Every personal delta advances its baseline. Parse game
                     # objects once per acknowledged input on the load generator.
                     acknowledged = i in sent and ack == seq and i not in timings
@@ -409,6 +414,11 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         message = dict(kind="Intent",version=2,epoch=epoch,sequence=seq,
                                        axis=axis,pressed=int(scenario=="field"),held=int(scenario=="field"),
                                        jump=False,medicine=False)
+                        if archers and i < archers:
+                            frame = (seq + i) % 12
+                            message.update(held=2 if frame < 7 else 1,
+                                           pressed=2 if frame == 0 else int(frame == 7),
+                                           released=2 if frame == 7 else int(frame == 0))
                         if workload:
                             message=workload.message(i,seq,len(samples)//n,message)
                         if rtt_ms:
@@ -463,7 +473,10 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 elapsed=time.monotonic()-started
                 if traffic:
                     print("B/s/player", {k:round(traffic[k]/elapsed/n) for k in ("personal","peers","header")},
-                          "full peer blocks",traffic["full"])
+                          "full peer blocks",traffic["full"], "of", traffic["frames"])
+                if archers and scenario in ("crowd", "field"):
+                    print("first socket peak arrows / frames with arrows", traffic["peak_arrows"], traffic["arrow_frames"])
+                    assert traffic["peak_arrows"] > 0, "no arrows observed"
                 print(n,'acks',len(samples),'p50/p95/p99/max ms',
                       *(round(1000*v,1) for v in [statistics.median(samples),samples[int(.95*len(samples))],samples[int(.99*len(samples))],max(samples)]),
                       'Hz',round((ticks[0]-start_tick)/elapsed,1),'bytes/s/player',round((total-first)/elapsed/n),'elapsed',round(elapsed,1),flush=True)
@@ -492,7 +505,10 @@ if __name__=='__main__':
     parser.add_argument("--legacy", action="store_true", help="use EnterDelta instead of binary")
     parser.add_argument("--rtt-ms", type=int, default=0, help="extra round trip for measured inputs and frames")
     parser.add_argument("--jitter-ms", type=int, default=0, help="one-way uniform jitter amplitude")
+    parser.add_argument("--archers",type=int,default=0,help="first N characters use longbows and alternate K/J")
     args=parser.parse_args()
+    if not 0<=args.archers<=args.limit or args.archers and args.scenario in ("mixed","raid"):
+        parser.error("use --archers with town, crowd, spread or field and a valid participant count")
     if not 0 <= args.jitter_ms <= args.rtt_ms / 2:
         parser.error("jitter must be between zero and half the RTT")
     if args.scenario=="crowd" and args.limit not in (99,100):

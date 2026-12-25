@@ -6,6 +6,9 @@ use crate::{
 use game_core::community::Action;
 
 fn setup(count: u64) -> District {
+    roster(count, false)
+}
+fn roster(count: u64, mixed: bool) -> District {
     let mut d = District::default();
     for actor in 1..=count {
         d.dispatch(Event {
@@ -14,7 +17,12 @@ fn setup(count: u64) -> District {
             change: Change::Join {
                 name: format!("客{actor}"),
                 saved: Save {
-                    school: "Swordsman".into(),
+                    school: if mixed && actor % 2 == 1 {
+                        "Archer"
+                    } else {
+                        "Swordsman"
+                    }
+                    .into(),
                     profile: String::new(),
                     level: 200,
                     xp: 0,
@@ -97,8 +105,12 @@ fn finish(d: &mut District, s: Scene) {
 }
 #[test]
 fn all_six_trials_roundtrip_the_original_ledger_and_visible_room() {
+    check_trials(false);
+    check_trials(true);
+}
+fn check_trials(mixed: bool) {
     for t in Trial::ALL {
-        let mut d = setup(1);
+        let mut d = roster(1, mixed);
         send(&mut d, 1, Operation::Challenge(Challenge::Enter(t, true)));
         let room = d.scene(1);
         assert!(matches!(room,Scene::Trial(_,kind) if kind==t));
@@ -116,7 +128,14 @@ fn all_six_trials_roundtrip_the_original_ledger_and_visible_room() {
             }
         }
         finish(&mut d, room);
-        let mut original = Profile::default();
+        let mut original = Profile::fresh(
+            crate::character::CharacterId(1),
+            if mixed {
+                crate::character::School::Archer
+            } else {
+                crate::character::School::Swordsman
+            },
+        );
         original.progress.level = 200;
         crate::endgame::rewards::award(&mut original, t, 1, 0).unwrap();
         let paid = frames(&mut d);
@@ -135,7 +154,7 @@ fn all_six_trials_roundtrip_the_original_ledger_and_visible_room() {
 }
 #[test]
 fn group_votes_recheck_membership_resume_only_live_rooms_and_pay_once() {
-    let mut d = setup(4);
+    let mut d = roster(4, true);
     for id in 2..=4 {
         social(&mut d, 1, Social::Invite(format!("客{id}")));
         social(&mut d, id, Social::Accept);
@@ -196,7 +215,7 @@ fn group_votes_recheck_membership_resume_only_live_rooms_and_pay_once() {
 }
 #[test]
 fn hundred_raid_participants_have_one_boss_and_individual_eligibility() {
-    let mut d = setup(100);
+    let mut d = roster(100, true);
     for id in 1..=100 {
         social(&mut d, id, Social::Raid);
     }
@@ -388,7 +407,7 @@ fn stock_escrow_outbid_restart_and_exactly_once_delivery() {
 }
 #[test]
 fn online_pilot_stops_on_manual_input_and_disconnect() {
-    let mut d = setup(2);
+    let mut d = roster(2, true);
     d.owners.insert(2, 1);
     social(&mut d, 1, Social::Host(true));
     assert!(d.hosts.is_empty());
@@ -434,4 +453,50 @@ fn online_pilot_stops_on_manual_input_and_disconnect() {
     rejoin(&mut d, &last);
     assert_eq!(d.routes.len(), 2);
     assert!(d.hosts.is_empty());
+}
+
+#[test]
+fn archer_two_owners_six_witnesses_and_another_line() {
+    use crate::authority::tests::keys;
+    let mut d = roster(7, true);
+    social(&mut d, 7, Social::Line(2));
+    d.step(vec![]).unwrap();
+    assert_eq!(d.routes[&7], 2);
+    d.step(vec![keys(1, 1, 1), keys(3, 1, 1)]).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut source = None;
+    for _ in 0..14 {
+        for f in d.step(vec![]).unwrap() {
+            let social = serde_json::from_str::<Snapshot>(&f.data).unwrap().6;
+            if f.actor == 7 {
+                assert_eq!(social.line, 2);
+                assert!(social.flights.is_empty());
+                seen.insert(7);
+            } else if !social.flights.is_empty() {
+                let owners: Vec<_> = social.flights.iter().map(|a| a.0.0).collect();
+                assert_eq!(owners, vec![1, 3]);
+                seen.insert(f.actor);
+                if f.actor == 1 {
+                    source = Some(f);
+                }
+            }
+        }
+        if seen.len() == 7 {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 7);
+    rejoin(&mut d, &source.unwrap());
+    for t in 0..25 {
+        let stale = if t == 0 { vec![keys(1, 80, 1)] } else { vec![] };
+        for f in d.step(stale).unwrap() {
+            let snap = serde_json::from_str::<Snapshot>(&f.data).unwrap();
+            assert!(!snap.6.flights.iter().any(|a| a.0.0 == 1));
+            if f.actor == 1 {
+                assert_eq!(snap.0.school, crate::character::School::Archer);
+                assert_eq!(f.epoch, 2);
+            }
+        }
+    }
+    assert_eq!(d.player(1).binding.accepted, 0);
 }
