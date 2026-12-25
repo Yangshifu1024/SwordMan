@@ -2,7 +2,7 @@
 
 一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
 
-**[下载 v0.5.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.5.0)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.5.0.md)
+**[下载 v0.5.1](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.5.1)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.5.1.md)
 
 [官方网站](https://swordman.io/) · 默认进入离线单机模式，登录页右上角可切换「联网江湖」，支持账号登录、六个角色栏位、组队秘境、公会与城内交易，详见[联网指南](docs/online.md)。
 
@@ -14,10 +14,10 @@
 
 | 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.0/SwordMan-windows-x86_64-setup.exe) |
-| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.0/SwordMan-macos-arm64.dmg) |
-| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.0/SwordMan-linux-amd64.deb) |
-| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.0/SwordMan-linux-x86_64.rpm) |
+| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.1/SwordMan-windows-x86_64-setup.exe) |
+| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.1/SwordMan-macos-arm64.dmg) |
+| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.1/SwordMan-linux-amd64.deb) |
+| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.1/SwordMan-linux-x86_64.rpm) |
 
 - **Windows**　运行安装程序，按向导完成安装，从开始菜单启动。安装程序尚未签名，系统可能提示无法验证发布者。可在系统的“已安装的应用”中卸载。
 - **macOS**　打开 DMG，将 `SwordMan.app` 拖到“应用程序”，推出磁盘映像后启动。升级时先退出旧版，再替换原应用。
