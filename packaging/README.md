@@ -4,7 +4,7 @@
 
 推送 `main` 或发起 PR 时，[客户端工作流](../.github/workflows/client.yml)执行完整单测与三平台 `cargo check` 快速编译检查，[服务端工作流](../.github/workflows/server.yml)执行编译与 PostgreSQL 联机回归，均不发布新版本。同一提交同时推送分支与 `v*.*.*` 标签时自动双向去重（分支跳过或被后到的标签任务取消）。推送版本标签时，前者执行三端 `--release` 安装包构建、macOS 签名公证并发布 GitHub Release，后者完成联机回归后推送同标签服务镜像到 GHCR 并自动滚动部署。桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
 
-在仓库根目录执行对应平台的命令。下例使用版本 `0.5.2`。打包开发版时使用工作区 [Cargo.toml](../Cargo.toml) 的版本号。打包只生成文件，不会执行安装。
+在仓库根目录执行对应平台的命令。下例使用版本 `0.5.3`。打包开发版时使用工作区 [Cargo.toml](../Cargo.toml) 的版本号。打包只生成文件，不会执行安装。
 
 ## Windows x64
 
@@ -12,7 +12,7 @@
 
 ```powershell
 ./packaging/windows/build.ps1
-& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=0.5.2 /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
+& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=0.5.3 /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
 ```
 
 ## macOS Apple Silicon
@@ -23,7 +23,7 @@
 
 ```sh
 cargo +stable build --release --locked --bin swordman
-PACKAGE_VERSION=0.5.2 bash packaging/macos/build.sh target/SwordMan-macos-arm64.dmg
+PACKAGE_VERSION=0.5.3 bash packaging/macos/build.sh target/SwordMan-macos-arm64.dmg
 hdiutil verify target/SwordMan-macos-arm64.dmg
 ```
 
@@ -38,8 +38,8 @@ hdiutil verify target/SwordMan-macos-arm64.dmg
 ```sh
 cargo +stable build --release --locked --bin swordman
 desktop-file-validate packaging/linux/swordman.desktop
-PACKAGE_VERSION=0.5.2 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
-PACKAGE_VERSION=0.5.2 bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
+PACKAGE_VERSION=0.5.3 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
+PACKAGE_VERSION=0.5.3 bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
 dpkg-deb --contents target/SwordMan-linux-amd64.deb
 rpm -qpl target/SwordMan-linux-x86_64.rpm
 rpm -qpR target/SwordMan-linux-x86_64.rpm
