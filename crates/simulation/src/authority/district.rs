@@ -511,6 +511,7 @@ mod tests {
             change: Change::Join {
                 name: format!("侠{id}"),
                 saved: Save {
+                    school: "Swordsman".into(),
                     profile: String::new(),
                     level: 1,
                     xp: 0,

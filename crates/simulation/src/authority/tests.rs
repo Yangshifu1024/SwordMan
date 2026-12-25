@@ -1,4 +1,5 @@
 use super::*;
+use crate::character::WeaponId;
 use crate::{enemy::Demon, scene::Region, wild::Kind};
 use protocol::{Intent, VERSION};
 const FIELD: Scene = Scene::Field(Region::Chama);
@@ -11,6 +12,7 @@ fn party() -> Realm {
             1,
             format!("行者{id}"),
             Save {
+                school: "Swordsman".into(),
                 profile: String::new(),
                 level: 1,
                 xp: 0,
@@ -379,6 +381,7 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
             1,
             "行者1".into(),
             Save {
+                school: "Swordsman".into(),
                 profile: String::new(),
                 level: 1,
                 xp: 0,
@@ -704,4 +707,38 @@ fn archer_arrow_travels_once_in_shared_court() {
         }
     }
     assert_eq!(hit, Some((15, 85)));
+}
+
+#[test]
+fn archer_first_join_reconnect_and_bad_school_are_distinct() {
+    let mut r = Realm::new();
+    let saved = Save {
+        school: "Archer".into(),
+        profile: String::new(),
+        level: 1,
+        xp: 0,
+        gold: 0,
+    };
+    r.join(7, 1, "弓".into(), saved).unwrap();
+    let entity = r.players[&7].entity;
+    let c = r.app.world().get::<Character>(entity).unwrap();
+    assert_eq!(c.weapon, crate::character::Weapon::Moonchaser(WeaponId(7)));
+    let mut hero = r.app.world_mut().get_mut::<Hero>(entity).unwrap();
+    assert_eq!(hero.combat.life, 80);
+    hero.combat.life = 0;
+    let mut saved = next(&mut r).remove(0).saved;
+    assert_eq!(saved.school, "Archer");
+    r.join(7, 2, "弓".into(), saved.clone()).unwrap();
+    assert_eq!(
+        r.app
+            .world()
+            .get::<Hero>(r.players[&7].entity)
+            .unwrap()
+            .combat
+            .life,
+        0
+    );
+    saved.school = "Swordsman".into();
+    assert!(r.join(7, 3, "弓".into(), saved).is_err());
+    assert_eq!(r.players[&7].binding.epoch, 2);
 }

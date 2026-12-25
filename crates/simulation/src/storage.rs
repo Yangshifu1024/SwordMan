@@ -58,7 +58,7 @@ impl Store for FileStore {
         };
         let file: Envelope<serde_json::Value> =
             serde_json::from_slice(&bytes).map_err(|_| "角色存档格式损坏")?;
-        if file.version > VERSION {
+        if file.version > VERSION && !(file.version == 3 && file.data["school"] == "Archer") {
             return Err("角色存档版本较新，请更新游戏".into());
         }
         // The v0 profile may omit the name and school. Only Profile supplies
@@ -66,10 +66,14 @@ impl Store for FileStore {
         if file.revision == 0 || file.data.get("id").is_none() {
             return Err("角色存档缺少有效的版本或身份".into());
         }
+        if file.version < 3 && file.data["school"] == "Archer" {
+            return Err("存档版本与职业不符".into());
+        }
         let missing_inn = file.data.get("inn").is_none();
         let data: Profile = serde_json::from_value(file.data)
             .map_err(|_| "无法读取角色资料，请检查存档或更新游戏")?;
-        if data.id != id {
+        if data.id != id || data.school != data.progress.school || !data.school.accepts(data.weapon)
+        {
             return Err("角色身份与存档不符".into());
         }
         Ok(Some(Record {
@@ -80,7 +84,8 @@ impl Store for FileStore {
     }
 
     fn commit(&self, id: CharacterId, expected: u64, data: &Profile) -> Result<u64, String> {
-        if data.id != id {
+        if data.id != id || data.school != data.progress.school || !data.school.accepts(data.weapon)
+        {
             return Err("不能覆盖其他角色的存档".into());
         }
         let path = self.path(id);
@@ -93,7 +98,11 @@ impl Store for FileStore {
         }
         let revision = current.checked_add(1).ok_or("角色存档修订号已达上限")?;
         let bytes = serde_json::to_vec_pretty(&Envelope {
-            version: VERSION,
+            version: if data.school == crate::character::School::Archer {
+                3
+            } else {
+                VERSION
+            },
             revision,
             data,
         })

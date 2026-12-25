@@ -885,6 +885,7 @@ mod tests {
                 tick,
                 ack: expected_ack,
                 saved: Save {
+                    school: "Swordsman".into(),
                     profile: String::new(),
                     level: 1,
                     xp: 0,
@@ -940,6 +941,7 @@ mod tests {
             tick: 6,
             ack: 19,
             saved: Save {
+                school: "Swordsman".into(),
                 profile: String::new(),
                 level: 1,
                 xp: 0,

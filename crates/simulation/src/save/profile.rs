@@ -54,6 +54,20 @@ impl Default for Profile {
     }
 }
 impl Profile {
+    pub fn fresh(id: CharacterId, school: School) -> Self {
+        let progress = Progress {
+            school,
+            ..default()
+        };
+        Self {
+            id,
+            school,
+            weapon: school.starter(WeaponId(id.0)),
+            life: progress.stats().max_life,
+            progress,
+            ..default()
+        }
+    }
     pub(super) fn validate(&self) -> Result<(), String> {
         self.progress.validate()?;
         self.bag.validate()?;
@@ -75,7 +89,7 @@ impl Profile {
         if !self.endgame.valid()
             || !self.discovery.valid()
             || !self.auto.valid()
-            || self.id != LOCAL
+            || !matches!(self.id.0, 1 | 2)
             || self.inn.destination().is_none()
             || self.region.is_some_and(|r| r.city() != self.city.scene())
             || self.progress.level < self.city.coach_level().max(self.inn.city().coach_level())

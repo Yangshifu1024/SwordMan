@@ -125,3 +125,9 @@ fn milestone_notice_lists_all_three_evolved_skills_and_the_awarded_points() {
         assert!(notice.contains(part));
     }
 }
+
+#[cfg(not(headless))]
+pub fn archer_creation() -> bool {
+    std::env::var("SWORDMAN_ARCHER").as_deref() == Ok("1")
+        || std::env::args().any(|s| s == "--archer")
+}

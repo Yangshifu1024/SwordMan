@@ -2,7 +2,14 @@
 use crate::character::School;
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
 use online::Link;
-const CLASSES: &[School] = &[School::Swordsman];
+const CLASSES: &[School] = &[School::Swordsman, School::Archer];
+fn class_count() -> usize {
+    if crate::character::archer_creation() {
+        CLASSES.len()
+    } else {
+        1
+    }
+}
 mod lobby;
 use serde_json::{Value, json};
 use std::{
@@ -663,7 +670,7 @@ impl Panel {
             Step::Repeat if back => Step::Password,
             Step::Repeat => Step::Account,
             Step::Create(_) => {
-                self.class_index = (self.class_index + 1) % CLASSES.len();
+                self.class_index = (self.class_index + 1) % class_count();
                 return;
             }
             _ => return,

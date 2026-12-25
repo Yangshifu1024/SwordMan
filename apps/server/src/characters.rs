@@ -55,7 +55,10 @@ pub async fn create(
     Json(form): Json<Create>,
 ) -> Result<Json<Value>> {
     let (user, _) = state.user(&headers, false).await?;
-    if form.school.as_deref().is_some_and(|s| s != "Swordsman") {
+    let school = form.school.as_deref().unwrap_or("Swordsman");
+    if !(school == "Swordsman"
+        || school == "Archer" && std::env::var("SWORDMAN_ARCHER").as_deref() == Ok("1"))
+    {
         return Err(bad("该职业暂未开放"));
     }
     if !(1..=6).contains(&form.slot) {
@@ -64,8 +67,8 @@ pub async fn create(
     let name = game_core::validate_name(&form.name).map_err(bad)?;
     let mut tx = state.db.begin().await?;
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO characters(account,slot,name)
-        SELECT a.id,$2,$3 FROM accounts a JOIN sessions s ON s.account=a.id
+        "INSERT INTO characters(account,slot,name,school)
+        SELECT a.id,$2,$3,$5 FROM accounts a JOIN sessions s ON s.account=a.id
         WHERE a.id=$1 AND a.enabled AND s.digest=$4 AND s.expires>now()
         FOR SHARE OF a,s RETURNING id",
     )
@@ -73,6 +76,7 @@ pub async fn create(
     .bind(form.slot)
     .bind(name)
     .bind(from_cookie(&headers, false))
+    .bind(school)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(expired)?;
@@ -142,7 +146,7 @@ impl Lease {
         let token = token.ok_or(ErrorCode::Expired)?;
         // A single statement consumes the ticket and conditionally transfers
         // control. A second simultaneous join based on the old epoch fails.
-        let (actor,epoch,name,profile,level,xp,gold,account):(i64,i32,String,String,i32,i64,i64,i64) = sqlx::query_as(
+        let (actor,epoch,name,profile,level,xp,gold,account,school):(i64,i32,String,String,i32,i64,i64,i64,String) = sqlx::query_as(
             "WITH admission AS (
             DELETE FROM entries WHERE ticket=$1 AND session=$2 AND expires>now() RETURNING *
         ) UPDATE characters c SET epoch=c.epoch+1, controller=s.digest, hosted_until=NULL,
@@ -150,7 +154,7 @@ impl Lease {
         FROM admission t JOIN sessions s ON t.session=s.digest JOIN accounts a ON s.account=a.id
         WHERE t.actor=c.id AND c.account=a.id AND c.epoch=t.expected_epoch
           AND NOT EXISTS(SELECT 1 FROM characters x WHERE x.account=c.account AND x.id<>c.id AND x.hosted_until>now())
-          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch,c.name,COALESCE(c.world_state,''),c.level,c.xp,c.gold,c.account",
+          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch,c.name,COALESCE(c.world_state,''),c.level,c.xp,c.gold,c.account,c.school",
         )
         .bind(auth::digest(ticket))
         .bind(token)
@@ -165,6 +169,7 @@ impl Lease {
             epoch,
             name,
             saved: Save {
+                school,
                 profile,
                 level,
                 xp,

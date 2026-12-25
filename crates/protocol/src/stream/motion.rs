@@ -243,6 +243,7 @@ mod tests {
                 ack: 0,
                 data: format!("[[],{tick}]"),
                 saved: Save {
+                    school: "Swordsman".into(),
                     profile: String::new(),
                     gold: 0,
                     xp: 0,

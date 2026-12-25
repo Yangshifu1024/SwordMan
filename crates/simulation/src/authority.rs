@@ -1,7 +1,7 @@
 //! Server-only entry into the original Bevy schedules. No window, renderer,
 //! player profile store or keyboard. The authenticated host owns the clock.
 use crate::{
-    character::{Character, CharacterId, WeaponId},
+    character::{Character, CharacterId},
     input::InputQueue,
     inventory::Bag,
     loot::Journal,
@@ -166,16 +166,22 @@ impl Realm {
         {
             return Ok(());
         }
+        let school = match saved.school.as_str() {
+            "Swordsman" => crate::character::School::Swordsman,
+            "Archer" => crate::character::School::Archer,
+            _ => return Err(io::Error::other("unknown school")),
+        };
         let mut record = if saved.profile.is_empty() {
             let mut profile = Profile {
                 name: name.clone(),
-                id: CharacterId(id),
-                ..default()
+                ..Profile::fresh(CharacterId(id), school)
             };
-            profile.progress.level = saved.level as u16;
+            profile.progress.level = saved.level.try_into().map_err(io::Error::other)?;
             profile.progress.xp = saved.xp as u64;
             profile.bag.gold = saved.gold as u64;
-            profile.weapon = profile.school.starter(WeaponId(id));
+            profile.progress.validate().map_err(io::Error::other)?;
+            let life = profile.progress.stats().max_life;
+            profile.life = life;
             Record {
                 last_raid: 0,
                 profile,
@@ -183,7 +189,7 @@ impl Realm {
                 point: crate::town::SPAWN,
                 peace: 0,
                 line: 1,
-                life: crate::combat::LIFE,
+                life,
                 cooldown: default(),
                 height: None,
                 drops: vec![],
@@ -192,7 +198,15 @@ impl Realm {
             serde_json::from_str::<Record>(&saved.profile)?
         };
         let p = record.profile;
-        if p.id != CharacterId(id) || p.name != name || !record.point.is_finite() {
+        p.progress.validate().map_err(io::Error::other)?;
+        if p.school != school
+            || p.progress.school != school
+            || !school.accepts(p.weapon)
+            || !(0..=p.progress.stats().max_life).contains(&record.life)
+            || p.id != CharacterId(id)
+            || p.name != name
+            || !record.point.is_finite()
+        {
             return Err(io::Error::other("invalid saved character"));
         }
         let world = self.app.world_mut();
@@ -536,6 +550,11 @@ impl Realm {
                 drops: log.drops.clone(),
             };
             let saved = Save {
+                school: match record.profile.school {
+                    crate::character::School::Archer => "Archer",
+                    crate::character::School::Swordsman => "Swordsman",
+                }
+                .into(),
                 profile: serde_json::to_string(&record)?,
                 level: p.level.into(),
                 xp: p.xp as i64,
@@ -803,6 +822,7 @@ impl TestAuthority {
                 epoch,
                 name.into(),
                 Save {
+                    school: "Swordsman".into(),
                     profile: String::new(),
                     level: 1,
                     xp: 0,

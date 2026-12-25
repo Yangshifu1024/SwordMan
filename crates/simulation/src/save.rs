@@ -40,14 +40,31 @@ impl Session {
         s.reload();
         s
     }
+    pub fn select_slot(&mut self, id: CharacterId) {
+        if self.active || !matches!(id.0, 1 | 2) || self.data.id == id {
+            return;
+        }
+        self.data = Profile::fresh(id, default());
+        self.first = false;
+        self.reload();
+    }
+    pub fn select_school(&mut self, school: crate::character::School) {
+        if self.active || self.error.is_some() || self.revision != 0 {
+            return;
+        }
+        self.data = Profile::fresh(self.data.id, school);
+    }
+    pub fn slot(&self) -> (u64, crate::character::School) {
+        (self.data.id.0, self.data.school)
+    }
     pub fn reload(&mut self) {
         let Some(store) = &self.store else { return };
         self.error = None;
         self.recovered_inn = false;
         self.name = None;
         self.revision = 0;
-        self.data = default();
-        match store.load(LOCAL) {
+        self.data = Profile::fresh(self.data.id, default());
+        match store.load(self.data.id) {
             Ok(Some(mut r)) => {
                 if r.missing_inn || r.data.inn.destination().is_none() {
                     self.recovered_inn = true;
@@ -67,7 +84,7 @@ impl Session {
     }
     fn read_preview_save(&self) -> Profile {
         let store = self.store.as_ref().expect("file-backed service preview");
-        store.load(LOCAL).unwrap().unwrap().data
+        store.load(self.data.id).unwrap().unwrap().data
     }
 
     pub fn chapter(&self) -> &'static str {
@@ -86,9 +103,12 @@ impl Session {
         self.revision
     }
     pub fn write(&mut self, next: Profile) -> Result<(), String> {
+        if next.id != self.data.id || (self.revision != 0 && self.data.school != next.school) {
+            return Err("角色栏或门派不符".into());
+        }
         next.validate()?;
         self.revision = match &self.store {
-            Some(store) => store.commit(LOCAL, self.revision, &next)?,
+            Some(store) => store.commit(self.data.id, self.revision, &next)?,
             None => self
                 .revision
                 .checked_add(1)
@@ -117,3 +137,45 @@ impl Session {
 
 #[cfg(not(headless))]
 include!("save_desktop.rs");
+
+#[test]
+fn archer_local_slots_versions_and_legacy_bytes_stay_separate() {
+    use crate::character::School;
+    let path = std::env::temp_dir().join(format!(
+        "archer-slots-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut s = Session::open(path.clone());
+    s.enter("剑").unwrap();
+    let original = std::fs::read(path.join("character-1.json")).unwrap();
+    s.select_slot(CharacterId(2));
+    s.select_school(School::Archer);
+    assert!(!path.join("character-2.json").exists());
+    s.enter("弓").unwrap();
+    let mut a = s.snapshot();
+    assert_eq!(a.life, 80);
+    a.life = 21;
+    s.write(a).unwrap();
+    s.select_slot(CharacterId(1));
+    assert_eq!(s.name.as_deref(), Some("剑"));
+    assert_eq!(s.revision(), 1);
+    s.select_slot(CharacterId(2));
+    assert_eq!(s.data.life, 21);
+    assert_eq!(s.revision(), 2);
+    assert!(matches!(
+        s.data.weapon,
+        crate::character::Weapon::Moonchaser(WeaponId(2))
+    ));
+    let data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("character-2.json")).unwrap()).unwrap();
+    assert_eq!(data["version"], 3);
+    assert_eq!(
+        std::fs::read(path.join("character-1.json")).unwrap(),
+        original
+    );
+    std::fs::remove_dir_all(path).unwrap();
+}

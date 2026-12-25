@@ -14,6 +14,7 @@ fn setup(count: u64) -> District {
             change: Change::Join {
                 name: format!("客{actor}"),
                 saved: Save {
+                    school: "Swordsman".into(),
                     profile: String::new(),
                     level: 200,
                     xp: 0,

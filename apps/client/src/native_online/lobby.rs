@@ -292,7 +292,7 @@ impl Panel {
                         preedit: String::new(),
                         placeholder: false,
                         caret: false,
-                        badge: format!("{} / {}", self.class_index + 1, super::CLASSES.len()),
+                        badge: format!("{} / {}", self.class_index + 1, super::class_count()),
                         badge_color: MUTED,
                         invalid: false,
                     })
@@ -358,7 +358,7 @@ impl Panel {
                 "账号 3–32 位英数/_/-  ·  密码 12–128 位".into()
             }
             (Step::Account | Step::Password | Step::Repeat, Hint) => {
-                "青墨镇  ·  一区　　剑客归来，重入江湖".into()
+                "青墨镇  ·  一区　　故人归来，重入江湖".into()
             }
             (Step::Account | Step::Password | Step::Repeat, Primary) => if self.register {
                 "注 册 并 登 录"
@@ -394,7 +394,7 @@ impl Panel {
             return format!(" {slot:02}     ＋   创建角色");
         };
         let school = serde_json::from_value::<super::School>(r["school"].clone())
-            .map_or("剑客", |s| s.definition().name);
+            .map_or("请更新", |s| s.definition().name);
         let status = if r["hosted"] == true {
             "托管中"
         } else if r["online"] == true {

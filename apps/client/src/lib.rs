@@ -135,6 +135,7 @@ fn json_and_binary_frames_propagate_tick_and_ack_and_ignore_stale_ticks() {
         tick: 12,
         ack: 17,
         saved: protocol::world::Save {
+            school: "Swordsman".into(),
             profile: String::new(),
             level: 1,
             xp: 0,

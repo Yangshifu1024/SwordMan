@@ -444,6 +444,18 @@ pub(super) fn draw(
             MUTED
         }
     };
+    let (slot, school) = session.slot();
+    let chooser = if mode == First && crate::character::archer_creation() {
+        "  ·  F3 换职业"
+    } else {
+        ""
+    };
+    let slots = format!(
+        "{} 栏  {}  ·  F2 换栏{chooser}  ·  Esc 退出",
+        slot,
+        school.definition().name
+    );
+    let arts = school.definition().slots.map(|s| s.base_name()).join(" · ");
     let input = field.value().to_string();
     let n = input.trim().chars().count();
     let error = session
@@ -539,14 +551,16 @@ pub(super) fn draw(
                     (message.as_str(), ALERT)
                 } else if mode == Returning {
                     (location.as_str(), MUTED)
+                } else if mode == First && input.is_empty() && crate::character::archer_creation() {
+                    (arts.as_str(), MUTED)
                 } else {
                     ("1–8 个字，可用汉字、英文字母或数字", MUTED)
                 }
             }
             Caption::Note => match mode {
-                First | Returning => ("本机存档    ·    Esc 退出游戏", MUTED),
+                First | Returning => (slots.as_str(), MUTED),
                 Rename => ("Esc    取消修改", active(Control::Cancel)),
-                Recovery => ("保留原存档，修复后可重试    ·    Esc 退出游戏", MUTED),
+                Recovery => ("保留原档    ·    F2 换栏    ·    Esc 退出", MUTED),
             },
         };
         if text.0 != value {
