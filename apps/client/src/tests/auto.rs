@@ -681,3 +681,5 @@ fn archer_half_hour_patrol() {
 fn swordsman_half_hour_control() {
     patrol(crate::character::School::Swordsman, 30);
 }
+
+mod comparison;

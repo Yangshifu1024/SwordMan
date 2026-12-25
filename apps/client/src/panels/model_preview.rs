@@ -41,7 +41,7 @@ fn drive(
     area: Query<(&ComputedNode, &UiGlobalTransform), With<SpinArea>>,
     camera: Single<&Camera, With<Viewport>>,
     spin: Res<Spin>,
-    player: Single<(&mut Progress, &mut Bag, &Hero), With<LocalPlayer>>,
+    player: Single<(&mut Progress, &mut Bag, &mut Hero), With<LocalPlayer>>,
     (mut cmd, pending, mut exit): (
         Commands,
         Query<(), With<Screenshot>>,
@@ -57,7 +57,42 @@ fn drive(
     keys.reset_all();
     mouse.clear();
     window.focused = true;
-    let (mut p, mut bag, h) = player.into_inner();
+    let (mut p, mut bag, mut h) = player.into_inner();
+    // Render the two independent progression tracks with the same live
+    // rig, camera and character sheet used by the rotating preview.
+    if p.school == crate::character::School::Archer
+        && std::env::args().any(|arg| arg == "--archer-catalog")
+    {
+        if i == 0 {
+            keys.press(KeyCode::KeyC);
+        }
+        if i < 4 {
+            return;
+        }
+        let index = (i - 4) / 3;
+        if index >= 62 {
+            if pending.is_empty() {
+                exit.write(AppExit::Success);
+            }
+            return;
+        }
+        assert!(camera.is_active);
+        let (level, enhancement, group, number) = if index < 41 {
+            ((index as u16 * 5).max(1), 0, "look", index)
+        } else {
+            (200, ((index - 41) * 5) as u8, "glow", index - 41)
+        };
+        p.level = level;
+        p.enhancement = enhancement;
+        h.combat.life = p.stats().max_life;
+        if (i - 4) % 3 == 2 {
+            cmd.spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!(
+                    "target/character/{group}-{number:02}.png"
+                )));
+        }
+        return;
+    }
     let outfits = if p.school == crate::character::School::Archer {
         [(1, 0), (100, 50), (200, 0), (200, 100)]
     } else {
@@ -79,6 +114,7 @@ fn drive(
             enhancement,
             ..default()
         };
+        h.combat.life = p.stats().max_life;
         if level == 200 {
             bag.unlocked.insert(Product::Tassel);
         }

@@ -25,6 +25,11 @@ pub struct Bow {
     pub hits: u32,
     #[serde(skip)]
     pub preview: Vec<MobId>,
+    // Only produced by prediction, never by the authoritative step. A
+    // snapshot replaces it and replay regenerates only unacknowledged shots.
+    #[cfg(not(headless))]
+    #[serde(skip)]
+    pub ghost: Option<Flight>,
     memory: u8,
     pending: [u8; 3],
     held: bool,

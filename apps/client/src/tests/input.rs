@@ -266,3 +266,34 @@ fn local_keyboard_and_queued_commands_control_independent_characters() {
     assert_eq!((a.combat.life, b.combat.life), (100, 87));
     assert_eq!((a.combat.cooldown[2], b.combat.cooldown[2]), (18, 0));
 }
+
+#[test]
+fn archer_map_toggle_does_not_swallow_close_or_resume_a_held_draw() {
+    use crate::{character::School, progression::Progress};
+    let mut app = game(true);
+    let id = local_entity(&app);
+    app.world_mut().entity_mut(id).insert((
+        Character::new(School::Archer, CharacterId(1), "逐月", WeaponId(1)),
+        Progress {
+            school: School::Archer,
+            ..default()
+        },
+    ));
+    advance(&mut app, 8, &[KeyK]);
+    assert!(hero(&app).combat.busy());
+    advance(&mut app, 1, &[KeyM, KeyK]);
+    assert!(visit(&app).map);
+    advance(&mut app, 3, &[KeyK]);
+    advance(&mut app, 1, &[KeyM, KeyK]);
+    assert!(!visit(&app).map);
+    advance(&mut app, 64, &[KeyK]);
+    advance(&mut app, 32, &[]);
+    let bow = hero(&app).combat.bow.as_ref().unwrap();
+    assert!(bow.draw.is_none() && bow.last_shot == 0);
+    advance(&mut app, 1, &[KeyM]);
+    advance(&mut app, 4, &[]);
+    advance(&mut app, 1, &[KeyM]);
+    assert!(!visit(&app).map);
+    advance(&mut app, 5, &[KeyK]);
+    assert!(hero(&app).combat.busy());
+}

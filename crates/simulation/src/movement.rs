@@ -641,7 +641,13 @@ impl Hero {
             self.buffered = self.buffered.saturating_sub(1);
             integrate_motion(self, mobs, slide, time);
             self.advance_swing_visual();
-            crate::archery::shoot(self, character.id, mobs, slide);
+            #[cfg(not(headless))]
+            if let Some(mut arrow) = crate::archery::shoot(self, character.id, mobs, slide) {
+                let step = arrow.speed / 60.;
+                let b = self.combat.bow.as_mut().unwrap();
+                arrow.pos += arrow.direction * step.min(arrow.remaining);
+                b.ghost = Some(arrow.picture());
+            }
         } else if alive {
             self.combat.stop -= 1;
         }

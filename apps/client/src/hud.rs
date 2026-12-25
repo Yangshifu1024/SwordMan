@@ -696,6 +696,17 @@ fn update(
                     tint.0 = color;
                 }
                 match i {
+                    1 if c
+                        .bow
+                        .as_ref()
+                        .and_then(|b| b.draw)
+                        .is_some_and(|d| d.full && !d.fired) =>
+                    {
+                        "满弦".into()
+                    }
+                    0..=2 if air && actor.school == crate::character::School::Archer => {
+                        ["凌空连珠", "俯月", "回燕"][i].into()
+                    }
                     0..=2 => {
                         let skill = actor.slots()[i].skill(p);
                         skill.name.to_owned()

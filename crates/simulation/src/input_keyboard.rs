@@ -115,18 +115,24 @@ pub fn read_keys(
     {
         keyboard.wait_release = true;
     }
+    // The map toggle is a UI action. Let it close while a combat key
+    // is still down, but never replay that held key on resume.
+    if visit.map || !focused {
+        keyboard.wait_release = keys.any_pressed(settings.keys);
+    }
     if keyboard.wait_release && !keys.any_pressed(settings.bindings()) {
         keyboard.wait_release = false;
     }
-    let blocked = client.hall.as_ref().is_some_and(|h| h.captures_input())
+    let ui_blocked = client.hall.as_ref().is_some_and(|h| h.captures_input())
         || client.loading.is_some()
         || client.login.is_some()
-        || keyboard.wait_release
         || client.panels.as_ref().is_some_and(|p| p.blocks())
         || client.menu.blocks_game();
+    let blocked = ui_blocked || keyboard.wait_release;
     // Map and menu are local UI. They must respond even on a frame with no tick.
     if focused
-        && !blocked
+        && !ui_blocked
+        && (!keyboard.wait_release || visit.map)
         && (!matches!(
             visit.scene,
             crate::scene::Scene::Court(_) | crate::scene::Scene::Trial(..)
@@ -177,7 +183,7 @@ pub fn read_keys(
             keyboard.direction = Vec2::ZERO;
             if !automatic && !keyboard.cancelling {
                 keyboard.cancelling = true;
-                keyboard.wait_release = true;
+                keyboard.wait_release |= keys.any_pressed(settings.keys);
                 keyboard.sequence = keyboard.sequence.max(cursor.0).saturating_add(1);
                 queue.submit(PlayerCommand {
                     actor: character.id,
@@ -193,9 +199,6 @@ pub fn read_keys(
     } else {
         queue.paused = blocked || visit.map || halted || (!focused && !automatic);
         if queue.paused {
-            if !focused || visit.map {
-                keyboard.wait_release = true;
-            }
             queue.clear();
             keyboard.direction = Vec2::ZERO;
             for mut hero in &mut heroes {

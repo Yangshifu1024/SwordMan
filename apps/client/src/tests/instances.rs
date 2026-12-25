@@ -361,3 +361,52 @@ fn archer_retreat_cancels_draw_stops_at_walls_and_mobs() {
         assert_eq!(mobs(&app)[0].hp, 87);
     }
 }
+
+#[test]
+fn archer_midair_retreat_and_flip_do_not_refresh_the_bow() {
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs.clear();
+    advance(&mut app, 1, &[Space, KeyL]);
+    advance(&mut app, 20, &[]);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 11, &[]);
+    assert!(!hero(&app).grounded);
+    let last = hero(&app).combat.bow.as_ref().unwrap().last_shot;
+    assert!(last > 0);
+    advance(&mut app, 1, &[KeyL]);
+    advance(&mut app, 5, &[]);
+    assert_eq!(hero(&app).combat.bow.as_ref().unwrap().last_shot, last);
+    advance(&mut app, 4, &[KeyK]);
+    assert!(hero(&app).combat.busy());
+    advance(&mut app, 1, &[KeyK, Space]);
+    advance(&mut app, 12, &[]);
+    assert!(!hero(&app).combat.busy());
+    assert_eq!(hero(&app).combat.bow.as_ref().unwrap().last_shot, last);
+}
+
+#[test]
+fn archer_stays_locked_while_strafing_and_never_retargets_a_lost_draw() {
+    let mut app = bow_world();
+    advance(&mut app, 3, &[KeyK]);
+    let id = mobs(&app)[0].id();
+    advance(&mut app, 10, &[KeyK, KeyS]);
+    let bow = hero(&app).combat.bow.as_ref().unwrap();
+    assert_eq!(bow.target, Some(id));
+    let dir = bow.direction;
+    arena_mut(&mut app).mobs = vec![Demon::new(4., 1., 100, 240)];
+    advance(&mut app, 4, &[KeyK, KeyS]);
+    let b = hero(&app).combat.bow.as_ref().unwrap();
+    assert_eq!(b.target, None);
+    assert_eq!(b.direction, dir);
+}
+#[test]
+fn archer_sweep_handles_93_mobs_and_never_credits_overkill() {
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs = (0..93).map(|_| Demon::new(5., 0., 2, 240)).collect();
+    advance(&mut app, 36, &[KeyK]);
+    advance(&mut app, 8, &[]);
+    assert_eq!(mobs(&app).iter().filter(|m| m.hp == 0).count(), 3);
+    assert_eq!(hero(&app).combat.chain, 3);
+    assert_eq!(hero(&app).combat.stop, 0);
+    assert_eq!(hero(&app).combat.hang, 0);
+}

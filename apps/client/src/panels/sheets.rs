@@ -120,7 +120,7 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         298.,
         58.,
         58.,
-        ui.skills.0[progress.tier()][0].clone(),
+        ui.skills.0[progress.tier()][p.school.definition().slots[0].icon(false)].clone(),
     );
     ui.text(
         x + 78.,

@@ -345,6 +345,39 @@ fn flights(
     let arena = arenas.get(v.scene);
     let mut s = Stonework::default();
     let mut active = false;
+    // A short local tracer covers the uplink only. Authority takes over as
+    // soon as it has a matching flight. It never changes an enemy component.
+    if let Some(b) = h.combat.bow.as_deref()
+        && let Some(f) = b.ghost
+        && let Some(d) = b.draw
+        && d.fired
+        && h.combat.life > 0
+        && h.placement == f.1
+        && h.combat.tick.saturating_sub(f.2) < 8
+        && !arena
+            .pictures
+            .iter()
+            .any(|a| a.0 == f.0 && a.1 == f.1 && a.2.abs_diff(f.2) < 6)
+    {
+        let elapsed = h.combat.tick.saturating_sub(f.2) as f32;
+        let speed = match d.kind.slot() {
+            1 => 36.,
+            2 => 26.,
+            _ if d.segment == 2 && d.tier >= 2 => 28.,
+            _ => 24.,
+        };
+        let origin = f.position();
+        let distance = elapsed * speed / 60.;
+        if distance < (b.mark - origin).dot(f.direction()) {
+            shaft(
+                &mut s,
+                origin + f.direction() * distance,
+                f.direction(),
+                if f.5 { GOLD } else { WHITE },
+            );
+            active = true;
+        }
+    }
     for f in &arena.pictures {
         shaft(
             &mut s,
