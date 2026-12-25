@@ -97,6 +97,10 @@ impl Menu {
     pub fn blocks_game(&self) -> bool {
         self.open || self.closing
     }
+    #[cfg(test)]
+    pub(crate) fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
     // Wait until the menu has finished closing. The input system discards
     // every gameplay command on the closing frame to prevent key leakage.
     pub fn take_restart(&mut self) -> bool {
@@ -283,7 +287,9 @@ pub(super) fn input(
             menu.notice = Notice::Hint;
             menu.focus = Action::Resume;
             menu.quit_from = shortcut.then_some(QuitOrigin::Game);
-            clock.pause();
+            if net.is_none() {
+                clock.pause();
+            }
         }
         return;
     }
@@ -1294,6 +1300,11 @@ mod tests {
         press(&mut app, KeyCode::F8);
         assert!(!app.world().resource::<Network>().leaving);
         press(&mut app, Escape);
+        assert!(app.world().resource::<Menu>().open);
+        assert!(
+            !app.world().resource::<Time<Virtual>>().is_paused(),
+            "online settings menu must never pause the virtual clock"
+        );
         for _ in 0..4 {
             press(&mut app, ArrowDown);
         }

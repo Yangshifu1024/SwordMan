@@ -1183,4 +1183,109 @@ mod prediction_tests {
         tl.sample_into(&mut out, 304., 0.);
         assert!((out.display_feet(1.).x - origin_x - 5.).abs() < 0.002);
     }
+
+    #[test]
+    fn online_panels_settings_and_map_never_pause_world_or_autopilot() {
+        let (mut app, entity) = client_app();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::settings::Settings>()
+            .init_resource::<crate::input::Controls>()
+            .add_systems(
+                RunFixedMainLoop,
+                crate::input::read_keys.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            );
+        let window = app
+            .world_mut()
+            .spawn(Window {
+                focused: true,
+                ..default()
+            })
+            .id();
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(crate::input::InputCursor::default());
+
+        let base = Hero::in_town(crate::town::SPAWN);
+        app.world().resource::<Bridge>().inject(
+            1,
+            10,
+            0,
+            make_snapshot(base, Visit::start(), vec![], false, 0),
+        );
+        app.update();
+        let _ = app.world().resource::<Bridge>().take_pending();
+
+        // Hold D to run right.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        app.update();
+        let msgs = app.world().resource::<Bridge>().take_pending();
+        assert!(
+            msgs.iter().any(|raw| matches!(
+                serde_json::from_str::<Request>(raw),
+                Ok(Request::Intent(i)) if i.axis == [1, 0]
+            )),
+            "expected move-right intent, got {msgs:?}"
+        );
+
+        // Opening settings menu in online mode must NOT pause InputQueue or Time<Virtual>,
+        // must cleanly release held manual keys, and must keep stepping prediction.
+        let tick_before = app.world().get::<Hero>(entity).unwrap().combat.tick;
+        app.world_mut()
+            .resource_mut::<crate::settings::Menu>()
+            .set_open(true);
+        app.update();
+        assert!(!app.world().resource::<InputQueue>().paused);
+        assert!(!app.world().resource::<Time<Virtual>>().is_paused());
+        assert!(app.world().get::<Hero>(entity).unwrap().combat.tick > tick_before);
+        let msgs = app.world().resource::<Bridge>().take_pending();
+        assert!(
+            msgs.iter().any(|raw| matches!(
+                serde_json::from_str::<Request>(raw),
+                Ok(Request::Intent(i)) if i.axis == [0, 0] && i.held == 0
+            )),
+            "expected neutral release intent when opening settings, got {msgs:?}"
+        );
+
+        // World map and unfocused window also keep InputQueue unpaused.
+        app.world_mut()
+            .resource_mut::<crate::settings::Menu>()
+            .set_open(false);
+        app.world_mut().get_mut::<Visit>(entity).unwrap().map = true;
+        app.update();
+        assert!(!app.world().resource::<InputQueue>().paused);
+
+        app.world_mut().get_mut::<Visit>(entity).unwrap().map = false;
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        app.update();
+        assert!(!app.world().resource::<InputQueue>().paused);
+
+        // Autopilot remains unpaused and actively ticks in the field when settings open online.
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        let field_scene = Visit {
+            scene: Scene::Field(crate::scene::Region::Chama),
+            ..default()
+        };
+        let field_hero = Hero::field(crate::scene::Region::Chama, vec2(0., 5.));
+        app.world().resource::<Bridge>().inject(
+            1,
+            20,
+            0,
+            make_snapshot(field_hero, field_scene, vec![], false, 0),
+        );
+        app.update();
+        app.world_mut()
+            .get_mut::<crate::auto::Pilot>(entity)
+            .unwrap()
+            .toggle();
+        app.world_mut()
+            .resource_mut::<crate::settings::Menu>()
+            .set_open(true);
+        app.update();
+        assert!(!app.world().resource::<InputQueue>().paused);
+        let pilot = app.world().get::<crate::auto::Pilot>(entity).unwrap();
+        assert!(pilot.enabled(), "autopilot should stay active while settings open");
+        assert!(pilot.stats.ticks > 0, "autopilot should keep ticking while settings open");
+    }
 }
