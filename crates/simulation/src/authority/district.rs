@@ -580,6 +580,8 @@ mod tests {
         d.step((1..=101).map(join).collect()).unwrap();
         assert_eq!(d.lines[&1].players.len(), 100);
         assert_eq!(d.routes[&101], 2);
+        let mut fields = protocol::stream::Encoder::fields();
+        let mut field_receiver = protocol::stream::Decoder::default();
         let mut sparse = protocol::stream::Encoder::sparse();
         let mut receiver = protocol::stream::Decoder::default();
         let mut encoder = protocol::stream::Encoder::default();
@@ -609,6 +611,7 @@ mod tests {
             let wire = encoder.encode(f);
             let (tick, picture) = decoder.decode(&wire, f.epoch).unwrap();
             let restored = receiver.decode(&sparse.encode(f), f.epoch).unwrap();
+            assert_eq!(field_receiver.decode(&fields.encode(f), f.epoch).unwrap(), restored);
             assert_eq!(restored.0, tick);
             assert_eq!(restored.1, picture);
             assert_eq!(tick, f.tick);

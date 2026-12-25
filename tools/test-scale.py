@@ -27,7 +27,7 @@ def decode(data, prev):
     return prev[:int(a)] + changed[1:] + prev[len(prev)-int(b):]
 
 
-def relative(previous, patch):
+def relative(previous, patch, fields=False):
     cursor = j = 0
     out = bytearray()
 
@@ -42,7 +42,32 @@ def relative(previous, patch):
 
     while j < len(patch):
         start = cursor + number()
-        remove, size = number(), number()
+        if fields:
+            tag = patch[j]
+            j += 1
+            assert start <= len(previous)
+            if tag == 128:
+                remove, size = number(), number()
+                offset, = struct.unpack_from("<H", patch, j)
+                j += 2
+                assert offset + size <= len(previous) and start + remove <= len(previous)
+                out.extend(previous[cursor:start])
+                out.extend(previous[offset:offset+size])
+                cursor = start + remove
+                continue
+            if tag > 128:
+                out.extend(previous[cursor:start])
+                cursor = start
+                while cursor < len(previous) and 48 <= previous[cursor] <= 57:
+                    cursor += 1
+                value = int(previous[start:cursor]) + tag - 192
+                assert value >= 0
+                out.extend(str(value).encode())
+                continue
+            remove = tag if tag < 127 else number()
+        else:
+            remove = number()
+        size = number()
         assert start + remove <= len(previous) and j + size <= len(patch)
         out.extend(previous[cursor:start])
         out.extend(patch[j:j+size])
@@ -65,12 +90,12 @@ def reconstruct(previous,mode,body):
         return b""
     if mode == 1:
         return zlib.decompress(body,-15)
-    assert mode in (2,3) and previous
+    assert mode in (2,3,4) and previous
     if not body:
         return previous
     patch = zlib.decompress(body,-15)
-    if mode == 3:
-        return relative(previous, patch)
+    if mode in (3,4):
+        return relative(previous, patch, mode == 4)
     cursor = j = 0
     out = bytearray()
     while j<len(patch):
@@ -113,7 +138,7 @@ async def delayed_send(ws, message, delay):
     await ws.send_json(message)
 
 
-async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, rtt_ms, jitter_ms):
+async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, rtt_ms, jitter_ms):
     workload = Workload(scenario, fixture_db) if scenario in ("mixed","raid") else None
     randomizer = random.Random(186)
 
@@ -160,7 +185,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, rtt_m
                     if msg.type==aiohttp.WSMsgType.BINARY:
                         total+=len(msg.data)
                         magic,epoch,tick,ack,pos,size,mode=struct.unpack_from("<4sIQIIIB",msg.data)
-                        assert magic==(b'SM01' if stream_v1 else b'SM02') and tick>ticks.get(i,0)
+                        assert magic==(b'SM01' if stream_v1 else b'SM02' if stream_v2 else b'SM03') and tick>ticks.get(i,0)
                         if not preparing:
                             traffic["personal"] += size
                             traffic["peers"] += len(msg.data)-29-size
@@ -216,7 +241,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, rtt_m
             await ws.send_json(dict(kind='Join',version=1,ticket=ticket))
             welcome=await ws.receive_json()
             assert welcome['kind']=='Welcome',welcome
-            await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse'))
+            await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse' if stream_v2 else 'EnterFields'))
             if overflow:
                 reply = await asyncio.wait_for(ws.receive_json(), 10)
                 assert reply["kind"] == "Error", reply["kind"]
@@ -388,6 +413,7 @@ if __name__=='__main__':
     parser.add_argument("limit",type=int,choices=(99,100,500,1000,2000),nargs="?",default=100)
     parser.add_argument("--scenario",choices=("town","spread","field","crowd","mixed","raid"),default="town")
     parser.add_argument("--fixture-db", help="fresh local NAME_test database for mixed or raid")
+    parser.add_argument("--stream-v2", action="store_true", help="use EnterSparse")
     parser.add_argument("--stream-v1", action="store_true", help="use original EnterStream")
     parser.add_argument("--legacy", action="store_true", help="use EnterDelta instead of binary")
     parser.add_argument("--rtt-ms", type=int, default=0, help="extra round trip for measured inputs and frames")
@@ -399,7 +425,7 @@ if __name__=='__main__':
         parser.error("crowd requires 99 or 100 connections")
     if args.limit!=100 and args.scenario in ("field","spread"):
         parser.error("field and spread require the 100-player benchmark")
-    if args.stream_v1 and args.legacy:
+    if sum((args.stream_v1, args.stream_v2, args.legacy)) > 1:
         parser.error("choose only one protocol")
     if args.scenario in ("mixed","raid") and (args.limit!=100 or args.hold<10 or not args.fixture_db):
         parser.error("mixed and raid require 100 users, >=10 seconds and --fixture-db")

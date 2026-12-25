@@ -15,6 +15,7 @@ impl Codec {
     pub fn new(mode: Request) -> Self {
         match mode {
             Request::EnterStream => Self::Binary(Encoder::default()),
+            Request::EnterFields => Self::Binary(Encoder::fields()),
             Request::EnterSparse => Self::Binary(Encoder::sparse()),
             Request::EnterDelta => Self::Delta(String::new()),
             Request::EnterCompact => Self::Compact,

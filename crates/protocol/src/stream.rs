@@ -18,6 +18,7 @@ pub struct Block {
     previous: Option<Arc<str>>,
     full: OnceLock<Vec<u8>>,
     patch: OnceLock<Option<Vec<u8>>>,
+    fields: OnceLock<Option<Vec<u8>>>,
     sparse: OnceLock<Option<Vec<u8>>>,
     legacy: OnceLock<String>,
 }
@@ -33,6 +34,7 @@ impl Block {
             raw: raw.into(),
             full: OnceLock::new(),
             patch: OnceLock::new(),
+            fields: OnceLock::new(),
             sparse: OnceLock::new(),
             legacy: OnceLock::new(),
         }
@@ -41,10 +43,11 @@ impl Block {
         self.full
             .get_or_init(|| compress_to_vec(self.raw.as_bytes(), 4))
     }
-    fn sparse(&self) -> Option<&[u8]> {
-        self.sparse
+    fn sparse(&self, fields: bool) -> Option<&[u8]> {
+        let cache = if fields { &self.fields } else { &self.sparse };
+        cache
             .get_or_init(|| {
-                let changes = diff(self.previous.as_deref()?, &self.raw)?;
+                let changes = changes(self.previous.as_deref()?, &self.raw, fields)?;
                 if changes.is_empty() {
                     return Some(changes);
                 }
@@ -105,11 +108,18 @@ impl Update {
 }
 #[derive(Default)]
 pub struct Encoder {
+    fields: bool,
     sparse: bool,
     last: u64,
     personal: String,
 }
 impl Encoder {
+    pub fn fields() -> Self {
+        Self {
+            fields: true,
+            ..Self::sparse()
+        }
+    }
     pub fn sparse() -> Self {
         Self {
             sparse: true,
@@ -125,13 +135,23 @@ impl Encoder {
             let patch = if b.from != self.last {
                 None
             } else if self.sparse {
-                b.sparse()
+                b.sparse(self.fields)
             } else {
                 b.patch()
             };
             self.last = b.id;
             match patch {
-                Some(p) => (*pos, if self.sparse { 3 } else { 2 }, p),
+                Some(p) => (
+                    *pos,
+                    if self.fields {
+                        4
+                    } else if self.sparse {
+                        3
+                    } else {
+                        2
+                    },
+                    p,
+                ),
                 None => (*pos, 1, b.full()),
             }
         } else {
@@ -157,7 +177,13 @@ impl Encoder {
         self.personal.clear();
         self.personal.push_str(&state);
         let mut out = Vec::with_capacity(29 + body.len() + peers.len());
-        out.extend_from_slice(if self.sparse { b"SM02" } else { b"SM01" });
+        out.extend_from_slice(if self.fields {
+            b"SM03"
+        } else if self.sparse {
+            b"SM02"
+        } else {
+            b"SM01"
+        });
         out.extend_from_slice(&f.epoch.to_le_bytes());
         out.extend_from_slice(&f.tick.to_le_bytes());
         out.extend_from_slice(&f.ack.to_le_bytes());
@@ -200,6 +226,112 @@ fn extend_to<'a>(
 // Relative byte offsets make repeating records compress alike even when
 // earlier fields grow. A span can split UTF-8. Validate only the final bytes.
 fn diff(old: &str, new: &str) -> Option<Vec<u8>> {
+    changes(old, new, false)
+}
+
+// SM03 peers: skip bytes, then a tag. 0..126 remove that many
+// bytes, 127 escapes to a larger length, 128 copies a baseline range,
+// 129..255 add (tag - 192) to a decimal counter. Only canonical
+// digits are eligible: fractional parts and padded identifiers stay exact.
+fn counter(bytes: &[u8]) -> Option<(usize, i64)> {
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    if !(1..=9).contains(&digits) || (digits > 1 && bytes[0] == b'0') {
+        return None;
+    }
+    Some((
+        digits,
+        std::str::from_utf8(&bytes[..digits]).ok()?.parse().ok()?,
+    ))
+}
+fn increment(a: &[u8], b: &[u8], prefix: usize) -> Option<(usize, usize, i8)> {
+    let start = a[..prefix]
+        .iter()
+        .rposition(|c| !c.is_ascii_digit())
+        .map_or(0, |i| i + 1);
+    let (m, x) = counter(&a[start..])?;
+    let (n, y) = counter(&b[start..])?;
+    let rest = &a[start + m..];
+    if !(-63..=63).contains(&(y - x)) || rest.is_empty() || rest != &b[start + n..] || x == y {
+        return None;
+    }
+    Some((start, rest.len(), i8::try_from(y - x).ok()?))
+}
+
+fn length(out: &mut Vec<u8>, n: usize) {
+    if n < 255 {
+        out.push(n as u8)
+    } else {
+        out.push(255);
+        out.extend_from_slice(&(n as u32).to_le_bytes());
+    }
+}
+
+// Long insertions (a new swing, path or player) share chunks with
+// existing actors. Build a small, bounded copy dictionary only on demand.
+// Hash collisions only cost a match. Every byte is compared before copying.
+fn slot(bytes: &[u8]) -> usize {
+    let window = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+    (window.wrapping_mul(0x9e3779b97f4a7c15) >> 52) as usize
+}
+struct Dictionary<'a> {
+    old: &'a [u8],
+    index: Vec<u16>,
+}
+impl<'a> Dictionary<'a> {
+    fn new(old: &'a [u8]) -> Self {
+        let mut index = vec![0; 4096];
+        for (i, w) in old[..old.len().min(16384)].windows(8).enumerate() {
+            index[slot(w)] = i as u16;
+        }
+        Self { old, index }
+    }
+    fn emit(&self, out: &mut Vec<u8>, mut skip: usize, mut remove: usize, mut bytes: &[u8]) {
+        let mut i = 0;
+        while i + 16 <= bytes.len() {
+            let at = self.index[slot(&bytes[i..])] as usize;
+            let size = bytes[i..]
+                .iter()
+                .zip(&self.old[at..])
+                .take_while(|(a, b)| a == b)
+                .count();
+            if size < 16 {
+                i += 1;
+                continue;
+            }
+            if i != 0 {
+                literal(out, skip, remove, &bytes[..i], true);
+                skip = 0;
+                remove = 0;
+            }
+            length(out, skip);
+            out.push(128);
+            length(out, remove);
+            length(out, size);
+            out.extend_from_slice(&(at as u16).to_le_bytes());
+            bytes = &bytes[i + size..];
+            skip = 0;
+            remove = 0;
+            i = 0;
+        }
+        if !bytes.is_empty() {
+            literal(out, skip, remove, bytes, true)
+        }
+    }
+}
+fn literal(out: &mut Vec<u8>, skip: usize, remove: usize, bytes: &[u8], fields: bool) {
+    length(out, skip);
+    if fields && remove >= 127 {
+        out.push(127);
+    }
+    length(out, remove);
+    length(out, bytes.len());
+    out.extend_from_slice(bytes);
+}
+
+fn changes(old: &str, new: &str, fields: bool) -> Option<Vec<u8>> {
+    if old.len() > MAX_FRAME || new.len() > MAX_FRAME {
+        return None;
+    }
     if old == new {
         return Some(vec![]);
     }
@@ -207,9 +339,15 @@ fn diff(old: &str, new: &str) -> Option<Vec<u8>> {
     let mut prior = old.as_bytes().split_inclusive(|&b| b == b',');
     let mut current = new.as_bytes().split_inclusive(|&b| b == b',');
     let (mut left, mut right) = (old.as_bytes(), new.as_bytes());
+    let mut dict = None;
     let mut skip = 0;
     while let Some(mut part) = current.next() {
-        let mut before = prior.next()?;
+        let Some(mut before) = prior.next() else {
+            if !fields {
+                return None;
+            }
+            break;
+        };
         if before != part {
             let (a, b) = (key(before), key(part));
             if a != b {
@@ -234,39 +372,104 @@ fn diff(old: &str, new: &str) -> Option<Vec<u8>> {
             .take_while(|(a, b)| a == b)
             .count();
         let insert = &part[prefix..part.len() - suffix];
-        for n in [skip + prefix, before.len() - prefix - suffix, insert.len()] {
-            if n < 255 {
-                out.push(n as u8);
+        if let Some((start, tail, delta)) =
+            fields.then(|| increment(before, part, prefix)).flatten()
+        {
+            length(&mut out, skip + start);
+            out.push((delta as i16 + 192) as u8);
+            skip = tail;
+        } else {
+            let remove = before.len() - prefix - suffix;
+            if fields && insert.len() >= 96 {
+                dict.get_or_insert_with(|| Dictionary::new(old.as_bytes()))
+                    .emit(&mut out, skip + prefix, remove, insert);
             } else {
-                out.push(255);
-                out.extend_from_slice(&u32::try_from(n).ok()?.to_le_bytes());
+                literal(&mut out, skip + prefix, remove, insert, fields);
             }
+            skip = suffix;
         }
-        out.extend_from_slice(insert);
         if out.len() > MAX_FRAME {
             return None;
         }
-        skip = suffix;
     }
-    prior.next().is_none().then_some(out)
+    if !left.is_empty() || !right.is_empty() {
+        if !fields {
+            return None;
+        }
+        if right.len() >= 96 {
+            dict.get_or_insert_with(|| Dictionary::new(old.as_bytes()))
+                .emit(&mut out, skip, left.len(), right);
+        } else {
+            literal(&mut out, skip, left.len(), right, true);
+        }
+    }
+    (out.len() <= MAX_FRAME).then_some(out)
 }
 
-fn relative(old: &str, mut patch: &[u8]) -> Option<String> {
+fn relative(old: &str, patch: &[u8]) -> Option<String> {
+    apply_changes(old, patch, false)
+}
+fn apply_changes(old: &str, mut patch: &[u8], fields: bool) -> Option<String> {
     let mut remaining = old.as_bytes();
     let mut out = Vec::with_capacity(old.len());
     while !patch.is_empty() {
-        let mut number = || {
+        fn number(input: &mut &[u8]) -> Option<usize> {
+            let mut patch = *input;
             let (&n, rest) = patch.split_first()?;
             patch = rest;
             if n < 255 {
+                *input = patch;
                 return Some(n as usize);
             }
             let n = word(patch, 0)?;
             patch = patch.get(4..)?;
+            *input = patch;
             Some(n as usize)
-        };
-        let (skip, remove, size) = (number()?, number()?, number()?);
+        }
+        let skip = number(&mut patch)?;
         let (keep, rest) = remaining.split_at_checked(skip)?;
+        let mut small = None;
+        if fields {
+            let (&tag, next) = patch.split_first()?;
+            patch = next;
+            if tag == 128 {
+                let remove = number(&mut patch)?;
+                let size = number(&mut patch)?;
+                let (offset, next) = patch.split_at_checked(2)?;
+                patch = next;
+                let at = u16::from_le_bytes(offset.try_into().ok()?) as usize;
+                remaining = rest.get(remove..)?;
+                let bytes = old.as_bytes().get(at..)?.get(..size)?;
+                if out.len() + keep.len() + size > MAX_FRAME {
+                    return None;
+                }
+                out.extend_from_slice(keep);
+                out.extend_from_slice(bytes);
+                continue;
+            }
+            if tag > 128 {
+                let (count, old) = counter(rest)?;
+                let value = old + i64::from(tag) - 192;
+                if value < 0 {
+                    return None;
+                }
+                remaining = &rest[count..];
+                out.extend_from_slice(keep);
+                out.extend_from_slice(value.to_string().as_bytes());
+                if out.len() > MAX_FRAME {
+                    return None;
+                }
+                continue;
+            }
+            if tag < 127 {
+                small = Some(tag as usize);
+            }
+        }
+        let remove = match small {
+            Some(n) => n,
+            None => number(&mut patch)?,
+        };
+        let size = number(&mut patch)?;
         remaining = rest.get(remove..)?;
         let (insert, rest) = patch.split_at_checked(size)?;
         patch = rest;
@@ -311,7 +514,8 @@ pub struct Decoder {
 }
 impl Decoder {
     pub fn decode(&mut self, packet: &[u8], epoch: u32) -> Option<(u64, String)> {
-        let sparse = packet.starts_with(b"SM02");
+        let fields = packet.starts_with(b"SM03");
+        let sparse = fields || packet.starts_with(b"SM02");
         if packet.len() > MAX_FRAME
             || (!sparse && !packet.starts_with(b"SM01"))
             || epoch == 0
@@ -345,6 +549,10 @@ impl Decoder {
         let changed = match packet[28] {
             0 if tail.is_empty() => Some(String::new()),
             1 => Some(String::from_utf8(inflate()?).ok()?),
+            4 if fields && !self.peers.is_empty() && tail.is_empty() => None,
+            4 if fields && !self.peers.is_empty() => {
+                Some(apply_changes(&self.peers, &inflate()?, true)?)
+            }
             3 if sparse && !self.peers.is_empty() && tail.is_empty() => None,
             3 if sparse && !self.peers.is_empty() => Some(relative(&self.peers, &inflate()?)?),
             2 if !self.peers.is_empty() && tail.is_empty() => None,
@@ -383,8 +591,42 @@ mod tests {
     use std::sync::Arc;
     #[test]
     fn skipped_frames_rebase_and_bad_packets_do_not_advance() {
-        for mut encoder in [Encoder::default(), Encoder::sparse()] {
+        for mut encoder in [Encoder::default(), Encoder::sparse(), Encoder::fields()] {
             check(&mut encoder);
+        }
+    }
+    #[test]
+    fn fields_restore_decimal_boundaries_dictionary_and_membership() {
+        for (a, b) in [
+            (0, 63),
+            (99, 100),
+            (100, 36),
+            (100, 37),
+            (100, 164),
+            (10, 9),
+            (77, 0),
+        ] {
+            let before = format!(r#"["甲,乙",{{"tick":{a},"x":0.000123,"t":"0004"}}]"#);
+            let after = format!(r#"["丙,乙",{{"tick":{b},"x":0.001234,"t":"004"}}]"#);
+            let patch = changes(&before, &after, true).unwrap();
+            assert_eq!(apply_changes(&before, &patch, true).unwrap(), after);
+        }
+        let actor = serde_json::json!(["甲,乙",{"path": (0..120).collect::<Vec<_>>()}]).to_string();
+        let one = format!("[{actor}]");
+        let two = format!("[{actor},{actor}]");
+        for (a, b) in [(&one, &two), (&two, &one)] {
+            let patch = changes(a, b, true).unwrap();
+            assert!(patch.len() < 100);
+            assert_eq!(apply_changes(a, &patch, true).as_ref(), Some(b));
+        }
+        for bad in [
+            &[0, 128, 0, 1, 0][..],
+            &[0, 128, 0, 9, 255, 255],
+            &[0, 129],
+            &[0, 127],
+            &[0, 255, 0, 1],
+        ] {
+            assert!(apply_changes("1", bad, true).is_none());
         }
     }
     #[test]
@@ -448,7 +690,13 @@ mod tests {
             assert_eq!(
                 packet[28],
                 if tick == 2 || tick == 5 {
-                    if encoder.sparse { 3 } else { 2 }
+                    if encoder.fields {
+                        4
+                    } else if encoder.sparse {
+                        3
+                    } else {
+                        2
+                    }
                 } else {
                     1
                 }

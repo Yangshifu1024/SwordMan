@@ -247,7 +247,7 @@ async fn connected(
                     Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
                     Request::Ping {nonce} => Reply::Pong {nonce},
                     mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta
-                            | Request::EnterStream | Request::EnterSparse) => {
+                            | Request::EnterStream | Request::EnterSparse | Request::EnterFields) => {
                         if seat.is_some() { return Err(ErrorCode::Unsupported); }
                         codec=encoding::Codec::new(mode);
                         let db = hub.db.as_ref().ok_or(ErrorCode::Unavailable)?;

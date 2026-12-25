@@ -69,6 +69,10 @@ pub fn written(rows: usize, hosted: usize) {
     w.rate("角色存档行/s".into(), rows as u64);
     w.rate("托管存档行/s".into(), hosted as u64);
 }
+pub fn elapsed(name: &str, start: Instant) {
+    let us = start.elapsed().as_micros() as u64;
+    WINDOW.lock().unwrap().add(format!("{name} μs"), us);
+}
 pub fn compression(start: Instant) {
     WINDOW
         .lock()
@@ -129,7 +133,7 @@ impl Step {
         }
         w.last = Some(now);
         w.add("数据库 μs".into(), write);
-        w.add("发布 μs".into(), dispatch);
+        w.add("发布入队 μs".into(), dispatch);
         w.add("开步延迟 μs".into(), self.lag);
         if let Some((cpu, queue)) = usage {
             w.add("逻辑线程 CPU μs".into(), cpu);

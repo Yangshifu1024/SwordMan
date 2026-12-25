@@ -1,7 +1,10 @@
 //! One database writer per district. Commit the bag, escrow and audit entries
 //! together before sending acknowledgements. A failed CAS discards the worker.
+use crate::metrics::elapsed;
 use protocol::world::{Save, Settlement, Update};
+use sqlx::Connection;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 struct Checkpoint {
     epoch: u32,
@@ -90,7 +93,10 @@ impl Writer {
             if hot && !job.is_finished() {
                 return Ok(vec![]);
             }
-            match self.pending.take().unwrap().await {
+            let start = Instant::now();
+            let result = self.pending.take().unwrap().await;
+            elapsed("等待后台存档", start);
+            match result {
                 Ok(Ok(rows)) => {
                     for row in rows {
                         if let Some(last) = self.last.get_mut(&(row.id as u64))
@@ -164,6 +170,10 @@ impl Writer {
         {
             return Ok(Vec::new());
         }
+        let start = Instant::now();
+        let mut conn = db.acquire().await?;
+        elapsed("存档连接获取", start);
+        let start = Instant::now();
         // Non-economic checkpoints need only one atomic statement. Lock in
         // renewal order, keep the session fence and never rewrite balances.
         if !batch.is_empty()
@@ -194,7 +204,8 @@ impl Writer {
                 .bind(batch.iter().map(|p|p.actor as i64).collect::<Vec<_>>())
                 .bind(batch.iter().map(|p|p.epoch as i32).collect::<Vec<_>>())
                 .bind(batch.iter().map(|p|p.saved.profile.as_str()).collect::<Vec<_>>())
-                .fetch_all(db).await?.into_iter().collect();
+                .fetch_all(&mut *conn).await?.into_iter().collect();
+            elapsed("单语句存档含锁与提交", start);
             crate::metrics::written(written.len(), 0);
             for f in batch {
                 if written.contains(&(f.actor as i64)) {
@@ -206,9 +217,12 @@ impl Writer {
             }
             return Ok(Vec::new());
         }
-        let mut tx = db.begin().await?;
+        let mut tx = conn.begin().await?;
+        elapsed("结算开启事务", start);
+        let mut notes = change.journal.clone();
         let mut committed = BTreeSet::new();
         if !batch.is_empty() {
+            let start = Instant::now();
             let rows:Vec<(i64,i64,i64,bool)>=sqlx::query_as(
         "WITH before AS MATERIALIZED (SELECT id,gold FROM characters WHERE id=ANY($1) ORDER BY id FOR UPDATE)
         UPDATE characters c SET world_state=b.profile,level=b.lvl,xp=b.xp,gold=b.gold,
@@ -227,7 +241,7 @@ impl Writer {
         .bind(batch.iter().map(|p|p.saved.gold).collect::<Vec<_>>())
         .bind(batch.iter().map(|p|hosted.contains(&p.actor)).collect::<Vec<_>>())
         .fetch_all(&mut *tx).await?;
-            let mut notes = change.journal.clone();
+            elapsed("结算锁定与更新角色", start);
             for (id, before, after, auto) in rows {
                 committed.insert(id as u64);
                 if before != after {
@@ -243,17 +257,36 @@ impl Writer {
                     ))
                 }
             }
-            insert(&mut tx, &notes).await?;
-        } else {
-            insert(&mut tx, &change.journal).await?
         }
         if change.required.iter().any(|id| !committed.contains(id)) {
             return Err(sqlx::Error::RowNotFound);
         }
-        if let Some(book) = &change.ledger {
-            self.revision=sqlx::query_scalar("UPDATE economy SET ledger=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(book).bind(self.revision).fetch_one(&mut *tx).await?;
-        }
+        let start = Instant::now();
+        // A single round trip for escrow and audit. A failed revision fence
+        // returns no row, causing the entire wallet transaction to roll back.
+        let revision = if let Some(book) = &change.ledger {
+            sqlx::query_scalar::<_, i64>(
+                "WITH updated AS (
+                    UPDATE economy SET ledger=$1,revision=revision+1
+                    WHERE shard=1 AND revision=$2 RETURNING revision
+                 ), audit AS (
+                    INSERT INTO economy_events(detail) SELECT unnest($3::text[]) FROM updated
+                 ) SELECT revision FROM updated",
+            )
+            .bind(book)
+            .bind(self.revision)
+            .bind(&notes)
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            insert(&mut tx, &notes).await?;
+            self.revision
+        };
+        elapsed("结算账本与流水", start);
+        let start = Instant::now();
         tx.commit().await?;
+        self.revision = revision;
+        elapsed("结算提交", start);
         crate::metrics::written(committed.len(), committed.intersection(hosted).count());
         let mut revoke = Vec::new();
         for f in batch {

@@ -12,11 +12,40 @@ use std::{
 use tokio::sync::watch;
 
 // Dropping the sender wakes the socket only after its final checkpoint.
-type Output = (
-    watch::Sender<Option<Arc<Update>>>,
-    tokio::sync::oneshot::Sender<()>,
-    u64,
-);
+type Snapshot = Option<Arc<Update>>;
+type Sender = watch::Sender<Snapshot>;
+struct Output {
+    tx: Sender,
+    _done: tokio::sync::oneshot::Sender<()>,
+    owner: u64,
+    // Last committed simulation frame, even while the publisher is busy.
+    latest: Snapshot,
+}
+struct Batch {
+    queued: Instant,
+    entries: Vec<(Sender, Arc<Update>)>,
+}
+fn publisher() -> io::Result<mpsc::SyncSender<Batch>> {
+    let (tx, rx) = mpsc::sync_channel::<Batch>(1);
+    std::thread::Builder::new()
+        .name("publish".into())
+        .spawn(move || {
+            for batch in rx {
+                crate::metrics::elapsed("发布排队", batch.queued);
+                let start = Instant::now();
+                let retired: Vec<_> = batch
+                    .entries
+                    .into_iter()
+                    .map(|(tx, frame)| tx.send_replace(Some(frame)))
+                    .collect();
+                crate::metrics::elapsed("通知连接", start);
+                let start = Instant::now();
+                drop(retired);
+                crate::metrics::elapsed("释放旧帧", start);
+            }
+        })?;
+    Ok(tx)
+}
 type Event = (Command, Option<Output>, Instant);
 #[derive(Default)]
 pub struct Host(Mutex<Option<mpsc::SyncSender<Event>>>);
@@ -34,7 +63,16 @@ impl Host {
         let (done, finished) = tokio::sync::oneshot::channel();
         let actor = cmd.actor;
         let epoch = cmd.epoch;
-        let mut event = (cmd, Some((output, done, owner)), Instant::now());
+        let mut event = (
+            cmd,
+            Some(Output {
+                tx: output,
+                _done: done,
+                owner,
+                latest: None,
+            }),
+            Instant::now(),
+        );
         if let Some(tx) = host.as_ref() {
             match tx.try_send(event) {
                 Ok(()) => {
@@ -128,20 +166,21 @@ fn exchange(
     let mut sim = swordman_simulation::SimulationHost::new(directory, ledger)?;
     let mut seats = BTreeMap::<u64, (u32, Output)>::new();
 
+    let publish_tx = publisher()?;
     let mut next = Instant::now();
     let period = Duration::from_secs_f64(1. / game_core::TICK_HZ as f64);
     let mut revoke = Vec::new();
     loop {
         let mut commands = std::mem::take(&mut revoke);
-        // watch already holds exactly one latest snapshot per active seat.
+        // The seat owns its latest snapshot independently of socket delivery.
         // Flush all departing players in one transaction before releasing leases.
         let leaving = seats
-            .extract_if(.., |_, (_, sink)| sink.0.is_closed())
+            .extract_if(.., |_, (_, sink)| sink.tx.is_closed())
             .collect::<Vec<_>>();
         if !leaving.is_empty() {
             let final_states = leaving
                 .iter()
-                .filter_map(|(_, (_, sink))| sink.0.borrow().clone())
+                .filter_map(|(_, (_, sink))| sink.latest.clone())
                 .collect::<Vec<_>>();
             let unchanged = protocol::world::Settlement {
                 hosted: hosted.iter().copied().collect(),
@@ -206,11 +245,11 @@ fn exchange(
                 // committed save. Never transfer a rejected economic mutation.
                 if let Change::Join { saved, .. } = &mut cmd.change
                     && let Some((_, previous)) = seats.get(&cmd.actor)
-                    && let Some(frame) = previous.0.borrow().as_ref()
+                    && let Some(frame) = previous.latest.as_ref()
                 {
                     writer.resume(frame, saved);
                 }
-                owners.push((cmd.actor, sink.2));
+                owners.push((cmd.actor, sink.owner));
                 seats.insert(cmd.actor, (cmd.epoch, sink));
             }
             commands.push(cmd);
@@ -227,12 +266,23 @@ fn exchange(
             revision=runtime.block_on(sqlx::query_scalar("UPDATE district_community SET directory=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(directory).bind(revision).fetch_one(db)).map_err(io::Error::other)?;
         }
         let publish = Instant::now();
+        let mut entries = Vec::with_capacity(updates.len());
         for state in updates {
-            if let Some((epoch, sink)) = seats.get(&state.actor)
+            if let Some((epoch, sink)) = seats.get_mut(&state.actor)
                 && *epoch == state.epoch
             {
-                sink.0.send_replace(Some(Arc::new(state)));
+                let frame = Arc::new(state);
+                sink.latest = Some(frame.clone());
+                entries.push((sink.tx.clone(), frame));
             }
+        }
+        if !entries.is_empty() {
+            publish_tx
+                .send(Batch {
+                    queued: Instant::now(),
+                    entries,
+                })
+                .map_err(|_| io::Error::other("publisher stopped"))?;
         }
         step.finish(&settlement.timings, db_start, publish, batch, oldest);
         next += period;

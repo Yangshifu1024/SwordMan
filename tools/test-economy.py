@@ -113,6 +113,34 @@ async def assert_online_only(player):
     print("PASS online auto stops, releases lease and preserves assets after reconnect")
 
 
+async def assert_failed_audit(player, offer):
+    # A sequence survives rollback, proving the trigger ran. This database
+    # is disposable and the failing trade is the final action of the test.
+    assets = f"""SELECT c.gold, c.world_state::jsonb#>'{{profile,bag}}',
+                 e.revision, e.ledger, (SELECT count(*) FROM economy_events)
+                 FROM characters c CROSS JOIN economy e WHERE c.id={player.actor}"""
+    before = sql(assets)
+    sql("""CREATE SEQUENCE audit_attempt;
+           CREATE FUNCTION reject_event() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN
+             PERFORM nextval('audit_attempt');
+             RAISE EXCEPTION 'deliberate audit failure';
+           END $$;
+           CREATE TRIGGER reject_event BEFORE INSERT ON economy_events
+           FOR EACH ROW EXECUTE FUNCTION reject_event();""")
+    await player.ws.send_json(dict(kind="Operation", epoch=player.epoch, sequence=player.seq + 1,
+        data=json.dumps({"Social":{"Market":[player.state[6]["nonce"],offer]}})))
+    async with asyncio.timeout(10):
+        async for msg in player.ws:
+            assert msg.type == aiohttp.WSMsgType.TEXT
+            frame = msg.json()
+            if frame["kind"] == "Frame":
+                assert frame["ack"] <= player.seq, "published a failed settlement"
+    assert sql("SELECT is_called FROM audit_attempt") == "t"
+    assert sql(assets) == before
+    print("PASS failed audit rolls back bag, wallet, ledger and journal before publication")
+
+
 async def main():
     host = os.getenv("PGHOST", "")
     if not (host.startswith("/") or host == "127.0.0.1") or any(c in host for c in "?&,#%") or os.getenv("PGHOSTADDR"):
@@ -156,6 +184,7 @@ async def main():
             assert sql("SELECT count(*) FROM economy_events WHERE detail LIKE '成交%'")=="1"
             assert sql("SELECT ledger::jsonb->'pending' FROM economy")=="{}"
             await assert_online_only(a)
+            await assert_failed_audit(b, offer)
             print("PASS duplicate offer, outbid, concurrent buyout, restart, gold and item conservation")
         finally:
             for p in players:
