@@ -299,7 +299,7 @@ fn draw(
     }
     let world = page.target.is_some();
     let scale = if world {
-        (view.screen.x / 900.).min(view.screen.y / 538.).min(1.7)
+        crate::hud::panel_scale(view.screen, vec2(900., 538.))
     } else {
         crate::hud::scale(view.screen)
     };

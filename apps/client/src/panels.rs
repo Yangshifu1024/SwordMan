@@ -722,7 +722,7 @@ fn draw(
     };
     let (c, p, h, b, q, v) = *local;
     let size = window.resolution.size();
-    let scale = (size.x / 900.).min(size.y / 545.).min(1.5);
+    let scale = crate::hud::panel_scale(size, vec2(900., 545.));
     if scale <= 0. {
         return;
     }

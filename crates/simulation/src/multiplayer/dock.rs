@@ -103,7 +103,9 @@ fn context(h: &mut Hall, n: &mut Network, i: usize, name: String) {
             name,
         ))),
         4 => {
-            h.act(20, n);
+            h.open_panel(4, n);
+            h.hub.mode = 2;
+            h.hub.name = name;
             h.open = true;
         }
         5 => n.operations.push(Operation::Social(Social::Block(name))),
@@ -118,6 +120,7 @@ pub(super) fn pointer(
     window: Single<&Window>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    frame: Query<&RelativeCursorPosition, With<hub::Frame>>,
     tiles: Query<(&Tile, &RelativeCursorPosition, &Node)>,
     labels: Query<(&Text, &RelativeCursorPosition, &Node), With<Label>>,
     parts: Query<(&Part, &RelativeCursorPosition)>,
@@ -137,14 +140,37 @@ pub(super) fn pointer(
     {
         hall.context = None;
         hall.drag = None;
+        hall.resizing = None;
         return;
     }
     let Some(cursor) = window.cursor_position() else {
         hall.drag = None;
+        hall.resizing = None;
         return;
     };
     let left = mouse.just_pressed(MouseButton::Left);
     let right = mouse.just_pressed(MouseButton::Right);
+    let view = window.resolution.size();
+    let layout = hall.layout(view);
+    if !mouse.pressed(MouseButton::Left) || hall.open && !hall.chat() {
+        hall.resizing = None;
+    }
+    if left
+        && (!hall.open || hall.chat())
+        && parts.iter().any(|(p, r)| *p == Part::Grip && r.cursor_over)
+    {
+        hall.resizing = Some((
+            cursor,
+            layout.chat,
+            visible_rows(&hall, &layout, net.social.party.len()),
+        ));
+        mouse.clear_just_pressed(MouseButton::Left);
+    }
+    if hall.resizing.is_some() {
+        hall.resize(view, cursor);
+        hall.idle = 0.;
+        return;
+    }
     hall.idle += time.delta_secs();
     if hall.open || left || right {
         hall.idle = 0.;
@@ -152,15 +178,26 @@ pub(super) fn pointer(
     if keys.just_pressed(KeyCode::Escape) || right {
         hall.context = None;
     }
+    if hall.open
+        && !hall.chat()
+        && (right || hall.hub.confirm.is_some() || frame.iter().any(|r| r.cursor_over))
+    {
+        return;
+    }
     if right && (!hall.open || hall.chat()) && hall.channel != 5 {
         for (part, rel) in &parts {
             if *part == Part::Log
                 && rel.cursor_over
                 && let Some(point) = rel.normalized
             {
-                let count = line_count(&hall);
+                let count = visible_rows(&hall, &layout, net.social.party.len());
                 let row = ((point.y + 0.5) * count as f32) as usize;
-                let lines = logged_lines(&net.logs[hall.channel], hall.history, count);
+                let lines = logged_lines(
+                    &net.logs[hall.channel],
+                    hall.history,
+                    count,
+                    columns(layout.chat),
+                );
                 if let Some((_, msg)) = lines.get(row)
                     && let Some((_, body)) = msg.split_once('〕')
                     && let Some((name, _)) = body.split_once("  ")
@@ -192,11 +229,11 @@ pub(super) fn pointer(
             match *tile {
                 App(i) => {
                     let close = hall.open && !hall.chat() && hall.tab == i;
-                    hall.preedit.clear();
-                    hall.act(16 + i, &mut net);
-                    hall.team = i == 0;
-                    hall.editing_target = matches!(i, 0..=3);
-                    hall.open = !close;
+                    if close {
+                        hall.open = false;
+                    } else {
+                        hall.open_panel(i, &mut net);
+                    }
                 }
                 Answer(yes) => {
                     let op = match net.social.proposal {
@@ -230,7 +267,7 @@ pub(super) fn pointer(
     }
     if let Some(from) = hall.drag {
         let delta = cursor - from;
-        hall.shift += vec2(delta.x, -delta.y);
+        hall.shift += vec2(delta.x, -delta.y) / layout.unit;
         hall.drag = Some(cursor);
     }
     for (p, rel) in &parts {
@@ -246,7 +283,10 @@ pub(super) fn pointer(
         }
         if scroll != 0 {
             if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
-                hall.lines = (hall.lines as i32 + scroll).clamp(0, 3) as usize;
+                hall.lines = Some(
+                    (visible_rows(&hall, &layout, net.social.party.len()) as i32 + scroll * 2)
+                        .clamp(2, 12) as usize,
+                );
             } else {
                 hall.history = hall
                     .history
@@ -281,9 +321,12 @@ pub(super) fn draw(
     let (v, hero, progress, actor) = *local;
     let s = &net.social;
     let size = window.resolution.size();
-    let k = crate::hud::scale(size).min(1.);
+    let layout = hall.layout(size);
+    let k = layout.unit;
     let view = (size / k.max(0.001)).max(vec2(150., 194.));
-    let invite = if let Some((_, trial, ready)) = s.proposal {
+    let invite = if hall.open && hall.team && hall.hub.mode == 0 {
+        None
+    } else if let Some((_, trial, ready)) = s.proposal {
         (!ready).then(|| format!("{} · 确认准备？", trial.name()))
     } else {
         s.invite
@@ -313,11 +356,8 @@ pub(super) fn draw(
                     5 => s.hosting,
                     _ => false,
                 };
-                (
-                    view.x - 309. + 49. * i as f32,
-                    view.y - 226.,
-                    TABS[i].to_owned(),
-                )
+                let (x, y) = layout.tile(i);
+                (x, y, TABS[i].to_owned())
             }
             Member(i) => {
                 let Some((id, name)) = s.party.get(i) else {
@@ -341,17 +381,17 @@ pub(super) fn draw(
                 let level = data.map_or("远处".to_string(), |(_, p)| format!("Lv.{}", p.level));
                 (
                     14.,
-                    170. + 34. * i as f32,
+                    PARTY_TOP + PARTY_STEP * i as f32,
                     format!("{tag}  {name}  {level}"),
                 )
             }
             Invite => {
                 let Some(msg) = &invite else { continue };
-                (view.x - 269., view.y - 304., msg.clone())
+                (view.x - 269., view.y - 223., msg.clone())
             }
             Answer(yes) if invite.is_some() => (
                 view.x - if yes { 269. } else { 141. },
-                view.y - 269.,
+                view.y - 188.,
                 if yes { "接受" } else { "拒绝" }.into(),
             ),
             Context(i) => {
@@ -405,5 +445,5 @@ fn player_actions_use_selected_name_and_trade_requires_confirmation() {
         Operation::Social(Social::Browse(0))
     ] if to=="听澜" && who=="听澜"));
     assert_eq!(h.target, "听澜");
-    assert!(h.open && h.tab == 4 && h.form.pending.is_none());
+    assert!(h.open && h.tab == 4 && h.hub.confirm.is_none());
 }

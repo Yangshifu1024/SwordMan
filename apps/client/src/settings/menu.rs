@@ -1081,7 +1081,7 @@ pub(super) fn draw(
             }
         }
     }
-    let scale = (window.width() / 870.).min(window.height() / 538.).min(1.2);
+    let scale = crate::hud::panel_scale(window.resolution.size(), vec2(870., 538.));
     for mut panel in &mut panels {
         if panel.scale.x != scale {
             panel.scale = Vec2::splat(scale);

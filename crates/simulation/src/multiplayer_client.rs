@@ -127,7 +127,7 @@ impl Default for Network {
 use crate::native_online::Bridge;
 
 #[path = "multiplayer/hall.rs"]
-mod hall;
+pub(crate) mod hall;
 #[path = "multiplayer/market.rs"]
 mod market;
 pub fn install(app: &mut App) {
@@ -592,6 +592,11 @@ fn labels(
     visit: Single<&Visit, With<LocalPlayer>>,
 ) {
     let project = crate::nameplates::projector(camera.0, camera.1);
+    let unit = camera
+        .0
+        .logical_viewport_size()
+        .map_or(1., crate::hud::scale)
+        .max(0.82);
     for (e, id, mut node, mut offset) in &mut labels {
         let Ok(peer) = people.get(id.0) else {
             cmd.entity(e).despawn();
@@ -603,7 +608,10 @@ fn labels(
         {
             // Preserve absolute anchoring without invalidating UI layout
             // for every moving nameplate on every render frame.
-            offset.set_if_neq(UiTransform::from_xy(px(pos.x - 66.), px(pos.y - 18.)));
+            offset.set_if_neq(UiTransform {
+                scale: Vec2::splat(unit),
+                ..UiTransform::from_xy(px(pos.x - 66.), px(pos.y - 9. * (1. + unit)))
+            });
             if node.display != Display::Flex {
                 node.display = Display::Flex;
             }
@@ -827,4 +835,5 @@ pub(crate) fn preview(app: &mut App) {
     net.logs[1].push_back("〔世界〕归云客  青竹林有人一起练剑吗？".into());
     app.insert_resource(net);
     hall::install(app);
+    hall::preview_panel(app);
 }

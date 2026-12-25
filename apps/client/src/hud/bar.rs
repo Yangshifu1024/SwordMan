@@ -24,7 +24,7 @@ const BOTTOM: u16 = 8;
 pub(super) const SHORTCUT_LABEL_WIDTH: u16 = 32;
 
 // The separator adds one gap to the spaces between actions.
-fn bar_width() -> u16 {
+pub(super) fn bar_width() -> u16 {
     WIDTHS.iter().sum::<u16>() + GAP * WIDTHS.len() as u16 + GEM + 2 * (INSET + EDGE)
 }
 
@@ -185,7 +185,7 @@ pub(super) struct ActionStack;
 
 pub(super) type StackFilter = (With<ActionStack>, Without<DisplayArea>);
 pub(super) fn fit(
-    network: Option<Res<crate::multiplayer::Network>>,
+    hall: Option<Res<crate::multiplayer::hall::Hall>>,
     stack: Single<(&mut Node, &mut UiTransform), StackFilter>,
     window: Single<&Window>,
     panels: Res<crate::panels::Panels>,
@@ -205,16 +205,12 @@ pub(super) fn fit(
     }
     let size = view / unit;
     let (mut stack, mut transform) = stack.into_inner();
-    // Reserve a 374-unit left column, including the chat frame and its margin.
-    let shrink = 0.84;
-    let shift = if network.is_some() {
-        (392. + bar_width() as f32 * shrink * 0.5 - size.x * 0.5).max(0.)
-    } else {
-        0.
-    };
-    stack.left = px(shift);
-    stack.bottom = px(-4);
-    transform.scale = Vec2::splat(shrink);
+    let bottom = layout::Bottom::new(view, hall.as_ref().map(|h| h.preferred_width()));
+    stack.left = px(bottom.bar_center - size.x * 0.5);
+    stack.bottom = px(BOTTOM);
+    transform.scale = Vec2::splat(bottom.bar_scale);
+    // Compensate for Bevy's centre pivot even when a contextual row disappears.
+    transform.translation.y = percent(50. * (1. - bottom.bar_scale));
     if (node.width, node.height) != (px(size.x), px(size.y)) {
         node.width = px(size.x);
         node.height = px(size.y);
