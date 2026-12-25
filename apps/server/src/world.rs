@@ -145,7 +145,7 @@ fn exchange(
 ) -> io::Result<()> {
     // Only the host can access PostgreSQL. Never expose a changed roster
     // until the district revision has committed.
-    let (mut revision, raw): (i64, String) = runtime
+    let (revision, raw): (i64, String) = runtime
         .block_on(
             sqlx::query_as("SELECT revision,directory FROM district_community WHERE shard=1")
                 .fetch_one(db),
@@ -163,7 +163,8 @@ fn exchange(
         .block_on(sqlx::query_as("SELECT revision,ledger FROM economy WHERE shard=1").fetch_one(db))
         .map_err(io::Error::other)?;
     writer.revision = version;
-    let mut hosted = std::collections::BTreeSet::<u64>::new();
+    writer.directory = revision;
+    let mut persist = crate::checkpoints::Pipeline::new(writer, db.clone(), runtime.clone());
     let mut pending = false;
     let mut sim = swordman_simulation::SimulationHost::new(directory, ledger)?;
     let mut seats = BTreeMap::<u64, (u32, Output)>::new();
@@ -175,39 +176,18 @@ fn exchange(
     loop {
         let mut commands = std::mem::take(&mut revoke);
         // The seat owns its latest snapshot independently of socket delivery.
-        // Flush all departing players in one transaction before releasing leases.
-        let leaving = seats
-            .extract_if(.., |_, (_, sink)| sink.tx.is_closed())
-            .collect::<Vec<_>>();
-        if !leaving.is_empty() {
-            let final_states = leaving
-                .iter()
-                .filter_map(|(_, (_, sink))| sink.latest.clone())
-                .collect::<Vec<_>>();
-            let unchanged = protocol::world::Settlement {
-                hosted: hosted.iter().copied().collect(),
-                ..Default::default()
-            };
-            commands.extend(
-                runtime
-                    .block_on(writer.flush(
-                        db,
-                        final_states.iter().map(AsRef::as_ref),
-                        true,
-                        &unchanged,
-                    ))
-                    .map_err(io::Error::other)?,
-            );
-            for (actor, (epoch, _)) in leaving {
-                writer.forget(actor);
-                commands.push(Command {
-                    actor,
-                    epoch,
-                    change: Change::Leave,
-                });
-            }
+        // Leave the simulation at once, but keep each departing seat (and so
+        // its lease) until its final state has committed.
+        for (actor, (epoch, sink)) in seats.extract_if(.., |_, (_, sink)| sink.tx.is_closed()) {
+            let latest = sink.latest.clone();
+            persist.depart(actor, epoch, latest, sink);
+            commands.push(Command {
+                actor,
+                epoch,
+                change: Change::Leave,
+            });
         }
-        let first = if seats.is_empty() && commands.is_empty() {
+        let first = if seats.is_empty() && commands.is_empty() && persist.idle() {
             match events.recv_timeout(if pending {
                 Duration::from_secs(1)
             } else {
@@ -249,7 +229,7 @@ fn exchange(
                     && let Some((_, previous)) = seats.get(&cmd.actor)
                     && let Some(frame) = previous.latest.as_ref()
                 {
-                    writer.resume(frame, saved);
+                    persist.writer.resume(frame, saved);
                 }
                 owners.push((cmd.actor, sink.owner));
                 seats.insert(cmd.actor, (cmd.epoch, sink));
@@ -258,33 +238,17 @@ fn exchange(
         }
         let batch = commands.len();
         let (updates, changed, settlement) = sim.advance(commands, owners)?;
-        hosted = settlement.hosted.iter().copied().collect();
         pending = settlement.pending;
         let updates: Vec<Arc<Update>> = updates.into_iter().map(Arc::new).collect();
-        // Frames that do not depend on this step's writes are delivered
-        // before the flush. The directory revision is a barrier for all.
-        let frames: Vec<&Update> = updates.iter().map(AsRef::as_ref).collect();
-        let held = changed
-            .is_none()
-            .then(|| writer.barrier(&frames, &settlement))
-            .flatten();
-        let (early, late): (Vec<_>, Vec<_>) = match &held {
-            Some(held) => updates
-                .iter()
-                .cloned()
-                .partition(|f| !held.contains(&f.actor)),
-            None => (Vec::new(), updates.clone()),
-        };
-        publish(&publish_tx, &mut seats, early)?;
+        // Storage never blocks the step. Frames that depend on uncommitted
+        // writes are held and published when their job commits.
         let db_start = Instant::now();
-        revoke = runtime
-            .block_on(writer.flush(db, frames, false, &settlement))
-            .map_err(io::Error::other)?;
-        if let Some(directory) = changed {
-            revision=runtime.block_on(sqlx::query_scalar("UPDATE district_community SET directory=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(directory).bind(revision).fetch_one(db)).map_err(io::Error::other)?;
-        }
+        let (now, done) = persist.step(&updates, &settlement, changed)?;
         let publish_start = Instant::now();
-        publish(&publish_tx, &mut seats, late)?;
+        revoke.extend(done.revoke);
+        publish(&publish_tx, &mut seats, done.frames)?;
+        publish(&publish_tx, &mut seats, now)?;
+        drop(done.released);
         drop(updates);
         step.finish(&settlement.timings, db_start, publish_start, batch, oldest);
         next += period;
@@ -292,6 +256,11 @@ fn exchange(
         // Bound the backlog so a long suspension cannot fast-forward a fight.
         if next.elapsed() > Duration::from_millis(250) {
             next = Instant::now();
+        }
+        while let Some(done) = persist.wait(next)? {
+            revoke.extend(done.revoke);
+            publish(&publish_tx, &mut seats, done.frames)?;
+            drop(done.released);
         }
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
     }
@@ -306,6 +275,8 @@ fn publish(
     for frame in frames {
         if let Some((epoch, sink)) = seats.get_mut(&frame.actor)
             && *epoch == frame.epoch
+            // A committed job may finish after a newer frame went out.
+            && sink.latest.as_ref().is_none_or(|l| l.tick < frame.tick)
         {
             sink.latest = Some(frame.clone());
             entries.push((sink.tx.clone(), frame));
