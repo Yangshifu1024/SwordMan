@@ -13,6 +13,7 @@ struct Hall {
     text: String,
     editing_target: bool,
     composing: bool,
+    preedit: String,
     history: usize,
 }
 #[derive(Component, PartialEq, Eq, Clone, Copy)]
@@ -112,6 +113,8 @@ pub(super) fn install(app: &mut App) {
         input
             .after(receive)
             .after(bevy::ui::UiSystems::Focus)
+            .after(bevy::ui_widgets::ImeSystems::HandleEvents)
+            .before(crate::native_online::OnlineInput)
             .before(crate::settings::MenuInput),
     )
     .add_systems(Update, draw);
@@ -430,13 +433,20 @@ impl Hall {
         }
     }
 }
+#[derive(bevy::ecs::system::SystemParam)]
+struct HallKeyboard<'w, 's> {
+    events: MessageReader<'w, 's, KeyboardInput>,
+    ime: MessageReader<'w, 's, Ime>,
+    logical_keys: Option<Res<'w, ButtonInput<bevy::input::keyboard::Key>>>,
+    clipboard: Option<ResMut<'w, bevy::clipboard::Clipboard>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn input(
     mut hall: ResMut<Hall>,
     mut net: ResMut<Network>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut events: MessageReader<KeyboardInput>,
-    mut ime: MessageReader<Ime>,
+    mut keyboard: HallKeyboard,
     mut window: Single<&mut Window>,
     buttons: Query<(&Part, &RelativeCursorPosition)>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -452,15 +462,17 @@ fn input(
             channel: 1,
             ..default()
         };
-        events.clear();
-        ime.clear();
+        keyboard.events.clear();
+        keyboard.ime.clear();
         return;
     }
     if menu.blocks_game() || panels.blocks() || v.map || v.reading {
         hall.open = false;
+        hall.preedit.clear();
+        hall.composing = false;
         window.ime_enabled = false;
-        events.clear();
-        ime.clear();
+        keyboard.events.clear();
+        keyboard.ime.clear();
         return;
     }
     if std::mem::take(&mut net.show_host) {
@@ -485,16 +497,24 @@ fn input(
                 hall.history = 0;
                 hall.select(0);
                 hall.editing_target = false;
+                hall.preedit.clear();
             }
             Part::Title => hall.open = !hall.open,
             Part::Row(i) if was => {
                 if let Some((name, _)) = hall.rows(&net.social).get(hall.offset + i) {
                     hall.target = name.clone();
                     hall.editing_target = false;
+                    hall.preedit.clear();
                 }
             }
-            Part::Entry => hall.editing_target = false,
-            Part::Target => hall.editing_target = true,
+            Part::Entry => {
+                hall.editing_target = false;
+                hall.preedit.clear();
+            }
+            Part::Target => {
+                hall.editing_target = true;
+                hall.preedit.clear();
+            }
             Part::Action(i) if was => hall.act(i, &mut net),
             _ => (),
         }
@@ -503,34 +523,75 @@ fn input(
         if keys.just_pressed(KeyCode::Enter) {
             hall.open = true;
         }
-        events.clear();
-        ime.clear();
+        hall.preedit.clear();
+        hall.composing = false;
+        keyboard.events.clear();
+        keyboard.ime.clear();
     } else {
-        let mut composing = hall.composing;
-        for msg in ime.read() {
+        let mut ime_busy = hall.composing || !hall.preedit.is_empty();
+        for msg in keyboard.ime.read() {
             match msg {
                 Ime::Commit { value, .. } => {
-                    hall.field().push_str(value);
+                    let clean = crate::login::strip_controls(value);
+                    hall.field().push_str(&clean);
+                    hall.preedit.clear();
                     hall.composing = false;
-                    composing = true;
+                    ime_busy = true;
                 }
                 Ime::Preedit { value, .. } => {
-                    hall.composing = !value.is_empty();
-                    composing |= hall.composing;
+                    hall.preedit = crate::login::strip_controls(value);
+                    hall.composing = !hall.preedit.is_empty();
+                    ime_busy = true;
                 }
-                Ime::Disabled { .. } => hall.composing = false,
-                _ => (),
+                Ime::Disabled { .. } => {
+                    if hall.composing || !hall.preedit.is_empty() {
+                        ime_busy = true;
+                    }
+                    hall.preedit.clear();
+                    hall.composing = false;
+                }
+                Ime::Enabled { .. } => {
+                    hall.preedit.clear();
+                }
             }
         }
-        for ev in events.read().filter(|e| e.state.is_pressed() && !composing) {
+        let mods = crate::native_online::Modifiers::read(&keys, keyboard.logical_keys.as_deref());
+        for ev in keyboard.events.read().filter(|e| e.state.is_pressed()) {
+            if ime_busy {
+                continue;
+            }
+            if mods.is_paste(ev) {
+                if !ev.repeat
+                    && let Some(clipboard) = keyboard.clipboard.as_deref_mut()
+                    && let Some(Ok(text)) = clipboard.fetch_text().poll_result()
+                {
+                    let clean = crate::login::strip_controls(if hall.editing_target {
+                        text.trim()
+                    } else {
+                        &text
+                    });
+                    hall.field().push_str(&clean);
+                }
+                continue;
+            }
+            if mods.is_clear(ev) {
+                hall.field().clear();
+                continue;
+            }
             match ev.key_code {
-                KeyCode::Escape => hall.open = false,
-                KeyCode::Tab if !ev.repeat => hall.editing_target = !hall.editing_target,
+                KeyCode::Escape if !ev.repeat => {
+                    hall.preedit.clear();
+                    hall.open = false;
+                }
+                KeyCode::Tab if !ev.repeat => {
+                    hall.preedit.clear();
+                    hall.editing_target = !hall.editing_target;
+                }
                 KeyCode::Enter if !ev.repeat => {
                     if hall.editing_target {
-                        hall.editing_target = false
+                        hall.editing_target = false;
                     } else {
-                        hall.act(14, &mut net)
+                        hall.act(14, &mut net);
                     }
                 }
                 KeyCode::PageUp => {
@@ -542,7 +603,12 @@ fn input(
                     hall.field().pop();
                 }
                 _ => {
-                    if let Some(text) = &ev.text {
+                    if !mods.shortcut()
+                        && let Some(text) = ev.text.as_deref().or_else(|| match &ev.logical_key {
+                            bevy::input::keyboard::Key::Character(s) => Some(s.as_str()),
+                            _ => None,
+                        })
+                    {
                         hall.field()
                             .extend(text.chars().filter(|c| !c.is_control()));
                     }
@@ -560,11 +626,16 @@ fn input(
     }
     if !hall.open {
         hall.form = default();
+        hall.preedit.clear();
+        hall.composing = false;
     }
     if was || hall.open {
         keys.reset_all();
     }
     window.ime_enabled = hall.open;
+    if hall.open {
+        window.ime_position = Vec2::new(24.0, (window.resolution.height() - 48.0).max(24.0));
+    }
 }
 type HallNode<'a> = (
     &'a Part,
@@ -746,30 +817,44 @@ fn draw(
                 };
                 format!("{}\n{}", info, feed(&net, hall.channel, hall.history, 6))
             }
-            Part::Target => format!(
-                "{} {}    {}",
-                if hall.editing_target { "▶" } else { " " },
-                if hall.tab == 2 {
-                    "角色名 / 会名"
+            Part::Target => {
+                let shown = if hall.editing_target && !hall.preedit.is_empty() {
+                    format!("{}{}", hall.target, hall.preedit)
                 } else {
-                    "角色名 / 线号"
-                },
-                tail(&hall.target, 11)
-            ),
-            Part::Entry => format!(
-                "{} {}   {}",
-                if hall.editing_target { " " } else { "▶" },
-                if hall.tab == 4 {
-                    "参数"
-                } else if hall.channel == 5 {
-                    "信息只读"
-                } else if hall.channel == 4 {
-                    "公会"
+                    hall.target.clone()
+                };
+                format!(
+                    "{} {}    {}",
+                    if hall.editing_target { "▶" } else { " " },
+                    if hall.tab == 2 {
+                        "角色名 / 会名"
+                    } else {
+                        "角色名 / 线号"
+                    },
+                    tail(&shown, 11)
+                )
+            }
+            Part::Entry => {
+                let shown = if !hall.editing_target && !hall.preedit.is_empty() {
+                    format!("{}{}", hall.text, hall.preedit)
                 } else {
-                    BUTTONS[hall.channel]
-                },
-                tail(&hall.text, 16)
-            ),
+                    hall.text.clone()
+                };
+                format!(
+                    "{} {}   {}",
+                    if hall.editing_target { " " } else { "▶" },
+                    if hall.tab == 4 {
+                        "参数"
+                    } else if hall.channel == 5 {
+                        "信息只读"
+                    } else if hall.channel == 4 {
+                        "公会"
+                    } else {
+                        BUTTONS[hall.channel]
+                    },
+                    tail(&shown, 16)
+                )
+            }
             Part::Action(i) => {
                 if let Some(mut bg) = bg {
                     bg.0 = if (i == hall.tab + 16
@@ -873,5 +958,139 @@ mod tests {
             matches!(&net.operations[..],[Operation::Social(Social::Say(Channel::Direct(to),msg))] if to=="行者"&&msg=="wasd")
         );
         assert!(hall.text.is_empty());
+    }
+
+    #[test]
+    fn hall_ime_survives_text_input_plugin_and_handles_chinese_and_shortcuts() {
+        use bevy::{
+            input::{ButtonState, InputPlugin, keyboard::Key},
+            input_focus::{InputDispatchPlugin, InputFocusPlugin},
+            window::PrimaryWindow,
+        };
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::time::TimePlugin,
+            InputPlugin,
+            InputFocusPlugin,
+            InputDispatchPlugin,
+            bevy::clipboard::ClipboardPlugin,
+            bevy::ui_widgets::TextInputPlugin,
+        ))
+        .init_resource::<bevy::ui::UiScale>()
+        .init_resource::<bevy::picking::events::PointerState>()
+        .init_resource::<crate::settings::Menu>()
+        .init_resource::<crate::panels::Panels>()
+        .add_message::<Ime>()
+        .add_message::<bevy::picking::events::PointerRelease>()
+        .configure_sets(
+            PreUpdate,
+            bevy::ui::UiSystems::Focus.after(bevy::input::InputSystems),
+        );
+        let mut net = Network {
+            epoch: 1,
+            ..default()
+        };
+        net.social.line = 1;
+        app.insert_resource(net);
+        app.insert_resource(Hall {
+            channel: 1,
+            open: true,
+            ..default()
+        });
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        app.world_mut().spawn((LocalPlayer, Visit::default()));
+        app.add_systems(
+            PreUpdate,
+            input
+                .after(bevy::ui::UiSystems::Focus)
+                .after(bevy::ui_widgets::ImeSystems::HandleEvents),
+        );
+
+        app.update();
+        assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+
+        app.world_mut().write_message(Ime::Preedit {
+            window,
+            value: "qing".into(),
+            cursor: Some((4, 4)),
+        });
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        assert!(app.world().resource::<Hall>().open);
+        assert_eq!(app.world().resource::<Hall>().preedit, "qing");
+
+        app.world_mut().write_message(Ime::Commit {
+            window,
+            value: "青墨剑客\r\n".into(),
+        });
+        app.update();
+        assert_eq!(app.world().resource::<Hall>().text, "青墨剑客");
+        assert!(app.world().resource::<Hall>().preedit.is_empty());
+
+        let clipboard_ok = app
+            .world_mut()
+            .resource_mut::<bevy::clipboard::Clipboard>()
+            .set_text("　萧晚照\r\n")
+            .is_ok();
+        let (mod_code, mod_key) = if cfg!(target_os = "macos") {
+            (KeyCode::SuperLeft, Key::Super)
+        } else {
+            (KeyCode::ControlLeft, Key::Control)
+        };
+        app.world_mut().write_message(KeyboardInput {
+            key_code: mod_code,
+            logical_key: mod_key.clone(),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyV,
+            logical_key: Key::Character("v".into()),
+            state: ButtonState::Pressed,
+            text: Some("v".into()),
+            repeat: false,
+            window,
+        });
+        app.update();
+        let expected = if clipboard_ok {
+            "青墨剑客　萧晚照"
+        } else {
+            "青墨剑客"
+        };
+        assert_eq!(app.world().resource::<Hall>().text, expected);
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: mod_code,
+            logical_key: mod_key,
+            state: ButtonState::Released,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        assert!(!app.world().resource::<Hall>().open);
+        assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
     }
 }

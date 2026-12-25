@@ -26,23 +26,40 @@ pub fn install(app: &mut App) {
 
 pub use game_core::validate_name;
 
-fn suggestion(current: &str, saved: Option<&str>, seed: usize) -> &'static str {
-    const NAMES: [&str; 10] = [
-        "沈听澜",
-        "叶知秋",
-        "柳青川",
-        "陆行舟",
-        "萧晚照",
-        "苏枕月",
-        "林见山",
-        "顾长风",
-        "谢微雨",
-        "温岚",
-    ];
-    let choices = NAMES
+const NAMES: [&str; 10] = [
+    "沈听澜",
+    "叶知秋",
+    "柳青川",
+    "陆行舟",
+    "萧晚照",
+    "苏枕月",
+    "林见山",
+    "顾长风",
+    "谢微雨",
+    "温岚",
+];
+
+pub(crate) fn suggestion_excluding(current: &str, taken: &[&str], seed: usize) -> &'static str {
+    let trimmed = current.trim();
+    let mut choices = NAMES
         .into_iter()
-        .filter(|&name| name != current.trim() && Some(name) != saved);
-    choices.clone().nth(seed % choices.count()).unwrap()
+        .filter(|&name| name != trimmed && !taken.contains(&name));
+    let count = choices.clone().count();
+    if count == 0 {
+        return NAMES[seed % NAMES.len()];
+    }
+    choices.nth(seed % count).unwrap()
+}
+
+pub(crate) fn suggestion(current: &str, saved: Option<&str>, seed: usize) -> &'static str {
+    match saved {
+        Some(name) => suggestion_excluding(current, &[name], seed),
+        None => suggestion_excluding(current, &[], seed),
+    }
+}
+
+pub(crate) fn strip_controls(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_control()).collect()
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -225,8 +242,14 @@ fn interact(
     }
     if state.mode.editing() && state.quit_from.is_none() {
         let value = text.value().to_string();
-        if value != state.draft {
-            state.draft = value;
+        let clean = strip_controls(&value);
+        if clean != value {
+            text.clear();
+            text.editor_mut().set_text(&clean);
+            text.queue_edit(TextEdit::TextEnd(false));
+        }
+        if clean != state.draft {
+            state.draft = clean;
             state.error = None;
         }
     }
@@ -337,6 +360,14 @@ mod tests {
             assert!(!["叶知秋", "柳青川"].contains(&suggested));
             assert!(validate_name(suggested).is_ok());
         }
+        assert!(validate_name(suggestion_excluding("沈听澜", &NAMES, 3)).is_ok());
+    }
+
+    #[test]
+    fn strip_controls_removes_pasted_newlines_and_tabs() {
+        assert_eq!(strip_controls("萧晚照\r\n\t"), "萧晚照");
+        assert_eq!(strip_controls("青\n墨\r剑客\0"), "青墨剑客");
+        assert_eq!(strip_controls("Ab 12"), "Ab 12");
     }
 
     #[test]

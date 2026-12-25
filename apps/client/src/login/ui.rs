@@ -182,6 +182,18 @@ pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource, brand: &
     ));
 }
 
+pub(crate) fn brand_font(fonts: &mut Assets<Font>, fallback: &FontSource) -> FontSource {
+    let paths = [
+        "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+        "C:/Windows/Fonts/georgiab.ttf",
+    ];
+    paths
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .map(|data| FontSource::Handle(fonts.add(Font::from_bytes(data))))
+        .unwrap_or_else(|| fallback.clone())
+}
+
 pub(super) fn spawn(
     mut cmd: Commands,
     mut fonts: ResMut<Assets<Font>>,
@@ -193,18 +205,8 @@ pub(super) fn spawn(
 ) {
     login.sync(&session);
     let body = FontSource::Handle(ink.body.clone());
-    let mut load = |paths: &[&str]| {
-        paths
-            .iter()
-            .find_map(|path| std::fs::read(path).ok())
-            .map(|data| FontSource::Handle(fonts.add(Font::from_bytes(data))))
-            .unwrap_or_else(|| body.clone())
-    };
     let serif = FontSource::Handle(ink.serif.clone());
-    let brand = load(&[
-        "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
-        "C:/Windows/Fonts/georgiab.ttf",
-    ]);
+    let brand = brand_font(&mut fonts, &body);
     let full = || Node {
         position_type: PositionType::Absolute,
         width: percent(100),
