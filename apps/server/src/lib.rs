@@ -225,7 +225,8 @@ async fn connected(
                     if bytes.len()>protocol::MAX_FRAME || !matches!(timeout(Duration::from_secs(2),socket.send(Message::Binary(bytes.into()))).await,Ok(Ok(()))){return Err(ErrorCode::Unavailable);}
                     continue;
                 }
-                let reply=Reply::Frame{epoch:frame.epoch,tick:frame.tick,ack:frame.ack,data:if delta{let patch=protocol::world::delta(&baseline,&frame.data);baseline.clone_from(&frame.data);patch}else if compact{protocol::world::compact(&frame.data)}else{frame.data.clone()}};
+                let data=frame.legacy();
+                let reply=Reply::Frame{epoch:frame.epoch,tick:frame.tick,ack:frame.ack,data:if delta{let patch=protocol::world::delta(&baseline,&data);baseline=data;patch}else if compact{protocol::world::compact(&data)}else{data}};
                 metrics::compression(start);
                 reply
             }

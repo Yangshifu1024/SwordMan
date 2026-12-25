@@ -362,7 +362,6 @@ impl Realm {
         }
         let world = self.app.world();
         // Encode the crowd once per occupied scene, independent of viewer count.
-        use base64::Engine;
         let mut groups = BTreeMap::<Scene, Vec<_>>::new();
         for p in self.players.values() {
             let e = world.entity(p.entity);
@@ -385,15 +384,16 @@ impl Realm {
         // Adjacent 48 m cells cover the visible neighbourhood, including
         // observers standing at the edge. Co-located players share all peers.
         let previous = std::mem::take(&mut self.blocks);
-        let mut packed = BTreeMap::new();
+
         for (&scene, group) in &groups {
             if group.len() <= 6 {
                 continue;
             }
+            let mut audiences = BTreeMap::new();
             for player in group {
                 let (x, z) = cell(player.2);
                 let key = (scene, x, z);
-                if packed.contains_key(&key) {
+                if self.blocks.contains_key(&key) {
                     continue;
                 }
                 let peers: Vec<_> = group
@@ -403,15 +403,20 @@ impl Realm {
                         x.abs_diff(i) <= 1 && z.abs_diff(j) <= 1
                     })
                     .collect();
-                let raw = serde_json::to_string(&peers)?;
-                let block = std::sync::Arc::new(protocol::stream::Block::new(
-                    raw,
-                    previous.get(&key).map(AsRef::as_ref),
-                ));
-                packed.insert(
-                    key,
-                    base64::engine::general_purpose::STANDARD.encode(&block.full),
-                );
+                let ids: Vec<_> = peers.iter().map(|p| p.0.0).collect();
+                let block = match audiences.entry(ids) {
+                    std::collections::btree_map::Entry::Occupied(e) => {
+                        std::sync::Arc::clone(e.get())
+                    }
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        let raw = serde_json::to_string(&peers)?;
+                        e.insert(std::sync::Arc::new(protocol::stream::Block::new(
+                            raw,
+                            previous.get(&key).map(AsRef::as_ref),
+                        )))
+                        .clone()
+                    }
+                };
                 self.blocks.insert(key, block);
             }
         }
@@ -440,16 +445,6 @@ impl Realm {
             let mobs = &world.resource::<Arenas>().get(scene).mobs;
             let (x, z) = cell(h);
             let key = (scene, x, z);
-            let nearby = if let Some(block) = packed.get(&key) {
-                serde_json::Value::String(block.clone())
-            } else {
-                serde_json::to_value(
-                    groups[&scene]
-                        .iter()
-                        .filter(|x| x.0 != c.id)
-                        .collect::<Vec<_>>(),
-                )?
-            };
             let visible: Vec<_> = mobs
                 .iter()
                 .filter(|m| {
@@ -486,15 +481,22 @@ impl Realm {
             let durable = serde_json::to_string(&record)?;
             record.profile.safe = safe;
             record.profile.bag.rng = 0;
-            let data = serde_json::to_string(&(
-                &record.profile,
-                v,
-                h,
-                log,
-                nearby,
-                visible,
-                &player.social,
-            ))?;
+            // Build the array in parts, recording the exact byte offset. This
+            // avoids copying and searching a base64 crowd string per recipient.
+            let mut data = serde_json::to_string(&(&record.profile, v, h, log))?;
+            data.pop();
+            data.push(',');
+            let block = if let Some(shared) = self.blocks.get(&key) {
+                let pos = data.len();
+                data.push_str("[]");
+                Some((pos, 2, shared.clone()))
+            } else {
+                let peers: Vec<_> = groups[&scene].iter().filter(|x| x.0 != c.id).collect();
+                data.push_str(&serde_json::to_string(&peers)?);
+                None
+            };
+            data.push(',');
+            data.push_str(&serde_json::to_string(&(visible, &player.social))?[1..]);
             frames.push(Report {
                 actor,
                 epoch: player.binding.epoch,
@@ -502,10 +504,7 @@ impl Realm {
                 ack: player.binding.accepted,
                 saved,
                 durable,
-                block: packed.get(&key).map(|b| {
-                    let pos = data.find(b).expect("base64 is JSON safe");
-                    (pos - 1, b.len() + 2, self.blocks[&key].clone())
-                }),
+                block,
                 data,
             });
         }

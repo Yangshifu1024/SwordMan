@@ -118,6 +118,8 @@ fn blade_part(name: &str) -> bool {
 struct Wardrobe {
     pieces: HashMap<(Slot, u16, bool), Vec<Piece>>,
     enamel: Option<Handle<StandardMaterial>>,
+    trophies: HashMap<(Slot, crate::endgame::Honor), Option<Handle<Mesh>>>,
+    trophy_surface: Option<Handle<StandardMaterial>>,
 }
 
 struct Piece {
@@ -135,7 +137,7 @@ impl Wardrobe {
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) -> &[Piece] {
-        let Self { pieces, enamel } = self;
+        let Self { pieces, enamel, .. } = self;
         pieces.entry((slot, step, tassel)).or_insert_with(|| {
             let mut pieces = Vec::new();
             if slot == Slot::Aura && step > 0 {
@@ -180,6 +182,8 @@ impl Wardrobe {
 
 #[derive(Component)]
 struct Worn {
+    // A socket is a child of exactly one model for its entire lifetime.
+    peer: Option<Entity>,
     honor: Option<crate::endgame::Honor>,
     step: u16,
     tassel: bool,
@@ -222,13 +226,14 @@ fn equip(
         .and_then(|s| s.ledger().ornament)
         .or_else(|| net.as_ref()?.ledger.ornament);
     for (id, &slot, mut transform, parent, old, layer) in &mut slots {
-        let peer = if peers.is_empty() {
-            None
-        } else {
-            parents
+        let owner = match old {
+            Some(worn) => worn.peer,
+            None if !peers.is_empty() => parents
                 .iter_ancestors(id)
-                .find_map(|owner| peers.get(owner).ok())
+                .find(|&root| peers.contains(root)),
+            None => None,
         };
+        let peer = owner.and_then(|id| peers.get(id).ok());
         let (progress, tassel, honor) = match peer {
             Some(other) => (&other.progress, other.tassel, other.ornament),
             None => (local, bag.unlocked.contains(&Product::Tassel), honor),
@@ -279,21 +284,32 @@ fn equip(
             }
             extras.push(entity.id());
         }
-        if let Some(mesh) = honor.and_then(|h| trophy(slot, h)) {
-            let mut part = cmd.spawn((
-                ChildOf(id),
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(materials.add(StandardMaterial {
-                    perceptual_roughness: 0.42,
-                    ..default()
-                })),
-            ));
+        // Trophy geometry depends only on the socket and honor. Keep
+        // transforms and layers per instance, but share GPU asset handles.
+        if let Some(h) = honor
+            && let Some(mesh) = wardrobe
+                .trophies
+                .entry((slot, h))
+                .or_insert_with(|| trophy(slot, h).map(|m| meshes.add(m)))
+                .clone()
+        {
+            let material = wardrobe
+                .trophy_surface
+                .get_or_insert_with(|| {
+                    materials.add(StandardMaterial {
+                        perceptual_roughness: 0.42,
+                        ..default()
+                    })
+                })
+                .clone();
+            let mut part = cmd.spawn((ChildOf(id), Mesh3d(mesh), MeshMaterial3d(material)));
             if let Some(layer) = layer {
                 part.insert(layer.clone());
             }
             extras.push(part.id());
         }
         cmd.entity(id).insert(Worn {
+            peer: owner,
             honor,
             step,
             tassel,

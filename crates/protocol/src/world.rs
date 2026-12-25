@@ -85,6 +85,15 @@ pub struct Settlement {
 /// WebSocket messages are ordered. Compute the patch against the last picture
 /// actually sent to this socket, never an intermediate watch-channel value.
 pub fn delta(previous: &str, current: &str) -> String {
+    difference(previous, current, false)
+}
+
+/// Shared crowd bytes are outside this patch. Even a long field update
+/// (monsters, journal, etc.) contains compressible JSON here.
+pub(crate) fn personal_delta(previous: &str, current: &str) -> String {
+    difference(previous, current, true)
+}
+fn difference(previous: &str, current: &str, personal: bool) -> String {
     if previous.is_empty() {
         return compact(current);
     }
@@ -111,7 +120,7 @@ pub fn delta(previous: &str, current: &str) -> String {
     let diff = &current[start..current.len() - end];
     // Large changes typically include a shared, already compressed crowd.
     // Avoid recompressing that block for every recipient on the async runtime.
-    let body = if !(256..4096).contains(&diff.len()) {
+    let body = if diff.len() < 256 || (!personal && diff.len() >= 4096) {
         format!("={diff}")
     } else {
         compact(&format!("={diff}"))
@@ -153,4 +162,14 @@ fn ordered_patches_are_utf8_safe() {
     }
     assert_eq!(restore(&old, "+1:0:=x".into()), None);
     assert_eq!(restore(&old, "+0:999999:=x".into()), None);
+}
+
+#[test]
+fn long_field_changes_are_compressed_only_for_separated_streams() {
+    let header = "战斗".repeat(20);
+    let before = format!("{header}A{}", "旧值".repeat(1200));
+    let after = format!("{header}B{}", "新值".repeat(1200));
+    let wire = personal_delta(&before, &after);
+    assert!(wire.len() < delta(&before, &after).len());
+    assert_eq!(restore(&before, wire).unwrap(), after);
 }

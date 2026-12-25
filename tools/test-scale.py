@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import secrets
+import random
 import statistics
 import struct
 import time
@@ -48,7 +49,42 @@ def reconstruct(previous,mode,body):
     return bytes(out)
 
 
-async def main(port, hold, limit, scenario, legacy):
+async def delayed_frames(ws, delay):
+    # Schedule arrival independently of consumption. Sleeping once per frame
+    # would incorrectly cap the simulated packet rate at 1 / delay.
+    queue = asyncio.Queue(maxsize=32)
+
+    async def produce():
+        async for frame in ws:
+            await queue.put((time.monotonic() + delay(), frame))
+        await queue.put((0, None))
+
+    async with asyncio.TaskGroup() as group:
+        task = group.create_task(produce())
+        try:
+            while True:
+                deadline, frame = await queue.get()
+                if frame is None:
+                    break
+                await asyncio.sleep(max(0, deadline - time.monotonic()))
+                yield frame
+        finally:
+            task.cancel()
+
+
+async def delayed_send(ws, message, delay):
+    await asyncio.sleep(delay)
+    await ws.send_json(message)
+
+
+async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
+    randomizer = random.Random(186)
+
+    def delay():
+        return (rtt_ms/2 + randomizer.uniform(-jitter_ms, jitter_ms)) / 1000
+
+    if rtt_ms:
+        print("artificial RTT ms", rtt_ms, "one-way jitter +/- ms", jitter_ms)
     root = f'http://127.0.0.1:{port}'
     run = secrets.token_hex(2)
     users, sockets, lines, timings, sent = [], [], {}, {}, {}
@@ -81,7 +117,8 @@ async def main(port, hold, limit, scenario, legacy):
             peers=b''
             prev = b''
             try:
-                async for msg in ws:
+                stream = delayed_frames(ws, delay) if rtt_ms else ws
+                async for msg in stream:
                     if msg.type==aiohttp.WSMsgType.BINARY:
                         total+=len(msg.data)
                         magic,epoch,tick,ack,pos,size,mode=struct.unpack_from("<4sIQIIIB",msg.data)
@@ -203,6 +240,7 @@ async def main(port, hold, limit, scenario, legacy):
                     seq+=1
                     timings.clear()
                     sent.clear()
+                    scheduled = []
                     for i,(ws,epoch,_) in enumerate(sockets):
                         axis = [(1,0,-1,0)[(seq-1)%4],
                                 int(scenario=="field" and time.monotonic()-started<3)]
@@ -215,9 +253,15 @@ async def main(port, hold, limit, scenario, legacy):
                             dz = home_z + (i//11-4)*1.0 - z
                             axis = [int(d>.8)-int(d<-.8) for d in (dx,dz)]
                         sent[i]=time.monotonic()
-                        await ws.send_json(dict(kind='Intent',version=1,epoch=epoch,sequence=seq,
-                                                axis=axis,pressed=int(scenario=="field"),held=int(scenario=="field"),
-                                                jump=False,medicine=False))
+                        message = dict(kind="Intent",version=1,epoch=epoch,sequence=seq,
+                                       axis=axis,pressed=int(scenario=="field"),held=int(scenario=="field"),
+                                       jump=False,medicine=False)
+                        if rtt_ms:
+                            scheduled.append(delayed_send(ws,message,delay()))
+                        else:
+                            await ws.send_json(message)
+                    if scheduled:
+                        await asyncio.gather(*scheduled)
                     await wait(timings,n)
                     samples.extend(timings.values())
                     await asyncio.sleep(.2)
@@ -231,7 +275,8 @@ async def main(port, hold, limit, scenario, legacy):
                     print("first socket crowd samples/min/max",len(counts),min(counts),max(counts))
                 if scenario=="crowd":
                     print("distinct positions",len({(round(x,1),round(z,1)) for x,z in positions.values()}))
-                if not legacy and scenario in ("town","crowd") and limit==100:
+                if not legacy and scenario in ("town","crowd","field") and limit==100:
+                    assert len(set(lines.values())) == 1, Counter(lines.values())
                     assert counts and min(counts)==100 and max(counts)==100, counts
                     print("verified full crowd",visible)
                 samples.sort()
@@ -256,7 +301,11 @@ if __name__=='__main__':
     parser.add_argument("limit",type=int,choices=(99,100,500,1000,2000),nargs="?",default=100)
     parser.add_argument("--scenario",choices=("town","spread","field","crowd"),default="town")
     parser.add_argument("--legacy", action="store_true", help="use EnterDelta instead of binary")
+    parser.add_argument("--rtt-ms", type=int, default=0, help="extra round trip for measured inputs and frames")
+    parser.add_argument("--jitter-ms", type=int, default=0, help="one-way uniform jitter amplitude")
     args=parser.parse_args()
+    if not 0 <= args.jitter_ms <= args.rtt_ms / 2:
+        parser.error("jitter must be between zero and half the RTT")
     if args.scenario=="crowd" and args.limit not in (99,100):
         parser.error("crowd requires 99 or 100 connections")
     if args.limit!=100 and args.scenario in ("field","spread"):

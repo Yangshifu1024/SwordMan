@@ -110,8 +110,9 @@ pub(crate) struct Rig {
 struct SharedGraph(Option<(Handle<AnimationGraph>, [Layer; 2])>);
 #[derive(Clone)]
 struct Layer {
-    clips: Vec<AnimationNodeIndex>,
+    clips: std::sync::Arc<[AnimationNodeIndex]>,
     weights: Vec<f32>,
+    current: usize,
 }
 
 #[derive(Component)]
@@ -273,7 +274,11 @@ fn bind(
                     .collect();
                 let mut weights = vec![0.; clips.len()];
                 weights[0] = 1.;
-                Layer { clips, weights }
+                Layer {
+                    clips: clips.into(),
+                    weights,
+                    current: 0,
+                }
             });
             (graphs.add(graph), layers)
         })
@@ -309,7 +314,8 @@ fn pose(
         } else {
             fixed.overstep_fraction()
         };
-        model.translation = hero.display_feet(alpha);
+        let mut next = *model;
+        next.translation = hero.display_feet(alpha);
         // A slight side-on guard keeps the blade visible when running along the view axis.
         let guard_angle = 0.36 * hero.yaw.sin().powi(6);
         let flip = hero.flip_at(alpha);
@@ -320,9 +326,9 @@ fn pose(
         } else {
             hero.yaw - guard_angle
         };
-        model.rotation = Quat::from_rotation_y(yaw);
+        next.rotation = Quat::from_rotation_y(yaw);
         if hero.combat.life == 0 {
-            model.rotation *= Quat::from_rotation_z(-1.32);
+            next.rotation *= Quat::from_rotation_z(-1.32);
         } else if let Some(frame) = flip {
             // Rotate the entire rig (including both hands and the equipped sword)
             // about the capsule centre. Local +X is forward, +Y is up.
@@ -331,10 +337,11 @@ fn pose(
             let guard = guard_angle * (2. * t - 1.).powi(6);
             let rotation = Quat::from_rotation_y(hero.yaw - guard) * Quat::from_rotation_z(turn);
             let pivot = Vec3::Y * HALF_HEIGHT;
-            model.rotation = rotation;
-            model.translation += pivot - rotation * pivot;
+            next.rotation = rotation;
+            next.translation += pivot - rotation * pivot;
         }
 
+        model.set_if_neq(next);
         let (clip, frame) = if hero.recall.ticks > 0 {
             // Retain the two-handed guard from the rising sword's preparation.
             // Ease into the pose, breathe, then raise the head on the final beat.
@@ -388,8 +395,16 @@ fn pose(
             } else {
                 1. - (-time.delta_secs() * if clip >= 4 { 65. } else { 26. }).exp()
             };
-            let Layer { clips, weights } = layer;
+            let previous = std::mem::replace(&mut layer.current, clip);
+            let Layer { clips, weights, .. } = layer;
             for (i, (&node, weight)) in clips.iter().zip(weights.iter_mut()).enumerate() {
+                // Inactive clips have already been stopped. Keep the exact
+                // residual weight for the next transition but avoid redundant
+                // AnimationPlayer hash table removals.
+                if i != clip && i != previous && *weight == 0. {
+                    continue;
+                }
+                let was_active = i == previous || *weight > 0.001;
                 *weight *= 1. - blend;
                 if i == clip {
                     *weight += blend;
@@ -400,7 +415,7 @@ fn pose(
                         .set_weight(*weight);
                 } else if *weight > 0.001 {
                     player.play(node).pause().set_weight(*weight);
-                } else {
+                } else if was_active {
                     player.stop(node);
                 }
             }

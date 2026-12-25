@@ -89,7 +89,7 @@ enum Event {
 #[derive(Default)]
 struct Transport {
     epoch: u32,
-    frame: String,
+    frame: Option<Box<crate::multiplayer::Snapshot>>,
     pending: Vec<String>,
     leave: bool,
 }
@@ -100,9 +100,9 @@ impl Bridge {
     pub fn leave(&self) {
         self.0.lock().unwrap().leave = true;
     }
-    pub fn frame(&self) -> (u32, String) {
+    pub fn frame(&self) -> (u32, Option<Box<crate::multiplayer::Snapshot>>) {
         let mut t = self.0.lock().unwrap();
-        (t.epoch, std::mem::take(&mut t.frame))
+        (t.epoch, t.frame.take())
     }
     pub fn send(&self, msg: String) {
         let mut t = self.0.lock().unwrap();
@@ -203,8 +203,9 @@ impl Api {
             MaybeTlsStream::Rustls(t) => &t.sock,
             _ => return Err("不支持的连接".into()),
         };
+        stream.set_nodelay(true).map_err(|_| "连接错误")?;
         stream
-            .set_read_timeout(Some(Duration::from_millis(8)))
+            .set_read_timeout(Some(Duration::from_millis(4)))
             .map_err(|_| "连接错误")?;
         stream
             .set_write_timeout(Some(Duration::from_secs(3)))
@@ -234,12 +235,24 @@ impl Api {
                     }
                     let data = link.take_frame();
                     if !data.is_empty() {
+                        // Decode on the transport thread, outside the critical
+                        // section. Only the newest complete picture crosses into ECS.
+                        let parsed =
+                            match serde_json::from_str::<crate::multiplayer::Snapshot>(&data) {
+                                Ok(frame) => Box::new(frame),
+                                Err(e) => {
+                                    error!("World frame rejected: {e}");
+                                    continue;
+                                }
+                            };
                         let mut t = leave.lock().unwrap();
                         if t.epoch == 0 {
                             out.send(Event::Connected).map_err(|_| closed)?;
                         }
                         t.epoch = link.epoch;
-                        t.frame = data;
+                        let obsolete = t.frame.replace(parsed);
+                        drop(t);
+                        drop(obsolete);
                     }
                 }
                 Ok(Message::Close(_)) => return Err(closed.into()),

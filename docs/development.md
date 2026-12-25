@@ -6,7 +6,7 @@
 
 ## 桌面联网版
 
-在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](m18-6-performance.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](m18-6-fgh.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
 
 ## 从源码启动
 

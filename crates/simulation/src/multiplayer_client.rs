@@ -150,7 +150,7 @@ fn receive(
     assets: Res<AssetServer>,
     ink: Res<crate::hud::Ink>,
 ) {
-    let (epoch, wire) = link.frame();
+    let (epoch, frame) = link.frame();
     if net.epoch != epoch {
         *net = Network { epoch, ..default() };
         *travel = default();
@@ -164,17 +164,10 @@ fn receive(
         }
         return;
     }
-    if wire.is_empty() {
+    let Some(frame) = frame else {
         return;
-    }
-    let (profile, mut visit, mut hero, journal, nearby, mobs, social) =
-        match serde_json::from_str::<Snapshot>(&wire) {
-            Ok(value) => value,
-            Err(e) => {
-                error!("World frame rejected: {e}");
-                return;
-            }
-        };
+    };
+    let (profile, mut visit, mut hero, journal, nearby, mobs, social) = *frame;
     let Some(nearby) = nearby.unpack(profile.id) else {
         return;
     };
@@ -261,7 +254,7 @@ fn receive(
             && let Ok((_, mut other)) = others.get_mut(entity)
         {
             if same_line {
-                next.hero.reconcile(&other.hero);
+                next.hero.reconcile_peer(&other.hero);
             }
             *other = next;
             continue;
@@ -278,6 +271,8 @@ fn receive(
             Pickable::IGNORE,
             Node {
                 position_type: PositionType::Absolute,
+                left: px(0.),
+                top: px(0.),
                 width: px(132),
                 ..default()
             },
@@ -290,25 +285,25 @@ fn receive(
 fn labels(
     mut cmd: Commands,
     people: Query<&Other>,
-    mut labels: Query<(Entity, &Label, &mut Node)>,
+    mut labels: Query<(Entity, &Label, &mut Node, &mut UiTransform)>,
     camera: Single<(&Camera, &GlobalTransform), With<crate::view::WorldCamera>>,
     visit: Single<&Visit, With<LocalPlayer>>,
 ) {
-    for (e, id, mut node) in &mut labels {
+    let project = crate::nameplates::projector(camera.0, camera.1);
+    for (e, id, mut node, mut offset) in &mut labels {
         let Ok(peer) = people.get(id.0) else {
             cmd.entity(e).despawn();
             continue;
         };
         let point = peer.hero.display_feet(1.) + Vec3::Y * 2.2;
         if !visit.map
-            && let Ok(pos) = camera.0.world_to_viewport(camera.1, point)
+            && let Some(pos) = project(point)
         {
-            let left = px(pos.x - 66.);
-            let top = px(pos.y - 18.);
-            if (node.display, node.left, node.top) != (Display::Flex, left, top) {
+            // Preserve absolute anchoring without invalidating UI layout
+            // for every moving nameplate on every render frame.
+            offset.set_if_neq(UiTransform::from_xy(px(pos.x - 66.), px(pos.y - 18.)));
+            if node.display != Display::Flex {
                 node.display = Display::Flex;
-                node.left = left;
-                node.top = top;
             }
         } else if node.display != Display::None {
             node.display = Display::None;

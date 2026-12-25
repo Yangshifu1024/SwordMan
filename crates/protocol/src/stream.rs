@@ -3,56 +3,89 @@
 //! A skipped watch update or cell transfer always gets a complete peer block.
 use crate::{
     MAX_FRAME,
-    world::{Update, delta, restore},
+    world::{Update, personal_delta, restore},
 };
 use miniz_oxide::{deflate::compress_to_vec, inflate::decompress_to_vec_with_limit};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
 pub struct Block {
     id: u64,
     from: u64,
-    pub raw: String,
-    pub full: Vec<u8>,
-    patch: Option<Vec<u8>>,
+    raw: Arc<str>,
+    previous: Option<Arc<str>>,
+    full: OnceLock<Vec<u8>>,
+    patch: OnceLock<Option<Vec<u8>>>,
+    legacy: OnceLock<String>,
 }
 
 impl Block {
+    // Retain only the preceding raw bytes, never a chain of blocks. Compression
+    // happens on demand on a socket thread, once per distinct audience.
     pub fn new(raw: String, old: Option<&Self>) -> Self {
-        let full = compress_to_vec(raw.as_bytes(), 1);
-        let patch = old.and_then(|prev| {
-            if prev.raw == raw {
-                return Some(Vec::new());
-            }
-            // Comma-terminated spans are lossless even inside quoted UTF-8.
-            // Changed membership or shape falls back to a full block.
-            let mut prior = prev.raw.split_inclusive(',');
-            let mut out = Vec::new();
-            let mut offset = 0;
-            for part in raw.split_inclusive(',') {
-                let before = prior.next()?;
-                if before != part {
-                    for x in [offset, before.len(), part.len()] {
-                        out.extend_from_slice(&(x as u32).to_le_bytes());
-                    }
-                    out.extend_from_slice(part.as_bytes());
-                }
-                offset += before.len();
-            }
-            if prior.next().is_some() {
-                return None;
-            }
-            let packed = compress_to_vec(&out, 1);
-            (out.len() <= MAX_FRAME && packed.len() < full.len()).then_some(packed)
-        });
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             from: old.map_or(0, |o| o.id),
-            raw,
-            full,
-            patch,
+            previous: old.map(|o| o.raw.clone()),
+            raw: raw.into(),
+            full: OnceLock::new(),
+            patch: OnceLock::new(),
+            legacy: OnceLock::new(),
         }
+    }
+    fn full(&self) -> &[u8] {
+        self.full
+            .get_or_init(|| compress_to_vec(self.raw.as_bytes(), 4))
+    }
+    fn patch(&self) -> Option<&[u8]> {
+        self.patch
+            .get_or_init(|| {
+                let before = self.previous.as_deref()?;
+                let raw = &*self.raw;
+                if before == raw {
+                    return Some(Vec::new());
+                }
+                // Comma-terminated spans are lossless even inside quoted UTF-8.
+                // Changed membership or shape falls back to a full block.
+                let mut prior = before.split_inclusive(',');
+                let mut out = Vec::new();
+                let mut offset = 0;
+                for part in raw.split_inclusive(',') {
+                    let before = prior.next()?;
+                    if before != part {
+                        for x in [offset, before.len(), part.len()] {
+                            out.extend_from_slice(&(x as u32).to_le_bytes());
+                        }
+                        out.extend_from_slice(part.as_bytes());
+                    }
+                    offset += before.len();
+                }
+                if prior.next().is_some() {
+                    return None;
+                }
+                let packed = compress_to_vec(&out, 4);
+                (out.len() <= MAX_FRAME && packed.len() < self.full().len()).then_some(packed)
+            })
+            .as_deref()
+    }
+}
+
+impl Update {
+    pub fn legacy(&self) -> String {
+        use base64::Engine;
+        let mut data = self.data.clone();
+        if let Some((at, len, block)) = &self.block {
+            let encoded = block.legacy.get_or_init(|| {
+                format!(
+                    "\"{}\"",
+                    base64::engine::general_purpose::STANDARD.encode(block.full())
+                )
+            });
+            data.replace_range(*at..at + len, encoded);
+        }
+        data
     }
 }
 #[derive(Default)]
@@ -65,17 +98,17 @@ impl Encoder {
         let mut state = f.data.clone();
         let (at, mode, peers) = if let Some((pos, len, b)) = &f.block {
             state.replace_range(*pos..pos + len, "[]");
-            let patch = b.patch.as_deref().filter(|_| b.from == self.last);
+            let patch = if b.from == self.last { b.patch() } else { None };
             self.last = b.id;
             match patch {
                 Some(p) => (*pos, 2, p),
-                None => (*pos, 1, b.full.as_slice()),
+                None => (*pos, 1, b.full()),
             }
         } else {
             self.last = 0;
             (0, 0, &[][..])
         };
-        let body = delta(&self.personal, &state);
+        let body = personal_delta(&self.personal, &state);
         self.personal = state;
         let mut out = Vec::with_capacity(29 + body.len() + peers.len());
         out.extend_from_slice(b"SM01");
@@ -134,33 +167,39 @@ impl Decoder {
         let end = 29 + word(packet, 24)? as usize;
         let body = std::str::from_utf8(packet.get(29..end)?).ok()?;
         let state = restore(&self.personal, body.into())?;
-        let mut picture = state.clone();
+
         let tail = &packet[end..];
         let inflate = || decompress_to_vec_with_limit(tail, MAX_FRAME).ok();
-        let peers = match packet[28] {
-            0 if tail.is_empty() => String::new(),
-            1 => String::from_utf8(inflate()?).ok()?,
-            2 if !self.peers.is_empty() => {
-                if tail.is_empty() {
-                    self.peers.clone()
-                } else {
-                    apply(&self.peers, &inflate()?)?
-                }
-            }
+        // Borrow unchanged peers. Commit both baselines only after all
+        // boundaries and decompressed sizes have been validated.
+        let changed = match packet[28] {
+            0 if tail.is_empty() => Some(String::new()),
+            1 => Some(String::from_utf8(inflate()?).ok()?),
+            2 if !self.peers.is_empty() && tail.is_empty() => None,
+            2 if !self.peers.is_empty() => Some(apply(&self.peers, &inflate()?)?),
             _ => return None,
         };
-        if packet[28] != 0 {
-            if picture.get(at..at + 2)? != "[]"
+        let peers = changed.as_ref().unwrap_or(&self.peers);
+        let picture = if packet[28] == 0 {
+            state.clone()
+        } else {
+            if state.get(at..at + 2) != Some("[]")
                 || peers.is_empty()
-                || picture.len() + peers.len() - 2 > MAX_FRAME
+                || state.len() + peers.len() - 2 > MAX_FRAME
             {
                 return None;
             }
-            picture.replace_range(at..at + 2, &peers);
+            let mut out = String::with_capacity(state.len() + peers.len() - 2);
+            out.push_str(&state[..at]);
+            out.push_str(peers);
+            out.push_str(&state[at + 2..]);
+            out
+        };
+        if let Some(new) = changed {
+            self.peers = new;
         }
         self.tick = tick;
         self.personal = state;
-        self.peers = peers;
         Some((tick, picture))
     }
 }

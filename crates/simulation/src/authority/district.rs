@@ -589,6 +589,8 @@ mod tests {
         d.step((1..=101).map(join).collect()).unwrap();
         assert_eq!(d.lines[&1].players.len(), 100);
         assert_eq!(d.routes[&101], 2);
+        let mut encoder = protocol::stream::Encoder::default();
+        let mut decoder = protocol::stream::Decoder::default();
         let mut bytes = 0;
         let start = std::time::Instant::now();
         for i in 1..=30 {
@@ -611,11 +613,15 @@ mod tests {
             }
             assert_eq!(frames.len(), 101);
             let f = frames.iter().find(|x| x.actor == 1).unwrap();
-            bytes += f.data.len();
-            assert_eq!(crate::multiplayer::peer_count(&f.data), 99);
+            let wire = encoder.encode(f);
+            let (tick, picture) = decoder.decode(&wire, f.epoch).unwrap();
+            assert_eq!(tick, f.tick);
+            assert_eq!(crate::multiplayer::peer_count(&picture), 99);
+            bytes += f.legacy().len();
+            assert_eq!(crate::multiplayer::peer_count(&f.legacy()), 99);
             assert_eq!(
                 crate::multiplayer::peer_count(
-                    &frames.iter().find(|x| x.actor == 101).unwrap().data
+                    &frames.iter().find(|x| x.actor == 101).unwrap().legacy()
                 ),
                 0
             );

@@ -523,6 +523,7 @@ struct Motion {
     from: Vec3,
     visible: Vec3,
     age: f32,
+    span: f32,
 }
 impl Hero {
     pub(crate) fn display_feet(&self, alpha: f32) -> Vec3 {
@@ -541,7 +542,24 @@ impl Hero {
                 from,
                 visible: from,
                 age: 0.,
+                span: 0.05,
             });
+        }
+    }
+    /// Absorb irregular delivery on remote models only. Keep the local
+    /// response curve and all authoritative positions untouched. Never project
+    /// another player beyond the last confirmed point.
+    pub(crate) fn reconcile_peer(&mut self, old: &Self) {
+        self.reconcile(old);
+        if let (Some(previous), Some(next)) = (&old.presentation, &mut self.presentation)
+            && previous.age < 0.15
+            && self.combat.stop == 0
+            && self.combat.swing.is_none()
+        {
+            // Ignore sub-frame noise. A late picture widens the interpolation
+            // window, which decays back to one normal snapshot interval.
+            let late = (previous.age - 0.055).clamp(0., 0.025);
+            next.span = 0.05 + late.max((previous.span - 0.05) * 0.75);
         }
     }
     pub(crate) fn animate_network(&mut self, dt: f32, heading: Option<Vec2>) {
@@ -573,7 +591,7 @@ impl Hero {
                 .extend(0.)
                 .xzy();
         }
-        let t = (m.age * 20.).min(1.);
+        let t = (m.age / m.span).min(1.);
         m.visible = m.from.lerp(target + lead, t);
     }
 }
@@ -598,6 +616,32 @@ mod online_motion_tests {
         moved.center.x = 0.6;
         moved.reconcile(&next);
         assert!(moved.presentation.is_none());
+    }
+    #[test]
+    fn remote_jitter_stays_bounded_and_never_changes_authority() {
+        let mut prev = Hero::default();
+        for (i, dt) in [0.05, 0.08, 0.018, 0.095, 0.03, 0.20, 0.05]
+            .into_iter()
+            .enumerate()
+        {
+            let mut next = Hero::default();
+            next.center.x = (i + 1) as f32 * 0.2;
+            let state = serde_json::to_string(&next).unwrap();
+            next.reconcile_peer(&prev);
+            let span = next.presentation.as_ref().unwrap().span;
+            assert!((0.05..=0.075).contains(&span));
+            if i == 2 {
+                assert!(span > 0.05);
+            }
+            if i == 6 {
+                assert_eq!(span, 0.05);
+            }
+            next.animate_network(dt, None);
+            assert!(next.display_feet(1.).x >= prev.display_feet(1.).x);
+            assert!(next.display_feet(1.).x <= next.feet(1.).x);
+            assert_eq!(state, serde_json::to_string(&next).unwrap());
+            prev = next;
+        }
     }
     #[test]
     fn local_prediction_is_bounded_and_expires_on_a_stalled_connection() {

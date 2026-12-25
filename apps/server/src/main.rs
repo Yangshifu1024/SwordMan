@@ -1,3 +1,4 @@
+use axum::serve::{Listener, ListenerExt};
 use std::{env, io, net::SocketAddr};
 use tokio::net::TcpListener;
 
@@ -40,7 +41,12 @@ async fn main() -> io::Result<()> {
         return Ok(());
     }
     let app = server::application(db);
-    let listener = TcpListener::bind(addr).await?;
+    let listener = TcpListener::bind(addr).await?.tap_io(|socket| {
+        // An acknowledgement or control frame should not wait for the next snapshot.
+        if let Err(err) = socket.set_nodelay(true) {
+            eprintln!("TCP_NODELAY: {err}");
+        }
+    });
     println!("SwordMan listening on {}", listener.local_addr()?);
     axum::serve(listener, app)
         .with_graceful_shutdown(async {

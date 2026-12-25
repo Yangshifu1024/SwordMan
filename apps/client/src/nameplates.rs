@@ -154,7 +154,10 @@ fn plate_rect(label: Label, anchor: Vec2, screen: Vec2, unit: f32, dpi: f32) -> 
 
 // Mirror Camera::world_to_viewport in Bevy 0.20. Keep the affine and clip
 // transforms separate: pre-multiplying can move a rounded label by a pixel.
-fn projector(cam: &Camera, transform: &GlobalTransform) -> impl Fn(Vec3) -> Option<Vec2> {
+pub(crate) fn projector(
+    cam: &Camera,
+    transform: &GlobalTransform,
+) -> impl Fn(Vec3) -> Option<Vec2> {
     let viewport = cam.logical_viewport_rect();
     let view = transform.affine().inverse();
     let clip = cam.clip_from_view();

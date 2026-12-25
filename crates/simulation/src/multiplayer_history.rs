@@ -89,3 +89,56 @@ fn channel_buffers_never_duplicate_repeated_snapshots() {
     n.ingest(&s, &j);
     assert_eq!(n.logs[5].len(), 2);
 }
+
+#[test]
+fn hundred_swords_share_meshes_but_keep_independent_sockets() {
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>();
+    crate::outfit::install(&mut app);
+    app.world_mut()
+        .spawn((LocalPlayer, Progress::default(), Bag::default()));
+    let spawn = |app: &mut App, id| {
+        let root = app
+            .world_mut()
+            .spawn(Other {
+                id: CharacterId(id),
+                hero: Hero::default(),
+                progress: Progress::default(),
+                tassel: false,
+                ornament: Some(crate::endgame::Honor::Ink),
+            })
+            .id();
+        let mut cmd = app.world_mut().commands();
+        let sword = cmd.spawn((Transform::default(), ChildOf(root))).id();
+        crate::outfit::bind(
+            &mut cmd,
+            sword,
+            crate::character::School::Swordsman.definition().sword,
+        );
+        app.world_mut().flush();
+        root
+    };
+    let first = spawn(&mut app, 1);
+    let assets = |app: &App| {
+        (
+            app.world().resource::<Assets<Mesh>>().len(),
+            app.world().resource::<Assets<StandardMaterial>>().len(),
+        )
+    };
+    app.update();
+    let single = assets(&app);
+    assert!(single.0 > 0 && single.1 > 0);
+    let count = |app: &mut App| app.world_mut().query::<&Mesh3d>().iter(app.world()).count();
+    let pieces = count(&mut app);
+    for id in 2..=100 {
+        spawn(&mut app, id);
+    }
+    app.update();
+    assert_eq!(assets(&app), single);
+    assert_eq!(count(&mut app), 100 * pieces);
+    app.world_mut().get_mut::<Other>(first).unwrap().ornament = None;
+    app.update();
+    assert_eq!(count(&mut app), 100 * pieces - 1);
+}

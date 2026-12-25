@@ -64,7 +64,52 @@ impl Writer {
                         .is_none_or(|last| last.due(f, force || hosted.contains(&f.actor)))
             })
             .collect::<Vec<_>>();
-        if batch.is_empty() && change.ledger.is_none() {
+        if batch.is_empty()
+            && change.ledger.is_none()
+            && change.journal.is_empty()
+            && change.required.is_empty()
+        {
+            return Ok(Vec::new());
+        }
+        // Non-economic checkpoints need only one atomic statement. Lock in
+        // renewal order, keep the session fence and never rewrite balances.
+        if !batch.is_empty()
+            && change.ledger.is_none()
+            && change.journal.is_empty()
+            && change.required.is_empty()
+            && self.hosted == hosted
+            && batch.iter().all(|f| {
+                !hosted.contains(&f.actor)
+                    && self.last.get(&f.actor).is_some_and(|last| {
+                        last.epoch == f.epoch
+                            && last.saved.level == f.saved.level
+                            && last.saved.gold == f.saved.gold
+                            && last.saved.xp == f.saved.xp
+                    })
+            })
+        {
+            let written: BTreeSet<i64> = sqlx::query_scalar::<_,i64>(
+                "WITH active AS MATERIALIZED (
+                 SELECT c.id, b.profile FROM unnest($1::bigint[],$2::int[],$3::text[]) b(actor,epoch,profile)
+                 JOIN characters c ON c.id=b.actor AND c.epoch=b.epoch
+                 JOIN accounts a ON a.id=c.account AND a.enabled
+                 JOIN sessions s ON s.digest=c.controller AND s.account=c.account
+                 WHERE c.lease_until>now() AND s.expires>now() AND c.hosted_until IS NULL
+                 ORDER BY c.id FOR UPDATE OF c)
+                 UPDATE characters c SET world_state=active.profile, revision=c.revision+1, updated=now()
+                 FROM active WHERE c.id=active.id RETURNING c.id")
+                .bind(batch.iter().map(|p|p.actor as i64).collect::<Vec<_>>())
+                .bind(batch.iter().map(|p|p.epoch as i32).collect::<Vec<_>>())
+                .bind(batch.iter().map(|p|p.saved.profile.as_str()).collect::<Vec<_>>())
+                .fetch_all(db).await?.into_iter().collect();
+            for f in batch {
+                if written.contains(&(f.actor as i64)) {
+                    let last = self.last.get_mut(&f.actor).unwrap();
+                    last.tick = f.tick;
+                    last.saved.profile.clone_from(&f.saved.profile);
+                    last.durable.clone_from(&f.durable);
+                }
+            }
             return Ok(Vec::new());
         }
         let mut tx = db.begin().await?;
