@@ -1,23 +1,23 @@
 # <img src="assets/icon.png" alt="" width="48" height="48" align="absmiddle"> SwordMan
 
-一款离线单人武侠动作游戏。背上重剑「破晓」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后继续修炼巅峰。
+一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
 
-**[下载 v0.4.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.4.0)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.4.0.md)
+**[下载 v0.5.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.5.0)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.5.0.md)
 
-[官方网站](https://swordman.io/) · 当前公开版为离线单机版。开发中的桌面联网版支持账号登录、六个角色栏位与组队游玩，详见[联网指南](docs/online.md)。
+[官方网站](https://swordman.io/) · 默认进入离线单机模式，登录页右上角可切换「联网江湖」，支持账号登录、六个角色栏位、组队秘境、公会与城内交易，详见[联网指南](docs/online.md)。
 
 ![天阙城迎云驿，剑客与驿正苏澄](docs/world/m17/sky-town.png)
 
 ## 安装
 
-**从 v0.3.0 升级可沿用原角色。** 请先退出游戏，备份[角色与设置](#存档与备份)。回退旧版时使用升级前的副本，以免丢失天阙城的地点和委托记录。
+**从 v0.4.0 升级可沿用原单机角色。** 请先退出游戏，备份[角色与设置](#存档与备份)。回退旧版时使用升级前的副本，以免丢失问鼎挑战记录与新增设置。联网进度保存在服务器，与本机单机存档互不影响。
 
 | 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-windows-x86_64-setup.exe) |
-| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-macos-arm64.dmg) |
-| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-linux-amd64.deb) |
-| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.4.0/SwordMan-linux-x86_64.rpm) |
+| Windows x64 | [SwordMan-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.0/SwordMan-windows-x86_64-setup.exe) |
+| macOS Apple Silicon | [SwordMan-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.0/SwordMan-macos-arm64.dmg) |
+| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.0/SwordMan-linux-amd64.deb) |
+| Linux x86_64 · Fedora（RPM） | [SwordMan-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.5.0/SwordMan-linux-x86_64.rpm) |
 
 - **Windows**　运行安装程序，按向导完成安装，从开始菜单启动。安装程序尚未签名，系统可能提示无法验证发布者。可在系统的“已安装的应用”中卸载。
 - **macOS**　打开 DMG，将 `SwordMan.app` 拖到“应用程序”，推出磁盘映像后启动。升级时先退出旧版，再替换原应用。
@@ -44,7 +44,7 @@
 | Q / R | 使用快捷药、施展归燕诀回登记客栈。回城需站定 5 秒 |
 | M / Tab | 开关区域图，地图内按 Tab 切换山河舆图。演武场内按 Tab 回镇 |
 | B / H | 打开行囊、开启或停止野外挂机 |
-| C / P / G / T | 角色、武功、气功、委托 |
+| C / P / G / T / V | 角色、武功、气功、委托、问鼎（Lv.200 城内） |
 | Esc | 收起面板或地图，暂停游戏并打开设置 |
 
 动作条右侧的「拾取」和「归燕诀」都能点击。经验条下方是快捷栏，城内和野外的按钮顺序一致，键名随改键更新。
@@ -70,7 +70,7 @@
 
 ## 暂停和设置
 
-按 **Esc** 打开设置，可改键、调节音量和画质。选择「应用设置」后生效并保存，直接返回会放弃未应用的改动。桌面版默认高画质。若画面卡顿，可先降低阴影或关闭抗锯齿。[设置与退出方法](docs/playing.md#暂停和设置)
+按 **Esc** 打开设置，可改键、切换窗口化或全屏、调节音量和画质。选择「应用设置」后生效并保存，直接返回会放弃未应用的改动。桌面版默认高画质。若画面卡顿，可先降低阴影或关闭抗锯齿。[设置与退出方法](docs/playing.md#暂停和设置)
 
 ### 存档与备份
 
