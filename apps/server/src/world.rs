@@ -26,7 +26,9 @@ struct Batch {
     entries: Vec<(Sender, Arc<Update>)>,
 }
 fn publisher() -> io::Result<mpsc::SyncSender<Batch>> {
-    let (tx, rx) = mpsc::sync_channel::<Batch>(1);
+    // A few batches of slack: a step may publish independent frames before
+    // its flush and the remainder after it. Never block the simulation.
+    let (tx, rx) = mpsc::sync_channel::<Batch>(4);
     std::thread::Builder::new()
         .name("publish".into())
         .spawn(move || {
@@ -258,33 +260,33 @@ fn exchange(
         let (updates, changed, settlement) = sim.advance(commands, owners)?;
         hosted = settlement.hosted.iter().copied().collect();
         pending = settlement.pending;
+        let updates: Vec<Arc<Update>> = updates.into_iter().map(Arc::new).collect();
+        // Frames that do not depend on this step's writes are delivered
+        // before the flush. The directory revision is a barrier for all.
+        let frames: Vec<&Update> = updates.iter().map(AsRef::as_ref).collect();
+        let held = changed
+            .is_none()
+            .then(|| writer.barrier(&frames, &settlement))
+            .flatten();
+        let (early, late): (Vec<_>, Vec<_>) = match &held {
+            Some(held) => updates
+                .iter()
+                .cloned()
+                .partition(|f| !held.contains(&f.actor)),
+            None => (Vec::new(), updates.clone()),
+        };
+        publish(&publish_tx, &mut seats, early)?;
         let db_start = Instant::now();
         revoke = runtime
-            .block_on(writer.flush(db, &updates, false, &settlement))
+            .block_on(writer.flush(db, frames, false, &settlement))
             .map_err(io::Error::other)?;
         if let Some(directory) = changed {
             revision=runtime.block_on(sqlx::query_scalar("UPDATE district_community SET directory=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(directory).bind(revision).fetch_one(db)).map_err(io::Error::other)?;
         }
-        let publish = Instant::now();
-        let mut entries = Vec::with_capacity(updates.len());
-        for state in updates {
-            if let Some((epoch, sink)) = seats.get_mut(&state.actor)
-                && *epoch == state.epoch
-            {
-                let frame = Arc::new(state);
-                sink.latest = Some(frame.clone());
-                entries.push((sink.tx.clone(), frame));
-            }
-        }
-        if !entries.is_empty() {
-            publish_tx
-                .send(Batch {
-                    queued: Instant::now(),
-                    entries,
-                })
-                .map_err(|_| io::Error::other("publisher stopped"))?;
-        }
-        step.finish(&settlement.timings, db_start, publish, batch, oldest);
+        let publish_start = Instant::now();
+        publish(&publish_tx, &mut seats, late)?;
+        drop(updates);
+        step.finish(&settlement.timings, db_start, publish_start, batch, oldest);
         next += period;
         // Recover brief scheduling delays with the same fixed steps.
         // Bound the backlog so a long suspension cannot fast-forward a fight.
@@ -292,5 +294,39 @@ fn exchange(
             next = Instant::now();
         }
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+}
+
+fn publish(
+    tx: &mpsc::SyncSender<Batch>,
+    seats: &mut BTreeMap<u64, (u32, Output)>,
+    frames: Vec<Arc<Update>>,
+) -> io::Result<()> {
+    let mut entries = Vec::with_capacity(frames.len());
+    for frame in frames {
+        if let Some((epoch, sink)) = seats.get_mut(&frame.actor)
+            && *epoch == frame.epoch
+        {
+            sink.latest = Some(frame.clone());
+            entries.push((sink.tx.clone(), frame));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(());
+    }
+    match tx.try_send(Batch {
+        queued: Instant::now(),
+        entries,
+    }) {
+        Ok(()) => Ok(()),
+        // The publisher is far behind. Wait, preserving frame order: an older
+        // frame must never replace a newer one in a seat.
+        Err(mpsc::TrySendError::Full(batch)) => {
+            let start = Instant::now();
+            let sent = tx.send(batch);
+            crate::metrics::elapsed("发布线程满载等待", start);
+            sent.map_err(|_| io::Error::other("publisher stopped"))
+        }
+        Err(mpsc::TrySendError::Disconnected(_)) => Err(io::Error::other("publisher stopped")),
     }
 }

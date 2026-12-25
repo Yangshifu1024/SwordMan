@@ -26,6 +26,9 @@ impl Codec {
     fn frame(&mut self, f: &Update) -> Result<Message, ErrorCode> {
         if let Self::Binary(encoder) = self {
             let bytes = encoder.encode(f);
+            if let Some(reason) = encoder.fallback() {
+                metrics::fallback(reason);
+            }
             if bytes.len() > protocol::MAX_FRAME {
                 return Err(ErrorCode::Unavailable);
             }

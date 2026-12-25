@@ -68,6 +68,31 @@ impl Writer {
             saved.profile.clone_from(&frame.saved.profile);
         }
     }
+    /// Actors whose frames must wait for this step's flush to commit, or
+    /// `None` when every frame must wait. Mirrors the decisions in `flush`:
+    /// coalesced position checkpoints never block publication, and economic
+    /// or hosting barriers conservatively hold the whole step.
+    pub fn barrier(&self, frames: &[&Update], change: &Settlement) -> Option<BTreeSet<u64>> {
+        let hosted: BTreeSet<_> = change.hosted.iter().copied().collect();
+        if change.ledger.is_some()
+            || !change.journal.is_empty()
+            || !change.required.is_empty()
+            || self.hosted != hosted
+        {
+            return None;
+        }
+        Some(
+            frames
+                .iter()
+                .filter(|f| {
+                    self.last
+                        .get(&f.actor)
+                        .is_none_or(|last| !last.same_gameplay(f) && last.due(f, false))
+                })
+                .map(|f| f.actor)
+                .collect(),
+        )
+    }
     pub async fn flush<'a>(
         &mut self,
         db: &sqlx::PgPool,

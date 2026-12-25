@@ -26,9 +26,13 @@ use axum::{
 
 use protocol::{ErrorCode, MAX_BYTES, Reply, Request, VERSION};
 
-use std::{sync::Arc, time::Duration};
+use futures_util::{
+    SinkExt, StreamExt,
+    stream::{SplitSink, SplitStream},
+};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
-    sync::Semaphore,
+    sync::{Semaphore, mpsc, watch},
     time::{Instant, MissedTickBehavior, interval, timeout},
 };
 
@@ -203,86 +207,216 @@ async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Resul
     result
 }
 
+/// Messages from the reader to the writer half of one connection.
+enum Control {
+    Seat(
+        watch::Receiver<Option<Arc<protocol::world::Update>>>,
+        encoding::Codec,
+    ),
+    Reply(Reply),
+}
+/// Receive times of inputs not yet acknowledged by a sent frame.
+/// Shared by the two halves of one connection only; never contended.
+type Pending = std::sync::Mutex<VecDeque<(u32, std::time::Instant)>>;
+const PENDING_LIMIT: usize = 256;
+
 async fn connected(
     socket: &mut WebSocket,
     lease: &mut Lease,
     hub: &Hub,
     seat: &mut Option<world::Seat>,
 ) -> Result<(), ErrorCode> {
-    let mut codec = encoding::Codec::Plain;
-    let mut sequence = 0;
     if !send(socket, lease.welcome()).await {
         return Ok(());
     }
-    let mut clock = interval(Duration::from_secs(1));
+    // Reading, writing and lease renewal run concurrently. A slow send, a busy
+    // encoder or a renewal round trip never delays reading the next input.
+    let (sink, stream) = (&mut *socket).split();
+    let (control, commands) = mpsc::channel::<Control>(16);
+    let pending = Pending::default();
+    let lease = &*lease;
+    tokio::select! {
+        result = read(stream, lease, hub, seat, control, &pending) => result,
+        result = write(sink, hub, commands, &pending) => result,
+        result = renew(lease, hub) => result,
+    }
+}
+
+async fn renew(lease: &Lease, hub: &Hub) -> Result<(), ErrorCode> {
+    let renewals = hub.renewals.as_ref().ok_or(ErrorCode::Unavailable)?;
+    let mut clock = interval(characters::RENEW_EVERY);
     clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
     clock.tick().await;
+    loop {
+        clock.tick().await;
+        renewals.renew(lease).await?;
+    }
+}
+
+async fn read(
+    mut stream: SplitStream<&mut WebSocket>,
+    lease: &Lease,
+    hub: &Hub,
+    seat: &mut Option<world::Seat>,
+    control: mpsc::Sender<Control>,
+    pending: &Pending,
+) -> Result<(), ErrorCode> {
+    let mut sequence = 0;
     let mut last = Instant::now();
     let mut window = last;
     let mut count = 0;
     loop {
-        let reply = tokio::select! {
-            _ = clock.tick() => {
-                if last.elapsed() >= Duration::from_secs(15) {return Err(ErrorCode::Timeout);}
-                hub.renewals.as_ref().ok_or(ErrorCode::Unavailable)?.renew(lease).await?;
+        let message = tokio::select! {
+            message = stream.next() => message,
+            _ = tokio::time::sleep_until(last + Duration::from_secs(15)) => {
+                return Err(ErrorCode::Timeout);
+            }
+        };
+        let Some(Ok(message)) = message else {
+            return Ok(());
+        };
+        if window.elapsed() >= Duration::from_secs(1) {
+            count = 0;
+            window = Instant::now();
+        }
+        count += 1;
+        if count > 90 {
+            return Err(ErrorCode::RateLimit);
+        }
+        match message {
+            Message::Close(_) => return Ok(()),
+            Message::Ping(_) | Message::Pong(_) => continue,
+            _ => (),
+        }
+        last = Instant::now();
+        let received = std::time::Instant::now();
+        let reply = match decode(message)? {
+            Request::Join { .. } => return Err(ErrorCode::ExpectedJoin),
+            Request::Ping { nonce } => Reply::Pong { nonce },
+            mode @ (Request::Enter
+            | Request::EnterCompact
+            | Request::EnterDelta
+            | Request::EnterStream
+            | Request::EnterSparse
+            | Request::EnterFields
+            | Request::EnterMotion) => {
+                if seat.is_some() {
+                    return Err(ErrorCode::Unsupported);
+                }
+                let db = hub.db.as_ref().ok_or(ErrorCode::Unavailable)?;
+                let joined = hub
+                    .world
+                    .join(lease.entry(), lease.account as u64, db.clone())?;
+                let rx = joined.rx.clone();
+                *seat = Some(joined);
+                if control
+                    .send(Control::Seat(rx, encoding::Codec::new(mode)))
+                    .await
+                    .is_err()
+                {
+                    return Ok(());
+                }
                 continue;
             }
-            update=async {
-                let Some(current)=seat.as_mut() else {return std::future::pending().await};
-                current.rx.changed().await.map_err(|_|ErrorCode::Expired)?;
-                let latest=current.rx.borrow_and_update().clone();
+            Request::Intent(intent) => {
+                if !intent.valid_for(lease.epoch as u32, sequence) {
+                    return Err(ErrorCode::InvalidIntent);
+                }
+                sequence = intent.sequence;
+                seat.as_ref()
+                    .ok_or(ErrorCode::Unsupported)?
+                    .send(protocol::world::Change::Keys(intent))?;
+                track(pending, sequence, received);
+                continue;
+            }
+            Request::Operation {
+                epoch,
+                sequence: seq,
+                data,
+            } => {
+                if epoch != lease.epoch as u32 || seq <= sequence {
+                    return Err(ErrorCode::InvalidIntent);
+                }
+                sequence = seq;
+                seat.as_ref().ok_or(ErrorCode::Unsupported)?.send(
+                    protocol::world::Change::Operation {
+                        sequence: seq,
+                        data,
+                    },
+                )?;
+                track(pending, sequence, received);
+                continue;
+            }
+        };
+        // Replies are small and rare. Never wait for a stalled writer.
+        match control.try_send(Control::Reply(reply)) {
+            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
+            Err(mpsc::error::TrySendError::Closed(_)) => return Ok(()),
+        }
+    }
+}
+
+fn track(pending: &Pending, sequence: u32, received: std::time::Instant) {
+    let mut pending = pending.lock().unwrap();
+    if pending.len() == PENDING_LIMIT {
+        pending.pop_front();
+    }
+    pending.push_back((sequence, received));
+}
+
+async fn write(
+    mut sink: SplitSink<&mut WebSocket, Message>,
+    hub: &Hub,
+    mut commands: mpsc::Receiver<Control>,
+    pending: &Pending,
+) -> Result<(), ErrorCode> {
+    type Frame = Option<Arc<protocol::world::Update>>;
+    let mut output: Option<(watch::Receiver<Frame>, encoding::Codec)> = None;
+    loop {
+        let message = tokio::select! {
+            command = commands.recv() => match command {
+                Some(Control::Seat(rx, codec)) => {
+                    output = Some((rx, codec));
+                    continue;
+                }
+                Some(Control::Reply(reply)) => Message::Text(
+                    serde_json::to_string(&reply)
+                        .expect("serializable server reply")
+                        .into(),
+                ),
+                // The reader finished; the select in `connected` ends too.
+                None => return std::future::pending().await,
+            },
+            update = async {
+                let Some((rx, _)) = output.as_mut() else {
+                    return std::future::pending().await;
+                };
+                rx.changed().await.map_err(|_| ErrorCode::Expired)?;
+                let latest = rx.borrow_and_update().clone();
                 latest.ok_or(ErrorCode::Unavailable)
             } => {
-                let (next,message)=hub.encoders.encode(codec,update?).await?;
-                codec=next;
-                let started=std::time::Instant::now();
-                if !matches!(timeout(Duration::from_secs(2),socket.send(message)).await,Ok(Ok(()))){
+                let frame = update?;
+                let ack = frame.ack;
+                let (rx, codec) = output.take().expect("seat output");
+                let (next, message) = hub.encoders.encode(codec, frame).await?;
+                output = Some((rx, next));
+                let started = std::time::Instant::now();
+                if !matches!(timeout(Duration::from_secs(2), sink.send(message)).await, Ok(Ok(()))) {
                     return Err(ErrorCode::Unavailable);
                 }
                 metrics::elapsed("套接字发送", started);
+                let mut pending = pending.lock().unwrap();
+                while pending.front().is_some_and(|(seq, _)| *seq <= ack) {
+                    let (_, received) = pending.pop_front().unwrap();
+                    metrics::elapsed("输入至发送", received);
+                }
                 continue;
             }
-            message = socket.recv() => {
-                let Some(Ok(message)) = message else {return Ok(())};
-                if window.elapsed() >= Duration::from_secs(1) {
-                    count = 0;
-                    window = Instant::now();
-                }
-                count += 1;
-                if count > 90 {return Err(ErrorCode::RateLimit);}
-                match message {
-                    Message::Close(_) => return Ok(()),
-                    Message::Ping(_) | Message::Pong(_) => continue,
-                    _ => (),
-                }
-                last = Instant::now();
-                match decode(message)? {
-                    Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
-                    Request::Ping {nonce} => Reply::Pong {nonce},
-                    mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta
-                            | Request::EnterStream | Request::EnterSparse | Request::EnterFields | Request::EnterMotion) => {
-                        if seat.is_some() { return Err(ErrorCode::Unsupported); }
-                        codec=encoding::Codec::new(mode);
-                        let db = hub.db.as_ref().ok_or(ErrorCode::Unavailable)?;
-                        *seat = Some(hub.world.join(lease.entry(), lease.account as u64, db.clone())?);
-                        continue;
-                    }
-                    Request::Intent(intent)=> {
-                        if !intent.valid_for(lease.epoch as u32, sequence) {return Err(ErrorCode::InvalidIntent);}
-                        sequence=intent.sequence;
-                        seat.as_ref().ok_or(ErrorCode::Unsupported)?.send(protocol::world::Change::Keys(intent))?;
-                        continue;
-                    }
-                    Request::Operation{epoch,sequence:seq,data}=>{
-                        if epoch!=lease.epoch as u32 || seq<=sequence{return Err(ErrorCode::InvalidIntent);}
-                        sequence=seq;
-                        seat.as_ref().ok_or(ErrorCode::Unsupported)?.send(protocol::world::Change::Operation{sequence:seq,data})?;
-                        continue;
-                    }
-                }
-            }
         };
-        if !send(socket, reply).await {
+        if !matches!(
+            timeout(Duration::from_secs(2), sink.send(message)).await,
+            Ok(Ok(()))
+        ) {
             return Ok(());
         }
     }

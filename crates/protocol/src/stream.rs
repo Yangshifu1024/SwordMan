@@ -146,8 +146,36 @@ pub struct Encoder {
     sparse: bool,
     last: u64,
     personal: String,
+    fallback: Option<Fallback>,
+}
+/// Why the most recent frame carried a complete shared block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fallback {
+    /// The connection had no previous shared block.
+    Baseline,
+    /// The cell had no block in the preceding snapshot.
+    Cell,
+    /// The connection skipped a snapshot or moved to another audience.
+    Skipped,
+    /// Consecutive, but membership or shape prevented a delta.
+    Shape,
+}
+impl Fallback {
+    pub const ALL: [Self; 4] = [Self::Baseline, Self::Cell, Self::Skipped, Self::Shape];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Baseline => "完整块·无基线",
+            Self::Cell => "完整块·新格",
+            Self::Skipped => "完整块·跳帧或换格",
+            Self::Shape => "完整块·成员或结构变化",
+        }
+    }
 }
 impl Encoder {
+    /// Reason the last encoded frame fell back to a complete shared block.
+    pub fn fallback(&self) -> Option<Fallback> {
+        self.fallback
+    }
     pub fn motion() -> Self {
         Self {
             motion: true,
@@ -173,10 +201,20 @@ impl Encoder {
                 state.to_mut().replace_range(*pos..pos + len, "[]");
             }
             let consecutive = b.from == self.last;
+            let reason = if self.last == 0 {
+                Fallback::Baseline
+            } else if b.from == 0 {
+                Fallback::Cell
+            } else if !consecutive {
+                Fallback::Skipped
+            } else {
+                Fallback::Shape
+            };
             self.last = b.id;
             if self.motion
                 && let Some((mode, data)) = b.motion(consecutive)
             {
+                self.fallback = (mode == 5).then_some(reason);
                 (*pos, mode, data)
             } else {
                 let patch = if !consecutive || self.motion {
@@ -186,6 +224,9 @@ impl Encoder {
                 } else {
                     b.patch()
                 };
+                if patch.is_some() {
+                    self.fallback = None;
+                }
                 match patch {
                     Some(p) => (
                         *pos,
@@ -198,10 +239,14 @@ impl Encoder {
                         },
                         p,
                     ),
-                    None => (*pos, 1, b.full()),
+                    None => {
+                        self.fallback = Some(reason);
+                        (*pos, 1, b.full())
+                    }
                 }
             }
         } else {
+            self.fallback = None;
             self.last = 0;
             (0, 0, &[][..])
         };

@@ -146,7 +146,7 @@ impl Lease {
             "WITH admission AS (
             DELETE FROM entries WHERE ticket=$1 AND session=$2 AND expires>now() RETURNING *
         ) UPDATE characters c SET epoch=c.epoch+1, controller=s.digest, hosted_until=NULL,
-            lease_until=now()+interval '5 seconds'
+            lease_until=now()+interval '20 seconds'
         FROM admission t JOIN sessions s ON t.session=s.digest JOIN accounts a ON s.account=a.id
         WHERE t.actor=c.id AND c.account=a.id AND c.epoch=t.expected_epoch
           AND NOT EXISTS(SELECT 1 FROM characters x WHERE x.account=c.account AND x.id<>c.id AND x.hosted_until>now())
@@ -200,6 +200,11 @@ impl Lease {
     }
 }
 
+/// Renewal cadence. The lease (20 s) outlives three missed renewals, so a
+/// slow round trip never expires a healthy connection, while a crashed
+/// process frees the character within one lease period.
+pub const RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 type Renew = (
     i64,
     i32,
@@ -233,7 +238,7 @@ impl Renewals {
                         WHERE c.lease_until>now() AND s.expires>now() AND a.enabled
                         ORDER BY c.id FOR UPDATE OF c
                     )
-                    UPDATE characters c SET lease_until=now()+interval '5 seconds'
+                    UPDATE characters c SET lease_until=now()+interval '20 seconds'
                     FROM active WHERE active.id=c.id AND active.epoch=c.epoch
                     RETURNING c.id,c.epoch",
                 )

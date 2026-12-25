@@ -1,15 +1,25 @@
 //! Bounded rolling timings. Only the authenticated operator view reads these.
+//!
+//! Hot paths never allocate keys and rarely touch the shared window: worker
+//! threads buffer samples locally and merge them opportunistically, so
+//! socket, encoder and publisher threads do not contend with the simulation.
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::Mutex,
-    time::Instant,
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
+
+type Key = &'static str;
 
 #[derive(Clone, Default)]
 struct Window {
-    samples: BTreeMap<String, VecDeque<u64>>,
-    rates: BTreeMap<String, u64>,
+    samples: BTreeMap<Key, VecDeque<u64>>,
+    rates: BTreeMap<Key, u64>,
     since: Option<Instant>,
     last: Option<Instant>,
     ticks: usize,
@@ -22,14 +32,14 @@ static WINDOW: Mutex<Window> = Mutex::new(Window {
     ticks: 0,
 });
 impl Window {
-    fn add(&mut self, key: String, x: u64) {
+    fn add(&mut self, key: Key, x: u64) {
         let q = self.samples.entry(key).or_default();
         if q.len() == 600 {
             q.pop_front();
         }
         q.push_back(x);
     }
-    fn rate(&mut self, key: String, n: u64) {
+    fn rate(&mut self, key: Key, n: u64) {
         *self.rates.entry(key).or_default() += n;
     }
     fn roll_rates(&mut self, now: Instant) {
@@ -55,6 +65,58 @@ impl Window {
             .collect()
     }
 }
+/// Intern a bounded set of derived metric names once per thread. Names come
+/// from fixed stage labels and line numbers, so the leak is bounded.
+fn intern(parts: (u16, &'static str, &'static str)) -> Key {
+    thread_local! {
+        static NAMES: RefCell<HashMap<(u16, &'static str, &'static str), Key>> =
+            RefCell::new(HashMap::new());
+    }
+    NAMES.with(|names| {
+        *names.borrow_mut().entry(parts).or_insert_with(|| {
+            let (line, name, unit) = parts;
+            let text = if line == 0 {
+                format!("{name}{unit}")
+            } else {
+                format!("{line}线 {name}{unit}")
+            };
+            Box::leak(text.into_boxed_str())
+        })
+    })
+}
+
+// Samples recorded off the simulation thread. Merged when the buffer fills,
+// after a short interval, or whenever the shared lock is free.
+struct Local {
+    samples: Vec<(Key, u64)>,
+    flushed: Instant,
+}
+const LOCAL_LIMIT: usize = 4096;
+fn record(key: Key, x: u64) {
+    thread_local! {
+        static LOCAL: RefCell<Local> = RefCell::new(Local {
+            samples: Vec::with_capacity(256),
+            flushed: Instant::now(),
+        });
+    }
+    LOCAL.with(|local| {
+        let mut local = local.borrow_mut();
+        if local.samples.len() >= LOCAL_LIMIT {
+            local.samples.remove(0);
+        }
+        local.samples.push((key, x));
+        if local.samples.len() < 64 && local.flushed.elapsed() < Duration::from_millis(100) {
+            return;
+        }
+        if let Ok(mut w) = WINDOW.try_lock() {
+            for (key, x) in local.samples.drain(..) {
+                w.add(key, x);
+            }
+            local.flushed = Instant::now();
+        }
+    });
+}
+
 pub fn snapshot() -> Vec<Value> {
     let w = WINDOW.lock().unwrap().clone();
     if w.last.is_some_and(|t| t.elapsed().as_secs() < 5) {
@@ -66,18 +128,27 @@ pub fn snapshot() -> Vec<Value> {
 // Called only after the statement or transaction has committed.
 pub fn written(rows: usize, hosted: usize) {
     let mut w = WINDOW.lock().unwrap();
-    w.rate("角色存档行/s".into(), rows as u64);
-    w.rate("托管存档行/s".into(), hosted as u64);
+    w.rate("角色存档行/s", rows as u64);
+    w.rate("托管存档行/s", hosted as u64);
 }
-pub fn elapsed(name: &str, start: Instant) {
-    let us = start.elapsed().as_micros() as u64;
-    WINDOW.lock().unwrap().add(format!("{name} μs"), us);
+pub fn elapsed(name: &'static str, start: Instant) {
+    sample(name, start.elapsed().as_micros() as u64);
+}
+/// Record a duration in microseconds under `name μs`.
+pub fn sample(name: &'static str, us: u64) {
+    record(intern((0, name, " μs")), us);
+}
+// Complete shared block fallbacks by reason, rolled into per-second rates.
+static FALLBACKS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+pub fn fallback(reason: protocol::stream::Fallback) {
+    let i = protocol::stream::Fallback::ALL
+        .iter()
+        .position(|r| *r == reason)
+        .unwrap_or(0);
+    FALLBACKS[i].fetch_add(1, Ordering::Relaxed);
 }
 pub fn compression(start: Instant) {
-    WINDOW
-        .lock()
-        .unwrap()
-        .add("单帧编码 μs".into(), start.elapsed().as_micros() as u64);
+    record("单帧编码 μs", start.elapsed().as_micros() as u64);
 }
 // Linux exports cumulative thread CPU and runnable-but-waiting time in ns.
 // Other platforms still report wall-clock stages and missed deadlines.
@@ -126,28 +197,31 @@ impl Step {
         }
 
         if let Some(last) = w.last {
-            w.add(
-                "逻辑步间隔 μs".into(),
-                now.duration_since(last).as_micros() as u64,
-            );
+            w.add("逻辑步间隔 μs", now.duration_since(last).as_micros() as u64);
         }
         w.last = Some(now);
-        w.add("数据库 μs".into(), write);
-        w.add("发布入队 μs".into(), dispatch);
-        w.add("开步延迟 μs".into(), self.lag);
+        w.add("数据库 μs", write);
+        w.add("发布入队 μs", dispatch);
+        w.add("开步延迟 μs", self.lag);
         if let Some((cpu, queue)) = usage {
-            w.add("逻辑线程 CPU μs".into(), cpu);
-            w.add("逻辑线程排队 μs".into(), queue);
+            w.add("逻辑线程 CPU μs", cpu);
+            w.add("逻辑线程排队 μs", queue);
         }
-        w.add("整区单步 μs".into(), work);
+        w.add("整区单步 μs", work);
         if batch != 0 {
-            w.add("最早指令等待 μs".into(), oldest);
+            w.add("最早指令等待 μs", oldest);
         }
-        w.add("本步指令数".into(), batch as u64);
-        w.rate("角色存档行/s".into(), 0);
-        w.rate("托管存档行/s".into(), 0);
+        w.add("本步指令数", batch as u64);
+        w.rate("角色存档行/s", 0);
+        w.rate("托管存档行/s", 0);
+        for (reason, n) in protocol::stream::Fallback::ALL.iter().zip(&FALLBACKS) {
+            w.rate(
+                intern((0, reason.label(), "/s")),
+                n.swap(0, Ordering::Relaxed),
+            );
+        }
         for &(id, items) in lines {
-            w.rate(format!("{id}线 快照批/s"), u64::from(items[1] != 0));
+            w.rate(intern((id, "快照批", "/s")), u64::from(items[1] != 0));
             for (name, n) in [
                 "模拟",
                 "快照",
@@ -160,7 +234,7 @@ impl Step {
             .zip(items)
             {
                 if n != 0 || name != "快照" {
-                    w.add(format!("{id}线 {name} μs"), n);
+                    w.add(intern((id, name, " μs")), n);
                 }
             }
         }
@@ -194,10 +268,10 @@ fn rates_count_committed_rows_and_idle_intervals() {
     let now = Instant::now();
     w.roll_rates(now);
     for n in [25, 15] {
-        w.rate("rows".into(), n);
+        w.rate("rows", n);
     }
     w.roll_rates(now + Duration::from_secs(2));
-    w.rate("rows".into(), 0);
+    w.rate("rows", 0);
     w.roll_rates(now + Duration::from_secs(3));
     assert_eq!(w.samples["rows"], [20, 0]);
 }
