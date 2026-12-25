@@ -134,6 +134,14 @@ pub async fn overview(State(state): State<Accounts>, headers: HeaderMap) -> Resu
         .collect();
     let totals:(String,i64,i64,i64)=sqlx::query_as("SELECT COALESCE(sum(gold),0)::text, count(*) FILTER(WHERE hosted_until>now()),(SELECT count(*) FROM economy_events WHERE at>=now()-interval '24 hours' AND detail LIKE '成交%'),(SELECT count(*) FROM economy_events WHERE at>=now()-interval '24 hours' AND detail LIKE '大额%') FROM characters").fetch_one(&state.db).await?;
     Ok(Json(
-        json!({"username":name,"ledger":ledger,"totals":totals,"players":players,"roles":roles,"events":events}),
+        json!({"username":name,"performance":crate::metrics::snapshot(),"ledger":ledger,"totals":totals,"players":players,"roles":roles,"events":events}),
     ))
+}
+
+pub async fn performance(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<Value>>> {
+    state.user(&headers, true).await?;
+    Ok(Json(crate::metrics::snapshot()))
 }

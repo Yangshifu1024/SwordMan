@@ -9,6 +9,7 @@ name = "swordman"
 path = "src/main.rs"
 
 [lib]
+path = "src/lib.rs"
 name = "online"
 
 [dependencies]
@@ -38,3 +39,6 @@ features = ["rustls-tls-webpki-roots"]
 version = "3"
 default-features = false
 features = ["rustls", "json"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(headless)'] }

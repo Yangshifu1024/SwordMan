@@ -1,6 +1,6 @@
 """Loopback-only restart test. Requires a fresh empty PostgreSQL test database
 named swordman_economy_test (configured via PGHOST/PGPORT/PGUSER), aiohttp,
-SWORDMAN_WORLD and the matching release server. Do not run on a live shard.
+the matching release server. Do not run on a live shard.
 """
 import asyncio
 import json

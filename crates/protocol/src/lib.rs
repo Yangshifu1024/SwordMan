@@ -2,6 +2,7 @@
 use game_core::{Actions, CharacterId, PlayerCommand, SlotInput, Travel};
 use serde::{Deserialize, Serialize};
 
+pub mod stream;
 pub mod world;
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
 pub const VERSION: u16 = 1;
@@ -17,6 +18,7 @@ pub enum Request {
     Enter,
     EnterCompact,
     EnterDelta,
+    EnterStream,
     Intent(Intent),
     Operation {
         epoch: u32,

@@ -55,7 +55,7 @@ M18.0 参见[双模式接口约定](m18-boundary.md)，M18.1 的实际入口、�
 
 ### 可复用与缺口
 
-[输入队列](../apps/client/src/input.rs)已有角色标识、命令序号及自动输入。[场景实例](../apps/client/src/scene.rs)和[双角色测试](../apps/client/src/tests/instances.rs)覆盖同庭和分庭。[本机存储](../apps/client/src/storage.rs)与[服务交易](../apps/client/src/services/transaction.rs)有修订号与事务检查。这些能作为语义参照。[工作区](../Cargo.toml)已拆分[客户端](../apps/client/)和[独立服务器](../apps/server/)。当前已接入跨端会话、角色存储和管理后台。[M18.2-D](online.md) 已复用原版场景、HUD、键鼠与固定模拟。输入和网络协议由共享库提供。服务端启动同版无窗口程序运行游戏规则，后续需验证高并发、分线与跨进程恢复。
+[输入队列](../crates/simulation/src/input.rs)已有角色标识、命令序号及自动输入。[场景实例](../crates/simulation/src/scene.rs)和[双角色测试](../apps/client/src/tests/instances.rs)覆盖同庭和分庭。[本机存储](../crates/simulation/src/storage.rs)与[服务交易](../crates/simulation/src/services/transaction.rs)有修订号与事务检查。这些能作为语义参照。[工作区](../Cargo.toml)已拆分[客户端](../apps/client/)和[独立服务器](../apps/server/)。当前已接入跨端会话、角色存储和管理后台。[M18.2-D](online.md) 已复用原版场景、HUD、键鼠与固定模拟。输入和网络协议由共享库提供。服务端启动同版无窗口程序运行游戏规则，后续需验证高并发、分线与跨进程恢复。
 
 | 职责 | 首轮建议 | 失败时必须保持的事实 |
 | --- | --- | --- |
@@ -144,6 +144,8 @@ M18.0 参见[双模式接口约定](m18-boundary.md)，M18.1 的实际入口、�
 
 <a id="capacity"></a>
 ## 7. M18.6 · 容量、恢复和封测通过标准
+
+> 现行标准见[同区域 100 人性能验收](m18-6-performance.md)。单台 4 核 8 GiB，服务器 60 Hz，原生客户端 120 FPS。下文的分线扩容数据保留作历史规划。
 
 ### 容量口径
 

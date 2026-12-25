@@ -187,24 +187,6 @@ impl Lease {
             epoch: self.epoch as u32,
         }
     }
-    // Viewing a character must not move it or revise its saved progress.
-    pub async fn renew(&self) -> std::result::Result<(), ErrorCode> {
-        let result = sqlx::query(
-            "UPDATE characters c SET lease_until=now()+interval '5 seconds'
-            FROM sessions s JOIN accounts a ON a.id=s.account
-            WHERE c.id=$1 AND c.epoch=$2 AND c.controller=s.digest AND c.lease_until>now()
-            AND s.expires>now() AND a.enabled",
-        )
-        .bind(self.actor)
-        .bind(self.epoch)
-        .execute(&self.db)
-        .await
-        .map_err(|_| ErrorCode::Unavailable)?;
-        if result.rows_affected() != 1 {
-            return Err(ErrorCode::Expired);
-        }
-        Ok(())
-    }
     pub async fn release(self) {
         let _ = sqlx::query(
             "UPDATE characters SET controller=NULL,lease_until=NULL WHERE id=$1 AND epoch=$2",
@@ -213,5 +195,67 @@ impl Lease {
         .bind(self.epoch)
         .execute(&self.db)
         .await;
+    }
+}
+
+type Renew = (
+    i64,
+    i32,
+    tokio::sync::oneshot::Sender<std::result::Result<(), ErrorCode>>,
+);
+
+/// One bounded request per connected socket. Batch simultaneous heartbeats,
+/// verifying each controller independently, without revising game progress.
+pub struct Renewals(tokio::sync::mpsc::Sender<Renew>);
+impl Renewals {
+    pub fn new(db: PgPool) -> Self {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Renew>(2048);
+        tokio::spawn(async move {
+            let mut group = Vec::new();
+            while let Some(first) = rx.recv().await {
+                group.push(first);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                while group.len() < 2048
+                    && let Ok(next) = rx.try_recv()
+                {
+                    group.push(next);
+                }
+                // Lock in the same order as the checkpoint writer.
+                let rows = sqlx::query_as::<_, (i64, i32)>(
+                    "WITH active AS MATERIALIZED (
+                        SELECT c.id,c.epoch FROM characters c
+                        JOIN unnest($1::bigint[],$2::int[]) b(actor,epoch)
+                            ON c.id=b.actor AND c.epoch=b.epoch
+                        JOIN sessions s ON c.controller=s.digest
+                        JOIN accounts a ON a.id=s.account
+                        WHERE c.lease_until>now() AND s.expires>now() AND a.enabled
+                        ORDER BY c.id FOR UPDATE OF c
+                    )
+                    UPDATE characters c SET lease_until=now()+interval '5 seconds'
+                    FROM active WHERE active.id=c.id AND active.epoch=c.epoch
+                    RETURNING c.id,c.epoch",
+                )
+                .bind(group.iter().map(|r| r.0).collect::<Vec<_>>())
+                .bind(group.iter().map(|r| r.1).collect::<Vec<_>>())
+                .fetch_all(&db)
+                .await
+                .map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
+                for (id, epoch, reply) in group.drain(..) {
+                    let _ = reply.send(match &rows {
+                        Ok(set) if set.contains(&(id, epoch)) => Ok(()),
+                        Ok(_) => Err(ErrorCode::Expired),
+                        Err(_) => Err(ErrorCode::Unavailable),
+                    });
+                }
+            }
+        });
+        Self(tx)
+    }
+    pub async fn renew(&self, lease: &Lease) -> std::result::Result<(), ErrorCode> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.0
+            .try_send((lease.actor, lease.epoch, tx))
+            .map_err(|_| ErrorCode::Unavailable)?;
+        rx.await.map_err(|_| ErrorCode::Unavailable)?
     }
 }

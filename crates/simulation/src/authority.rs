@@ -1,0 +1,679 @@
+//! Server-only entry into the original Bevy schedules. No window, renderer,
+//! player profile store or keyboard. The authenticated host owns the clock.
+use crate::{
+    character::{Character, CharacterId, WeaponId},
+    input::InputQueue,
+    inventory::Bag,
+    loot::Journal,
+    movement::Hero,
+    multiplayer::Operation,
+    progression::Progress,
+    quests::Quests,
+    save::Profile,
+    scene::{Arenas, Scene},
+    services::{self, Customer},
+    town::Visit,
+};
+use bevy::{prelude::*, time::TimeUpdateStrategy};
+use protocol::{
+    Binding,
+    world::{Change, Command as Event, Save, Update as Report},
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, io, time::Duration};
+
+// The collision solver can alternate between tiny offsets on flat ground.
+// Keep full precision in the simulation and quantize only durable positions.
+fn metres(value: f32) -> f32 {
+    (value * 1000.).round() as i32 as f32 / 1000.
+}
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    #[serde(default)]
+    last_raid: u64,
+    profile: Profile,
+    scene: Scene,
+    point: Vec2,
+    #[serde(default)]
+    peace: u16,
+    #[serde(default)]
+    line: u16,
+    life: i32,
+    cooldown: [u8; 3],
+    #[serde(default)]
+    height: Option<f32>,
+    #[serde(default)]
+    drops: Vec<crate::loot::Drop>,
+}
+mod challenges;
+mod district;
+mod rewards;
+struct Player {
+    last_raid: u64,
+    ledger: crate::endgame::Ledger,
+    social: crate::multiplayer::Community,
+    entity: Entity,
+    binding: Binding,
+    last: u64,
+    safe: Vec2,
+    travel: crate::waypoints::Travel,
+}
+use crate::simulation::Costs;
+// App and its plugin registry are bound to the constructing thread. After
+// startup the headless app has a single Main schedule, no sub-apps or render
+// resources. Keep only the Send + Sync World and follow SubApp::update.
+struct LineWorld(World);
+impl LineWorld {
+    fn world(&self) -> &World {
+        &self.0
+    }
+    fn world_mut(&mut self) -> &mut World {
+        &mut self.0
+    }
+    fn update(&mut self) {
+        self.0.run_schedule(bevy::app::Main);
+        self.0.clear_trackers();
+    }
+}
+type Cell = (Scene, i32, i32);
+fn cell(h: &Hero) -> (i32, i32) {
+    let pos = h.feet(1.);
+    ((pos.x / 48.).floor() as i32, (pos.z / 48.).floor() as i32)
+}
+struct Realm {
+    blocks: BTreeMap<Cell, std::sync::Arc<protocol::stream::Block>>,
+    force_frame: bool,
+    raid: challenges::Raid,
+    // Live worker only. A persisted room number cannot authorize re-entry.
+    reservations: BTreeMap<u64, (Scene, u64)>,
+    app: LineWorld,
+    players: BTreeMap<u64, Player>,
+    line: u16,
+    tick: u64,
+}
+impl Realm {
+    fn new() -> Self {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            avian3d::prelude::PhysicsPlugins::default(),
+            crate::simulation::Simulation,
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1. / game_core::TICK_HZ as f64,
+        )))
+        .add_systems(
+            Startup,
+            (
+                crate::court::colliders,
+                crate::town::simulation_colliders,
+                crate::terrain::colliders,
+            ),
+        );
+        app.init_resource::<Costs>()
+            .insert_resource(crate::auto::SharedSimulation);
+        app.init_resource::<rewards::Credit>().add_systems(
+            FixedUpdate,
+            rewards::distribute
+                .after(crate::movement::step)
+                .before(crate::loot::settle),
+        );
+        app.finish();
+        app.cleanup();
+        // Small ECS schedules cost less to execute inline. Parallelism belongs
+        // between independent maps, never between ordered operations on a hero.
+        for (_, schedule) in app
+            .world_mut()
+            .resource_mut::<bevy::ecs::schedule::Schedules>()
+            .iter_mut()
+        {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        }
+        for _ in 0..4 {
+            app.update();
+        }
+        Self {
+            app: LineWorld(std::mem::take(app.world_mut())),
+            blocks: default(),
+            force_frame: false,
+            raid: default(),
+            reservations: default(),
+            players: default(),
+            line: 1,
+            tick: 0,
+        }
+    }
+    fn join(&mut self, id: u64, epoch: u32, name: String, saved: Save) -> io::Result<()> {
+        if self
+            .players
+            .get(&id)
+            .is_some_and(|p| p.binding.epoch >= epoch)
+        {
+            return Ok(());
+        }
+        let mut record = if saved.profile.is_empty() {
+            let mut profile = Profile {
+                name: name.clone(),
+                id: CharacterId(id),
+                ..default()
+            };
+            profile.progress.level = saved.level as u16;
+            profile.progress.xp = saved.xp as u64;
+            profile.bag.gold = saved.gold as u64;
+            profile.weapon = profile.school.starter(WeaponId(id));
+            Record {
+                last_raid: 0,
+                profile,
+                scene: Scene::Town,
+                point: crate::town::SPAWN,
+                peace: 0,
+                line: 1,
+                life: crate::combat::LIFE,
+                cooldown: default(),
+                height: None,
+                drops: vec![],
+            }
+        } else {
+            serde_json::from_str::<Record>(&saved.profile)?
+        };
+        let p = record.profile;
+        if p.id != CharacterId(id) || p.name != name || !record.point.is_finite() {
+            return Err(io::Error::other("invalid saved character"));
+        }
+        let world = self.app.world_mut();
+        if let Some(old) = self.players.remove(&id) {
+            let scene = world.get::<Visit>(old.entity).unwrap().scene;
+            self.reservations.insert(id, (scene, self.tick + 3600));
+            world.despawn(old.entity);
+        }
+        let resume = self.reservations.remove(&id).is_some_and(|(room, until)| {
+            room == record.scene
+                && self.tick < until
+                && world.resource::<Arenas>().active_group(room)
+        });
+        if !resume && matches!(record.scene, Scene::Court(_) | Scene::Trial(..)) {
+            record.scene = p.city.scene();
+            record.point = p.safe.into();
+            record.height = None;
+        }
+        world.resource_mut::<Arenas>().get_mut(record.scene);
+        let mut hero = Hero::at(record.scene, record.point);
+        if let Some(y) = record.height {
+            hero.restore_height(y);
+        }
+        hero.combat.life = record.life;
+        hero.combat.cooldown = record.cooldown;
+        let mut travel = crate::waypoints::Travel::default();
+        travel.restore(&p);
+        travel.combat = record.peace;
+        let character = Character {
+            id: p.id,
+            name,
+            school: p.school,
+            weapon: p.weapon,
+            inn: p.inn,
+        };
+        let entity = world
+            .spawn((
+                character,
+                crate::input::InputCursor(u64::from(epoch) << 32),
+                hero,
+                Visit {
+                    scene: record.scene,
+                    court_origin: p.city,
+                    return_point: resume.then(|| p.safe.into()),
+                    ..default()
+                },
+                p.progress,
+                p.bag,
+                p.quests,
+                Journal {
+                    drops: record.drops,
+                    online: true,
+                    ..default()
+                },
+            ))
+            .id();
+        self.players.insert(
+            id,
+            Player {
+                last_raid: record.last_raid,
+                ledger: p.endgame,
+                social: default(),
+                entity,
+                binding: Binding {
+                    actor: p.id,
+                    epoch,
+                    accepted: 0,
+                },
+                last: self.tick,
+                safe: p.safe.into(),
+                travel,
+            },
+        );
+        Ok(())
+    }
+
+    fn command(&mut self, event: Event) -> io::Result<()> {
+        let Event {
+            actor,
+            epoch,
+            change,
+        } = event;
+        if let Change::Join { name, saved } = change {
+            return self.join(actor, epoch, name, saved);
+        }
+        let Some(player) = self
+            .players
+            .get_mut(&actor)
+            .filter(|p| p.binding.epoch == epoch)
+        else {
+            return Ok(());
+        };
+        let world = self.app.world_mut();
+        match change {
+            Change::Keys(intent) => {
+                if let Some(command) = player.binding.accept(intent) {
+                    player.last = self.tick;
+                    world.resource_mut::<InputQueue>().submit(command);
+                }
+            }
+            Change::Operation { sequence, data } if sequence > player.binding.accepted => {
+                player.binding.accepted = sequence;
+                if let Ok(order) = serde_json::from_str::<Operation>(&data) {
+                    operate(world, player, order, self.tick);
+                }
+            }
+            Change::Leave => {
+                let room = world.get::<Visit>(player.entity).unwrap().scene;
+                if world.resource::<Arenas>().active_group(room) {
+                    self.reservations.insert(actor, (room, self.tick + 3600));
+                }
+                world.despawn(player.entity);
+                self.players.remove(&actor);
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+    fn step(&mut self, events: Vec<Event>) -> io::Result<Vec<Report>> {
+        let start = std::time::Instant::now();
+        self.app.world_mut().resource_mut::<Costs>().0 = [0; 6];
+        self.tick += 1;
+        self.reservations.retain(|_, (_, until)| *until > self.tick);
+        for event in events {
+            self.command(event)?;
+        }
+        for p in self.players.values() {
+            if self.tick - p.last >= 15 {
+                self.app
+                    .world_mut()
+                    .get_mut::<Hero>(p.entity)
+                    .unwrap()
+                    .release_input();
+            }
+        }
+        self.app.world_mut().resource_mut::<rewards::Credit>().teams = self
+            .players
+            .iter()
+            .filter_map(|(id, p)| p.social.party.first().map(|x| (*id, x.0)))
+            .collect();
+        self.app.update();
+        self.force_frame |= self.players.values().any(|p| {
+            self.app
+                .world()
+                .get::<crate::auto::Pilot>(p.entity)
+                .is_some_and(|bot| !bot.enabled())
+        });
+        self.advance_raid();
+        self.advance_challenges();
+        let state = self.app.world_mut();
+        for player in self.players.values_mut() {
+            let e = state.entity(player.entity);
+            let mut notice = None;
+            crate::waypoints::observe_actor(
+                &mut player.travel,
+                (
+                    e.get().unwrap(),
+                    e.get().unwrap(),
+                    e.get().unwrap(),
+                    e.get().unwrap(),
+                ),
+                false,
+                state.resource::<Arenas>(),
+                |msg| notice = Some(msg),
+            );
+            if let Some(msg) = notice {
+                state.get_mut::<Journal>(player.entity).unwrap().notice = Some((self.tick, msg));
+            }
+        }
+        let snapshot = std::time::Instant::now();
+        self.app.world_mut().resource_mut::<Costs>().0[0] = start.elapsed().as_micros() as u64;
+        if !self.force_frame && !self.tick.is_multiple_of(3) {
+            return Ok(vec![]);
+        }
+        for p in self.players.values() {
+            let mut actor = self.app.world_mut().entity_mut(p.entity);
+            if let Some(msg) = actor.get_mut::<Hero>().unwrap().recall.notice.take() {
+                actor.get_mut::<Journal>().unwrap().notice = Some((self.tick, msg.into()));
+            }
+        }
+        let world = self.app.world();
+        // Encode the crowd once per occupied scene, independent of viewer count.
+        use base64::Engine;
+        let mut groups = BTreeMap::<Scene, Vec<_>>::new();
+        for p in self.players.values() {
+            let e = world.entity(p.entity);
+            let c = e.get::<Character>().unwrap();
+            groups
+                .entry(e.get::<Visit>().unwrap().scene)
+                .or_default()
+                .push((
+                    c.id,
+                    &c.name,
+                    e.get::<Hero>().unwrap(),
+                    e.get::<Progress>().unwrap(),
+                    e.get::<Bag>()
+                        .unwrap()
+                        .unlocked
+                        .contains(&crate::inventory::Product::Tassel),
+                    p.ledger.ornament,
+                ));
+        }
+        // Adjacent 48 m cells cover the visible neighbourhood, including
+        // observers standing at the edge. Co-located players share all peers.
+        let previous = std::mem::take(&mut self.blocks);
+        let mut packed = BTreeMap::new();
+        for (&scene, group) in &groups {
+            if group.len() <= 6 {
+                continue;
+            }
+            for player in group {
+                let (x, z) = cell(player.2);
+                let key = (scene, x, z);
+                if packed.contains_key(&key) {
+                    continue;
+                }
+                let peers: Vec<_> = group
+                    .iter()
+                    .filter(|p| {
+                        let (i, j) = cell(p.2);
+                        x.abs_diff(i) <= 1 && z.abs_diff(j) <= 1
+                    })
+                    .collect();
+                let raw = serde_json::to_string(&peers)?;
+                let block = std::sync::Arc::new(protocol::stream::Block::new(
+                    raw,
+                    previous.get(&key).map(AsRef::as_ref),
+                ));
+                packed.insert(
+                    key,
+                    base64::engine::general_purpose::STANDARD.encode(&block.full),
+                );
+                self.blocks.insert(key, block);
+            }
+        }
+        let mut frames = vec![];
+        for (&actor, player) in &mut self.players {
+            let e = world.entity(player.entity);
+            let c = e.get::<Character>().unwrap();
+            let h = e.get::<Hero>().unwrap();
+            let v = e.get::<Visit>().unwrap();
+            let p = e.get::<Progress>().unwrap();
+            let bag = e.get::<Bag>().unwrap();
+            let q = e.get::<Quests>().unwrap();
+            let log = e.get::<Journal>().unwrap();
+            let mut profile = services::snapshot(c, h, v, p, bag, q, None);
+            if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
+                player.safe = profile.safe.map(metres).into();
+            }
+            profile.safe = v.return_point.unwrap_or(player.safe).to_array();
+            profile.discovery = player.travel.discovery.clone();
+            profile.endgame = player.ledger.clone();
+            let scene = v.scene;
+            player.social.run = world.resource::<Arenas>().get(scene).trial.clone();
+            if let Some(run) = player.social.run.as_mut().filter(|r| r.raid) {
+                run.contribution = self.raid.damage(actor);
+            }
+            let mobs = &world.resource::<Arenas>().get(scene).mobs;
+            let (x, z) = cell(h);
+            let key = (scene, x, z);
+            let nearby = if let Some(block) = packed.get(&key) {
+                serde_json::Value::String(block.clone())
+            } else {
+                serde_json::to_value(
+                    groups[&scene]
+                        .iter()
+                        .filter(|x| x.0 != c.id)
+                        .collect::<Vec<_>>(),
+                )?
+            };
+            let visible: Vec<_> = mobs
+                .iter()
+                .filter(|m| {
+                    v.in_town()
+                        || m.kind.is_leader()
+                        || m.pos.distance_squared(h.feet(1.)) < 35. * 35.
+                })
+                .collect();
+            let point = v.position(h).map(metres);
+            let mut record = Record {
+                last_raid: player.last_raid,
+                profile,
+                scene,
+                point,
+                line: self.line,
+                peace: player.travel.combat,
+                life: h.combat.life,
+                cooldown: h.combat.cooldown,
+                height: Some(metres(h.feet(1.).y)),
+                drops: log.drops.clone(),
+            };
+            let saved = Save {
+                profile: serde_json::to_string(&record)?,
+                level: p.level.into(),
+                xp: p.xp as i64,
+                gold: bag.gold as i64,
+            };
+            // Only coordinates may be coalesced. New persistent fields default
+            // to synchronous durability, including any future economic state.
+            let safe = record.profile.safe;
+            record.profile.safe = [0.; 2];
+            record.point = Vec2::ZERO;
+            record.height = None;
+            let durable = serde_json::to_string(&record)?;
+            record.profile.safe = safe;
+            record.profile.bag.rng = 0;
+            let data = serde_json::to_string(&(
+                &record.profile,
+                v,
+                h,
+                log,
+                nearby,
+                visible,
+                &player.social,
+            ))?;
+            frames.push(Report {
+                actor,
+                epoch: player.binding.epoch,
+                tick: self.tick,
+                ack: player.binding.accepted,
+                saved,
+                durable,
+                block: packed.get(&key).map(|b| {
+                    let pos = data.find(b).expect("base64 is JSON safe");
+                    (pos - 1, b.len() + 2, self.blocks[&key].clone())
+                }),
+                data,
+            });
+        }
+        for player in self.players.values() {
+            let mut log = self
+                .app
+                .world_mut()
+                .get_mut::<Journal>(player.entity)
+                .unwrap();
+            log.sand_chime = false;
+            log.rare = None;
+            log.milestone = None;
+        }
+        self.app.world_mut().resource_mut::<Costs>().0[1] = snapshot.elapsed().as_micros() as u64;
+        Ok(frames)
+    }
+}
+fn operate(world: &mut World, player: &mut Player, op: Operation, tick: u64) {
+    let entity = player.entity;
+    world.resource_scope(|world, mut arenas: Mut<Arenas>| {
+        let mut q = world.query::<(
+            &mut Character,
+            &mut Hero,
+            &mut Visit,
+            &mut Progress,
+            &mut Bag,
+            &mut Quests,
+            &mut Journal,
+        )>();
+        let Ok((mut c, mut h, mut v, mut p, mut bag, mut quests, mut log)) =
+            q.get_mut(world, entity)
+        else {
+            return;
+        };
+        match op {
+            Operation::Social(_) => {}
+            Operation::Challenge(action) => {
+                use crate::multiplayer::Challenge::*;
+                let msg = match action {
+                    Enter(t, resume) => {
+                        let floor = if t == crate::endgame::Trial::Tower && resume {
+                            player.ledger.resume()
+                        } else {
+                            1
+                        };
+                        match crate::endgame::enter(&mut v, &mut h, &p, &mut arenas, t, floor) {
+                            Ok(()) => return,
+                            Err(err) => err,
+                        }
+                    }
+                    _ if !v.in_town() || p.level != 200 => return,
+                    Cycle(adorn) => {
+                        let old = player.ledger.clone();
+                        player.ledger.cycle(adorn);
+                        if old == player.ledger {
+                            "尚未解锁，完成挑战后可穿戴".into()
+                        } else {
+                            "穿戴已保存".into()
+                        }
+                    }
+                    Claim => {
+                        let got = player.ledger.claim(&mut bag);
+                        if got == 0 {
+                            "暂无待领材料，或行囊已满".into()
+                        } else {
+                            format!("已领取淬锋砂 × {got}")
+                        }
+                    }
+                };
+                log.notice = Some((tick, msg));
+            }
+            Operation::Waypoint(scene) => {
+                match crate::waypoints::destination(
+                    &player.travel,
+                    scene,
+                    (&h, &v, &quests, &p),
+                    false,
+                    &mut arenas,
+                ) {
+                    Ok(point) => {
+                        crate::waypoints::arrive(&mut player.travel, &mut h, &mut v, point);
+                        log.note(format!("抵达    {}", point.name));
+                    }
+                    Err(e) => log.note(e.into()),
+                }
+            }
+            Operation::Order(order) => {
+                let mut customer = Customer {
+                    character: &mut c,
+                    hero: &mut h,
+                    visit: &mut v,
+                    progress: &mut p,
+                    bag: &mut bag,
+                    quests: &mut quests,
+                };
+                let ticket = customer.prepare(None, order);
+                let result = customer.execute(None, &mut arenas, &ticket);
+                log.receipt = Some((player.binding.accepted, result));
+            }
+            Operation::Options {
+                filter,
+                locked,
+                quick,
+                auto,
+                sort,
+            } => {
+                let mut staged = bag.clone();
+                staged.filter = filter;
+                staged.locked = locked;
+                staged.quick = quick;
+                staged.auto = auto;
+                if sort {
+                    staged.sort();
+                }
+                if staged.validate().is_ok() {
+                    *bag = staged;
+                }
+            }
+        }
+    });
+}
+#[cfg(headless)]
+pub struct SimulationHost(district::District);
+#[cfg(headless)]
+impl SimulationHost {
+    pub fn new(directory: game_core::community::Directory, book: String) -> io::Result<Self> {
+        let mut realm = district::District::default();
+        realm.directory = directory;
+        realm.book = serde_json::from_str(&book)?;
+        for report in realm.book.reports.values_mut() {
+            *report = report.replace("托管中", "维护停机");
+        }
+
+        let former: Vec<_> = realm
+            .book
+            .lots
+            .values()
+            .filter_map(|l| l.recipient)
+            .collect();
+        for id in former {
+            realm.book.expire(0, Some(id));
+        }
+        Ok(Self(realm))
+    }
+    pub fn advance(
+        &mut self,
+        events: Vec<Event>,
+        owners: Vec<(u64, u64)>,
+    ) -> io::Result<(Vec<Report>, Option<String>, protocol::world::Settlement)> {
+        let realm = &mut self.0;
+        realm.owners.extend(owners);
+        let frames = realm.step(events)?;
+        let store = std::mem::take(&mut realm.dirty)
+            .then(|| serde_json::to_string(&realm.directory))
+            .transpose()?;
+        let dirty = std::mem::take(&mut realm.meter_dirty) || !realm.book.journal.is_empty();
+        let change = protocol::world::Settlement {
+            timings: realm.timings(),
+            ledger: dirty
+                .then(|| serde_json::to_string(&realm.book))
+                .transpose()?,
+            journal: std::mem::take(&mut realm.book.journal),
+            required: std::mem::take(&mut realm.wallets).into_iter().collect(),
+            hosted: realm.hosts.keys().copied().collect(),
+            pending: !realm.book.lots.is_empty(),
+        };
+        Ok((frames, store, change))
+    }
+}
+#[cfg(all(test, not(headless)))]
+mod tests;

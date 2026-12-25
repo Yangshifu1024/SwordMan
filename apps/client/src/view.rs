@@ -87,24 +87,28 @@ impl Plugin for Presentation {
                 Path::new("swordman/kestrel.glb"),
                 &include_bytes!("../../../assets/kestrel.glb")[..],
             );
-        app.insert_resource(GlobalAmbientLight {
-            brightness: 670.,
-            color: Color::srgb(0.86, 0.92, 1.),
-            ..default()
-        })
-        .add_systems(Startup, setup)
-        .add_systems(Update, (pose, follow, markers));
+        app.init_resource::<SharedGraph>()
+            .insert_resource(GlobalAmbientLight {
+                brightness: 670.,
+                color: Color::srgb(0.86, 0.92, 1.),
+                ..default()
+            })
+            .add_systems(Startup, setup)
+            .add_systems(Update, (pose, follow, markers));
     }
 }
 
 #[derive(Component)]
-struct Kestrel(Handle<Gltf>);
+pub(crate) struct Kestrel(Handle<Gltf>);
 
 #[derive(Component)]
-struct Rig {
+pub(crate) struct Rig {
     owner: Entity,
     layers: [Layer; 2],
 }
+#[derive(Resource, Default)]
+struct SharedGraph(Option<(Handle<AnimationGraph>, [Layer; 2])>);
+#[derive(Clone)]
 struct Layer {
     clips: Vec<AnimationNodeIndex>,
     weights: Vec<f32>,
@@ -117,14 +121,19 @@ enum Marker {
     AirStep,
 }
 
-pub(crate) fn remote(cmd: &mut Commands, assets: &AssetServer, other: crate::multiplayer::Other) {
+pub(crate) fn remote(
+    cmd: &mut Commands,
+    assets: &AssetServer,
+    other: crate::multiplayer::Other,
+) -> Entity {
     cmd.spawn((
         Kestrel(assets.load(MODEL)),
         WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
         Transform::from_translation(other.hero.display_feet(1.)),
         other,
     ))
-    .observe(bind);
+    .observe(bind)
+    .id()
 }
 
 fn setup(
@@ -214,7 +223,11 @@ fn bind(
     mut cmd: Commands,
     children: Query<&Children>,
     roots: Query<(&Kestrel, Option<&crate::multiplayer::Other>)>,
-    (gltfs, mut graphs): (Res<Assets<Gltf>>, ResMut<Assets<AnimationGraph>>),
+    (gltfs, mut graphs, mut cache): (
+        Res<Assets<Gltf>>,
+        ResMut<Assets<AnimationGraph>>,
+        ResMut<SharedGraph>,
+    ),
     players: Query<(), With<AnimationPlayer>>,
     joints: Query<(&Name, Option<&AnimationTargetId>)>,
 ) {
@@ -230,7 +243,9 @@ fn bind(
         {
             cmd.entity(id).insert(crate::feedback::Grip);
         }
-        if let Some(joint) = joint {
+        if cache.0.is_none()
+            && let Some(joint) = joint
+        {
             let legs = ["Thigh", "Shin", "Foot"]
                 .iter()
                 .any(|p| name.starts_with(p));
@@ -239,25 +254,36 @@ fn bind(
     }
     // Run the legs independently while the arms swing. The two jump samples
     // let the second takeoff blend from any point of the first jump.
-    let layers = [1, 2].map(|mask| {
-        let clips: Vec<_> = ["Idle", "Run", "Jump", "Jump", "Land"]
-            .into_iter()
-            .chain(Strike::ALL.map(|k| k.data().clip))
-            .chain(["Flip"])
-            .map(|name| {
-                graph.add_clip_with_mask(model.named_animations[name].clone(), mask, 1., graph.root)
-            })
-            .collect();
-        let mut weights = vec![0.; clips.len()];
-        weights[0] = 1.;
-        Layer { clips, weights }
-    });
+    let (handle, layers) = cache
+        .0
+        .get_or_insert_with(|| {
+            let layers = [1, 2].map(|mask| {
+                let clips: Vec<_> = ["Idle", "Run", "Jump", "Jump", "Land"]
+                    .into_iter()
+                    .chain(Strike::ALL.map(|k| k.data().clip))
+                    .chain(["Flip"])
+                    .map(|name| {
+                        graph.add_clip_with_mask(
+                            model.named_animations[name].clone(),
+                            mask,
+                            1.,
+                            graph.root,
+                        )
+                    })
+                    .collect();
+                let mut weights = vec![0.; clips.len()];
+                weights[0] = 1.;
+                Layer { clips, weights }
+            });
+            (graphs.add(graph), layers)
+        })
+        .clone();
     let player = children
         .iter_descendants(event.entity)
         .find(|&id| players.contains(id))
         .expect("Kestrel animation root");
     cmd.entity(player).insert((
-        AnimationGraphHandle(graphs.add(graph)),
+        AnimationGraphHandle(handle),
         Rig {
             layers,
             owner: event.entity,
@@ -468,5 +494,46 @@ fn markers(
                 }
             }
         }
+    }
+}
+
+// Count animated character roots inside the viewport. This does not test occlusion.
+pub(crate) fn measure_online(
+    time: Res<Time<Real>>,
+    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    models: Query<&GlobalTransform, With<Kestrel>>,
+    rigs: Query<&Rig>,
+    mut samples: Local<Vec<(f64, usize)>>,
+    mut elapsed: Local<f64>,
+) {
+    let (cam, transform) = *camera;
+    let Some(size) = cam.logical_viewport_size() else {
+        return;
+    };
+    let visible = rigs
+        .iter()
+        .filter_map(|rig| models.get(rig.owner).ok())
+        .filter(|model| {
+            cam.world_to_viewport(transform, model.translation() + Vec3::Y)
+                .is_ok_and(|p| Rect::from_corners(Vec2::ZERO, size).contains(p))
+        })
+        .count();
+    let dt = time.delta_secs_f64();
+    samples.push((dt * 1000., visible));
+    *elapsed += dt;
+    if *elapsed >= 5. {
+        samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let n = samples.len();
+        let percentile = |p: usize| samples[(n * p).div_ceil(100) - 1].0;
+        eprintln!(
+            "online viewport={size} min_visible={} fps={:.2} frame_ms p50={:.2} p95={:.2} p99={:.2}",
+            samples.iter().map(|s| s.1).min().unwrap(),
+            n as f64 / *elapsed,
+            percentile(50),
+            percentile(95),
+            percentile(99)
+        );
+        samples.clear();
+        *elapsed = 0.;
     }
 }

@@ -1,60 +1,34 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod authority;
-mod auto;
-mod balance;
+include!("../../../crates/simulation/src/modules.rs");
 mod bestiary;
 mod capacity;
 mod capture;
-mod character;
 mod chime;
-mod combat;
 mod compass;
-mod court;
 mod demo;
 mod demon;
-mod endgame;
-mod enemy;
 mod expedition;
 mod feedback;
 mod field_profile;
 mod hud;
-mod input;
-mod inventory;
 #[cfg(test)]
 mod isolation;
 mod loading;
 mod login;
-mod loot;
 #[cfg(target_os = "macos")]
 mod metal_present;
-mod movement;
-mod multiplayer;
 mod nameplates;
 mod native_online;
 mod outfit;
 mod pacing;
 mod panels;
 mod profile;
-mod progression;
-mod quests;
-mod recall;
-mod residents;
 mod satchel;
-mod save;
-mod scene;
-mod services;
 mod settings;
-mod simulation;
-mod skills;
 mod skills_preview;
-mod storage;
-mod terrain;
-mod town;
 mod view;
 mod wardrobe_preview;
-mod waypoints;
-mod wild;
 #[cfg(target_os = "macos")]
 mod world_pass;
 
@@ -62,16 +36,6 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--world-worker") {
-        // The host may shut down between the worker reading a batch and
-        // publishing its last frame. Its closed output pipe ends this worker.
-        if let Err(error) = authority::run()
-            && error.kind() != std::io::ErrorKind::BrokenPipe
-        {
-            panic!("server simulation: {error}");
-        }
-        return;
-    }
     let connected = std::env::args().nth(1).as_deref() == Some("--online");
     let launched = web_time::Instant::now();
     let flag = |name: &str| std::env::args().any(|arg| arg == name);
@@ -202,11 +166,18 @@ fn main() {
     if load.is_none() && !background && preview && !profile && !benchmark && flag("--offscreen") {
         capture::install(&mut app);
     }
-    settings::install(&mut app, scripted, tour);
+    let measure = connected && flag("--measure-online");
+    settings::install(&mut app, scripted, tour || measure);
+    if measure {
+        let mut prefs = app.world_mut().resource_mut::<settings::Settings>();
+        prefs.vsync = false;
+        prefs.fps_limit = 120;
+        app.add_systems(Last, view::measure_online);
+    }
     if !scripted || warm {
         loading::install(&mut app, launched);
     }
-    if !demo && !battle_demo && !flag("--continuous") {
+    if !measure && !demo && !battle_demo && !flag("--continuous") {
         pacing::install(&mut app);
     }
     // Online sessions never open the offline profile store.

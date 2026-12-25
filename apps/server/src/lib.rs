@@ -3,6 +3,7 @@ mod admin;
 mod auth;
 mod characters;
 mod checkpoints;
+mod metrics;
 mod routes;
 mod world;
 use characters::Lease;
@@ -32,6 +33,7 @@ use tokio::{
 
 struct Hub {
     world: world::Host,
+    renewals: Option<characters::Renewals>,
     db: Option<PgPool>,
 
     slots: Arc<Semaphore>,
@@ -85,6 +87,7 @@ pub fn application(db: Option<PgPool>) -> Router {
         .route("/ws", get(upgrade))
         .with_state(Arc::new(Hub {
             world: Default::default(),
+            renewals: db.clone().map(characters::Renewals::new),
 
             db: db.clone(),
 
@@ -170,16 +173,26 @@ async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Resul
         token,
     )
     .await?;
-    let result = connected(socket, &mut lease, hub).await;
+    let mut seat = None;
+    let result = connected(socket, &mut lease, hub, &mut seat).await;
+    if let Some(active) = seat {
+        active.drain().await;
+    }
     lease.release().await;
     result
 }
 
-async fn connected(socket: &mut WebSocket, lease: &mut Lease, hub: &Hub) -> Result<(), ErrorCode> {
+async fn connected(
+    socket: &mut WebSocket,
+    lease: &mut Lease,
+    hub: &Hub,
+    seat: &mut Option<world::Seat>,
+) -> Result<(), ErrorCode> {
     let mut compact = false;
+    let mut stream = None::<protocol::stream::Encoder>;
     let mut delta = false;
     let mut baseline = String::new();
-    let mut seat: Option<world::Seat> = None;
+
     let mut sequence = 0;
     if !send(socket, lease.welcome()).await {
         return Ok(());
@@ -194,7 +207,8 @@ async fn connected(socket: &mut WebSocket, lease: &mut Lease, hub: &Hub) -> Resu
         let reply = tokio::select! {
             _ = clock.tick() => {
                 if last.elapsed() >= Duration::from_secs(15) {return Err(ErrorCode::Timeout);}
-                lease.renew().await?;continue;
+                hub.renewals.as_ref().ok_or(ErrorCode::Unavailable)?.renew(lease).await?;
+                continue;
             }
             update=async {
                 let Some(current)=seat.as_mut() else {return std::future::pending().await};
@@ -203,8 +217,17 @@ async fn connected(socket: &mut WebSocket, lease: &mut Lease, hub: &Hub) -> Resu
                 latest.ok_or(ErrorCode::Unavailable)
             } => {
                 let frame=update?;
+                let start=std::time::Instant::now();
 
-                Reply::Frame{epoch:frame.epoch,tick:frame.tick,ack:frame.ack,data:if delta{let patch=protocol::world::delta(&baseline,&frame.data);baseline.clone_from(&frame.data);patch}else if compact{protocol::world::compact(&frame.data)}else{frame.data.clone()}}
+                if let Some(encoder)=&mut stream{
+                    let bytes=encoder.encode(&frame);
+                    metrics::compression(start);
+                    if bytes.len()>protocol::MAX_FRAME || !matches!(timeout(Duration::from_secs(2),socket.send(Message::Binary(bytes.into()))).await,Ok(Ok(()))){return Err(ErrorCode::Unavailable);}
+                    continue;
+                }
+                let reply=Reply::Frame{epoch:frame.epoch,tick:frame.tick,ack:frame.ack,data:if delta{let patch=protocol::world::delta(&baseline,&frame.data);baseline.clone_from(&frame.data);patch}else if compact{protocol::world::compact(&frame.data)}else{frame.data.clone()}};
+                metrics::compression(start);
+                reply
             }
             message = socket.recv() => {
                 let Some(Ok(message)) = message else {return Ok(())};
@@ -223,8 +246,8 @@ async fn connected(socket: &mut WebSocket, lease: &mut Lease, hub: &Hub) -> Resu
                 match decode(message)? {
                     Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
                     Request::Ping {nonce} => Reply::Pong {nonce},
-                    mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta) if seat.is_none()=> {delta=matches!(mode,Request::EnterDelta);compact=matches!(mode,Request::EnterCompact);seat=Some(hub.world.join(lease.entry(),hub.db.as_ref().ok_or(ErrorCode::Unavailable)?.clone())?);continue;}
-                    Request::Enter|Request::EnterCompact|Request::EnterDelta=>return Err(ErrorCode::Unsupported),
+                    mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta | Request::EnterStream) if seat.is_none()=> {if matches!(mode,Request::EnterStream){stream=Some(Default::default());}delta=matches!(mode,Request::EnterDelta);compact=matches!(mode,Request::EnterCompact);*seat=Some(hub.world.join(lease.entry(),hub.db.as_ref().ok_or(ErrorCode::Unavailable)?.clone())?);continue;}
+                    Request::Enter|Request::EnterCompact|Request::EnterDelta|Request::EnterStream=>return Err(ErrorCode::Unsupported),
                     Request::Intent(intent)=> {
                         if !intent.valid_for(lease.epoch as u32, sequence) {return Err(ErrorCode::InvalidIntent);}
                         sequence=intent.sequence;

@@ -9,6 +9,7 @@ pub struct Link {
     pub tick: u64,
     picture: String,
     baseline: String,
+    stream: protocol::stream::Decoder,
 }
 
 fn encode(request: Request) -> String {
@@ -38,6 +39,13 @@ impl Link {
         self.actor.clone()
     }
 
+    pub fn binary(&mut self, bytes: &[u8]) -> Result<(), String> {
+        (self.tick, self.picture) = self
+            .stream
+            .decode(bytes, self.epoch)
+            .ok_or("场景同步异常，请重新进入")?;
+        Ok(())
+    }
     pub fn receive(&mut self, text: &str) -> Result<(), String> {
         if text.len() > MAX_FRAME {
             return Err("消息过长".into());

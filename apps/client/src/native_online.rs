@@ -219,12 +219,16 @@ impl Api {
         let mut heartbeat = last;
         loop {
             match ws.read() {
-                Ok(Message::Text(text)) => {
-                    link.receive(text.as_str())?;
+                Ok(message @ (Message::Text(_) | Message::Binary(_))) => {
+                    match message {
+                        Message::Text(text) => link.receive(text.as_str())?,
+                        Message::Binary(packet) => link.binary(&packet)?,
+                        _ => unreachable!(),
+                    }
                     last = Instant::now();
                     if !ready {
                         *leave.lock().unwrap() = Transport::default();
-                        ws.send(Message::text(r#"{"kind":"EnterDelta"}"#))
+                        ws.send(Message::text(r#"{"kind":"EnterStream"}"#))
                             .map_err(|_| closed)?;
                         ready = true;
                     }

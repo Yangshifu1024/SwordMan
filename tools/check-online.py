@@ -61,7 +61,7 @@ def join(page, ticket):
 
 
 def wait_for_release(page):
-    page.wait_for_function("""async () => !(await (await fetch('/api/characters')).json())[0].online""",
+    page.wait_for_function("""async () => !(await (await fetch('/api/characters',{cache:'no-store'})).json())[0].online""",
                            polling=100, timeout=7000)
 
 
@@ -132,6 +132,7 @@ def check_world(owner, replacement, char):
     api(peer, "register", friend)
     api(peer, "register", friend, status=409)
     api(peer, "admin/overview", status=401)
+    api(peer, "admin/performance", status=401)
     api(peer, "characters", {"slot": 1, "name": secrets.token_hex(4)})
     other = api(peer, "characters")[0]["id"]
     world(owner, admission(owner, char))
@@ -146,6 +147,9 @@ def check_world(owner, replacement, char):
     peer.wait_for_function("""([id,x]) => state.peers.some(p =>
         String(p[0]) === id && p[2].center[0] > x)""", arg=[char, x])
 
+    samples = api(admin, "admin/performance")
+    assert any(row["name"] == "整区单步 μs" and row["n"] > 0 for row in samples)
+    assert all(row["p50"] <= row["p95"] <= row["p99"] for row in samples)
     guild = check_community(owner, peer)
     confirm = api(replacement, "play", {"id": char})["confirm"]
     world(replacement, api(replacement, "play", {"id": char, "confirm": confirm})["ticket"])
@@ -171,7 +175,17 @@ def check_world(owner, replacement, char):
     assert owner.evaluate("state.profile.bag.auto") == 30
     assert owner.evaluate("state.community.roster.guild") == guild
     owner.wait_for_function("state.community.roster.contacts[0][1] === '离线'")
+    # Disconnect before the next periodic movement checkpoint.
+    final_x = owner.evaluate("state.hero.center[0]")
+    owner.evaluate("move(1)")
+    owner.wait_for_function("x => state.hero.center[0] > x + 0.1", arg=final_x)
     owner.evaluate("session.close()")
+    owner.wait_for_function("closedWorld")
+    wait_for_release(owner)
+    world(owner, admission(owner, char))
+    assert owner.evaluate("state.hero.center[0]") > final_x
+    owner.evaluate("session.close()")
+    owner.wait_for_function("closedWorld")
     wait_for_release(owner)
 
 
@@ -236,6 +250,8 @@ with sync_playwright() as pw:
     expect(admin.locator("tbody")).to_contain_text("停用账号")
     admin.get_by_text("经济流水", exact=True).click()
     expect(admin.locator("thead")).to_contain_text("变动明细")
+    admin.locator("nav").get_by_text("性能监控", exact=True).click()
+    expect(admin.locator("thead")).to_contain_text("P99")
     assert not errors, errors
     print("PASS: operator, signup, sessions, character creation, profile, takeover, refresh, revocation, peers, friends, guild permissions and chat, movement and persisted re-entry")
     browser.close()

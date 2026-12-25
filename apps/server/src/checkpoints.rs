@@ -3,22 +3,57 @@
 use protocol::world::{Save, Settlement, Update};
 use std::collections::{BTreeMap, BTreeSet};
 
+struct Checkpoint {
+    epoch: u32,
+    saved: Save,
+    durable: String,
+    tick: u64,
+}
+
+impl Checkpoint {
+    fn same_gameplay(&self, frame: &Update) -> bool {
+        self.epoch == frame.epoch
+            && !self.durable.is_empty()
+            && self.durable == frame.durable
+            && self.saved.gold == frame.saved.gold
+            && self.saved.xp == frame.saved.xp
+            && self.saved.level == frame.saved.level
+    }
+
+    fn due(&self, frame: &Update, force: bool) -> bool {
+        self.epoch != frame.epoch
+            || (self.saved != frame.saved
+                && (force
+                    || !self.same_gameplay(frame)
+                    || frame.tick.abs_diff(self.tick) >= u64::from(game_core::TICK_HZ)))
+    }
+}
+
 #[derive(Default)]
 pub struct Writer {
     pub revision: i64,
-    last: BTreeMap<u64, (u32, Save)>,
+    last: BTreeMap<u64, Checkpoint>,
     hosted: BTreeSet<u64>,
 }
 impl Writer {
-    pub async fn flush(
+    pub fn resume(&self, frame: &Update, saved: &mut Save) {
+        if let Some(previous) = self.last.get(&frame.actor)
+            && previous.saved == *saved
+            && previous.same_gameplay(frame)
+        {
+            saved.profile.clone_from(&frame.saved.profile);
+        }
+    }
+    pub async fn flush<'a>(
         &mut self,
         db: &sqlx::PgPool,
-        frames: &[Update],
+        frames: impl IntoIterator<Item = &'a Update>,
+        force: bool,
         change: &Settlement,
     ) -> Result<Vec<protocol::world::Command>, sqlx::Error> {
         let hosted: BTreeSet<_> = change.hosted.iter().copied().collect();
         let batch = frames
-            .iter()
+            .into_iter()
             .filter(|f| {
                 change.required.contains(&f.actor)
                     || self.hosted.contains(&f.actor) != hosted.contains(&f.actor)
@@ -26,7 +61,7 @@ impl Writer {
                     || self
                         .last
                         .get(&f.actor)
-                        .is_none_or(|(epoch, s)| *epoch != f.epoch || *s != f.saved)
+                        .is_none_or(|last| last.due(f, force || hosted.contains(&f.actor)))
             })
             .collect::<Vec<_>>();
         if batch.is_empty() && change.ledger.is_none() {
@@ -36,7 +71,7 @@ impl Writer {
         let mut committed = BTreeSet::new();
         if !batch.is_empty() {
             let rows:Vec<(i64,i64,i64,bool)>=sqlx::query_as(
-        "WITH before AS MATERIALIZED (SELECT id,gold FROM characters WHERE id=ANY($1))
+        "WITH before AS MATERIALIZED (SELECT id,gold FROM characters WHERE id=ANY($1) ORDER BY id FOR UPDATE)
         UPDATE characters c SET world_state=b.profile,level=b.lvl,xp=b.xp,gold=b.gold,
         revision=c.revision+1,updated=now(), hosted_until=CASE WHEN b.host THEN now()+interval '5 seconds' END
         FROM unnest($1::bigint[],$2::int[],$3::text[],$4::int[],$5::bigint[],$6::bigint[],$7::bool[])
@@ -83,7 +118,15 @@ impl Writer {
         let mut revoke = Vec::new();
         for f in batch {
             if committed.contains(&f.actor) {
-                self.last.insert(f.actor, (f.epoch, f.saved.clone()));
+                self.last.insert(
+                    f.actor,
+                    Checkpoint {
+                        epoch: f.epoch,
+                        saved: f.saved.clone(),
+                        durable: f.durable.clone(),
+                        tick: f.tick,
+                    },
+                );
             } else if hosted.contains(&f.actor) {
                 revoke.push(protocol::world::Command {
                     actor: f.actor,
@@ -110,4 +153,53 @@ async fn insert(
             .await?;
     }
     Ok(())
+}
+
+#[test]
+fn only_motion_is_deferred_and_takeover_checks_the_committed_save() {
+    let mut writer = Writer::default();
+    let saved = Save {
+        profile: "start".into(),
+        gold: 10,
+        xp: 1,
+        level: 1,
+    };
+    let last = Checkpoint {
+        epoch: 3,
+        tick: 3,
+        saved: saved.clone(),
+        durable: "bag".into(),
+    };
+    let mut frame = Update {
+        actor: 10,
+        epoch: 3,
+        tick: 6,
+        ack: 1,
+        saved: saved.clone(),
+        durable: "bag".into(),
+        block: None,
+        data: String::new(),
+    };
+    frame.saved.profile = "moved".into();
+    assert!(!last.due(&frame, false));
+    assert!(last.due(&frame, true));
+    frame.tick += u64::from(game_core::TICK_HZ);
+    assert!(last.due(&frame, false));
+    frame.tick = 6;
+    frame.saved.gold += 1;
+    assert!(last.due(&frame, false));
+    frame.saved.gold -= 1;
+    frame.durable = "new bag".into();
+    assert!(last.due(&frame, false));
+    writer.last.insert(10, last);
+    let mut resumed = saved.clone();
+    writer.resume(&frame, &mut resumed);
+    assert_eq!(resumed, saved);
+    frame.durable = "bag".into();
+    writer.resume(&frame, &mut resumed);
+    assert_eq!(resumed, frame.saved);
+    let mut stale = saved;
+    stale.xp = 9;
+    writer.resume(&frame, &mut stale);
+    assert_eq!(stale.profile, "start");
 }

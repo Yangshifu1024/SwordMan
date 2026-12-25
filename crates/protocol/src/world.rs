@@ -1,4 +1,4 @@
-//! Private process boundary. Never deserialize these types from a player socket.
+//! Internal simulation commands. Never deserialize these types from a player socket.
 //! Only the authenticated server supplies character identities and saved data.
 use super::Intent;
 use serde::{Deserialize, Serialize};
@@ -31,9 +31,10 @@ pub struct Update {
     pub tick: u64,
     pub ack: u32,
     pub saved: Save,
-    /// IPC only. Byte offset and index into the shared crowd table.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crowd: Option<(usize, usize)>,
+    #[serde(skip)]
+    pub durable: String,
+    #[serde(skip)]
+    pub block: Option<(usize, usize, std::sync::Arc<crate::stream::Block>)>,
     pub data: String,
 }
 
@@ -73,6 +74,7 @@ fn pictures_are_independent_and_bounded() {
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Settlement {
+    pub timings: Vec<(u16, [u64; 6])>,
     pub ledger: Option<String>,
     pub journal: Vec<String>,
     pub required: Vec<u64>,

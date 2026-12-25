@@ -2,7 +2,7 @@
 
 首批包含 3 座地标建筑和 8 个通用部件。每项都有 Sculta 源稿、独立 GLB 和预览图。单位为米，尺寸顺序为宽、高、深，包含挑檐和装饰。地图位置和通行边界单独维护。
 
-[青墨镇实机巡览](../world/qingmo.md) · [美术规范](../art-style-guide.md) · [材质与屋面函数](../../art/environment/library.sculta) · [Sculta 导出工具](../../tools/bake-environment.py) · [Bevy 场景接入](../../apps/client/src/town/models.rs)
+[青墨镇实机巡览](../world/qingmo.md) · [美术规范](../art-style-guide.md) · [材质与屋面函数](../../art/environment/library.sculta) · [Sculta 导出工具](../../tools/bake-environment.py) · [Bevy 场景接入](../../crates/simulation/src/town/models.rs)
 
 ## 地标
 
@@ -54,7 +54,7 @@ cargo run --release --locked -- --town-preview
 
 ## 游戏内放置
 
-[模型注册与碰撞](../../apps/client/src/town/models.rs) 只嵌入游戏运行所需的 GLB。新放置的资产在此登记路径、可见尺寸和独立碰撞，随后在街区中调用 `landmark`。改变屋檐尺寸时检查前景淡出范围，保持既定街道宽度。地标位置以砚心坪为地面原点，向东为 +X，向南为 +Z。
+[模型注册与碰撞](../../crates/simulation/src/town/models.rs) 只嵌入游戏运行所需的 GLB。新放置的资产在此登记路径、可见尺寸和独立碰撞，随后在街区中调用 `landmark`。改变屋檐尺寸时检查前景淡出范围，保持既定街道宽度。地标位置以砚心坪为地面原点，向东为 +X，向南为 +Z。
 
 | 地标 | 镇内 X、Z | 原始碰撞 |
 | --- | --- | --- |

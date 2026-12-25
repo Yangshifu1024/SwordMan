@@ -6174,6 +6174,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlx",
+ "swordman-simulation",
  "tokio",
  "tokio-tungstenite",
 ]
@@ -6647,6 +6648,20 @@ dependencies = [
  "skrifa 0.50.0",
  "yazi",
  "zeno",
+]
+
+[[package]]
+name = "swordman-simulation"
+version = "0.5.0"
+dependencies = [
+ "avian3d",
+ "base64 0.22.1",
+ "bevy",
+ "game-core",
+ "miniz_oxide 0.8.9",
+ "protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

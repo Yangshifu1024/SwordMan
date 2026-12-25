@@ -79,6 +79,7 @@ label{display:block;margin-top:18px;font-weight:500}label input{width:100%;margi
 <button><svg><use href="#blade"/></svg>角色</button>
 <button><svg><use href="#book"/></svg>操作记录</button>
 <button><svg><use href="#book"/></svg>经济流水</button>
+<button><svg><use href="#live"/></svg>性能监控</button>
 </nav>
 <svg class="art" viewBox="0 0 216 160"><circle cx="138" cy="40" r="21"/><path d="m-10 113 69-81 31 45 13-12 23 33 38-40 56 85M0 133l47-55 16 8 22-22 39 55 30-24 62 50M0 112l25-21 41 28 23-13 47 48M0 153l16-26 14 8 25-8 35 33m20 0 63-46 43 31"/></svg>
 <button id="logout">退出登录</button>
@@ -113,7 +114,8 @@ const views=[
  ['封测账号','管理玩家登录权限与角色状态','搜索账号',['全部状态','已启用','已停用'],['账号','状态','角色数','创建日期 (UTC)','最近登录','操作']],
  ['角色名册','查看服务器保存的角色和控制状态','搜索角色或账号',['全部状态','在线','离线'],['名号','所属账号','栏位','等级','状态','存档版本','最近变更']],
  ['操作记录','最近 100 条记录，时间按本机时区显示','搜索操作者、事件或对象',[],['时间','操作者','事件','对象']],
- ['经济流水','最近 500 条记录 · 大额标记为单次净变动至少十万金','搜索角色编号、托管、成交或大额',[],['时间','变动明细']]
+ ['经济流水','最近 500 条记录 · 大额标记为单次净变动至少十万金','搜索角色编号、托管、成交或大额',[],['时间','变动明细']],
+ ['性能监控','最近 600 次采样 · 每 3 秒刷新','搜索分线或指标',[],['指标','样本','P50','P95','P99']]
 ];
 function lock(){
  data=null;modal.close();$('#shell').hidden=true;$('#gate').hidden=false;login.reset();
@@ -138,13 +140,13 @@ function draw(){
  $('#stats').innerHTML=(tab===3?['行囊金币','托管角色','24 小时成交','24 小时大额']:['封测账号','角色总数','在线角色','已停用账号']).map((label,i)=>
   '<article><small>'+label+'</small><b>'+counts[i]+'</b><svg><use href="#'+['people','blade','live','ban'][i]+'"/></svg></article>').join('');
  const q=query.value.trim().toLowerCase(), f=filter.selectedIndex;
- const rows=[players,roles,events,data.ledger][tab].filter(r=>
+ const rows=[players,roles,events,data.ledger,data.performance][tab].filter(r=>
    [r.username,r.name,r.operator,r.event,r.target].some(v=>v?.toLowerCase().includes(q)) &&
    (f<=0||Boolean(tab===0?r.enabled:r.online)===(f===1)));
  const pages=Math.max(1,Math.ceil(rows.length/10));page=Math.min(page,pages-1);
  const head=$('thead'),body=$('tbody');head.replaceChildren();body.replaceChildren();
  const tr=head.insertRow();cols.forEach(c=>{const th=document.createElement('th');th.textContent=c;tr.append(th)});
- if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=cols.length;cell.className='empty';cell.textContent=q||f>0?'没有匹配的记录':['还没有封测账号，点击「发放账号」开始。','玩家创建角色后会显示在此处。','暂无操作记录','暂无经济流水'][tab]}
+ if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=cols.length;cell.className='empty';cell.textContent=q||f>0?'没有匹配的记录':['还没有封测账号，点击「发放账号」开始。','玩家创建角色后会显示在此处。','暂无操作记录','暂无经济流水','等待玩家进入游戏'][tab]}
  for(const r of rows.slice(page*10,page*10+10)){
    const row=body.insertRow();
    let cells;
@@ -152,6 +154,7 @@ function draw(){
      const btn=document.createElement('button');btn.className=r.enabled?'warn':'';btn.textContent=r.enabled?'停用':'恢复';btn.onclick=()=>open(r);
      cells=[r.username,r.enabled?badge('已启用'):badge('已停用','off'),r.roles+(r.online?' · '+r.online+' 在线':''),r.created,time(r.login),btn];
    }else if(tab===1)cells=[r.name,r.username,r.slot,'Lv.'+r.level,r.online?badge('在线'):badge('离线','idle'),r.revision,time(r.updated)];
+   else if(tab===4)cells=[r.name,r.n,r.p50,r.p95,r.p99];
    else if(tab===3)cells=[time(r.at),r.event];
    else cells=[time(r.at),r.operator,r.event,r.target];
    cells.forEach(value=>row.insertCell().append(value));
@@ -169,6 +172,15 @@ async function refresh(initial=false){
  try{data=await api('overview');text('#operator',data.username);$('#gate').hidden=true;$('#shell').hidden=false;draw()}
  catch(e){if(initial===true&&e.message==="请重新登录")return;text($('#gate').hidden?'#fail':'#login .error',e.message)}
 }
+let polling=false;
+setInterval(async()=>{
+ if(!data||tab!==4||document.hidden||polling)return;
+ polling=true;
+ try{
+   const samples=await api('performance');
+   if(data && tab===4){data.performance=samples;draw();text('#fail','')}
+ }catch(e){text('#fail',e.message)}finally{polling=false}
+},3000);
 login.onsubmit=async e=>{
  e.preventDefault();const btn=$('#login button');btn.disabled=true;
  try{await api('login',Object.fromEntries(new FormData(login)));login.reset();select(0);await refresh()}

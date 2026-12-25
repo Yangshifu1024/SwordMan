@@ -1,12 +1,13 @@
 """Staged, loopback-only acceptance test on a disposable migrated database.
 One authenticated native protocol connection per character. Run without other players.
 """
+import argparse
 import asyncio
 import base64
 import json
 import secrets
 import statistics
-import sys
+import struct
 import time
 import zlib
 from collections import Counter
@@ -24,7 +25,30 @@ def decode(data, prev):
     return prev[:int(a)] + changed[1:] + prev[len(prev)-int(b):]
 
 
-async def main(port, hold):
+def reconstruct(previous,mode,body):
+    if mode == 0:
+        return b""
+    if mode == 1:
+        return zlib.decompress(body,-15)
+    assert mode == 2 and previous
+    if not body:
+        return previous
+    patch = zlib.decompress(body,-15)
+    cursor = j = 0
+    out = bytearray()
+    while j<len(patch):
+        start,remove,size = struct.unpack_from("<III",patch,j)
+        j += 12
+        assert cursor<=start<=start+remove<=len(previous)
+        out.extend(previous[cursor:start])
+        out.extend(patch[j:j+size])
+        j += size
+        cursor = start+remove
+    out.extend(previous[cursor:])
+    return bytes(out)
+
+
+async def main(port, hold, limit, scenario, legacy):
     root = f'http://127.0.0.1:{port}'
     run = secrets.token_hex(2)
     users, sockets, lines, timings, sent = [], [], {}, {}, {}
@@ -32,6 +56,13 @@ async def main(port, hold):
     seq = 0
     total = 0
     ticks = {}
+    placement = {}
+    positions = {}
+    spawn = {}
+    visible = 0
+    arrivals = []
+    counts = []
+    preparing = True
     async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar(),
                                      connector=aiohttp.TCPConnector(limit=2100)) as http:
         async def create(i):
@@ -46,20 +77,44 @@ async def main(port, hold):
                 return h,(await res.json())['id']
 
         async def read(i,ws):
-            nonlocal total
+            nonlocal total,visible
+            peers=b''
             prev = b''
             try:
                 async for msg in ws:
-                    total += len(msg.data.encode())
-                    frame = msg.json()
-                    if frame['kind']=='Pong':
-                        continue
-                    assert frame['kind']=='Frame',frame.get('code')
-                    ticks[i]=int(frame["tick"])
-                    prev=decode(frame['data'],prev)
-                    if i not in lines:
-                        lines[i]=json.loads(prev)[6]['line']
-                    if i in sent and frame['ack']==seq and i not in timings:
+                    if msg.type==aiohttp.WSMsgType.BINARY:
+                        total+=len(msg.data)
+                        magic,epoch,tick,ack,pos,size,mode=struct.unpack_from("<4sIQIIIB",msg.data)
+                        assert magic==b'SM01' and tick>ticks.get(i,0)
+                        ticks[i]=tick
+                        prev=decode(msg.data[29:29+size].decode(),prev)
+                        # Validate an entire representative crowd stream. Avoid
+                        # decoding the same cell 100 times on the load generator.
+                        if i==0:
+                            peers=reconstruct(peers,mode,msg.data[29+size:])
+                            if peers:
+                                assert prev[pos:pos+2]==b"[]"
+                                if not preparing and len(arrivals) % 20 == 0:
+                                    visible = len(json.loads(peers))
+                                    counts.append(visible)
+                    else:
+                        total += len(msg.data.encode())
+                        frame = msg.json()
+                        if frame['kind']=='Pong':
+                            continue
+                        assert frame['kind']=='Frame',frame.get('code')
+                        ticks[i]=int(frame["tick"])
+                        prev=decode(frame['data'],prev)
+                        ack=frame['ack']
+                    if i == 0 and not preparing:
+                        arrivals.append(time.monotonic())
+                    if i not in lines or (preparing and scenario != "town") or scenario == "crowd":
+                        state=json.loads(prev)
+                        lines[i]=state[6]['line']
+                        positions[i] = state[2]["center"][::2]
+                        spawn.setdefault(i, positions[i])
+                        placement[i]=(state[1]['scene'],state[2]['center'][2])
+                    if i in sent and ack==seq and i not in timings:
                         timings[i]=time.monotonic()-sent[i]
                 errors.append('closed')
             except Exception as exc:
@@ -73,7 +128,7 @@ async def main(port, hold):
             await ws.send_json(dict(kind='Join',version=1,ticket=ticket))
             welcome=await ws.receive_json()
             assert welcome['kind']=='Welcome',welcome
-            await ws.send_json(dict(kind='EnterDelta'))
+            await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream'))
             if overflow:
                 reply = await asyncio.wait_for(ws.receive_json(), 10)
                 assert reply["kind"] == "Error", reply["kind"]
@@ -97,19 +152,49 @@ async def main(port, hold):
                 await asyncio.sleep(.05)
             raise TimeoutError((n,len(values)))
 
-        for start in range(0,2000,2):
-            users.extend(await asyncio.gather(create(start),create(start+1)))
+        for start in range(0,limit,2):
+            users.extend(await asyncio.gather(*(create(i) for i in range(start,min(start+2,limit)))))
             if len(users)%500==0:
                 print('registered',len(users),flush=True)
-        users.append(await create(2000))
+        if limit == 2000:
+            users.append(await create(2000))
         ping=asyncio.create_task(heartbeat())
         try:
-            for n in (100,500,1000,2000):
+            for n in (min(100,limit),500,1000,2000):
+                if n>limit: break
                 for start in range(len(sockets),n,25):
-                    sockets.extend(await asyncio.gather(*(connect(i) for i in range(start,start+25))))
+                    sockets.extend(await asyncio.gather(*(connect(i) for i in range(start,min(start+25,n)))))
                 await wait(lines,n)
                 assert max(Counter(lines.values()).values())<=100
                 print('joined',n,'lines',len(set(lines.values())),flush=True)
+                await asyncio.sleep(2)
+                if scenario == "spread":
+                    seq += 1
+                    for i,(ws,epoch,_) in enumerate(sockets):
+                        await ws.send_json(dict(kind="Operation",epoch=epoch,sequence=seq,
+                                                data=json.dumps({"Social":{"Line":1+i%4}})))
+                    for _ in range(100):
+                        if all(lines[i]==1+i%4 for i in range(n)): break
+                        await asyncio.sleep(.1)
+                    assert all(lines[i]==1+i%4 for i in range(n)), Counter(lines.values())
+                    print("balanced", Counter(lines.values()))
+                if scenario == "field":
+                    # Walk from the inn to the south gate using ordinary validated input.
+                    for _ in range(100):
+                        seq += 1
+                        for i,(ws,epoch,_) in enumerate(sockets):
+                            scene,z=placement[i]
+                            if scene!="Town": continue
+                            await ws.send_json(dict(kind="Intent",version=1,epoch=epoch,sequence=seq,
+                                axis=[0,int(z<54)],travel="Interact" if z>=54 else None,
+                                pressed=0,held=0,jump=False,medicine=False))
+                        if all(scene=={"Field":"Chama"} for scene,_ in placement.values()): break
+                        await asyncio.sleep(.1)
+                    assert all(scene=={"Field":"Chama"} for scene,_ in placement.values()),list(placement.values())[:3]
+                    print("entered field",n)
+                arrivals.clear()
+                counts.clear()
+                preparing=False
                 started=time.monotonic()
                 first=total
                 start_tick=ticks[0]
@@ -119,18 +204,42 @@ async def main(port, hold):
                     timings.clear()
                     sent.clear()
                     for i,(ws,epoch,_) in enumerate(sockets):
+                        axis = [(1,0,-1,0)[(seq-1)%4],
+                                int(scenario=="field" and time.monotonic()-started<3)]
+                        if scenario == "crowd":
+                            # Walk to staggered positions around the inn. The native
+                            # observer stays at spawn. Use ordinary inputs only.
+                            x,z = positions[i]
+                            home_x,home_z = spawn[i]
+                            dx = home_x + (i%11-5)*1.35 + (1 if (seq//6+i)%2 else -1) - x
+                            dz = home_z + (i//11-4)*1.0 - z
+                            axis = [int(d>.8)-int(d<-.8) for d in (dx,dz)]
                         sent[i]=time.monotonic()
                         await ws.send_json(dict(kind='Intent',version=1,epoch=epoch,sequence=seq,
-                                                axis=[(1,0,-1,0)[(seq-1)%4],0],pressed=0,held=0,
+                                                axis=axis,pressed=int(scenario=="field"),held=int(scenario=="field"),
                                                 jump=False,medicine=False))
                     await wait(timings,n)
                     samples.extend(timings.values())
                     await asyncio.sleep(.2)
+                assert not errors,errors[:3]
+                preparing=True
+                gaps = sorted(1000*(b-a) for a,b in zip(arrivals,arrivals[1:]))
+                if gaps:
+                    print("first socket frame gap p95/p99/max ms",
+                          *(round(gaps[int(p*(len(gaps)-1))],1) for p in (.95,.99,1)))
+                if counts:
+                    print("first socket crowd samples/min/max",len(counts),min(counts),max(counts))
+                if scenario=="crowd":
+                    print("distinct positions",len({(round(x,1),round(z,1)) for x,z in positions.values()}))
+                if not legacy and scenario in ("town","crowd") and limit==100:
+                    assert counts and min(counts)==100 and max(counts)==100, counts
+                    print("verified full crowd",visible)
                 samples.sort()
                 elapsed=time.monotonic()-started
-                print(n,'acks',len(samples),'p50/p95/max ms',
-                      *(round(1000*v,1) for v in [statistics.median(samples),samples[int(.95*len(samples))],max(samples)]),
+                print(n,'acks',len(samples),'p50/p95/p99/max ms',
+                      *(round(1000*v,1) for v in [statistics.median(samples),samples[int(.95*len(samples))],samples[int(.99*len(samples))],max(samples)]),
                       'Hz',round((ticks[0]-start_tick)/elapsed,1),'bytes/s/player',round((total-first)/elapsed/n),'elapsed',round(elapsed,1),flush=True)
+            if limit < 2000: return
             await connect(2000, overflow=True)
             assert not errors, errors[:3]
             print("PASS 2001st admission refused")
@@ -141,4 +250,15 @@ async def main(port, hold):
 
 
 if __name__=='__main__':
-    asyncio.run(main(int(sys.argv[1]),float(sys.argv[2])))
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port",type=int)
+    parser.add_argument("hold",type=float)
+    parser.add_argument("limit",type=int,choices=(99,100,500,1000,2000),nargs="?",default=100)
+    parser.add_argument("--scenario",choices=("town","spread","field","crowd"),default="town")
+    parser.add_argument("--legacy", action="store_true", help="use EnterDelta instead of binary")
+    args=parser.parse_args()
+    if args.scenario=="crowd" and args.limit not in (99,100):
+        parser.error("crowd requires 99 or 100 connections")
+    if args.limit!=100 and args.scenario in ("field","spread"):
+        parser.error("field and spread require the 100-player benchmark")
+    asyncio.run(main(**vars(args)))

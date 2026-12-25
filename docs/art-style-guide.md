@@ -90,7 +90,7 @@
 | 改动范围 | 制作与验证入口 |
 | --- | --- |
 | 角色、握姿、武器 | [重建说明](development.md#sculta) · [骨架与动作烘焙](../tools/bake-kestrel.py) · [握姿检查](../tools/check-grip.py) · [动画播放](../apps/client/src/view.rs) |
-| 怪物与 Boss | [分件与绘制](../apps/client/src/demon.rs) · [追击与受击](../apps/client/src/enemy.rs) · [攻击范围](../apps/client/src/combat.rs) |
+| 怪物与 Boss | [分件与绘制](../apps/client/src/demon.rs) · [追击与受击](../crates/simulation/src/enemy.rs) · [攻击范围](../crates/simulation/src/combat.rs) |
 | 装备与特效 | [重剑源文件](../art/daybreak.sculta) · [剑光、预警与震地波](../apps/client/src/feedback.rs) |
 
 现有工具可按改动范围选用。修改角色源文件后按重建说明导出，再运行 `python3 tools/check-grip.py`。运行 `cargo test --release --locked` 检查移动与战斗。使用 `cargo run --release --locked -- --practice` 检查动作，使用 `--preview` 截取镇内出生画面，使用 `--town-preview` 复核[青墨镇实机巡览](world/qingmo.md)，使用 `--field-preview` 对照茶棚遮挡与解除后的外观，使用 `--battle --preview` 截取战斗画面，使用 `--battle-demo` 采集完整的战斗演示帧。程序测试之外，仍需核对画面中的遮挡与辨识度。

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/client", "apps/server", "crates/game-core", "crates/protocol"]
+members = ["apps/client", "apps/server", "crates/game-core", "crates/protocol", "crates/simulation"]
 default-members = ["apps/client"]
 
 [workspace.package]

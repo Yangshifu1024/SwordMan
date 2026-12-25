@@ -6,7 +6,7 @@
 
 ## 桌面联网版
 
-在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[交接](m18-6-handoff.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](m18-6-performance.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
 
 ## 从源码启动
 
@@ -67,15 +67,15 @@ cargo run --release --locked -- --field-profile
 
 ## 代码导览
 
-- [固定模拟入口](../apps/client/src/simulation.rs) 与 [双端协议边界](m18-boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../apps/client/src/save/profile.rs)，本机存储通过 Store 提交。
-- [问鼎江湖](../apps/client/src/endgame/) 使用独立场景和每次挑战的临时状态。只有材料、巅峰、通关与穿戴记录进入原版角色存档。操作见[满级挑战](playing.md#问鼎江湖)。用 `cargo test --release --locked endgame` 复测单人输入、满包、暂停、写入冲突和重试，用 `cargo test --release --locked protocol::tests` 复测协议。
+- [固定模拟入口](../crates/simulation/src/simulation.rs) 与 [双端协议边界](m18-boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../crates/simulation/src/save/profile.rs)，本机存储通过 Store 提交。
+- [问鼎江湖](../crates/simulation/src/endgame/) 使用独立场景和每次挑战的临时状态。只有材料、巅峰、通关与穿戴记录进入原版角色存档。操作见[满级挑战](playing.md#问鼎江湖)。用 `cargo test --release --locked endgame` 复测单人输入、满包、暂停、写入冲突和重试，用 `cargo test --release --locked protocol::tests` 复测协议。
 
-- [本地输入](../apps/client/src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../apps/client/src/character.rs)解析。[场景](../apps/client/src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
-- [移动](../apps/client/src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
+- [本地输入](../crates/simulation/src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../crates/simulation/src/character.rs)解析。[场景](../crates/simulation/src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
+- [移动](../crates/simulation/src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
 - [角色与镜头](../apps/client/src/view.rs) 沿用「隼」与「破晓」的基础外观和原有 13 段动画，新增一段收腿抱剑的前滚翻。跑步按实际移动距离采样，朝镜头纵向移动时略侧身持剑。镇内从水平向下俯视 47°，大地图为 64°，演武场为 39°。镜头随台面高度变化，空中只跟随跳跃高度的 20%。
-- [青墨镇](../apps/client/src/town/mod.rs) 使用固定布局的三维网格。地形、河道和通行碰撞见 [landscape.rs](../apps/client/src/town/landscape.rs)，民居与普通门楼见 [buildings.rs](../apps/client/src/town/buildings.rs)，独立地标及锻造道具见 [models.rs](../apps/client/src/town/models.rs)，布景与居民见 [streets.rs](../apps/client/src/town/streets.rs)，特色道具见 [props.rs](../apps/client/src/town/props.rs)。[全镇地图](../apps/client/src/town/atlas.rs) 使用同一场景的正交远景。
-- [青岚庭](../apps/client/src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art-style-guide.md)。
-- [战斗](../apps/client/src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../apps/client/src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../apps/client/src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../apps/client/src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。
+- [青墨镇](../crates/simulation/src/town/mod.rs) 使用固定布局的三维网格。地形、河道和通行碰撞见 [landscape.rs](../crates/simulation/src/town/landscape.rs)，民居与普通门楼见 [buildings.rs](../crates/simulation/src/town/buildings.rs)，独立地标及锻造道具见 [models.rs](../crates/simulation/src/town/models.rs)，布景与居民见 [streets.rs](../crates/simulation/src/town/streets.rs)，特色道具见 [props.rs](../crates/simulation/src/town/props.rs)。[全镇地图](../crates/simulation/src/town/atlas.rs) 使用同一场景的正交远景。
+- [青岚庭](../crates/simulation/src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art-style-guide.md)。
+- [战斗](../crates/simulation/src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../crates/simulation/src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../apps/client/src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../apps/client/src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。
 - [测试](../apps/client/src/tests.rs) 覆盖移动与跳跃、八方向群攻、93 个目标的命中去重、追击登台、跳跃躲刀、连段衔接和重开。另有[输入时序](../apps/client/src/tests/input.rs)和[双角色与切图](../apps/client/src/tests/instances.rs)回归。[演示](../apps/client/src/demo.rs) 将模拟按键送入实际输入系统，使用每秒 30 帧的固定采样。战斗路线检查九种剑招均有命中且成功清场。
 
 [双城交付报告](m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](m17-report.md)
