@@ -515,6 +515,72 @@ mod prediction_tests {
             });
     }
 
+    #[test]
+    fn partial_ack_replays_movement_without_repeating_jump_at_120_hz() {
+        use protocol::world::{Change, Command as WireCmd};
+
+        let mut server = crate::authority::TestAuthority::new();
+        server.join(1, 1, "行者1");
+        server.place_in_town(1, crate::town::SPAWN);
+        let (mut app, entity) = client_app();
+        let init = (0..3)
+            .find_map(|_| server.step(vec![]).pop())
+            .expect("initial snapshot");
+        app.world().resource::<Bridge>().inject(
+            init.epoch,
+            init.tick,
+            init.ack,
+            serde_json::from_str(&init.data).unwrap(),
+        );
+        app.update();
+
+        // Two render frames share one fixed step. Last sends the jump before
+        // FixedUpdate samples the movement on the second frame.
+        let step = app.world().resource::<Time<Fixed>>().timestep();
+        let half_step = Duration::from_nanos(step.as_nanos().div_ceil(2) as u64);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(half_step));
+        submit_actions(&mut app, 1, Actions { jump: true, ..default() });
+        app.update();
+        assert_eq!(app.world().resource::<Network>().staged_inputs.len(), 1);
+        submit_actions(&mut app, 2, Actions { direction: Vec2::X, ..default() });
+        app.update();
+        let net = app.world().resource::<Network>();
+        assert_eq!(net.history.back().unwrap().actions.len(), 2);
+        let messages = app.world().resource::<Bridge>().take_pending();
+        assert_eq!(messages.len(), 2);
+        let Request::Intent(jump) = serde_json::from_str(&messages[0]).unwrap() else {
+            panic!("expected a jump intent");
+        };
+
+        // Leave the movement in flight. The server can emit a forced snapshot
+        // two ticks after the initial frame.
+        server.step(vec![]);
+        let report = server
+            .step(vec![WireCmd {
+                actor: 1,
+                epoch: jump.epoch,
+                change: Change::Keys(jump),
+            }])
+            .pop()
+            .expect("jump snapshot");
+        assert_eq!(report.ack, 1);
+        let snapshot: Snapshot = serde_json::from_str(&report.data).unwrap();
+        let confirmed_tick = snapshot.2.combat.tick;
+        assert_eq!(snapshot.2.jumps(), 2);
+        app.world().resource::<Bridge>().inject(
+            report.epoch,
+            report.tick,
+            report.ack,
+            snapshot,
+        );
+        app.update();
+
+        let hero = app.world().get::<Hero>(entity).unwrap();
+        assert_eq!(hero.jumps(), 2, "confirmed jump consumed twice");
+        assert!(hero.velocity.x > 0., "unconfirmed movement was lost");
+        assert_eq!(hero.combat.tick, confirmed_tick + 1, "extra replay step");
+    }
+
     fn run_rtt_scenario(up_delay: usize, down_delay: usize) {
         use protocol::world::{Change, Command as WireCmd};
         let mut server = crate::authority::TestAuthority::new();
