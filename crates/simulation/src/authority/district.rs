@@ -234,8 +234,13 @@ impl District {
                 }
             }
         }
+        for id in &self.wallets {
+            if let Some(r) = self.routes.get(id).and_then(|l| self.lines.get_mut(l)) {
+                r.force.insert(*id);
+            }
+        }
         for r in self.lines.values_mut() {
-            r.force_frame = !self.wallets.is_empty() || self.meter_dirty;
+            r.force_frame = self.meter_dirty;
             for (&id, p) in &mut r.players {
                 p.social.nonce = self.book.next(id);
                 p.social.hosting = self.hosts.contains_key(&id);
@@ -589,6 +594,7 @@ mod tests {
         let mut encoder = protocol::stream::Encoder::default();
         let mut decoder = protocol::stream::Decoder::default();
         let mut bytes = 0;
+        let mut full = 0;
         let start = std::time::Instant::now();
         for i in 1..=30 {
             let events = if i == 1 {
@@ -605,10 +611,12 @@ mod tests {
                 vec![]
             };
             let frames = d.step(events).unwrap();
-            if frames.is_empty() {
+            // Key changes pull the 100 movers' snapshots forward, so only
+            // steps that snapshot the whole crowd are compared.
+            if frames.len() != 101 {
                 continue;
             }
-            assert_eq!(frames.len(), 101);
+            full += 1;
             let f = frames.iter().find(|x| x.actor == 1).unwrap();
             let wire = encoder.encode(f);
             let (tick, picture) = decoder.decode(&wire, f.epoch).unwrap();
@@ -634,6 +642,7 @@ mod tests {
                 0
             );
         }
+        assert!(full >= 5, "{full}");
         eprintln!(
             "30 district ticks {:?}, 10 actor payloads {bytes} bytes",
             start.elapsed()

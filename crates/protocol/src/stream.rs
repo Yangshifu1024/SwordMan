@@ -235,6 +235,8 @@ impl Encoder {
                 state.to_mut().replace_range(*pos..pos + len, "[]");
             }
             let consecutive = b.from == self.last;
+            // A forced frame between cadence steps can repeat the held block.
+            let same = b.id == self.last;
             let reason = if self.last == 0 {
                 Fallback::Baseline
             } else if b.from == 0 {
@@ -265,7 +267,10 @@ impl Encoder {
                 self.fallback = (mode == 5).then_some(reason);
                 (*pos, mode, data)
             } else {
-                let patch = if !consecutive || self.motion {
+                // An empty patch leaves the decoder's peers unchanged.
+                let patch = if same && !self.motion {
+                    Some(&[][..])
+                } else if !consecutive || self.motion {
                     None
                 } else if self.sparse {
                     b.sparse(self.fields)
@@ -880,6 +885,33 @@ mod tests {
             );
             assert!(decoder.decode(&packet, 7).is_none());
         }
+        // A forced frame between cadence steps repeats the held block.
+        let block = prev.unwrap();
+        let data = r#"["我","x",6]"#.to_string();
+        let frame = Update {
+            durable: String::new(),
+            actor: 1,
+            epoch: 7,
+            tick: 6,
+            ack: 0,
+            saved: Save {
+                profile: String::new(),
+                level: 1,
+                xp: 0,
+                gold: 0,
+            },
+            block: Some((data.find("\"x\"").unwrap(), 3, block.clone())),
+            data,
+        };
+        let packet = encoder.encode(&frame);
+        if !encoder.motion {
+            assert!(packet.len() < 64, "{}", packet.len());
+        }
+        let raw = &block.raw;
+        assert_eq!(
+            decoder.decode(&packet, 7),
+            Some((6, format!(r#"["我",{raw},6]"#)))
+        );
         assert!(apply("甲", &[1; 12]).is_none());
     }
 }

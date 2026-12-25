@@ -390,6 +390,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 room = placement[0][0] if scenario == "raid" else None
                 while time.monotonic()-started<hold or len(samples)<4*n:
                     seq+=1
+                    round_start = time.monotonic()
                     timings.clear()
                     sent.clear()
                     scheduled = []
@@ -421,7 +422,10 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                     if scenario == "raid":
                         assert all(placement[i][0] == room for i in range(n)), "left the raid"
                         raid_active += int(any(m["hp"] > 0 for m in workload.states[0][5]))
-                    await asyncio.sleep(.2)
+                    # At least 0.2 s idle and a 0.28 s round, so bot behaviour
+                    # (and the raid contributor count) does not speed up when
+                    # the server acknowledges sooner.
+                    await asyncio.sleep(max(.2, .28 - (time.monotonic() - round_start)))
                     now = time.monotonic()
                     span = now - window_start
                     if hold >= 60 and (span >= 30 or now - started >= hold):

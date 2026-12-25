@@ -2,8 +2,11 @@
 //! socket lends its state to one job and awaits it before reading another frame.
 use crate::{ErrorCode, Message, Reply, Request, metrics};
 use protocol::{stream::Encoder, world::Update};
-use std::{sync::Arc, time::Instant};
-use tokio::sync::{mpsc, oneshot};
+use std::{
+    sync::{Arc, Mutex, mpsc as std_mpsc},
+    time::Instant,
+};
+use tokio::sync::oneshot;
 
 pub enum Codec {
     Plain,
@@ -61,15 +64,29 @@ struct Job {
     frame: Arc<Update>,
     tx: oneshot::Sender<Result<(Codec, Message), ErrorCode>>,
 }
-pub struct Pool([mpsc::Sender<Job>; 2]);
+/// Workers take jobs from one shared queue, so a large frame delays only its
+/// own connection. Each socket has at most one job in flight, which bounds the
+/// queue by the number of connections.
+pub struct Pool(std_mpsc::Sender<Job>);
 impl Pool {
     pub fn new() -> Self {
-        Self(std::array::from_fn(|i| {
-            let (tx, mut rx) = mpsc::channel::<Job>(128);
+        let threads = std::env::var("SWORDMAN_ENCODE_THREADS")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).max(2))
+            });
+        let (tx, rx) = std_mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..threads {
+            let rx = rx.clone();
             std::thread::Builder::new()
                 .name(format!("encode-{i}"))
                 .spawn(move || {
-                    while let Some(mut job) = rx.blocking_recv() {
+                    loop {
+                        let job = rx.lock().map(|rx| rx.recv());
+                        let Ok(Ok(mut job)) = job else { return };
                         if job.tx.is_closed() {
                             continue;
                         }
@@ -81,8 +98,8 @@ impl Pool {
                     }
                 })
                 .expect("start frame worker");
-            tx
-        }))
+        }
+        Self(tx)
     }
     pub async fn encode(
         &self,
@@ -90,15 +107,13 @@ impl Pool {
         frame: Arc<Update>,
     ) -> Result<(Codec, Message), ErrorCode> {
         let (tx, rx) = oneshot::channel();
-        let worker = &self.0[frame.actor as usize % self.0.len()];
-        worker
+        self.0
             .send(Job {
                 queued: Instant::now(),
                 codec,
                 frame,
                 tx,
             })
-            .await
             .map_err(|_| ErrorCode::Unavailable)?;
         rx.await.map_err(|_| ErrorCode::Unavailable)?
     }

@@ -56,6 +56,12 @@ struct Player {
     entity: Entity,
     binding: Binding,
     last: u64,
+    /// Held keys of the last accepted intent, excluding one-shot presses.
+    keys: u64,
+    /// Changed keys await an early snapshot (prompt acknowledgement).
+    pending: bool,
+    /// Tick of the last snapshot.
+    sent: u64,
     safe: Vec2,
     travel: crate::waypoints::Travel,
 }
@@ -83,7 +89,11 @@ fn cell(h: &Hero) -> (i32, i32) {
 }
 struct Realm {
     blocks: BTreeMap<Cell, std::sync::Arc<protocol::stream::Block>>,
+    /// Snapshot every player this step, regardless of cadence.
     force_frame: bool,
+    /// Snapshot these players this step: wallet settlement or autopilot
+    /// hand-back.
+    force: std::collections::BTreeSet<u64>,
     raid: challenges::Raid,
     // Live worker only. A persisted room number cannot authorize re-entry.
     reservations: BTreeMap<u64, (Scene, u64)>,
@@ -138,6 +148,7 @@ impl Realm {
             app: LineWorld(std::mem::take(app.world_mut())),
             blocks: default(),
             force_frame: false,
+            force: default(),
             raid: default(),
             reservations: default(),
             players: default(),
@@ -249,6 +260,9 @@ impl Realm {
                     accepted: 0,
                 },
                 last: self.tick,
+                keys: 0,
+                pending: false,
+                sent: 0,
                 safe: p.safe.into(),
                 travel,
             },
@@ -275,8 +289,19 @@ impl Realm {
         let world = self.app.world_mut();
         match change {
             Change::Keys(intent) => {
+                let keys = u64::from(intent.axis[0] as u8)
+                    | u64::from(intent.axis[1] as u8) << 8
+                    | u64::from(intent.held) << 16
+                    | u64::from(intent.jump) << 24
+                    | u64::from(intent.medicine) << 25
+                    | u64::from(intent.travel.is_some()) << 26;
+                let pressed = intent.pressed != 0;
                 if let Some(command) = player.binding.accept(intent) {
                     player.last = self.tick;
+                    if pressed || keys != player.keys {
+                        player.keys = keys;
+                        player.pending = true;
+                    }
                     world.resource_mut::<InputQueue>().submit(command);
                 }
             }
@@ -321,12 +346,16 @@ impl Realm {
             .filter_map(|(id, p)| p.social.party.first().map(|x| (*id, x.0)))
             .collect();
         self.app.update();
-        self.force_frame |= self.players.values().any(|p| {
-            self.app
+        for (&id, p) in &self.players {
+            if self
+                .app
                 .world()
                 .get::<crate::auto::Pilot>(p.entity)
                 .is_some_and(|bot| !bot.enabled())
-        });
+            {
+                self.force.insert(id);
+            }
+        }
         self.advance_raid();
         self.advance_challenges();
         let state = self.app.world_mut();
@@ -351,9 +380,28 @@ impl Realm {
         }
         let snapshot = std::time::Instant::now();
         self.app.world_mut().resource_mut::<Costs>().0[0] = start.elapsed().as_micros() as u64;
-        if !self.force_frame && !self.tick.is_multiple_of(3) {
+        // Snapshot on the 20 Hz cadence, at most every other step. Changed
+        // keys pull the next snapshot forward; settlement and autopilot
+        // hand-back force one now. Blocks are rebuilt on the cadence only.
+        let force = std::mem::take(&mut self.force);
+        let cadence = self.force_frame || self.tick.is_multiple_of(3);
+        let tick = self.tick;
+        let due: std::collections::BTreeSet<u64> = self
+            .players
+            .iter()
+            .filter(|&(id, p)| {
+                let gap = tick - p.sent;
+                self.force_frame
+                    || force.contains(id)
+                    || gap >= 4
+                    || gap >= 2 && (p.pending || cadence)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        if due.is_empty() {
             return Ok(vec![]);
         }
+        let due = |actor: &u64| due.contains(actor);
         for p in self.players.values() {
             let mut actor = self.app.world_mut().entity_mut(p.entity);
             if let Some(msg) = actor.get_mut::<Hero>().unwrap().recall.notice.take() {
@@ -383,7 +431,13 @@ impl Realm {
         }
         // Adjacent 48 m cells cover the visible neighbourhood, including
         // observers standing at the edge. Co-located players share all peers.
-        let previous = std::mem::take(&mut self.blocks);
+        // Between cadence steps forced players reuse the last cadence blocks;
+        // a cell entered since then gets a fresh block, the next cadence base.
+        let previous = if cadence {
+            std::mem::take(&mut self.blocks)
+        } else {
+            BTreeMap::new()
+        };
 
         for (&scene, group) in &groups {
             if group.len() <= 6 {
@@ -393,7 +447,7 @@ impl Realm {
             for player in group {
                 let (x, z) = cell(player.2);
                 let key = (scene, x, z);
-                if self.blocks.contains_key(&key) {
+                if self.blocks.contains_key(&key) || !cadence && !due(&player.0.0) {
                     continue;
                 }
                 let peers: Vec<_> = group
@@ -425,6 +479,9 @@ impl Realm {
         let mut mob_cache = BTreeMap::<Scene, Vec<Option<String>>>::new();
         let mut frames = Vec::with_capacity(self.players.len());
         for (&actor, player) in &mut self.players {
+            if !due(&actor) {
+                continue;
+            }
             let e = world.entity(player.entity);
             let c = e.get::<Character>().unwrap();
             let h = e.get::<Hero>().unwrap();
@@ -530,8 +587,13 @@ impl Realm {
                 block,
                 data,
             });
+            player.sent = self.tick;
+            player.pending = false;
         }
-        for player in self.players.values() {
+        for (actor, player) in &self.players {
+            if !due(actor) {
+                continue;
+            }
             let mut log = self
                 .app
                 .world_mut()
