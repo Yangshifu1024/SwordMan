@@ -21,6 +21,7 @@ pub enum Request {
     EnterStream,
     EnterSparse,
     EnterFields,
+    EnterMotion,
     Intent(Intent),
     Operation {
         epoch: u32,

@@ -137,7 +137,7 @@ def run(args, env, tmp, prefix):
         verify(pg.pid, service, PG_MIB, True)
         failed = []
         for n in range(args.rounds):
-            for kind, seconds in [("mixed",30),("raid",40)]:
+            for kind, seconds in [("mixed", args.mixed_seconds), ("raid", args.raid_seconds)]:
                 name = f"{kind}{n+1}"
                 db = name+"_test"
                 subprocess.run(["createdb",db],env=env,check=True)
@@ -152,9 +152,16 @@ def run(args, env, tmp, prefix):
                            str(Path(__file__).with_name("test-scale.py")),str(args.port),str(seconds),
                            "100","--scenario",kind,"--fixture-db",db]
                     peak = 0
-                    with process(cmd,env,args.output/(name+".log")) as load:
+                    started = time.monotonic()
+                    with process(cmd, env, args.output/(name+".log")) as load, \
+                            (args.output/(name+".rss")).open("x") as rss:
+                        rss.write("elapsed_s,total_mib,server_mib\n")
                         while load.poll() is None:
-                            peak = max(peak,sample(pg.pid,server.pid,service))
+                            total = sample(pg.pid, server.pid, service)
+                            peak = max(peak, total)
+                            pages = int(Path(f"/proc/{server.pid}/statm").read_text().split()[1])
+                            resident = pages * os.sysconf("SC_PAGE_SIZE") / MIB
+                            rss.write(f"{time.monotonic()-started:.2f},{total:.2f},{resident:.2f}\n")
                             time.sleep(.25)
                         print(name,"peak summed RSS MiB",round(peak,1),"exit",load.returncode, flush=True)
                         if load.returncode:
@@ -170,7 +177,11 @@ if __name__ == "__main__":
     parser.add_argument("--port",type=int,default=18101)
     parser.add_argument("--server",default="target/release/server")
     parser.add_argument("--rounds",type=int,default=3)
+    parser.add_argument("--mixed-seconds", type=int, default=30)
+    parser.add_argument("--raid-seconds", type=int, default=40)
     options = parser.parse_args()
+    if min(options.mixed_seconds, options.raid_seconds) < 10:
+        parser.error("both scenarios require at least 10 seconds")
     if options.rounds<1 or os.getuid()==0 or not __debug__:
         parser.error("use a positive round count and a non-root account with assertions enabled")
     options.output.mkdir(parents=True, exist_ok=False)

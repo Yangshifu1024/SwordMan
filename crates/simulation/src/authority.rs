@@ -480,19 +480,20 @@ impl Realm {
             record.profile.bag.rng = 0;
             // Build the array in parts, recording the exact byte offset. This
             // avoids copying and searching a base64 crowd string per recipient.
-            let mut data = serde_json::to_string(&(&record.profile, v, h, log))?;
+            let mut data = Vec::with_capacity(saved.profile.len() + 4096);
+            serde_json::to_writer(&mut data, &(&record.profile, v, h, log))?;
             data.pop();
-            data.push(',');
+            data.push(b',');
             let block = if let Some(shared) = self.blocks.get(&key) {
                 let pos = data.len();
-                data.push_str("[]");
+                data.extend_from_slice(b"[]");
                 Some((pos, 2, shared.clone()))
             } else {
                 let peers: Vec<_> = groups[&scene].iter().filter(|x| x.0 != c.id).collect();
-                data.push_str(&serde_json::to_string(&peers)?);
+                serde_json::to_writer(&mut data, &peers)?;
                 None
             };
-            data.push_str(",[");
+            data.extend_from_slice(b",[");
             let cache = mob_cache
                 .entry(scene)
                 .or_insert_with(|| vec![None; mobs.len()]);
@@ -506,18 +507,19 @@ impl Realm {
                     continue;
                 }
                 if !first {
-                    data.push(',');
+                    data.push(b',');
                 }
                 first = false;
                 let raw = match entry {
                     Some(raw) => raw,
                     None => entry.insert(serde_json::to_string(mob)?),
                 };
-                data.push_str(raw);
+                data.extend_from_slice(raw.as_bytes());
             }
-            data.push_str("],");
-            data.push_str(&serde_json::to_string(&player.social)?);
-            data.push(']');
+            data.extend_from_slice(b"],");
+            serde_json::to_writer(&mut data, &player.social)?;
+            data.push(b']');
+            let data = String::from_utf8(data).map_err(io::Error::other)?;
             frames.push(Report {
                 actor,
                 epoch: player.binding.epoch,

@@ -85,7 +85,57 @@ def personal(previous, body):
     return decode(body.decode(), previous)
 
 
+def motion(previous, mode, body):
+    data = zlib.decompress(body, -15)
+    count = data[0]
+    assert 1 <= count <= 100
+    if mode == 5:
+        end = 1 + 68 * count
+        return data[end:], list(struct.iter_unpack("<17I", data[1:end]))
+    text, prior = previous
+    size, = struct.unpack_from("<I", data, 1)
+    text = relative(text, data[5:5+size], True)
+    cursor = 5 + size
+    rows = [[0] * 17 for _ in range(count)]
+    for c in range(17):
+        for r, row in enumerate(rows):
+            n = 0
+            for shift in range(0, 29, 7):
+                b = data[cursor]
+                cursor += 1
+                assert shift < 28 or b <= 15
+                n |= (b & 127) << shift
+                if b < 128:
+                    break
+            old = prior[r][c] if r < len(prior) else 0
+            row[c] = (old + ((n >> 1) ^ -(n & 1))) & 0xffffffff
+    assert cursor == len(data)
+    return text, rows
+
+
+def crowd(previous):
+    if isinstance(previous, bytes):
+        return json.loads(previous)
+    text, rows = previous
+    pieces = iter(text.split(b"\x01"))
+    out = bytearray(next(pieces))
+    for row in rows:
+        for c, n in enumerate(row):
+            if c in (9, 10) and n == 0xffffffff:
+                continue
+            if 3 <= c <= 5:
+                n = (n + row[c-3]) & 0xffffffff
+            if not 9 <= c <= 14:
+                n, = struct.unpack("<f", struct.pack("<I", n))
+            out.extend(str(n).encode())
+            out.extend(next(pieces))
+    assert next(pieces, None) is None
+    return json.loads(out)
+
+
 def reconstruct(previous,mode,body):
+    if mode in (5, 6):
+        return motion(previous, mode, body)
     if mode == 0:
         return b""
     if mode == 1:
@@ -138,7 +188,7 @@ async def delayed_send(ws, message, delay):
     await ws.send_json(message)
 
 
-async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, rtt_ms, jitter_ms):
+async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, stream_v3, rtt_ms, jitter_ms):
     workload = Workload(scenario, fixture_db) if scenario in ("mixed","raid") else None
     randomizer = random.Random(186)
 
@@ -185,12 +235,12 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                     if msg.type==aiohttp.WSMsgType.BINARY:
                         total+=len(msg.data)
                         magic,epoch,tick,ack,pos,size,mode=struct.unpack_from("<4sIQIIIB",msg.data)
-                        assert magic==(b'SM01' if stream_v1 else b'SM02' if stream_v2 else b'SM03') and tick>ticks.get(i,0)
+                        assert magic==(b'SM01' if stream_v1 else b'SM02' if stream_v2 else b'SM03' if stream_v3 else b'SM04') and tick>ticks.get(i,0)
                         if not preparing:
                             traffic["personal"] += size
                             traffic["peers"] += len(msg.data)-29-size
                             traffic["header"] += 29
-                            traffic["full"] += int(mode==1)
+                            traffic["full"] += int(mode in (1,5))
                         ticks[i]=tick
                         prev=personal(prev,msg.data[29:29+size])
                         # Validate an entire representative crowd stream. Avoid
@@ -200,7 +250,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                             if peers:
                                 assert prev[pos:pos+2]==b"[]"
                                 if not preparing and len(arrivals) % 20 == 0:
-                                    visible = len(json.loads(peers))
+                                    visible = len(crowd(peers))
                                     counts.append(visible)
                     else:
                         total += len(msg.data.encode())
@@ -241,7 +291,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
             await ws.send_json(dict(kind='Join',version=1,ticket=ticket))
             welcome=await ws.receive_json()
             assert welcome['kind']=='Welcome',welcome
-            await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse' if stream_v2 else 'EnterFields'))
+            await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse' if stream_v2 else 'EnterFields' if stream_v3 else 'EnterMotion'))
             if overflow:
                 reply = await asyncio.wait_for(ws.receive_json(), 10)
                 assert reply["kind"] == "Error", reply["kind"]
@@ -335,6 +385,9 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 first=total
                 start_tick=ticks[0]
                 samples=[]
+                window_start, window_tick, window_bytes, offset = started, start_tick, first, 0
+                raid_active = 0
+                room = placement[0][0] if scenario == "raid" else None
                 while time.monotonic()-started<hold or len(samples)<4*n:
                     seq+=1
                     timings.clear()
@@ -365,7 +418,23 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         await asyncio.gather(*scheduled)
                     await wait(timings,n)
                     samples.extend(timings.values())
+                    if scenario == "raid":
+                        assert all(placement[i][0] == room for i in range(n)), "left the raid"
+                        raid_active += int(any(m["hp"] > 0 for m in workload.states[0][5]))
                     await asyncio.sleep(.2)
+                    now = time.monotonic()
+                    span = now - window_start
+                    if hold >= 60 and (span >= 30 or now - started >= hold):
+                        part = sorted(samples[offset:])
+                        print("window", json.dumps(dict(
+                            elapsed=round(now-started, 2), n=len(part),
+                            p95=round(part[int(.95*len(part))]*1000, 1),
+                            p99=round(part[int(.99*len(part))]*1000, 1),
+                            hz=round((ticks[0]-window_tick)/span, 2),
+                            down=round((total-window_bytes)/span/n),
+                            active_rounds=raid_active if scenario == "raid" else None)), flush=True)
+                        window_start, window_tick, window_bytes, offset = now, ticks[0], total, len(samples)
+                        raid_active = 0
                 assert not errors,errors[:3]
                 preparing=True
                 gaps = sorted(1000*(b-a) for a,b in zip(arrivals,arrivals[1:]))
@@ -413,6 +482,7 @@ if __name__=='__main__':
     parser.add_argument("limit",type=int,choices=(99,100,500,1000,2000),nargs="?",default=100)
     parser.add_argument("--scenario",choices=("town","spread","field","crowd","mixed","raid"),default="town")
     parser.add_argument("--fixture-db", help="fresh local NAME_test database for mixed or raid")
+    parser.add_argument("--stream-v3", action="store_true", help="use EnterFields")
     parser.add_argument("--stream-v2", action="store_true", help="use EnterSparse")
     parser.add_argument("--stream-v1", action="store_true", help="use original EnterStream")
     parser.add_argument("--legacy", action="store_true", help="use EnterDelta instead of binary")
@@ -425,7 +495,7 @@ if __name__=='__main__':
         parser.error("crowd requires 99 or 100 connections")
     if args.limit!=100 and args.scenario in ("field","spread"):
         parser.error("field and spread require the 100-player benchmark")
-    if sum((args.stream_v1, args.stream_v2, args.legacy)) > 1:
+    if sum((args.stream_v1, args.stream_v2, args.stream_v3, args.legacy)) > 1:
         parser.error("choose only one protocol")
     if args.scenario in ("mixed","raid") and (args.limit!=100 or args.hold<10 or not args.fixture_db):
         parser.error("mixed and raid require 100 users, >=10 seconds and --fixture-db")

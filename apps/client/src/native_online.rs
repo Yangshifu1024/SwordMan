@@ -229,7 +229,7 @@ impl Api {
                     last = Instant::now();
                     if !ready {
                         *leave.lock().unwrap() = Transport::default();
-                        ws.send(Message::text(r#"{"kind":"EnterFields"}"#))
+                        ws.send(Message::text(r#"{"kind":"EnterMotion"}"#))
                             .map_err(|_| closed)?;
                         ready = true;
                     }

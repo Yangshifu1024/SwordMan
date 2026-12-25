@@ -69,6 +69,17 @@ pub fn application(db: Option<PgPool>) -> Router {
     let game = db.as_ref().map(|pool| {
         PgPoolOptions::new()
             .max_connections(8)
+            // The pool tests on release. Avoid a second round trip on
+            // immediate reuse, but still check idle sockets before checkout.
+            .test_before_acquire(false)
+            .before_acquire(|conn, meta| {
+                Box::pin(async move {
+                    if meta.idle_for >= Duration::from_secs(1) {
+                        sqlx::Connection::ping(conn).await?;
+                    }
+                    Ok(true)
+                })
+            })
             .acquire_timeout(Duration::from_secs(2))
             .connect_lazy_with(pool.connect_options().as_ref().clone())
     });
@@ -224,9 +235,11 @@ async fn connected(
             } => {
                 let (next,message)=hub.encoders.encode(codec,update?).await?;
                 codec=next;
+                let started=std::time::Instant::now();
                 if !matches!(timeout(Duration::from_secs(2),socket.send(message)).await,Ok(Ok(()))){
                     return Err(ErrorCode::Unavailable);
                 }
+                metrics::elapsed("套接字发送", started);
                 continue;
             }
             message = socket.recv() => {
@@ -247,7 +260,7 @@ async fn connected(
                     Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
                     Request::Ping {nonce} => Reply::Pong {nonce},
                     mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta
-                            | Request::EnterStream | Request::EnterSparse | Request::EnterFields) => {
+                            | Request::EnterStream | Request::EnterSparse | Request::EnterFields | Request::EnterMotion) => {
                         if seat.is_some() { return Err(ErrorCode::Unsupported); }
                         codec=encoding::Codec::new(mode);
                         let db = hub.db.as_ref().ok_or(ErrorCode::Unavailable)?;

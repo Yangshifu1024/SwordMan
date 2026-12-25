@@ -1,11 +1,13 @@
 //! Ordered, per-connection binary frames. Personal state uses the last
 //! delivered snapshot. A cell shares one compressed set of peer changes.
 //! A skipped watch update or cell transfer always gets a complete peer block.
+mod motion;
 use crate::{
     MAX_FRAME,
     world::{Update, personal_delta, restore},
 };
 use miniz_oxide::{deflate::compress_to_vec, inflate::decompress_to_vec_with_limit};
+use motion::Motion;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -18,6 +20,10 @@ pub struct Block {
     previous: Option<Arc<str>>,
     full: OnceLock<Vec<u8>>,
     patch: OnceLock<Option<Vec<u8>>>,
+    motion: Arc<OnceLock<Option<Motion>>>,
+    prior_motion: Option<Arc<OnceLock<Option<Motion>>>>,
+    motion_full: OnceLock<Vec<u8>>,
+    motion_delta: OnceLock<Option<Vec<u8>>>,
     fields: OnceLock<Option<Vec<u8>>>,
     sparse: OnceLock<Option<Vec<u8>>>,
     legacy: OnceLock<String>,
@@ -34,10 +40,37 @@ impl Block {
             raw: raw.into(),
             full: OnceLock::new(),
             patch: OnceLock::new(),
+            motion: Arc::default(),
+            prior_motion: old.map(|b| b.motion.clone()),
+            motion_full: OnceLock::new(),
+            motion_delta: OnceLock::new(),
             fields: OnceLock::new(),
             sparse: OnceLock::new(),
             legacy: OnceLock::new(),
         }
+    }
+    // Only the projected values survive one frame. No prior Block is kept.
+    fn motion(&self, consecutive: bool) -> Option<(u8, &[u8])> {
+        let current = self
+            .motion
+            .get_or_init(|| Motion::project(&self.raw))
+            .as_ref()?;
+        if consecutive
+            && let Some(delta) = self.motion_delta.get_or_init(|| {
+                let previous = self.prior_motion.as_ref()?.get()?.as_ref()?;
+                let patch = current.patch(previous)?;
+                let packed = compress_to_vec(&patch, 4);
+                (patch.len() < self.raw.len() / 2 || packed.len() < self.full().len())
+                    .then_some(packed)
+            })
+        {
+            return Some((6, delta));
+        }
+        Some((
+            5,
+            self.motion_full
+                .get_or_init(|| compress_to_vec(&current.full(), 4)),
+        ))
     }
     fn full(&self) -> &[u8] {
         self.full
@@ -108,12 +141,19 @@ impl Update {
 }
 #[derive(Default)]
 pub struct Encoder {
+    motion: bool,
     fields: bool,
     sparse: bool,
     last: u64,
     personal: String,
 }
 impl Encoder {
+    pub fn motion() -> Self {
+        Self {
+            motion: true,
+            ..Self::fields()
+        }
+    }
     pub fn fields() -> Self {
         Self {
             fields: true,
@@ -132,27 +172,34 @@ impl Encoder {
             if f.data.get(*pos..pos + len) != Some("[]") {
                 state.to_mut().replace_range(*pos..pos + len, "[]");
             }
-            let patch = if b.from != self.last {
-                None
-            } else if self.sparse {
-                b.sparse(self.fields)
-            } else {
-                b.patch()
-            };
+            let consecutive = b.from == self.last;
             self.last = b.id;
-            match patch {
-                Some(p) => (
-                    *pos,
-                    if self.fields {
-                        4
-                    } else if self.sparse {
-                        3
-                    } else {
-                        2
-                    },
-                    p,
-                ),
-                None => (*pos, 1, b.full()),
+            if self.motion
+                && let Some((mode, data)) = b.motion(consecutive)
+            {
+                (*pos, mode, data)
+            } else {
+                let patch = if !consecutive || self.motion {
+                    None
+                } else if self.sparse {
+                    b.sparse(self.fields)
+                } else {
+                    b.patch()
+                };
+                match patch {
+                    Some(p) => (
+                        *pos,
+                        if self.fields {
+                            4
+                        } else if self.sparse {
+                            3
+                        } else {
+                            2
+                        },
+                        p,
+                    ),
+                    None => (*pos, 1, b.full()),
+                }
             }
         } else {
             self.last = 0;
@@ -177,7 +224,9 @@ impl Encoder {
         self.personal.clear();
         self.personal.push_str(&state);
         let mut out = Vec::with_capacity(29 + body.len() + peers.len());
-        out.extend_from_slice(if self.fields {
+        out.extend_from_slice(if self.motion {
+            b"SM04"
+        } else if self.fields {
             b"SM03"
         } else if self.sparse {
             b"SM02"
@@ -508,13 +557,15 @@ fn apply(old: &str, mut patch: &[u8]) -> Option<String> {
 }
 #[derive(Default)]
 pub struct Decoder {
+    motion: Option<Motion>,
     personal: String,
     peers: String,
     tick: u64,
 }
 impl Decoder {
     pub fn decode(&mut self, packet: &[u8], epoch: u32) -> Option<(u64, String)> {
-        let fields = packet.starts_with(b"SM03");
+        let motion = packet.starts_with(b"SM04");
+        let fields = motion || packet.starts_with(b"SM03");
         let sparse = fields || packet.starts_with(b"SM02");
         if packet.len() > MAX_FRAME
             || (!sparse && !packet.starts_with(b"SM01"))
@@ -546,7 +597,19 @@ impl Decoder {
         let inflate = || decompress_to_vec_with_limit(tail, MAX_FRAME).ok();
         // Borrow unchanged peers. Commit both baselines only after all
         // boundaries and decompressed sizes have been validated.
+        let mut projected = None;
         let changed = match packet[28] {
+            mode @ (5 | 6) if motion => {
+                let data = inflate()?;
+                let next = if mode == 5 {
+                    Motion::read_full(&data)?
+                } else {
+                    self.motion.as_ref()?.apply(&data)?
+                };
+                let raw = next.restore()?;
+                projected = Some(next);
+                Some(raw)
+            }
             0 if tail.is_empty() => Some(String::new()),
             1 => Some(String::from_utf8(inflate()?).ok()?),
             4 if fields && !self.peers.is_empty() && tail.is_empty() => None,
@@ -578,6 +641,7 @@ impl Decoder {
         if let Some(new) = changed {
             self.peers = new;
         }
+        self.motion = projected;
         self.tick = tick;
         self.personal = state;
         Some((tick, picture))
@@ -591,7 +655,12 @@ mod tests {
     use std::sync::Arc;
     #[test]
     fn skipped_frames_rebase_and_bad_packets_do_not_advance() {
-        for mut encoder in [Encoder::default(), Encoder::sparse(), Encoder::fields()] {
+        for mut encoder in [
+            Encoder::default(),
+            Encoder::sparse(),
+            Encoder::fields(),
+            Encoder::motion(),
+        ] {
             check(&mut encoder);
         }
     }
@@ -689,7 +758,7 @@ mod tests {
             let packet = encoder.encode(&frame);
             assert_eq!(
                 packet[28],
-                if tick == 2 || tick == 5 {
+                if !encoder.motion && (tick == 2 || tick == 5) {
                     if encoder.fields {
                         4
                     } else if encoder.sparse {

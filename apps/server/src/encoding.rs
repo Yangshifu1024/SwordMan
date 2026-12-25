@@ -15,6 +15,7 @@ impl Codec {
     pub fn new(mode: Request) -> Self {
         match mode {
             Request::EnterStream => Self::Binary(Encoder::default()),
+            Request::EnterMotion => Self::Binary(Encoder::motion()),
             Request::EnterFields => Self::Binary(Encoder::fields()),
             Request::EnterSparse => Self::Binary(Encoder::sparse()),
             Request::EnterDelta => Self::Delta(String::new()),
@@ -52,6 +53,7 @@ impl Codec {
     }
 }
 struct Job {
+    queued: Instant,
     codec: Codec,
     frame: Arc<Update>,
     tx: oneshot::Sender<Result<(Codec, Message), ErrorCode>>,
@@ -69,6 +71,7 @@ impl Pool {
                             continue;
                         }
                         let start = Instant::now();
+                        metrics::elapsed("编码排队", job.queued);
                         let message = job.codec.frame(&job.frame);
                         metrics::compression(start);
                         let _ = job.tx.send(message.map(|m| (job.codec, m)));
@@ -86,7 +89,12 @@ impl Pool {
         let (tx, rx) = oneshot::channel();
         let worker = &self.0[frame.actor as usize % self.0.len()];
         worker
-            .send(Job { codec, frame, tx })
+            .send(Job {
+                queued: Instant::now(),
+                codec,
+                frame,
+                tx,
+            })
             .await
             .map_err(|_| ErrorCode::Unavailable)?;
         rx.await.map_err(|_| ErrorCode::Unavailable)?

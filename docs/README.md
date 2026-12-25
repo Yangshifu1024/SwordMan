@@ -6,7 +6,7 @@
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
-| 接手开发、核对性能与上线条件 | [同区域 100 人性能验收](m18-6-i2-efg.md) · [I2-A～D](m18-6-i2.md) · [M18.4～18.6 交接](m18-6-handoff.md) |
+| 接手开发、核对性能与上线条件 | [同区域 100 人性能验收](m18-6-i2-hij.md) · [I2-E～G](m18-6-i2-efg.md) · [I2-A～D](m18-6-i2.md) · [M18.4～18.6 交接](m18-6-handoff.md) |
 | 管理账号、选角、部署自建服务器 | [联网指南](online.md) |
 | 查看 v0.4.0 变化、平台支持和升级提示 | [版本说明](releases/v0.4.0.md) · [开发交接](handoff.md) |
 | 构建桌面安装包 | [各平台打包](../packaging/README.md) · [macOS 签名与 Apple 公证](../packaging/macos/README.md) |

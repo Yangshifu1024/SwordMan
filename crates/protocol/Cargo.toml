@@ -9,6 +9,4 @@ base64 = "0.22"
 miniz_oxide = {version = "0.8",default-features=false,features=["with-alloc"]}
 serde.workspace = true
 game-core.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
