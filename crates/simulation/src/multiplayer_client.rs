@@ -26,9 +26,12 @@ pub(crate) struct Other {
 #[derive(Component)]
 struct Label(Entity);
 
+type SequencedAction = (u32, crate::input::Actions);
+
 pub(crate) struct PredictedTick {
+    // Latest intent at the end of the step, including steps with no new input.
     pub seq: u32,
-    pub actions: Vec<crate::input::Actions>,
+    pub actions: Vec<SequencedAction>,
 }
 
 const PREDICT_LIMIT: usize = 60;
@@ -70,7 +73,7 @@ pub(crate) struct Network {
     intent_seq: u32,
     acked_seq: u32,
     acked_ticks: u64,
-    staged_inputs: Vec<(u32, crate::input::Actions)>,
+    staged_inputs: Vec<SequencedAction>,
     history: std::collections::VecDeque<PredictedTick>,
     pub(crate) corrections: u64,
     pub(crate) last_error: f32,
@@ -368,10 +371,12 @@ fn receive(
         if net.intent_seq == 0 && net.history.iter().all(|t| t.seq == 0 && t.actions.is_empty()) {
             net.history.clear();
         } else {
+            // An ACK can land inside a step containing several render frames.
+            // Retire earlier steps, but keep this step for its unconfirmed inputs.
             let target_seq = net
                 .history
                 .iter()
-                .map(|t| t.seq)
+                .flat_map(|t| std::iter::once(t.seq).chain(t.actions.iter().map(|a| a.0)))
                 .filter(|&seq| seq <= ack)
                 .fold(net.acked_seq, u32::max);
             if target_seq > 0 {
@@ -409,7 +414,10 @@ fn receive(
         let mut replayed = hero;
         let scene_arena = arenas.get(scene);
         for pt in &net.history {
-            for act in &pt.actions {
+            for (seq, act) in &pt.actions {
+                if *seq <= ack {
+                    continue;
+                }
                 apply_predicted_input(&mut replayed, &v, &c, act, scene_arena);
             }
             replayed.step_predicted(&c, &v, &p, &scene_arena.mobs, &env.slide, &env.fixed);
@@ -626,17 +634,17 @@ fn predict_step(
         return;
     }
     let now = real_time.elapsed_secs_f64();
-    let mut tick_actions: Vec<_> = net.staged_inputs.drain(..).map(|(_, a)| a).collect();
+    let mut tick_actions = std::mem::take(&mut net.staged_inputs);
     if !queue.between_samples() {
         if let Some(a) = net.sample_and_send_intent(&link, &mut queue, false, now) {
-            tick_actions.push(a);
+            tick_actions.push((net.intent_seq, a));
         }
     } else if net.previous != ([0, 0], 0) && now - net.last >= 0.08 {
         let a = net.send_keepalive(&link, now);
-        tick_actions.push(a);
+        tick_actions.push((net.intent_seq, a));
     }
     let arena = arenas.get(visit.scene);
-    for a in &tick_actions {
+    for (_, a) in &tick_actions {
         apply_predicted_input(&mut hero, visit, character, a, arena);
     }
     hero.step_predicted(character, visit, progress, &arena.mobs, &slide, &fixed_time);
