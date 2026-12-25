@@ -9,7 +9,7 @@ use crate::{
 use bevy::prelude::*;
 
 pub const TICKS: u16 = 300;
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Recall {
     pub ticks: u16,
     pub landing: u8,

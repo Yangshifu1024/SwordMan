@@ -22,16 +22,18 @@ const GRACE: u8 = 5;
 const BUFFER: u8 = 7;
 const SKIN: f32 = 0.003;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Flip {
     direction: Vec2,
     elapsed: u8,
 }
 
-#[derive(Component, serde::Serialize, serde::Deserialize)]
+#[derive(Component, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Hero {
     #[serde(skip)]
     presentation: Option<Motion>,
+    #[serde(skip)]
+    visual_offset: Vec3,
     #[serde(skip, default = "hero_shape")]
     shape: Collider,
     center: Vec3,
@@ -50,7 +52,7 @@ pub struct Hero {
     jump_face: Vec2,
     pub grounded: bool,
     pub yaw: f32,
-    stride: f32,
+    pub(crate) stride: f32,
     pub landing: u8,
     pub support_y: f32,
     pub placement: u64,
@@ -68,6 +70,7 @@ impl Default for Hero {
         Self {
             shape: hero_shape(),
             presentation: None,
+            visual_offset: Vec3::ZERO,
             center,
             previous: center,
             velocity: Vec3::ZERO,
@@ -431,6 +434,11 @@ pub(crate) fn step(
 }
 
 fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
+    integrate_motion(h, mobs, slide, time);
+    h.resolve(mobs);
+}
+
+fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
     let dt = time.delta_secs();
     h.steer(dt, mobs);
     h.velocity.y = match &h.combat.swing {
@@ -515,10 +523,10 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
     } else {
         h.velocity.y.min((h.center.y - h.previous.y) / dt)
     };
-    h.resolve(mobs);
 }
 // Presentation only. The server keeps exclusive ownership of collision,
 // targeting, travel and damage. All of these still read Hero::feet.
+#[derive(Clone, Copy)]
 struct Motion {
     from: Vec3,
     visible: Vec3,
@@ -526,10 +534,101 @@ struct Motion {
     span: f32,
 }
 impl Hero {
+    pub(crate) fn step_predicted(
+        &mut self,
+        character: &Character,
+        visit: &Visit,
+        progress: &crate::progression::Progress,
+        mobs: &[Demon],
+        slide: &MoveAndSlide,
+        time: &Time<Fixed>,
+    ) {
+        self.stats = character.school.stats(progress);
+        self.combat.damage_log.clear();
+        self.previous = self.center;
+        // On the server input.paused is always false, so airborne heroes keep
+        // falling even when the client opens the map or menu.
+        let alive = self.combat.life > 0;
+        let moving = alive && self.combat.stop == 0;
+        if moving {
+            self.landing = self.landing.saturating_sub(1);
+            self.air_step_origin = self
+                .air_step_origin
+                .and_then(|(pos, age)| (age < 16).then_some((pos, age + 1)));
+            if self.buffered > 0 && !self.combat.diving() && self.jumps() > 1 {
+                self.jump(JUMP_SPEED * if self.grace > 0 { 1. } else { self.stats.air });
+            }
+            self.combat.begin_for(
+                character.school,
+                !self.grounded,
+                progress,
+                matches!(visit.scene, Scene::Field(_) | Scene::Trial(..)),
+            );
+            self.update_flip();
+            self.buffered = self.buffered.saturating_sub(1);
+            integrate_motion(self, mobs, slide, time);
+            self.advance_swing_visual();
+        } else if alive {
+            self.combat.stop -= 1;
+        }
+        self.recall.landing = self.recall.landing.saturating_sub(1);
+        if self.recall.ticks > 0 {
+            if !self.grounded || self.combat.stop > 0 || self.combat.swing.is_some() {
+                self.recall.ticks = 0;
+            } else if self.recall.ticks < crate::recall::TICKS - 1 {
+                self.recall.ticks += 1;
+            }
+        }
+    }
     pub(crate) fn display_feet(&self, alpha: f32) -> Vec3 {
         self.presentation
             .as_ref()
             .map_or_else(|| self.feet(alpha), |m| m.visible)
+            + self.visual_offset
+    }
+    pub(crate) fn reconcile_predicted(&mut self, old: &Self, alpha: f32) -> f32 {
+        // Keep the sword ribbon continuous across minor reconciliation ticks.
+        if let (Some(old_s), Some(new_s)) = (&old.combat.swing, &mut self.combat.swing)
+            && new_s.kind == old_s.kind
+            && new_s.t.abs_diff(old_s.t) <= 6
+        {
+            new_s.started_at = old_s.started_at;
+        }
+        let old_visible = old.display_feet(alpha);
+        let delta = old_visible - self.feet(alpha);
+        let err = delta.length();
+        self.presentation = None;
+        if self.placement == old.placement
+            && self.combat.life > 0
+            && old.combat.life > 0
+            && err < 0.3
+        {
+            self.visual_offset = if err >= 0.0005 { delta } else { Vec3::ZERO };
+        } else {
+            self.visual_offset = Vec3::ZERO;
+        }
+        err
+    }
+    pub(crate) fn decay_visual_offset(&mut self, dt: f32) {
+        self.visual_offset *= (-18. * dt).exp();
+        if self.visual_offset.length_squared() < 1e-6 {
+            self.visual_offset = Vec3::ZERO;
+        }
+    }
+    pub(crate) fn set_remote_feet(&mut self, visible: Vec3, moving_dir: Option<Vec2>) {
+        self.visual_offset = Vec3::ZERO;
+        self.presentation = Some(Motion {
+            from: visible,
+            visible,
+            age: 0.,
+            span: 0.05,
+        });
+        // Keep Hero::running() and stride_at(alpha) aligned with the interpolated
+        // timeline rather than the raw 20 Hz snapshot pair.
+        self.previous = match moving_dir {
+            Some(d) => self.center - vec3(d.x, 0., d.y) * 0.003,
+            None => self.center,
+        };
     }
     pub(crate) fn reconcile(&mut self, old: &Self) {
         let from = old.display_feet(1.);

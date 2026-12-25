@@ -102,7 +102,7 @@ pub(crate) struct Impact {
 
 /// A new swing owns one damage window, including all its active frames.
 /// Chaining, cancelling or finishing the strike drops its target history.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Swing {
     pub kind: Strike,
     pub started_at: u64,
@@ -165,6 +165,10 @@ impl Swing {
         self.frame
     }
 
+    pub(crate) fn set_frame(&mut self, frame: u8) {
+        self.frame = frame;
+    }
+
     fn advance(&mut self) {
         self.frame = self.t;
         self.t += 1;
@@ -220,7 +224,7 @@ impl Swing {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Combat {
     pub face: Vec2,
     pub swing: Option<Swing>,
@@ -637,5 +641,27 @@ impl Hero {
             self.combat.kills.push(m.id());
             self.combat.life = (self.combat.life + a.stats.regen).min(a.stats.max_life);
         }
+    }
+
+    pub(crate) fn advance_swing_visual(&mut self) {
+        let Some(mut a) = self.combat.swing.take() else {
+            return;
+        };
+        if a.diving() {
+            if !self.grounded {
+                a.frame = a.t;
+                a.t = (a.t + 1).min(PLUNGE_HIT - 1);
+                self.combat.swing = Some(a);
+                return;
+            }
+            a.t = PLUNGE_HIT;
+        }
+        if a.skill.tier > 0 && a.traveling(a.t) {
+            let i = usize::from(a.t - DASH_START);
+            a.path[i] = self.feet(0.);
+            a.path[i + 1] = self.feet(1.);
+        }
+        a.advance();
+        self.combat.swing = (a.t < a.kind.data().length).then_some(a);
     }
 }

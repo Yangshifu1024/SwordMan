@@ -58,8 +58,13 @@ pub(crate) enum Channel {
     Team,
     Direct(String),
 }
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Community {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ack_tick: u64,
     #[serde(default)]
     pub serial: u64,
     #[serde(default)]

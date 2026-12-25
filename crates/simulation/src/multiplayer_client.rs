@@ -21,10 +21,31 @@ pub(crate) struct Other {
     pub progress: Progress,
     pub tassel: bool,
     pub ornament: Option<crate::endgame::Honor>,
+    pub(crate) timeline: PeerTimeline,
 }
 #[derive(Component)]
 struct Label(Entity);
-#[derive(Resource, Default)]
+
+pub(crate) struct PredictedTick {
+    pub seq: u32,
+    pub actions: Vec<crate::input::Actions>,
+}
+
+const PREDICT_LIMIT: usize = 60;
+const SNAP_DISTANCE: f32 = 0.3;
+
+fn env_flag(name: &str) -> bool {
+    !matches!(
+        std::env::var(name)
+            .ok()
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("0" | "false")
+    )
+}
+
+#[derive(Resource)]
 pub(crate) struct Network {
     pub ledger: crate::endgame::Ledger,
     social: Community,
@@ -41,6 +62,54 @@ pub(crate) struct Network {
     last: f64,
     pub operations: Vec<Operation>,
     pub leaving: bool,
+    pub(crate) predict: bool,
+    pub(crate) peer_timeline: bool,
+    synced: bool,
+    server_tick: u64,
+    server_placement: u64,
+    intent_seq: u32,
+    acked_seq: u32,
+    acked_ticks: u64,
+    staged_inputs: Vec<(u32, crate::input::Actions)>,
+    history: std::collections::VecDeque<PredictedTick>,
+    pub(crate) corrections: u64,
+    pub(crate) last_error: f32,
+    pub(crate) peer_clock: PeerClock,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Self {
+            ledger: default(),
+            social: default(),
+            show_host: false,
+            logs: default(),
+            seen_info: 0,
+            refill: None,
+            waiting: None,
+            epoch: 0,
+            sequence: 0,
+            receipt: 0,
+            notice: 0,
+            previous: ([0, 0], 0),
+            last: 0.,
+            operations: Vec::new(),
+            leaving: false,
+            predict: env_flag("SWORDMAN_PREDICT"),
+            peer_timeline: env_flag("SWORDMAN_PEER_TIMELINE"),
+            synced: false,
+            server_tick: 0,
+            server_placement: 0,
+            intent_seq: 0,
+            acked_seq: 0,
+            acked_ticks: 0,
+            staged_inputs: Vec::new(),
+            history: std::collections::VecDeque::new(),
+            corrections: 0,
+            last_error: 0.,
+            peer_clock: PeerClock::default(),
+        }
+    }
 }
 
 use crate::native_online::Bridge;
@@ -62,6 +131,7 @@ pub fn install(app: &mut App) {
                 .chain()
                 .before(crate::settings::MenuInput),
         )
+        .add_systems(FixedUpdate, predict_step.after(crate::auto::AutoControl))
         .add_systems(Update, labels)
         .add_systems(Last, transmit);
     crate::auto::simulation(app);
@@ -135,6 +205,28 @@ impl Crowd {
 }
 pub(crate) type Snapshot = (Profile, Visit, Hero, Journal, Crowd, Vec<Demon>, Community);
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct PredictEnv<'w, 's> {
+    slide: avian3d::prelude::MoveAndSlide<'w, 's>,
+    fixed: Res<'w, Time<Fixed>>,
+    real: Res<'w, Time<Real>>,
+}
+
+fn apply_predicted_input(
+    hero: &mut Hero,
+    visit: &Visit,
+    character: &Character,
+    actions: &crate::input::Actions,
+    arena: &crate::enemy::Arena,
+) {
+    if hero.recall.ticks > 0 {
+        crate::recall::command(hero, visit, character.inn, actions, arena);
+    }
+    if hero.combat.life > 0 {
+        hero.apply_input(actions, character.slots());
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn receive(
     mut cmd: Commands,
@@ -149,10 +241,17 @@ fn receive(
     mut others: Query<(Entity, &mut Other)>,
     assets: Res<AssetServer>,
     ink: Res<crate::hud::Ink>,
+    env: PredictEnv,
 ) {
     let (epoch, frame) = link.frame();
     if net.epoch != epoch {
-        *net = Network { epoch, ..default() };
+        let (predict, peer_timeline) = (net.predict, net.peer_timeline);
+        *net = Network {
+            epoch,
+            predict,
+            peer_timeline,
+            ..default()
+        };
         *travel = default();
         *panels = default();
         *menu = default();
@@ -164,14 +263,21 @@ fn receive(
         }
         return;
     }
-    let Some(frame) = frame else {
+    let Some((tick, ack, frame)) = frame else {
         return;
     };
+    if tick <= net.server_tick {
+        return;
+    }
+    let prev_server_tick = net.server_tick;
+    net.server_tick = tick;
     let (profile, mut visit, mut hero, journal, nearby, mobs, social) = *frame;
     let Some(nearby) = nearby.unpack(profile.id) else {
         return;
     };
     let same_line = net.social.line == social.line;
+    let ack_tick = social.ack_tick;
+    let hosting = social.hosting;
     if social.proposal.is_some() && net.social.proposal.is_none() {
         panels.notify("秘境准备 · 按 Enter 打开江湖确认".into());
     }
@@ -188,13 +294,19 @@ fn receive(
     if v.scene != visit.scene && matches!(visit.scene, crate::scene::Scene::Trial(..)) {
         *panels = default();
     }
-    if c.id == profile.id && v.scene == visit.scene {
-        if same_line {
-            hero.reconcile(&h);
-        }
+    let same_actor_scene = c.id == profile.id && v.scene == visit.scene;
+    if same_actor_scene {
         visit.map = v.map;
         visit.reading &= !v.map && !panels.blocks();
     }
+    let can_predict = net.predict
+        && net.synced
+        && same_actor_scene
+        && same_line
+        && hero.placement == net.server_placement
+        && hero.combat.life > 0
+        && !hosting
+        && !pilot.enabled();
     travel.discovery = profile.discovery;
     *c = Character {
         id: profile.id,
@@ -204,7 +316,6 @@ fn receive(
         inn: profile.inn,
     };
     *v = visit;
-    *h = hero;
     *p = profile.progress;
     *b = profile.bag;
     *q = profile.quests;
@@ -229,35 +340,148 @@ fn receive(
             crate::panels::apply_effect(&mut panels, &c, &mut v, &p, effect);
         }
     }
-    if let Some((tick, text)) = j.notice.take()
-        && tick > net.notice
+    if let Some((notice_tick, text)) = j.notice.take()
+        && notice_tick > net.notice
     {
-        net.notice = tick;
+        net.notice = notice_tick;
         panels.notify(text);
     }
     let scene = v.scene;
-    let arena = arenas.get_mut(scene);
-    arena.mobs = mobs;
-    arena.trial = net.social.run.take();
+    {
+        let arena = arenas.get_mut(scene);
+        arena.mobs = mobs;
+        arena.trial = net.social.run.take();
+    }
     arenas.retain_occupied(|s| s == scene);
+    net.server_placement = hero.placement;
+    net.synced = true;
+    if !can_predict || net.history.len() >= PREDICT_LIMIT {
+        net.history.clear();
+        net.staged_inputs.clear();
+        net.acked_seq = net.intent_seq.min(ack);
+        net.acked_ticks = 0;
+        if !net.predict && same_actor_scene && same_line {
+            hero.reconcile(&h);
+        }
+        *h = hero;
+    } else {
+        if net.intent_seq == 0 && net.history.iter().all(|t| t.seq == 0 && t.actions.is_empty()) {
+            net.history.clear();
+        } else {
+            let target_seq = net
+                .history
+                .iter()
+                .map(|t| t.seq)
+                .filter(|&seq| seq <= ack)
+                .fold(net.acked_seq, u32::max);
+            if target_seq > 0 {
+                while net
+                    .history
+                    .front()
+                    .is_some_and(|t| t.seq == 0 && t.actions.is_empty())
+                {
+                    net.history.pop_front();
+                }
+                while net.history.front().is_some_and(|t| t.seq < target_seq) {
+                    net.history.pop_front();
+                }
+                let switched = target_seq != net.acked_seq;
+                if switched {
+                    net.acked_seq = target_seq;
+                    net.acked_ticks = 0;
+                }
+                let total = if ack_tick > 0 && tick >= ack_tick {
+                    tick - ack_tick + 1
+                } else if switched {
+                    1
+                } else {
+                    net.acked_ticks + tick.saturating_sub(prev_server_tick)
+                };
+                let mut drop_now = total.saturating_sub(net.acked_ticks);
+                while drop_now > 0 && net.history.front().is_some_and(|t| t.seq == target_seq) {
+                    net.history.pop_front();
+                    drop_now -= 1;
+                }
+                net.acked_ticks = total;
+            }
+        }
+        net.staged_inputs.retain(|(seq, _)| *seq > ack);
+        let mut replayed = hero;
+        let scene_arena = arenas.get(scene);
+        for pt in &net.history {
+            for act in &pt.actions {
+                apply_predicted_input(&mut replayed, &v, &c, act, scene_arena);
+            }
+            replayed.step_predicted(&c, &v, &p, &scene_arena.mobs, &env.slide, &env.fixed);
+        }
+        let err = replayed.reconcile_predicted(&h, env.fixed.overstep_fraction());
+        net.last_error = err;
+        if err >= SNAP_DISTANCE {
+            net.corrections += 1;
+        }
+        *h = replayed;
+    }
+    if net.peer_timeline {
+        let existing_map: std::collections::HashMap<_, _> =
+            others.iter().map(|(_, o)| (o.id, o)).collect();
+        let distinct_peer_step = nearby.iter().any(|(id, _, h, ..)| match existing_map.get(id) {
+            Some(other) => !other.timeline.is_reused_block(h),
+            None => true,
+        });
+        net.peer_clock.observe(
+            tick,
+            env.real.elapsed_secs_f64(),
+            distinct_peer_step,
+            same_line,
+        );
+    }
+    let render_tick = net.peer_clock.render_tick();
     let mut existing: std::collections::HashMap<_, _> =
         others.iter().map(|(e, o)| (o.id, e)).collect();
     for (id, name, hero, progress, tassel, ornament) in nearby {
+        if let Some(entity) = existing.remove(&id)
+            && let Ok((_, mut other)) = others.get_mut(entity)
+        {
+            if net.peer_timeline {
+                let current_visible = other.hero.display_feet(1.);
+                other
+                    .timeline
+                    .push(tick, hero, same_line, current_visible, render_tick);
+                other.progress = progress;
+                other.tassel = tassel;
+                other.ornament = ornament;
+                let other = &mut *other;
+                other.timeline.sample_into(&mut other.hero, render_tick, 0.);
+            } else {
+                let mut next = Other {
+                    id,
+                    hero,
+                    progress,
+                    tassel,
+                    ornament,
+                    timeline: PeerTimeline::default(),
+                };
+                if same_line {
+                    next.hero.reconcile_peer(&other.hero);
+                }
+                *other = next;
+            }
+            continue;
+        }
+        let mut timeline = PeerTimeline::default();
+        if net.peer_timeline {
+            timeline.push(tick, hero.clone(), same_line, hero.feet(1.), render_tick);
+        }
         let mut next = Other {
             id,
             hero,
             progress,
             tassel,
             ornament,
+            timeline,
         };
-        if let Some(entity) = existing.remove(&id)
-            && let Ok((_, mut other)) = others.get_mut(entity)
-        {
-            if same_line {
-                next.hero.reconcile_peer(&other.hero);
-            }
-            *other = next;
-            continue;
+        if net.peer_timeline {
+            next.timeline.sample_into(&mut next.hero, render_tick, 0.);
         }
         let owner = crate::view::remote(&mut cmd, &assets, next);
         cmd.spawn((
@@ -311,6 +535,121 @@ fn labels(
     }
 }
 
+impl Network {
+    fn sample_and_send_intent(
+        &mut self,
+        link: &Bridge,
+        queue: &mut InputQueue,
+        pilot_enabled: bool,
+        now: f64,
+    ) -> Option<crate::input::Actions> {
+        let hold = queue.between_samples() && pilot_enabled && !self.restock_pending();
+        let mut a = queue.drain_online();
+        let mut intent = Intent::sample(a, self.epoch, self.sequence + 1);
+        // A 120 Hz rendering frame need not contain a 60 Hz pilot tick.
+        // Retain held controls only. Never repeat an edge.
+        if hold {
+            (intent.axis, intent.held) = self.previous;
+            a.direction = vec2(intent.axis[0] as f32, intent.axis[1] as f32);
+            for (n, slot) in a.slots.iter_mut().enumerate() {
+                slot.held = intent.held & (1 << n) != 0;
+            }
+        }
+        let sample = (intent.axis, intent.held);
+        let refresh = sample != ([0, 0], 0) && now - self.last >= 0.08;
+        if self.previous != sample
+            || refresh
+            || intent.pressed != 0
+            || a.jump
+            || a.medicine
+            || a.travel.is_some()
+        {
+            self.previous = sample;
+            self.last = now;
+            self.sequence = intent.sequence;
+            self.intent_seq = intent.sequence;
+            link.send(serde_json::to_string(&Request::Intent(intent)).unwrap());
+            return Some(a);
+        }
+        None
+    }
+
+    fn send_keepalive(&mut self, link: &Bridge, now: f64) -> crate::input::Actions {
+        let (axis, held) = self.previous;
+        self.sequence += 1;
+        self.intent_seq = self.sequence;
+        self.last = now;
+        let intent = Intent {
+            version: protocol::VERSION,
+            epoch: self.epoch,
+            sequence: self.sequence,
+            axis,
+            pressed: 0,
+            held,
+            jump: false,
+            medicine: false,
+            travel: None,
+        };
+        link.send(serde_json::to_string(&Request::Intent(intent)).unwrap());
+        crate::input::Actions {
+            direction: vec2(axis[0] as f32, axis[1] as f32),
+            slots: std::array::from_fn(|n| crate::input::SlotInput {
+                pressed: false,
+                held: held & (1 << n) != 0,
+            }),
+            ..default()
+        }
+    }
+}
+
+type PredictActor<'a> = (
+    &'a Character,
+    &'a Visit,
+    &'a mut Hero,
+    &'a Progress,
+    &'a crate::auto::Pilot,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn predict_step(
+    mut net: ResMut<Network>,
+    link: Res<Bridge>,
+    mut queue: ResMut<InputQueue>,
+    arenas: Res<Arenas>,
+    local: Single<PredictActor, With<LocalPlayer>>,
+    slide: avian3d::prelude::MoveAndSlide,
+    fixed_time: Res<Time<Fixed>>,
+    real_time: Res<Time<Real>>,
+) {
+    let (character, visit, mut hero, progress, pilot) = local.into_inner();
+    if !net.predict || net.epoch == 0 || !net.synced || net.social.hosting || pilot.enabled() {
+        return;
+    }
+    let now = real_time.elapsed_secs_f64();
+    let mut tick_actions: Vec<_> = net.staged_inputs.drain(..).map(|(_, a)| a).collect();
+    if !queue.between_samples() {
+        if let Some(a) = net.sample_and_send_intent(&link, &mut queue, false, now) {
+            tick_actions.push(a);
+        }
+    } else if net.previous != ([0, 0], 0) && now - net.last >= 0.08 {
+        let a = net.send_keepalive(&link, now);
+        tick_actions.push(a);
+    }
+    let arena = arenas.get(visit.scene);
+    for a in &tick_actions {
+        apply_predicted_input(&mut hero, visit, character, a, arena);
+    }
+    hero.step_predicted(character, visit, progress, &arena.mobs, &slide, &fixed_time);
+    let seq = net.intent_seq;
+    net.history.push_back(PredictedTick {
+        seq,
+        actions: tick_actions,
+    });
+    if net.history.len() > PREDICT_LIMIT {
+        net.history.pop_front();
+    }
+}
+
 fn transmit(
     mut net: ResMut<Network>,
     link: Res<Bridge>,
@@ -318,37 +657,34 @@ fn transmit(
     pilot: Single<&crate::auto::Pilot, With<LocalPlayer>>,
     time: Res<Time<Real>>,
 ) {
-    let hold = queue.between_samples() && pilot.enabled() && !net.restock_pending();
-    let a = queue.drain_online();
     if std::mem::take(&mut net.leaving) {
+        net.history.clear();
+        net.staged_inputs.clear();
         link.leave();
         return;
     }
     let epoch = net.epoch;
     if epoch == 0 {
         net.operations.clear();
+        net.history.clear();
+        net.staged_inputs.clear();
         return;
     }
     let now = time.elapsed_secs_f64();
-    let mut intent = Intent::sample(a, epoch, net.sequence + 1);
-    // A 120 Hz rendering frame need not contain a 60 Hz pilot tick.
-    // Retain held controls only. Never repeat an edge.
-    if hold {
-        (intent.axis, intent.held) = net.previous;
-    }
-    let sample = (intent.axis, intent.held);
-    let refresh = sample != ([0, 0], 0) && now - net.last >= 0.08;
-    if net.previous != sample
-        || refresh
-        || intent.pressed != 0
-        || a.jump
-        || a.medicine
-        || a.travel.is_some()
-    {
-        net.previous = sample;
-        net.last = now;
-        net.sequence = intent.sequence;
-        link.send(serde_json::to_string(&Request::Intent(intent)).unwrap());
+    let predicting = net.predict && net.synced && !net.social.hosting && !pilot.enabled();
+    if predicting {
+        if !queue.between_samples() {
+            if let Some(a) = net.sample_and_send_intent(&link, &mut queue, false, now) {
+                let seq = net.intent_seq;
+                net.staged_inputs.push((seq, a));
+            }
+        } else if net.previous != ([0, 0], 0) && now - net.last >= 0.08 {
+            let a = net.send_keepalive(&link, now);
+            let seq = net.intent_seq;
+            net.staged_inputs.push((seq, a));
+        }
+    } else {
+        net.sample_and_send_intent(&link, &mut queue, pilot.enabled(), now);
     }
     if let Some((order, before)) = net.refill.take() {
         net.operations.push(Operation::Order(order));

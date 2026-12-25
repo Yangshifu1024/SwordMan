@@ -48,6 +48,14 @@ fn next(r: &mut Realm) -> Vec<Report> {
         }
     }
 }
+fn next_all(r: &mut Realm) -> Vec<Report> {
+    loop {
+        let frames = r.step(vec![]).unwrap();
+        if frames.len() == r.players.len() {
+            return frames;
+        }
+    }
+}
 fn snapshot(frame: &Report) -> serde_json::Value {
     serde_json::from_str(&frame.data).unwrap()
 }
@@ -84,7 +92,7 @@ fn peers_are_scoped_by_scene_and_defeat_returns_to_town() {
         i.travel = Some(game_core::Travel::Interact);
     }
     r.command(revive).unwrap();
-    let frames = next(&mut r);
+    let frames = next_all(&mut r);
     assert_eq!(snapshot(&frames[0])[1]["scene"], "Town");
     assert_eq!(
         snapshot(&frames[0])[2]["combat"]["life"],
@@ -120,7 +128,7 @@ fn party_members_get_personal_loot_for_one_shared_kill() {
         r.command(keys(actor, 1, 1)).unwrap();
         r.command(keys(actor, 1, 1)).unwrap();
         for _ in 0..4 {
-            let frames = next(&mut r);
+            let frames = next_all(&mut r);
             let a = snapshot(&frames[0]);
             let b = snapshot(&frames[1]);
             assert_eq!(a[5], b[5]);
@@ -132,7 +140,7 @@ fn party_members_get_personal_loot_for_one_shared_kill() {
             assert_eq!(hp, 0);
         }
     }
-    let frames = next(&mut r);
+    let frames = next_all(&mut r);
     let first = &frames[0].saved;
     let winner = &frames[1].saved;
     assert!(first.xp > 0 && first.gold > 0);
@@ -160,7 +168,7 @@ fn party_members_get_personal_loot_for_one_shared_kill() {
         },
     })
     .unwrap();
-    let back = next(&mut r);
+    let back = next_all(&mut r);
     let restored: Record = serde_json::from_str(&back[1].saved.profile).unwrap();
     assert_eq!(back[1].epoch, 2);
     assert_eq!(restored.profile.progress, original.profile.progress);

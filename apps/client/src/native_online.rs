@@ -86,10 +86,12 @@ enum Event {
     Error(String),
     SignedOut,
 }
+pub(crate) type WireFrame = (u64, u32, Box<crate::multiplayer::Snapshot>);
+
 #[derive(Default)]
 struct Transport {
     epoch: u32,
-    frame: Option<Box<crate::multiplayer::Snapshot>>,
+    frame: Option<WireFrame>,
     pending: Vec<String>,
     leave: bool,
 }
@@ -100,7 +102,7 @@ impl Bridge {
     pub fn leave(&self) {
         self.0.lock().unwrap().leave = true;
     }
-    pub fn frame(&self) -> (u32, Option<Box<crate::multiplayer::Snapshot>>) {
+    pub fn frame(&self) -> (u32, Option<WireFrame>) {
         let mut t = self.0.lock().unwrap();
         (t.epoch, t.frame.take())
     }
@@ -109,6 +111,29 @@ impl Bridge {
         if t.epoch > 0 && t.pending.len() < 64 {
             t.pending.push(msg);
         }
+    }
+}
+#[cfg(test)]
+impl Bridge {
+    pub(crate) fn mock(epoch: u32) -> Self {
+        Self(Arc::new(Mutex::new(Transport {
+            epoch,
+            ..Default::default()
+        })))
+    }
+    pub(crate) fn inject(
+        &self,
+        epoch: u32,
+        tick: u64,
+        ack: u32,
+        snapshot: crate::multiplayer::Snapshot,
+    ) {
+        let mut t = self.0.lock().unwrap();
+        t.epoch = epoch;
+        t.frame = Some((tick, ack, Box::new(snapshot)));
+    }
+    pub(crate) fn take_pending(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap().pending)
     }
 }
 type Result<T> = std::result::Result<T, String>;
@@ -250,7 +275,7 @@ impl Api {
                             out.send(Event::Connected).map_err(|_| closed)?;
                         }
                         t.epoch = link.epoch;
-                        let obsolete = t.frame.replace(parsed);
+                        let obsolete = t.frame.replace((link.tick, link.ack, parsed));
                         drop(t);
                         drop(obsolete);
                     }

@@ -660,8 +660,12 @@ pub struct Decoder {
     personal: String,
     peers: String,
     tick: u64,
+    ack: u32,
 }
 impl Decoder {
+    pub fn ack(&self) -> u32 {
+        self.ack
+    }
     pub fn decode(&mut self, packet: &[u8], epoch: u32) -> Option<(u64, String)> {
         let motion = packet.starts_with(b"SM04");
         let fields = motion || packet.starts_with(b"SM03");
@@ -677,6 +681,7 @@ impl Decoder {
         if tick <= self.tick {
             return None;
         }
+        let ack = word(packet, 16)?;
         let at = word(packet, 20)? as usize;
         let end = 29 + word(packet, 24)? as usize;
         let body = packet.get(29..end)?;
@@ -742,6 +747,7 @@ impl Decoder {
         }
         self.motion = projected;
         self.tick = tick;
+        self.ack = ack;
         self.personal = state;
         Some((tick, picture))
     }
@@ -839,12 +845,13 @@ mod tests {
                 continue;
             }
             let data = format!(r#"["我","x",{tick}]"#);
+            let expected_ack = tick as u32 * 3;
             let frame = Update {
                 durable: String::new(),
                 actor: 1,
                 epoch: 7,
                 tick,
-                ack: 0,
+                ack: expected_ack,
                 saved: Save {
                     profile: String::new(),
                     level: 1,
@@ -869,21 +876,27 @@ mod tests {
                     1
                 }
             );
+            let prev_ack = decoder.ack();
             if encoder.sparse && tick == 2 {
                 let mut corrupt = packet.clone();
                 corrupt[29] = 2; // Raw relative bytes are not DEFLATE.
                 assert!(decoder.decode(&corrupt, 7).is_none());
+                assert_eq!(decoder.ack(), prev_ack);
                 let mut corrupt = packet.clone();
                 corrupt[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
                 assert!(decoder.decode(&corrupt, 7).is_none());
+                assert_eq!(decoder.ack(), prev_ack);
             }
             assert!(decoder.decode(&packet, 8).is_none());
             assert!(decoder.decode(&packet[..28], 7).is_none());
+            assert_eq!(decoder.ack(), prev_ack);
             assert_eq!(
                 decoder.decode(&packet, 7),
                 Some((tick, format!(r#"["我",{raw},{tick}]"#)))
             );
+            assert_eq!(decoder.ack(), expected_ack);
             assert!(decoder.decode(&packet, 7).is_none());
+            assert_eq!(decoder.ack(), expected_ack);
         }
         // A forced frame between cadence steps repeats the held block.
         let block = prev.unwrap();
@@ -893,7 +906,7 @@ mod tests {
             actor: 1,
             epoch: 7,
             tick: 6,
-            ack: 0,
+            ack: 19,
             saved: Save {
                 profile: String::new(),
                 level: 1,
@@ -912,6 +925,7 @@ mod tests {
             decoder.decode(&packet, 7),
             Some((6, format!(r#"["我",{raw},6]"#)))
         );
+        assert_eq!(decoder.ack(), 19);
         assert!(apply("甲", &[1; 12]).is_none());
     }
 }

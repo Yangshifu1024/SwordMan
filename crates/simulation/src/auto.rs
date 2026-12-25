@@ -246,9 +246,15 @@ impl Pilot {
     }
 }
 
+#[derive(SystemSet, Hash, Debug, Clone, Eq, PartialEq)]
+pub(crate) struct AutoControl;
+
 pub(crate) fn simulation(app: &mut App) {
     app.init_resource::<Halt>()
-        .add_systems(FixedUpdate, control.before(crate::input::consume))
+        .add_systems(
+            FixedUpdate,
+            control.in_set(AutoControl).before(crate::input::consume),
+        )
         .add_systems(FixedUpdate, after_combat.after(crate::loot::settle));
 }
 #[cfg(not(headless))]
