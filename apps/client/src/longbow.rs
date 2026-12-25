@@ -253,6 +253,15 @@ fn flights(
     let arena = arenas.get(v.scene);
     let mut s = Stonework::default();
     let mut active = false;
+    for f in &arena.pictures {
+        shaft(
+            &mut s,
+            f.position(),
+            f.direction(),
+            if f.5 { 0x77ffff } else { WHITE },
+        );
+        active = true;
+    }
     for arrow in &arena.arrows {
         shaft(&mut s, arrow.pos, arrow.direction, WHITE);
         active = true;

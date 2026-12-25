@@ -50,6 +50,11 @@ fn valid_origin(value: &str) -> bool {
 pub(crate) struct OnlineInput;
 
 pub fn install(app: &mut App) {
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|s| s == "--archer-replay") {
+        replay(app);
+        return;
+    }
     let (tx, rx) = mpsc::channel();
     let (feedback, letters) = mpsc::channel();
     let leave = Arc::new(Mutex::new(Transport::default()));
@@ -1367,4 +1372,52 @@ fn connection_badge_uses_measured_rtt_and_expires_stale_frames() {
     assert_eq!(b.status(false, 2).unwrap().0, "连接不稳定");
     b.0.lock().unwrap().epoch = 0;
     assert!(b.status(false, 2).is_none());
+}
+
+/// Play locally captured Realm snapshots through the real online decoder and
+/// presentation systems, without opening a network or reading the user's account.
+#[cfg(debug_assertions)]
+fn replay(app: &mut App) {
+    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+    let id = usize::from(std::env::args().any(|s| s == "--observer"));
+    let dir = format!("target/archer-{id}");
+    std::fs::create_dir_all(&dir).unwrap();
+    let raw = std::fs::read(format!("{dir}.json")).unwrap();
+    let frames: Vec<(u64, u32, String)> = serde_json::from_slice(&raw).unwrap();
+    app.insert_resource(Bridge(default()))
+        .insert_resource(crate::demo::Recording::Battle)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            crate::demo::interval(),
+        ))
+        .add_systems(
+            First,
+            move |mut cmd: Commands,
+                  link: Res<Bridge>,
+                  mut step: Local<usize>,
+                  pending: Query<(), With<Screenshot>>,
+                  mut exit: MessageWriter<AppExit>| {
+                let n = *step;
+                *step += 1;
+                let t = n.saturating_sub(55);
+                if t >= 54 {
+                    if pending.is_empty() {
+                        exit.write(AppExit::Success);
+                    }
+                    return;
+                }
+                let (tick, ack, data) = frames
+                    .iter()
+                    .rev()
+                    .find(|(k, _, _)| *k <= t as u64 * 2 + 3)
+                    .unwrap_or(&frames[0]);
+                let mut bus = link.0.lock().unwrap();
+                bus.epoch = 1;
+                bus.pending.clear();
+                bus.frame = Some((*tick, *ack, Box::new(serde_json::from_str(data).unwrap())));
+                if n >= 55 {
+                    cmd.spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(format!("{dir}/{t:03}.png")));
+                }
+            },
+        );
 }

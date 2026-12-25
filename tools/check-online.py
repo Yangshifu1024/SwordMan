@@ -52,7 +52,7 @@ def join(page, ticket):
     return page.evaluate("""ticket => new Promise((resolve, reject) => {
         const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
         const timeout = setTimeout(() => reject(Error('join timed out')), 6000);
-        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:1, ticket}));
+        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:2, ticket}));
         ws.onmessage = ({data}) => {
             clearTimeout(timeout);
             const reply = JSON.parse(data);
@@ -77,7 +77,7 @@ def world(page, ticket):
         window.state = null;
         window.closedWorld = false;
         window.seq = 0;
-        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:1, ticket}));
+        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:2, ticket}));
         ws.onclose = () => window.closedWorld = true;
         ws.onmessage = ({data}) => {
             const msg = JSON.parse(data);
@@ -89,7 +89,7 @@ def world(page, ticket):
                 window.state = {profile, visit, hero, log, peers, community, ack:msg.ack};
             }
         };
-        window.move = x => ws.send(JSON.stringify({kind:'Intent', version:1, epoch,
+        window.move = x => ws.send(JSON.stringify({kind:'Intent', version:2, epoch,
             sequence:++seq, axis:[x,0], pressed:0, held:0, jump:false, medicine:false}));
     }""", ticket)
     page.wait_for_function("state !== null", timeout=15000)

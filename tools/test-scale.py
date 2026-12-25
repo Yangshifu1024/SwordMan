@@ -288,7 +288,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
             async with http.post(root+'/api/play',headers=h,json=dict(id=actor)) as res:
                 ticket=(await res.json())['ticket']
             ws=await http.ws_connect(root+'/ws',headers=h)
-            await ws.send_json(dict(kind='Join',version=1,ticket=ticket))
+            await ws.send_json(dict(kind='Join',version=2,ticket=ticket))
             welcome=await ws.receive_json()
             assert welcome['kind']=='Welcome',welcome
             await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse' if stream_v2 else 'EnterFields' if stream_v3 else 'EnterMotion'))
@@ -370,7 +370,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         for i,(ws,epoch,_) in enumerate(sockets[:fighters]):
                             scene,z=placement[i]
                             if scene!="Town": continue
-                            await ws.send_json(dict(kind="Intent",version=1,epoch=epoch,sequence=seq,
+                            await ws.send_json(dict(kind="Intent",version=2,epoch=epoch,sequence=seq,
                                 axis=[0,int(z<54)],travel="Interact" if z>=54 else None,
                                 pressed=0,held=0,jump=False,medicine=False))
                         if all(scene=={"Field":"Chama"} for scene,_ in (placement[i] for i in range(fighters))): break
@@ -406,7 +406,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                             dz = home_z + (i//11-4)*1.0 - z
                             axis = [int(d>.8)-int(d<-.8) for d in (dx,dz)]
                         sent[i]=time.monotonic()
-                        message = dict(kind="Intent",version=1,epoch=epoch,sequence=seq,
+                        message = dict(kind="Intent",version=2,epoch=epoch,sequence=seq,
                                        axis=axis,pressed=int(scenario=="field"),held=int(scenario=="field"),
                                        jump=False,medicine=False)
                         if workload:

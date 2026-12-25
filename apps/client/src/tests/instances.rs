@@ -232,3 +232,66 @@ fn archer_overlap_priority_and_vacating_clear_old_flights() {
     advance(&mut app, 1, &[KeyE]);
     assert!(arena_mut(&mut app).arrows.is_empty());
 }
+
+#[test]
+fn archer_release_curve_and_automatic_shot() {
+    for (t, base) in [
+        (0, 14.),
+        (8, 14.),
+        (22, 26.5),
+        (35, 38.10714),
+        (36, 39.),
+        (60, 39.),
+    ] {
+        let mut app = bow_world();
+        arena_mut(&mut app).mobs.clear();
+        if t == 0 {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyK);
+            keys.release(KeyK);
+            app.update();
+            advance(&mut app, 7, &[]);
+        } else {
+            advance(&mut app, t, &[KeyK]);
+        }
+        assert!(arena_mut(&mut app).arrows.is_empty());
+        advance(&mut app, 1, if t == 60 { &[KeyK] } else { &[] });
+        let a = &arena_mut(&mut app).arrows[0];
+        assert!((a.base - base).abs() < 0.001, "release {t}");
+        assert_eq!(a.draw.full, t >= 36);
+        if t == 60 {
+            let shot = a.start;
+            advance(&mut app, 75, &[KeyK]);
+            assert_eq!(hero(&app).combat.bow.as_ref().unwrap().last_shot, shot);
+        }
+    }
+}
+#[test]
+fn archer_pierce_uses_contact_order_and_wall_priority() {
+    use avian3d::prelude::{Collider, RigidBody};
+    for wall in [false, true] {
+        let mut app = bow_world();
+        arena_mut(&mut app).mobs = (3..=6)
+            .rev()
+            .map(|x| Demon::new(x as f32, 0., 100, 240))
+            .collect();
+        if wall {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.1, 4., 3.),
+                Transform::from_xyz(3.35, 1., 0.),
+            ));
+        }
+        advance(&mut app, 36, &[KeyK]);
+        advance(&mut app, 21, &[]);
+        let lives = mobs(&app).iter().map(|m| m.hp).collect::<Vec<_>>();
+        assert_eq!(
+            lives,
+            if wall {
+                [100, 100, 100, 51]
+            } else {
+                [100, 71, 61, 51]
+            }
+        );
+    }
+}

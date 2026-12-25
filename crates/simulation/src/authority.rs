@@ -317,7 +317,7 @@ impl Realm {
                     | u64::from(intent.jump) << 24
                     | u64::from(intent.medicine) << 25
                     | u64::from(intent.travel.is_some()) << 26;
-                let pressed = intent.pressed != 0;
+                let pressed = intent.pressed != 0 || intent.released != 0 || intent.cancel;
                 if let Some(command) = player.binding.accept(intent) {
                     player.accepted_at = self.tick;
                     player.last = self.tick;
@@ -363,7 +363,13 @@ impl Realm {
         // retransmits (750 ms at 60 Hz) while still braking stalled clients.
         const STALE_INPUT_TICKS: u64 = 45;
         for p in self.players.values() {
-            if self.tick - p.last >= STALE_INPUT_TICKS {
+            if self.tick - p.last >= STALE_INPUT_TICKS
+                && self
+                    .app
+                    .world()
+                    .get::<crate::auto::Pilot>(p.entity)
+                    .is_none_or(|pilot| !pilot.enabled())
+            {
                 self.app
                     .world_mut()
                     .get_mut::<Hero>(p.entity)
@@ -622,6 +628,14 @@ impl Realm {
                 data.extend_from_slice(raw.as_bytes());
             }
             data.extend_from_slice(b"],");
+            let arena = world.resource::<Arenas>().get(scene);
+            player.social.flights = arena
+                .arrows
+                .iter()
+                .map(|a| a.picture())
+                .chain(arena.flashes.iter().map(|(a, _)| *a))
+                .filter(|f| f.near(feet))
+                .collect();
             player.social.ack_tick = player.accepted_at;
             serde_json::to_writer(&mut data, &player.social)?;
             data.push(b']');

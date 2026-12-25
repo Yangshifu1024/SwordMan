@@ -81,6 +81,8 @@ pub struct Target<'a> {
 
 pub struct Arena {
     pub arrows: Vec<crate::archery::Arrow>,
+    pub flashes: Vec<(crate::archery::Flight, u8)>,
+    pub pictures: Vec<crate::archery::Flight>,
     pub trial: Option<crate::endgame::Run>,
     pub mobs: Vec<Demon>,
     pub wild: Option<Population>,
@@ -93,6 +95,8 @@ impl Default for Arena {
         Self {
             trial: None,
             arrows: vec![],
+            flashes: vec![],
+            pictures: vec![],
             mobs: vec![],
             wild: None,
             body: Collider::capsule(0.32, 2. * (HALF - 0.32)),

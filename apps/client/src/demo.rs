@@ -127,6 +127,11 @@ fn record(
                     pressed.clear_just_pressed(k);
                 }
             }
+            if matches!(i, 51 | 136) {
+                pressed.press(KeyK);
+                pressed.clear_just_pressed(KeyK);
+                pressed.release(KeyK);
+            }
             if matches!(i,5..=18|87..=98) {
                 pressed.press(KeyS);
             }

@@ -373,6 +373,7 @@ fn receive(
             same_line && same_actor_scene,
         );
         arena.mobs = mobs;
+        arena.pictures = std::mem::take(&mut net.social.flights);
         arena.trial = net.social.run.take();
     }
     arenas.retain_occupied(|s| s == scene);
@@ -672,6 +673,8 @@ impl Network {
         let sample = (intent.axis, intent.held);
         let changed = self.previous != sample
             || intent.pressed != 0
+            || intent.released != 0
+            || intent.cancel
             || a.jump
             || a.medicine
             || a.travel.is_some();
@@ -698,6 +701,8 @@ impl Network {
             sequence: self.sequence,
             axis,
             pressed: 0,
+            released: 0,
+            cancel: false,
             held,
             jump: false,
             medicine: false,

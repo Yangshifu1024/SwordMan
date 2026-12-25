@@ -59,7 +59,7 @@ class Player:
         if "confirm" in play:
             play = await self.post("play", dict(id=str(self.actor), confirm=play["confirm"]))
         self.ws = await self.http.ws_connect(BASE+"/ws",headers=self.headers)
-        await self.ws.send_json(dict(kind="Join", version=1, ticket=play["ticket"]))
+        await self.ws.send_json(dict(kind="Join", version=2, ticket=play["ticket"]))
         self.epoch = (await self.ws.receive_json())["epoch"]
         self.seq = 0
         await self.ws.send_json(dict(kind="Enter"))
@@ -89,7 +89,7 @@ async def assert_online_only(player):
             break
         z = player.state[2]["center"][2]
         player.seq += 1
-        await player.ws.send_json(dict(kind="Intent", version=1, epoch=player.epoch,
+        await player.ws.send_json(dict(kind="Intent", version=2, epoch=player.epoch,
             sequence=player.seq, axis=[0, int(z < 54)], travel="Interact" if z >= 54 else None,
             pressed=0, held=0, jump=False, medicine=False))
         await player.frame()

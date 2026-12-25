@@ -67,7 +67,30 @@ impl InputQueue {
     }
     pub(crate) fn drain_online(&mut self) -> Actions {
         let mut actions = Actions::default();
-        for cmd in self.pending.drain(..).chain(self.automatic.drain(..)) {
+        // A held refresh can coalesce with its press. Opposite edges must
+        // travel in separate, ordered intents even on a slow render frame.
+        let mut edges = 0;
+        let mut count = 0;
+        for cmd in &self.pending {
+            let a = cmd.actions;
+            let pressed = a
+                .slots
+                .iter()
+                .enumerate()
+                .fold(0u8, |m, (i, k)| m | (u8::from(k.pressed) << i));
+            let changes = pressed | a.released;
+            if count > 0 && (a.cancel || edges & changes != 0) {
+                break;
+            }
+            count += 1;
+            edges |= changes;
+            if a.cancel {
+                break;
+            }
+        }
+        for cmd in self.pending.drain(..count).chain(self.automatic.drain(..)) {
+            actions.cancel |= cmd.actions.cancel;
+            actions.released |= cmd.actions.released;
             actions.direction = cmd.actions.direction;
             actions.jump |= cmd.actions.jump;
             actions.medicine |= cmd.actions.medicine;

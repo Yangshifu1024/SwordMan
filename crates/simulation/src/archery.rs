@@ -23,6 +23,8 @@ pub struct Bow {
     memory: u8,
     pending: [u8; 3],
     held: bool,
+    release: bool,
+    locked: bool,
     air_shots: u8,
 }
 
@@ -33,12 +35,43 @@ pub struct Draw {
     pub tier: usize,
     pub segment: u8,
     pub fired: bool,
+    pub at: Option<u8>,
+    pub full: bool,
     pub stats: Stats,
     critical: bool,
     range: f32,
 }
 
+pub fn cap(tier: usize) -> usize {
+    if tier >= 5 {
+        5
+    } else if tier >= 2 {
+        4
+    } else {
+        3
+    }
+}
+pub fn full_at(tier: usize) -> u8 {
+    match tier {
+        6 => 32,
+        3..=5 => 34,
+        _ => 36,
+    }
+}
 impl Draw {
+    pub fn full_at(self) -> u8 {
+        full_at(self.tier)
+    }
+    pub fn charge(self, t: u8) -> f32 {
+        (f32::from(t.saturating_sub(8)) / f32::from(self.full_at() - 8)).min(1.)
+    }
+    pub fn duration(self) -> u8 {
+        match self.kind.slot() {
+            0 => self.frame(20),
+            1 => self.at.unwrap_or(60) + 14,
+            _ => 24,
+        }
+    }
     fn frame(&self, t: u8) -> u8 {
         (f32::from(t) / self.stats.attack_speed).ceil() as u8
     }
@@ -49,8 +82,12 @@ impl Draw {
 impl Bow {
     pub fn read(&mut self, input: [SlotInput; 3]) {
         self.held = input[0].held;
+        if !input[1].held && !input[1].pressed {
+            self.locked = false;
+        }
+
         for (slot, key) in input.iter().enumerate() {
-            if key.pressed {
+            if key.pressed && (slot != 1 || !self.locked) {
                 self.pending[slot] = 5;
                 if slot == 0 {
                     self.target = None;
@@ -58,7 +95,14 @@ impl Bow {
             }
         }
     }
+    pub fn release_k(&mut self) {
+        self.locked = false;
+        self.release =
+            self.pending[1] > 0 || self.draw.is_some_and(|d| d.kind.slot() == 1 && !d.fired);
+    }
     pub fn cancel(&mut self) {
+        self.release = false;
+        self.locked = false;
         self.pending = [0; 3];
         self.held = false;
         if self.draw.is_some_and(|d| !d.fired) {
@@ -75,47 +119,96 @@ impl Bow {
         if self.memory == 0 && self.draw.is_none() {
             self.target = None;
         }
-        if self.draw.is_some_and(|d| d.age(c.tick) >= d.frame(20)) {
+
+        if self.draw.is_some_and(|d| d.age(c.tick) >= d.duration()) {
             self.draw = None;
         }
-        let next = match self.draw {
-            Some(d) if d.segment < 2 && d.age(c.tick) >= d.frame(12) => Some(d.segment + 1),
-            None if c.cooldown[0] == 0 => Some(0),
-            _ => None,
-        };
-        if let Some(segment) = next
-            && (self.held || self.pending[0] > 0)
-            && (!air || self.air_shots < 3)
-        {
-            if segment == 0 {
-                c.cooldown[0] = 30;
+        let allowed = |slot: usize| {
+            let Some(d) = self.draw else {
+                return true;
+            };
+            let age = d.age(c.tick);
+            match d.kind.slot() {
+                0 => {
+                    if slot == 0 {
+                        d.segment < 2 && age >= d.frame(12)
+                    } else {
+                        age >= d.frame(8)
+                    }
+                }
+                1 => slot == 2 && (!d.fired || age >= d.at.unwrap_or(60) + 6),
+                _ => slot != 2 && age >= 16,
             }
+        };
+        let segment = self
+            .draw
+            .filter(|d| d.kind.slot() == 0)
+            .map_or(0, |d| d.segment + 1);
+        let slot = if self.pending[1] > 0 && !self.locked && c.cooldown[1] == 0 && allowed(1) {
+            Some(1)
+        } else if (self.held || self.pending[0] > 0)
+            && (!air || self.air_shots < 3)
+            && allowed(0)
+            && (segment > 0 || c.cooldown[0] == 0)
+        {
+            Some(0)
+        } else {
+            None
+        };
+        if let Some(i) = slot {
+            if i != 0 || segment == 0 {
+                c.cooldown[i] = 30;
+            }
+            let ground = p.school.definition().slots[i];
             let kind = if air {
-                Strike::SkyVolley
+                ground.technique().definition().airborne
             } else {
-                Strike::Volley
+                ground
             };
             let stats = p.stats();
             self.draw = Some(Draw {
                 kind,
                 start: c.tick,
                 tier: p.tier(),
-                segment,
+                segment: if i == 0 { segment } else { 0 },
                 stats,
                 range: kind.skill(p).reach,
                 critical: c.roll(stats.crit),
                 fired: false,
+                at: None,
+                full: false,
             });
-            self.pending[0] = 0;
+            if i == 1 {
+                self.direction = Vec3::ZERO;
+            }
+            self.pending[i] = 0;
+        }
+        if let Some(d) = &mut self.draw
+            && d.kind.slot() == 1
+            && !d.fired
+            && d.at.is_none()
+        {
+            let t = d.age(c.tick);
+            if self.release || t >= 60 {
+                d.at = Some(t.clamp(8, 60));
+                self.locked = !self.release;
+                self.release = false;
+            }
         }
         self.pending = self.pending.map(|n| n.saturating_sub(1));
+        if self.pending[1] == 0 {
+            self.release = false;
+        }
     }
     pub fn speed(&self) -> f32 {
-        self.draw
-            .map_or(1., |d| if d.tier >= 4 { 0.75 } else { 0.7 })
+        self.draw.map_or(1., |d| match d.kind.slot() {
+            1 => 0.35,
+            2 => 0.4,
+            _ if d.tier >= 4 => 0.75,
+            _ => 0.7,
+        })
     }
 }
-
 #[derive(Clone)]
 pub struct Arrow {
     pub owner: CharacterId,
@@ -156,6 +249,7 @@ fn select(
     range: f32,
     preferred: Option<MobId>,
     slide: &MoveAndSlide,
+    tracking: bool,
 ) -> Option<(MobId, Vec3)> {
     let chest = feet + Vec3::Y * 1.08;
     let mut best = None;
@@ -168,6 +262,9 @@ fn select(
         let heading = v.xz().normalize_or(face);
         let cosine = heading.dot(face);
         let retained = preferred == Some(m.id());
+        if tracking && !retained {
+            continue;
+        }
         if distance > range
             || (!retained && cosine < 30f32.to_radians().cos())
             || (v.xz().length() > 0.35 && v.y.abs() > v.xz().length() * 55f32.to_radians().tan())
@@ -197,9 +294,18 @@ pub fn shoot(
         hero.yaw = (-bow.direction.z).atan2(bow.direction.x);
         return None;
     }
-    let target = select(mobs, feet, c.face, d.range, bow.target, slide);
+    let k = d.kind.slot() == 1;
+    let tracking = k && bow.direction != Vec3::ZERO;
+    let target = select(mobs, feet, c.face, d.range, bow.target, slide, tracking);
     bow.target = target.map(|v| v.0);
-    let face = target.map_or(c.face, |(_, v)| v.xz().normalize_or(c.face));
+    let face = target.map_or(
+        if tracking {
+            bow.direction.xz().normalize_or(c.face)
+        } else {
+            c.face
+        },
+        |(_, v)| v.xz().normalize_or(c.face),
+    );
     let forward = vec3(face.x, 0., face.y);
     let chest = feet + Vec3::Y * 1.08;
     let origin = chest + forward * 0.28;
@@ -210,16 +316,35 @@ pub fn shoot(
             (v - forward * 0.28).normalize_or(forward)
         }
     });
+    let dir = if tracking && target.is_none() {
+        bow.direction
+    } else {
+        dir
+    };
+    let face = dir.xz().normalize_or(face);
     bow.direction = dir;
     c.face = face;
     hero.yaw = (-face.y).atan2(face.x);
-    bow.mark = origin + dir * wall(slide, origin, dir * d.range).unwrap_or(d.range);
-    if d.age(c.tick) < d.frame(5) {
+    let age = d.age(c.tick);
+    let q = d.charge(d.at.unwrap_or(age));
+    let reach = if k {
+        8. * d.stats.reach * (1. - q) + d.range * q
+    } else {
+        d.range
+    };
+    bow.mark = origin + dir * wall(slide, origin, dir * reach).unwrap_or(reach);
+    d.full = k && q >= 1.;
+    bow.draw = Some(d);
+    if if k {
+        age < d.at.unwrap_or(60)
+    } else {
+        age < d.frame(5)
+    } {
         return None;
     }
     d.fired = true;
     bow.draw = Some(d);
-    if !hero.grounded {
+    if !hero.grounded && d.kind.slot() == 0 {
         if bow.air_shots >= 3 {
             return None;
         }
@@ -230,11 +355,15 @@ pub fn shoot(
     if wall(slide, chest, origin - chest).is_some() {
         return None;
     }
-    let base = match d.segment {
-        0 => 12.,
-        1 => 14.,
-        _ if d.tier > 0 => 21.,
-        _ => 15.,
+    let base = if k {
+        14. + if d.tier == 0 { 25. * q } else { 35. * q }
+    } else {
+        match d.segment {
+            0 => 12.,
+            1 => 14.,
+            _ if d.tier > 0 => 21.,
+            _ => 15.,
+        }
     };
     Some(Arrow {
         owner,
@@ -242,12 +371,14 @@ pub fn shoot(
         start: c.tick,
         pos: origin,
         direction: dir,
-        speed: if d.segment == 2 && d.tier >= 2 {
+        speed: if k {
+            36.
+        } else if d.segment == 2 && d.tier >= 2 {
             28.
         } else {
             24.
         },
-        remaining: d.range,
+        remaining: reach,
         distance: 0.,
         base,
         draw: d,
@@ -313,13 +444,26 @@ impl Arrow {
             }
         }
         contacts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        if let Some((_, id, i)) = contacts.first().copied() {
+        for (_, id, i) in contacts {
             let m = &mut mobs[i];
             self.hit.push(id);
             let d = self.draw;
-            let amount = d
-                .stats
-                .scaled_damage(self.base, m.defense(), 0, 1., 1., d.critical);
+            let count = self.hit.len();
+            let cap = if !d.full { 1 } else { cap(d.tier) };
+            let coeff = match count {
+                1 => 1.,
+                2 | 3 if d.tier >= 4 => 1.,
+                2 => 0.8,
+                _ => 0.6,
+            };
+            let amount = d.stats.scaled_damage(
+                self.base,
+                m.defense(),
+                0,
+                if d.full { d.stats.wave } else { 1. },
+                coeff,
+                d.critical,
+            );
             m.critical = d.critical;
             let before = m.hp;
             m.hit(
@@ -327,10 +471,12 @@ impl Arrow {
                 self.pos,
                 self.direction.xz().normalize_or(Vec2::X),
                 amount,
-                true,
+                !d.full,
             );
             hero.combat.credit(m, before, d.stats);
-            return false;
+            if count == cap {
+                return false;
+            }
         }
         self.remaining -= len;
         self.distance += len;
@@ -349,5 +495,43 @@ mod tests {
         assert!((t - 0.4025).abs() < 0.0001);
         assert!(contact(vec3(0., 2., 0.), Vec3::NEG_Y, 1.).is_some());
         assert!(contact(vec3(0., 2., 0.), Vec3::X, 1.).is_none());
+    }
+}
+
+/// Self-contained visual snapshot. The shared game never consumes these rows as damage.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Flight(
+    pub CharacterId,
+    pub u64,
+    pub u64,
+    pub [i32; 3],
+    pub [i16; 3],
+    pub bool,
+);
+impl Arrow {
+    pub fn picture(&self) -> Flight {
+        Flight(
+            self.owner,
+            self.placement,
+            self.start,
+            (self.pos * 100.).round().as_ivec3().to_array(),
+            self.direction
+                .to_array()
+                .map(|v| (v * 1000.).round() as i16),
+            self.draw.full,
+        )
+    }
+}
+impl Flight {
+    pub fn position(&self) -> Vec3 {
+        IVec3::from_array(self.3).as_vec3() * 0.01
+    }
+    pub fn direction(&self) -> Vec3 {
+        Vec3::from_array(self.4.map(f32::from)).normalize_or(Vec3::X)
+    }
+    #[cfg(any(test, headless))]
+    pub fn near(&self, viewer: Vec3) -> bool {
+        let grid = |p: Vec3| (p.xz() / 48.).floor();
+        (grid(viewer) - grid(self.position())).abs().max_element() <= 1.
     }
 }

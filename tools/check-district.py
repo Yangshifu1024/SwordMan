@@ -47,7 +47,7 @@ async def run(port, compact):
             async with http.post(root+'/api/play', headers=headers, json=dict(id=actor)) as res:
                 ticket = (await res.json())['ticket']
             async with http.ws_connect(root+'/ws', headers=headers) as ws:
-                await ws.send_json(dict(kind='Join',version=1,ticket=ticket))
+                await ws.send_json(dict(kind='Join',version=2,ticket=ticket))
                 welcome = await ws.receive_json()
                 assert welcome['kind']=='Welcome', welcome
                 sockets[i] = ws, welcome['epoch']
@@ -97,7 +97,7 @@ async def run(port, compact):
             watch_sequence = seq
             for i, (ws, epoch) in sockets.items():
                 sent[i] = time.monotonic()
-                await ws.send_json(dict(kind='Intent', version=1, epoch=epoch, sequence=seq,
+                await ws.send_json(dict(kind='Intent', version=2, epoch=epoch, sequence=seq,
                                         axis=[(1, 0, -1, 0)[(seq-1) % 4], 0], pressed=0,
                                         held=0, jump=False, medicine=False))
             await ready(lambda: len(samples) == 101)

@@ -15,3 +15,10 @@
 ## C　建角与存档
 
 建角默认关闭。客户端用 `--archer` 或 `SWORDMAN_ARCHER=1` 开启，服务端独立检查后者。本机 F2 换栏、空栏 F3 换职业，剑客仍写 v2，弓手写 v3。联网六栏共用，数据库和角色记录必须匹配。33 项角色、存档、登录与旧数据测试通过，含离线一栏原字节不变、二栏残血恢复、联网死亡重登与错配拒绝。首次文档测试时并发编译替换了依赖，单独重跑 `cargo test --workspace --locked --doc` 通过。PostgreSQL 16 执行 [事务演练](../tools/check-archer-migration.sql) 验证 0001～0007、六栏混建、历史行一致、非法门派拒绝及回滚。
+
+## D　联机与蓄力
+
+协议 v2 在 Join 拦截旧端，按下、松开、取消分别编码。角色预测只更新动作，命中、伤害和可见箭由服务器决定。按场景和 48 米相邻格选取箭，坐标精确至厘米。50 项输入、预测、网络和弓术测试通过，补加茶马古道录像后重跑 12 项职业测试通过。断流第 44 步仍蓄力，45 弃蓄，持续输入第 60 步只出一箭，同步取消优先。贯穿实测 49/39/29，第四人不受伤，加墙后仅伤第一人。
+
+- [真实 WebSocket 测试](../tools/check-archer.py) 连接本机 PostgreSQL 服务，验证六栏、换角、v1 拒绝及两个独立连接。满弦箭两端各收到 6 帧，重合的 5 步坐标、编号、方向和满弦位均一致，销毁后列表清空。
+- 用 `SWORDMAN_RECORD_ARCHER=$PWD/target cargo test --locked --workspace -- archer_chama_two_view_recording` 生成同场两路 Realm 快照。开发版从仓库根目录用 `SWORDMAN_PREDICT=0 target/debug/swordman --online --archer-replay --battle-demo` 回放，加 `--observer` 切剑客视角。J 接 K 后三靶从 120 血降至 56、81、91，逐帧校验两人的怪物和箭数据。

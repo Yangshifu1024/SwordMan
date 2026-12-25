@@ -290,6 +290,10 @@ impl Hero {
     }
 
     pub fn apply_input(&mut self, actions: &Actions, slots: [Strike; 3]) {
+        if actions.cancel {
+            self.release_input();
+            return;
+        }
         self.aim = actions.heading();
         if self.aim != Vec2::ZERO {
             self.combat.face = self.aim;
@@ -298,6 +302,17 @@ impl Hero {
             }
         }
         self.combat.read(actions.slots, !self.grounded, slots);
+        if actions.direction != Vec2::ZERO
+            && actions.slots[1].pressed
+            && let Some(b) = &mut self.combat.bow
+        {
+            b.target = None;
+        }
+        if actions.released & 2 != 0
+            && let Some(b) = &mut self.combat.bow
+        {
+            b.release_k();
+        }
         if actions.jump && !self.combat.diving() {
             self.buffered = BUFFER;
             // A release or turn can arrive before the next non-frozen step.
@@ -388,6 +403,13 @@ pub(crate) fn step(
     for group in players.chunk_by_mut(|a, b| a.scene == b.scene) {
         let scene = group[0].scene;
         let arena = arenas.get_mut(scene);
+        arena.flashes.retain_mut(|(f, t)| {
+            *t = t.saturating_sub(1);
+            *t > 0
+                && group
+                    .iter()
+                    .any(|p| p.id == f.0 && p.hero.placement == f.1 && p.hero.combat.life > 0)
+        });
         arena.arrows.retain(|a| {
             group.iter().any(|p| {
                 p.id == a.owner && p.hero.placement == a.placement && p.hero.combat.life > 0
@@ -436,9 +458,19 @@ pub(crate) fn step(
         }
         arena.arrows.sort_by_key(|a| (a.owner, a.start));
         arena.arrows.retain_mut(|arrow| {
-            group
-                .binary_search_by_key(&arrow.owner, |p| p.id)
-                .is_ok_and(|i| arrow.step(group[i].hero, &mut arena.mobs, &slide))
+            let Ok(i) = group.binary_search_by_key(&arrow.owner, |p| p.id) else {
+                return false;
+            };
+            let h = &mut group[i].hero;
+            let alive = arrow.step(h, &mut arena.mobs, &slide);
+            if !alive
+                && h.combat.life > 0
+                && h.placement == arrow.placement
+                && h.combat.tick.saturating_sub(arrow.start) < 3
+            {
+                arena.flashes.push((arrow.picture(), 3));
+            }
+            alive
         });
     }
     if let Some(ref mut c) = costs {
@@ -583,6 +615,7 @@ impl Hero {
             self.buffered = self.buffered.saturating_sub(1);
             integrate_motion(self, mobs, slide, time);
             self.advance_swing_visual();
+            crate::archery::shoot(self, character.id, mobs, slide);
         } else if alive {
             self.combat.stop -= 1;
         }

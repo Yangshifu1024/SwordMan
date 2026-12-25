@@ -177,6 +177,10 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
     });
 }
 impl Hall {
+    pub(crate) fn captures_input(&self) -> bool {
+        self.open || self.team || self.context.is_some()
+    }
+
     pub(crate) fn preferred_width(&self) -> f32 {
         self.width.unwrap_or(DEFAULT_CHAT)
     }

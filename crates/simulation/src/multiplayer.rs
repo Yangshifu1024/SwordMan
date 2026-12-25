@@ -63,6 +63,8 @@ fn is_zero(n: &u64) -> bool {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Community {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flights: Vec<crate::archery::Flight>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ack_tick: u64,
     #[serde(default)]

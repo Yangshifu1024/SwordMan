@@ -2,6 +2,7 @@
 pub struct Keyboard {
     sequence: u64,
     wait_release: bool,
+    cancelling: bool,
     direction: Vec2,
     automatic: bool,
 }
@@ -49,6 +50,13 @@ impl Keyboard {
             direction: self.direction,
             medicine: keys.just_pressed(medicine),
             jump: keys.just_pressed(jump),
+            released: [first, second, third]
+                .iter()
+                .enumerate()
+                .fold(0, |mask, (i, key)| {
+                    mask | (u8::from(keys.just_released(*key)) << i)
+                }),
+            cancel: false,
             slots: [first, second, third].map(|key| SlotInput {
                 pressed: keys.just_pressed(key),
                 held: keys.pressed(key),
@@ -60,6 +68,7 @@ impl Keyboard {
 
 #[derive(SystemParam)]
 pub struct ClientState<'w, 's> {
+    hall: Option<Res<'w, crate::multiplayer::hall::Hall>>,
     network: Option<ResMut<'w, crate::multiplayer::Network>>,
     controls: ResMut<'w, Controls>,
     travel: Option<Res<'w, crate::waypoints::Travel>>,
@@ -109,7 +118,8 @@ pub fn read_keys(
     if keyboard.wait_release && !keys.any_pressed(settings.bindings()) {
         keyboard.wait_release = false;
     }
-    let blocked = client.loading.is_some()
+    let blocked = client.hall.as_ref().is_some_and(|h| h.captures_input())
+        || client.loading.is_some()
         || client.login.is_some()
         || keyboard.wait_release
         || client.panels.as_ref().is_some_and(|p| p.blocks())
@@ -165,12 +175,17 @@ pub fn read_keys(
         }
         if blocked || visit.map || halted || !focused {
             keyboard.direction = Vec2::ZERO;
-            if !automatic {
+            if !automatic && !keyboard.cancelling {
+                keyboard.cancelling = true;
+                keyboard.wait_release = true;
                 keyboard.sequence = keyboard.sequence.max(cursor.0).saturating_add(1);
                 queue.submit(PlayerCommand {
                     actor: character.id,
                     sequence: keyboard.sequence,
-                    actions: Actions::default(),
+                    actions: Actions {
+                        cancel: true,
+                        ..default()
+                    },
                 });
             }
             return;
@@ -178,6 +193,9 @@ pub fn read_keys(
     } else {
         queue.paused = blocked || visit.map || halted || (!focused && !automatic);
         if queue.paused {
+            if !focused || visit.map {
+                keyboard.wait_release = true;
+            }
             queue.clear();
             keyboard.direction = Vec2::ZERO;
             for mut hero in &mut heroes {
@@ -191,6 +209,7 @@ pub fn read_keys(
             return;
         }
     }
+    keyboard.cancelling = false;
     let mut actions = keyboard.sample(&keys, &settings, shortcut);
     if client.menu.take_restart() {
         actions.travel = Some(Travel::Restart);

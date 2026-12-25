@@ -33,6 +33,8 @@ pub(super) fn keys(actor: u64, sequence: u32, pressed: u8) -> Event {
             epoch: 1,
             sequence,
             axis: [0, 0],
+            released: 0,
+            cancel: false,
             pressed,
             held: 0,
             jump: false,
@@ -741,4 +743,153 @@ fn archer_first_join_reconnect_and_bad_school_are_distinct() {
     saved.school = "Swordsman".into();
     assert!(r.join(7, 3, "弓".into(), saved).is_err());
     assert_eq!(r.players[&7].binding.epoch, 2);
+}
+
+fn archer_party() -> Realm {
+    let mut r = party();
+    r.join(
+        1,
+        2,
+        "逐月".into(),
+        Save {
+            school: "Archer".into(),
+            profile: String::new(),
+            level: 1,
+            xp: 0,
+            gold: 0,
+        },
+    )
+    .unwrap();
+    r
+}
+fn charge(sequence: u32, cancel: bool) -> Event {
+    let mut event = keys(1, sequence, if sequence == 1 { 2 } else { 0 });
+    event.epoch = 2;
+    let Change::Keys(ref mut intent) = event.change else {
+        unreachable!()
+    };
+    intent.epoch = 2;
+    intent.cancel = cancel;
+    intent.held = if cancel { 0 } else { 2 };
+    event
+}
+#[test]
+fn archer_timeout_at_45_and_cancel_before_auto_release() {
+    for mode in 0..3 {
+        let mut r = archer_party();
+        for t in 0..=65 {
+            let events = if t == 0 || mode > 0 && t % 4 == 0 {
+                vec![charge(1 + t, mode == 2 && t == 60)]
+            } else {
+                vec![]
+            };
+            let frames = r.step(events).unwrap();
+            let bow = r
+                .app
+                .world()
+                .get::<Hero>(r.players[&1].entity)
+                .unwrap()
+                .combat
+                .bow
+                .as_ref()
+                .unwrap();
+            if t == 44 {
+                assert!(bow.draw.is_some());
+            }
+            if mode == 0 && t >= 45 {
+                assert!(bow.draw.is_none());
+            }
+            assert_eq!(bow.last_shot > 0, mode == 1 && t >= 60, "mode {mode} t={t}");
+            if mode != 1 && t > 60 {
+                for frame in frames {
+                    assert!(!frame.data.contains("\"flights\""));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn archer_chama_two_view_recording() {
+    let mut r = archer_party();
+    for id in [1, 2] {
+        field(&mut r, id);
+    }
+    let world = r.app.world_mut();
+    world
+        .entity_mut(r.players[&2].entity)
+        .insert(Hero::field(Region::Chama, vec2(1.2, 6.6)));
+    {
+        let mut arenas = world.resource_mut::<Arenas>();
+        let arena = arenas.get_mut(FIELD);
+        arena.wild = None;
+        arena.mobs = [4., 5.5, 7.]
+            .into_iter()
+            .map(|x| {
+                let mut m = Demon::new(x, 101., 120, 250);
+                m.kind = Kind::Fox;
+                m
+            })
+            .collect();
+    }
+    let mut shooter = world.get_mut::<Hero>(r.players[&1].entity).unwrap();
+    shooter.combat.face = Vec2::X;
+    shooter.yaw = 0.;
+    shooter.combat.life = 80;
+    let mut views = [vec![], vec![]];
+    let mut seen = std::collections::BTreeSet::new();
+    for t in 0..108 {
+        let mut inputs = vec![];
+        if t == 5 || t == 28 || (32..=64).contains(&t) && t % 4 == 0 {
+            let mut e = charge(t + 1, false);
+            let Change::Keys(ref mut i) = e.change else {
+                unreachable!()
+            };
+            i.pressed = if t == 5 {
+                1
+            } else if t == 28 {
+                2
+            } else {
+                0
+            };
+            i.held = if (28..64).contains(&t) { 2 } else { 0 };
+            i.released = if t == 64 { 2 } else { 0 };
+            inputs.push(e);
+        }
+        let frames = r.step(inputs).unwrap();
+        if frames.len() == 2 {
+            let a = snapshot(&frames[0]);
+            let b = snapshot(&frames[1]);
+            assert_eq!(a[5], b[5]);
+            assert_eq!(a[6]["flights"], b[6]["flights"]);
+            if let Some(arrows) = a[6]["flights"].as_array() {
+                for arrow in arrows {
+                    seen.insert(arrow[2].as_u64().unwrap());
+                }
+            }
+        }
+        for frame in frames {
+            views[frame.actor as usize - 1].push((frame.tick, frame.ack, frame.data));
+        }
+    }
+    assert_eq!(seen.len(), 2);
+    let hp = r
+        .app
+        .world()
+        .resource::<Arenas>()
+        .get(FIELD)
+        .mobs
+        .iter()
+        .map(|m| m.hp)
+        .collect::<Vec<_>>();
+    assert_eq!(hp, [56, 81, 91]);
+    if let Ok(dir) = std::env::var("SWORDMAN_RECORD_ARCHER") {
+        for (i, frames) in views.iter().enumerate() {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("archer-{i}.json")),
+                serde_json::to_vec(frames).unwrap(),
+            )
+            .unwrap();
+        }
+    }
 }
