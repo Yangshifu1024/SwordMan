@@ -13,7 +13,7 @@ use bevy::{
     anti_alias::fxaa::Fxaa,
     light::{DirectionalLightShadowMap, ShadowFilteringMethod},
     prelude::*,
-    window::PresentMode,
+    window::{MonitorSelection, PresentMode, WindowMode},
 };
 pub use menu::Menu;
 pub(crate) use menu::spawn;
@@ -70,6 +70,7 @@ pub struct Settings {
     pub fps_limit: u16,
     pub show_fps: bool,
     pub vsync: bool,
+    pub fullscreen: bool,
     pub quality: Quality,
     /// Music, ambience, effects, interface. Zero silences a channel.
     pub volumes: [u8; 4],
@@ -86,6 +87,7 @@ impl Default for Settings {
             fps_limit: 90,
             show_fps: true,
             vsync: true,
+            fullscreen: false,
             quality: Quality::HIGH,
             volumes: [25, 25, 45, 35],
         }
@@ -311,17 +313,22 @@ pub fn install(app: &mut App, scripted: bool, tour: bool) {
                 .run_if(not(resource_exists::<crate::loading::Loading>)),
         );
     }
-    app.add_systems(Update, apply_graphics.run_if(resource_changed::<Settings>));
+    app.add_systems(
+        Update,
+        (apply_window, apply_graphics).run_if(resource_changed::<Settings>),
+    );
     app.add_systems(Update, menu::draw.run_if(menu::needs_draw));
 }
 
-fn apply_graphics(
-    settings: Res<Settings>,
-    mut window: Single<&mut Window>,
-    mut camera: Single<(&mut Msaa, &mut Fxaa, &mut ShadowFilteringMethod), With<WorldCamera>>,
-    mut sun: Single<&mut DirectionalLight, With<WorldSun>>,
-    mut map: ResMut<DirectionalLightShadowMap>,
-) {
+fn apply_window(settings: Res<Settings>, mut window: Single<&mut Window>) {
+    let mode = if settings.fullscreen {
+        WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+    } else {
+        WindowMode::Windowed
+    };
+    if window.mode != mode {
+        window.mode = mode;
+    }
     let present = if settings.vsync {
         PresentMode::Fifo
     } else {
@@ -330,6 +337,14 @@ fn apply_graphics(
     if window.present_mode != present {
         window.present_mode = present;
     }
+}
+
+fn apply_graphics(
+    settings: Res<Settings>,
+    mut camera: Single<(&mut Msaa, &mut Fxaa, &mut ShadowFilteringMethod), With<WorldCamera>>,
+    mut sun: Single<&mut DirectionalLight, With<WorldSun>>,
+    mut map: ResMut<DirectionalLightShadowMap>,
+) {
     let Quality { aa, shadows } = settings.quality;
     let (msaa, fxaa, filtering) = &mut *camera;
     msaa.set_if_neq(if aa == Aa::Msaa4 {
@@ -534,6 +549,7 @@ mod tests {
         prefs.show_fps = false;
         prefs.fps_limit = 120;
         prefs.vsync = false;
+        prefs.fullscreen = true;
         prefs.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), prefs);
         let saved = prefs;
@@ -560,6 +576,7 @@ mod tests {
         old.rebind(16, KeyCode::KeyY).unwrap();
         let mut json = serde_json::to_value(old).unwrap();
         json.as_object_mut().unwrap().remove("volumes");
+        json.as_object_mut().unwrap().remove("fullscreen");
         let mut current = decode_legacy(&json).unwrap();
         assert_eq!(current, old);
         assert_eq!(current.volumes, [25, 25, 45, 35]);
