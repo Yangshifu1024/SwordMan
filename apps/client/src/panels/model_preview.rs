@@ -58,7 +58,12 @@ fn drive(
     mouse.clear();
     window.focused = true;
     let (mut p, mut bag, h) = player.into_inner();
-    let Some(&(level, enhancement)) = OUTFITS.get(i / SPAN) else {
+    let outfits = if p.school == crate::character::School::Archer {
+        [(1, 0), (100, 50), (200, 0), (200, 100)]
+    } else {
+        OUTFITS
+    };
+    let Some(&(level, enhancement)) = outfits.get(i / SPAN) else {
         if pending.is_empty() {
             assert!(!camera.is_active);
             exit.write(AppExit::Success);
@@ -69,6 +74,7 @@ fn drive(
     if n == 0 {
         assert!(!camera.is_active);
         *p = Progress {
+            school: p.school,
             level,
             enhancement,
             ..default()

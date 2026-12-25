@@ -868,7 +868,58 @@ pub(super) fn medicine(item: Item) -> Image {
     }
     tile.finish()
 }
+fn moonshot(index: usize, tier: usize) -> Image {
+    let slot = (index - 8) % 3;
+    let air = index >= 11;
+    let mut t = Tile::new([0x0b6265, 0x26325c, 0x642431][slot]);
+    let hue = [JADE, BLUE, ICE, 0xff9357, 0x99ccff, LILAC, GOLD][tier];
+    let y = if air { 11 } else { 0 };
+    t.halo(32, 32, 24, 24, 0x143669);
+    t.arc(GOLD, [(11, 7), (60, 19), (49, 54)], 4.);
+    t.arc(WHITE, [(11, 7), (60, 19), (49, 54)], 1.2);
+    t.arc(ICE, [(11, 7), (10, 51), (49, 54)], 1.4);
+    if air {
+        t.arc(hue, [(6, 14), (26, 3), (55, 7)], 3.);
+    }
+    let count = if slot == 0 { 3 } else { 1 };
+    for i in 0..count {
+        let x = if slot == 0 { (i - 1) * 8 } else { 0 };
+        let tip = (51 + x, 12 + y + x);
+        let tail = (11 + x, 51 - y + x);
+        t.arc(INK, [tail, (32 + x, 31 + x), tip], 6.);
+        t.arc(hue, [tail, (32 + x, 31 + x), tip], 4.);
+        t.arc(WHITE, [tail, (32 + x, 31 + x), tip], 1.4);
+        t.facet(
+            SUN,
+            [
+                tip,
+                (tip.0 - 12, tip.1 + 3),
+                (tip.0 - 4, tip.1 + 5),
+                (tip.0 - 3, tip.1 + 11),
+            ],
+        );
+    }
+    match slot {
+        1 => {
+            t.arc(ICE, [(6, 53), (46, 58), (53, 6)], 2.5);
+            t.glint(50, 13 + y, 9, WHITE);
+        }
+        2 => {
+            for x in [4, 14] {
+                t.facet(GOLD, [(x, 42), (x + 10, 35), (x + 7, 42), (x + 10, 49)]);
+            }
+        }
+        _ => {}
+    }
+    for n in 0..=tier as i32 {
+        t.glint(11 + n * 7, 57, 2, hue);
+    }
+    t.finish()
+}
 pub(super) fn emblem(index: usize, tier: usize) -> Image {
+    if index >= 8 {
+        return moonshot(index, tier);
+    }
     if index == 4 {
         return medicine(Item::Jinchuang);
     }

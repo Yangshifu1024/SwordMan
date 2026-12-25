@@ -199,7 +199,7 @@ fn main() {
         }
     }
     longbow::install(&mut app);
-    if !connected && (practice || battle || battle_demo) && flag("--archer") {
+    if !connected && (practice || battle || battle_demo || character) && flag("--archer") {
         use character::{Character, LocalPlayer, School, WeaponId};
         let e = app.world().resource_entity::<LocalPlayer>().unwrap();
         if battle_demo {
@@ -266,7 +266,9 @@ fn main() {
             demo::journey(&mut app);
         } else if profile {
             profile::install(&mut app, launched);
-        } else if demo || battle_demo {
+        } else if (demo || battle_demo)
+            && !(cfg!(debug_assertions) && connected && flag("--archer-replay"))
+        {
             let mode = if battle_demo {
                 demo::Recording::Battle
             } else if flip_demo {

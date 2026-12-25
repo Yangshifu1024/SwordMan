@@ -10,6 +10,7 @@ pub(super) struct Samples {
     step: u32,
     takeoff: Option<(u64, u8)>,
     landing: u8,
+    bow: (Option<u64>, bool, u64, u16),
     strike: Option<u64>,
     hit: Option<u64>,
     enemy: bool,
@@ -72,6 +73,16 @@ impl Samples {
             step: (h.stride_at(1.) * 12. / 14.) as u32,
             takeoff: h.takeoff,
             landing: h.landing,
+            bow: h.combat.bow.as_ref().map_or(Default::default(), |b| {
+                (
+                    b.draw
+                        .filter(|d| d.kind.slot() == 1 && !d.fired)
+                        .map(|d| d.start),
+                    b.draw.is_some_and(|d| d.full && !d.fired),
+                    b.last_shot,
+                    h.combat.chain,
+                )
+            }),
             strike: attack.map(|s| s.started_at),
             hit: attack.filter(|s| s.has_hit()).map(|s| s.started_at),
             enemy,
@@ -81,6 +92,18 @@ impl Samples {
             return now;
         };
 
+        if now.bow.0.is_some() && now.bow.0 != prev.bow.0 {
+            emit(Cue::BowDraw);
+        }
+        if now.bow.1 && !prev.bow.1 {
+            emit(Cue::BowFull);
+        }
+        if now.bow.2 > prev.bow.2 {
+            emit(Cue::BowLoose);
+        }
+        if now.bow.3 > prev.bow.3 {
+            emit(Cue::BowHit);
+        }
         if now.invulnerable > prev.invulnerable {
             emit(Cue::Hurt);
         }

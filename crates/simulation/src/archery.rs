@@ -20,6 +20,8 @@ pub struct Bow {
     pub direction: Vec3,
     pub mark: Vec3,
     pub last_shot: u64,
+    #[serde(skip)]
+    pub preview: Vec<MobId>,
     memory: u8,
     pending: [u8; 3],
     held: bool,
@@ -354,6 +356,23 @@ pub fn shoot(
     };
     bow.mark = origin + dir * wall(slide, origin, dir * reach).unwrap_or(reach);
     d.full = k && q >= 1.;
+    #[cfg(not(headless))]
+    if k {
+        bow.preview.clear();
+        let path = bow.mark - origin;
+        let mut candidates = mobs
+            .iter()
+            .filter(|m| m.hp > 0 && m.in_archery_bounds(feet))
+            .filter_map(|m| contact(origin - m.pos, path, m.scale()).map(|t| (t, m.id())))
+            .collect::<Vec<_>>();
+        candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        bow.preview.extend(
+            candidates
+                .into_iter()
+                .take(if d.full { cap(d.tier) } else { 1 })
+                .map(|(_, id)| id),
+        );
+    }
     bow.draw = Some(d);
     let retreat = d.kind.slot() == 2;
     let release = if retreat {

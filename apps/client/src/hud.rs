@@ -96,7 +96,7 @@ struct Shade(usize);
 #[derive(Component)]
 struct Symbol(usize);
 #[derive(Resource)]
-pub(crate) struct Emblems(pub [[Handle<Image>; 8]; 7]);
+pub(crate) struct Emblems(pub [[Handle<Image>; 14]; 7]);
 #[derive(Resource)]
 struct MedicineIcons(BTreeMap<Item, Handle<Image>>);
 #[derive(Resource)]
@@ -356,7 +356,7 @@ fn load_icons(images: &mut Assets<Image>) -> (Emblems, MedicineIcons) {
             .collect(),
     );
     // Jump, quick item and recall share one texture each across all tiers.
-    let base: [_; 8] = std::array::from_fn(|i| match i {
+    let base: [_; 14] = std::array::from_fn(|i| match i {
         4 => medicines.0[&Item::default()].clone(),
         _ => images.add(icons::emblem(i, 0)),
     });
@@ -376,7 +376,7 @@ fn load_icons(images: &mut Assets<Image>) -> (Emblems, MedicineIcons) {
 fn action_art_is_cached_once_per_form_and_quick_item() {
     let mut images = Assets::default();
     let (icons, medicines) = load_icons(&mut images);
-    assert_eq!(images.len(), 7 * 5 + 2 + Item::MEDICINES.len());
+    assert_eq!(images.len(), 7 * 11 + 2 + Item::MEDICINES.len());
     for item in Item::MEDICINES {
         assert!(images.contains(&medicines.0[&item]));
     }

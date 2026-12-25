@@ -124,7 +124,7 @@ const fn technique(
 pub(super) static VOLLEY: TechniqueDef = technique(
     Volley,
     SkyVolley,
-    [0, 6],
+    [8, 11],
     [
         grade("连珠箭", "走射三箭，按住连发", 8., 0.),
         grade("疾羽", "第三箭威力提升", 8.2, 0.),
@@ -138,7 +138,7 @@ pub(super) static VOLLEY: TechniqueDef = technique(
 pub(super) static PIERCE: TechniqueDef = technique(
     Pierce,
     SkyPierce,
-    [1, 7],
+    [9, 12],
     [
         grade("贯云箭", "松键射出，满弦贯穿三人", 12., 0.),
         grade("破雾", "满弦威力提升", 12.3, 0.),
@@ -152,7 +152,7 @@ pub(super) static PIERCE: TechniqueDef = technique(
 pub(super) static RETREAT: TechniqueDef = technique(
     Retreat,
     SkyRetreat,
-    [2, 2],
+    [10, 13],
     [
         grade("退燕射", "先发一箭，顺势后撤", 7., 2.4),
         grade("掠影", "提升退射伤害", 7., 2.45),

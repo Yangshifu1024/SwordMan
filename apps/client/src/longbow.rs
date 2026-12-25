@@ -25,7 +25,23 @@ pub fn install(app: &mut App) {
 }
 
 #[derive(Component)]
-struct ArcherBody;
+struct ArcherBody {
+    pose: (u16, u8, bool, u32, u64),
+}
+fn pose(h: &Hero, p: &Progress, tassel: bool) -> (u16, u8, bool, u32, u64) {
+    let moving = h.combat.bow.as_ref().is_some_and(|b| b.draw.is_some()) || p.glow() >= 14;
+    (
+        p.look(),
+        p.glow(),
+        tassel,
+        h.stride_at(1.).to_bits(),
+        if moving {
+            h.combat.tick / 2 + 3
+        } else {
+            u64::from(h.grounded)
+        },
+    )
+}
 #[derive(Component)]
 struct Replaced;
 #[derive(Component)]
@@ -53,7 +69,13 @@ fn shaft(s: &mut Stonework, tip: Vec3, d: Vec3, color: u32) {
     limb(s, tip - d * 0.86, tip - d * 0.66, 0.058, 0.018, WHITE);
 }
 
-pub(crate) fn body(h: &Hero, p: &Progress) -> Mesh {
+mod livery;
+use livery::Livery;
+pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
+    let look = Livery::new(p);
+    let tick = h.combat.tick;
+    let bow = h.combat.bow.as_deref();
+    let flash = bow.is_some_and(|b| b.last_shot != 0 && tick.saturating_sub(b.last_shot) < 4);
     let mut s = Stonework::default();
     let phase = h.stride_at(1.) * 4.;
     let draw = h.combat.bow.as_ref().and_then(|b| b.draw);
@@ -61,7 +83,12 @@ pub(crate) fn body(h: &Hero, p: &Progress) -> Mesh {
         if d.fired {
             0.
         } else {
-            (d.age(h.combat.tick) as f32 / 5.).min(1.)
+            let length = match d.kind.slot() {
+                1 => d.full_at(),
+                2 => 3,
+                _ => 5,
+            };
+            (d.age(tick) as f32 / f32::from(length)).min(1.)
         }
     });
     let bob = if h.running() {
@@ -69,7 +96,14 @@ pub(crate) fn body(h: &Hero, p: &Progress) -> Mesh {
     } else {
         0.
     };
-    let hips = Vec3::Y * (0.71 + bob);
+    let retreat = draw
+        .filter(|d| d.kind.slot() == 2 && !d.kind.aerial())
+        .map_or(0., |d| {
+            let t = d.age(tick).saturating_sub(3).min(13);
+            (std::f32::consts::PI * f32::from(t) / 13.).sin() * 0.16
+        });
+    let lift = Vec3::Y * retreat;
+    let hips = Vec3::Y * (0.71 + bob) + lift;
     let chest = hips + Vec3::Y * 0.43;
     for side in [-1., 1.] {
         let leg = hips + Vec3::Z * side * 0.115;
@@ -78,15 +112,21 @@ pub(crate) fn body(h: &Hero, p: &Progress) -> Mesh {
         } else {
             0.09 * side
         };
-        let foot = vec3(
-            step,
-            0.1 + if h.running() {
-                (phase.cos() * side).max(0.) * 0.18
-            } else {
-                0.
-            },
-            0.16 * side,
-        );
+        let foot = lift
+            + vec3(
+                step,
+                0.1 + if h.running() {
+                    (phase.cos() * side).max(0.) * 0.18
+                } else {
+                    0.
+                },
+                0.16 * side,
+            );
+        let foot = if h.grounded {
+            foot
+        } else {
+            foot + vec3(0.15 * side, 0.16 + 0.06 * side, 0.)
+        };
         let knee = foot.lerp(leg, 0.52) + Vec3::X * 0.055;
         limb(&mut s, leg, knee, 0.13, 0.1, INDIGO);
         limb(&mut s, knee, foot, 0.103, 0.078, INK);
@@ -167,8 +207,17 @@ pub(crate) fn body(h: &Hero, p: &Progress) -> Mesh {
             WHITE,
         );
     }
-    let grip = chest + vec3(0.55, -0.09 + 0.12 * tension, -0.12);
-    let nock = grip + vec3(-0.235 - 0.43 * tension, 0., -0.015);
+    look.dress(&mut s, face, chest, hips, quiver);
+    let charged = draw.is_some_and(|d| !d.fired && d.full);
+    let pitch = if draw.is_some() {
+        bow.map_or(0., |b| b.direction.y.clamp(-0.82, 0.82).asin())
+    } else {
+        0.
+    };
+    let axis = Quat::from_rotation_z(pitch);
+    let forward = axis * Vec3::X;
+    let grip = chest + axis * vec3(0.53, -0.09 + 0.12 * tension, -0.15);
+    let nock = grip - forward * (0.235 + 0.43 * tension) - Vec3::Z * 0.015;
     for (side, hand) in [(-1., grip), (1., nock)] {
         let shoulder = chest + Vec3::Z * 0.218 * side;
         let elbow = shoulder.lerp(hand, 0.52)
@@ -180,43 +229,84 @@ pub(crate) fn body(h: &Hero, p: &Progress) -> Mesh {
         limb(&mut s, shoulder, elbow, 0.11, 0.082, INDIGO);
         limb(&mut s, elbow, hand, 0.088, 0.053, WOOD);
         s.block(hand, Vec3::splat(0.114), SKIN);
+        if side > 0. {
+            s.block(
+                hand + vec3(0.041, 0.04, 0.),
+                vec3(0.036, 0.045, 0.102),
+                GOLD,
+            );
+        }
     }
     for sign in [-1., 1.] {
-        let a = grip + vec3(0.095, 0.36 * sign, 0.);
-        let b = grip + vec3(-0.115 - 0.12 * tension, 0.73 * sign, 0.);
-        let tip = b + vec3(0.042, 0.105 * sign, 0.);
+        let a = grip + axis * vec3(0.095, 0.36 * sign, 0.);
+        let b = grip + axis * vec3(-0.115 - 0.12 * tension, 0.73 * sign, 0.);
+        let tip = b + axis * vec3(0.042, 0.105 * sign, 0.);
         limb(&mut s, grip, a, 0.05, 0.044, WOOD);
         limb(&mut s, a, b, 0.044, 0.027, WOOD);
         limb(&mut s, b, tip, 0.038, 0.02, GOLD);
         limb(&mut s, tip, nock, 0.009, 0.009, WHITE);
+        look.bow(&mut s, [grip, a, b, tip, nock], sign, tick, charged, flash);
+        if tassel && sign < 0. {
+            let p = a + Vec3::Z * 0.05;
+            let knot = p + vec3(-0.055, -0.12, 0.);
+            limb(&mut s, p, knot, 0.016, 0.01, GOLD);
+            limb(
+                &mut s,
+                knot,
+                knot + vec3(-0.045 + 0.026 * phase.sin(), -0.145, 0.),
+                0.023,
+                0.05,
+                0xb22524,
+            );
+        }
     }
     if draw.is_some_and(|d| !d.fired) {
-        shaft(&mut s, nock + Vec3::X * 0.85, Vec3::X, WHITE);
+        shaft(
+            &mut s,
+            nock + forward * 0.85,
+            forward,
+            if charged { GOLD } else { WHITE },
+        );
     }
-    let _ = p;
+
     s.finish()
 }
 
 fn dress(
     mut cmd: Commands,
-    local: Single<(&Hero, &Progress), With<LocalPlayer>>,
+    local: Single<(&Hero, &Progress, &crate::inventory::Bag), With<LocalPlayer>>,
     roots: Query<(Entity, &Children, Option<&Other>), With<Kestrel>>,
-    parts: Query<&Mesh3d, With<ArcherBody>>,
+    mut parts: Query<(&Mesh3d, &mut ArcherBody)>,
     hidden: Query<(), With<Replaced>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     for (entity, children, other) in &roots {
-        let (h, p) = other.map_or(*local, |o| (&o.hero, &o.progress));
+        let (h, p, tassel) = other.map_or_else(
+            || {
+                (
+                    local.0,
+                    local.1,
+                    local
+                        .2
+                        .unlocked
+                        .contains(&crate::inventory::Product::Tassel),
+                )
+            },
+            |o| (&o.hero, &o.progress, o.tassel),
+        );
         let archer = p.school == School::Archer;
         let mut found = false;
         for e in children.iter() {
-            if let Ok(mesh) = parts.get(e) {
+            if let Ok((mesh, mut current)) = parts.get_mut(e) {
                 found = true;
                 if !archer {
                     cmd.entity(e).despawn();
-                } else if let Some(mut asset) = meshes.get_mut(&mesh.0) {
-                    *asset = body(h, p);
+                } else if current.pose != pose(h, p, tassel)
+                    && let Some(mut asset) = meshes.get_mut(&mesh.0)
+                {
+                    current.pose = pose(h, p, tassel);
+                    *asset = body(h, p, tassel);
                 }
             } else if archer && !hidden.contains(e) {
                 cmd.entity(e).insert((Replaced, Visibility::Hidden));
@@ -228,9 +318,11 @@ fn dress(
         }
         if archer && !found {
             cmd.spawn((
-                ArcherBody,
+                ArcherBody {
+                    pose: pose(h, p, tassel),
+                },
                 ChildOf(entity),
-                Mesh3d(meshes.add(body(h, p))),
+                Mesh3d(meshes.add(body(h, p, tassel))),
                 MeshMaterial3d(materials.add(StandardMaterial {
                     perceptual_roughness: 0.78,
                     cull_mode: None,
@@ -263,7 +355,12 @@ fn flights(
         active = true;
     }
     for arrow in &arena.arrows {
-        shaft(&mut s, arrow.pos, arrow.direction, WHITE);
+        shaft(
+            &mut s,
+            arrow.pos,
+            arrow.direction,
+            if arrow.draw.full { 0x77ffff } else { WHITE },
+        );
         active = true;
     }
     if let Some(b) = &h.combat.bow
@@ -274,6 +371,35 @@ fn flights(
             .find(|m| Some(m.id()) == b.target && m.hp > 0)
     {
         s.ring(mob.pos + Vec3::Y * 0.065, 0.55, 0.066, 20, 0x77ffff);
+        active = true;
+    }
+    if let Some(b) = &h.combat.bow
+        && let Some(d) = b.draw
+        && !d.fired
+        && d.kind.slot() == 1
+    {
+        let origin = h.feet(1.)
+            + Vec3::Y * 1.08
+            + b.direction.xz().normalize_or(Vec2::X).extend(0.).xzy() * 0.28;
+        let color = if d.full { 0xffd666 } else { 0x79ebee };
+        if origin.distance_squared(b.mark) > 0.0001 {
+            limb(&mut s, origin, b.mark, 0.011, 0.018, color);
+        }
+        s.block(b.mark, Vec3::splat(0.09), color);
+        for m in &arena.mobs {
+            if b.preview.contains(&m.id()) {
+                s.ring(m.pos + Vec3::Y * 0.081, 0.43, 0.035, 12, color);
+            }
+        }
+        let center = origin + Vec3::Y * 1.05;
+        let n = usize::from(d.age(h.combat.tick).min(d.full_at())) * 12 / usize::from(d.full_at());
+        for i in 0..12 {
+            s.block(
+                center + Vec3::X * ((i as f32 - 5.5) * 0.085),
+                vec3(0.075, 0.058, 0.045),
+                if i < n { color } else { INK },
+            );
+        }
         active = true;
     }
     if let Ok((id, mesh)) = current.single() {
@@ -294,4 +420,45 @@ fn flights(
             })),
         ));
     }
+}
+
+#[test]
+fn archer_mesh_grid_is_finite_and_all_liveries_are_distinct() {
+    use bevy::mesh::VertexAttributeValues;
+    use std::collections::HashSet;
+    let mut looks = HashSet::new();
+    for l in 0..=40 {
+        for g in 0..=20 {
+            let p = Progress {
+                school: School::Archer,
+                level: (l * 5).max(1),
+                enhancement: g * 5,
+                ..default()
+            };
+            let mesh = body(&Hero::default(), &p, false);
+            let Some(VertexAttributeValues::Float32x3(vertices)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!()
+            };
+            assert!(vertices.len() > 900);
+            assert!(
+                vertices
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() < 3.)
+            );
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!()
+            };
+            let mut key = 0u64;
+            for value in vertices.iter().flatten().chain(colors.iter().flatten()) {
+                key = key.rotate_left(9).wrapping_mul(31) ^ u64::from(value.to_bits());
+            }
+            assert!(looks.insert(key), "{l}/{g}");
+        }
+    }
+    assert_eq!(looks.len(), 861);
 }
