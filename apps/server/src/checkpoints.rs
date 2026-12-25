@@ -102,6 +102,7 @@ impl Writer {
                 .bind(batch.iter().map(|p|p.epoch as i32).collect::<Vec<_>>())
                 .bind(batch.iter().map(|p|p.saved.profile.as_str()).collect::<Vec<_>>())
                 .fetch_all(db).await?.into_iter().collect();
+            crate::metrics::written(written.len(), 0);
             for f in batch {
                 if written.contains(&(f.actor as i64)) {
                     let last = self.last.get_mut(&f.actor).unwrap();
@@ -160,6 +161,7 @@ impl Writer {
             self.revision=sqlx::query_scalar("UPDATE economy SET ledger=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(book).bind(self.revision).fetch_one(&mut *tx).await?;
         }
         tx.commit().await?;
+        crate::metrics::written(committed.len(), committed.intersection(&hosted).count());
         let mut revoke = Vec::new();
         for f in batch {
             if committed.contains(&f.actor) {

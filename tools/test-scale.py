@@ -13,6 +13,7 @@ import time
 import zlib
 from collections import Counter
 import aiohttp
+from scale_workload import Workload
 
 
 def decode(data, prev):
@@ -26,15 +27,50 @@ def decode(data, prev):
     return prev[:int(a)] + changed[1:] + prev[len(prev)-int(b):]
 
 
+def relative(previous, patch):
+    cursor = j = 0
+    out = bytearray()
+
+    def number():
+        nonlocal j
+        value = patch[j]
+        j += 1
+        if value == 255:
+            value, = struct.unpack_from("<I", patch, j)
+            j += 4
+        return value
+
+    while j < len(patch):
+        start = cursor + number()
+        remove, size = number(), number()
+        assert start + remove <= len(previous) and j + size <= len(patch)
+        out.extend(previous[cursor:start])
+        out.extend(patch[j:j+size])
+        cursor = start + remove
+        j += size
+    out.extend(previous[cursor:])
+    return bytes(out)
+
+
+def personal(previous, body):
+    if body[:1] == b"\x01":
+        return relative(previous, body[1:])
+    if body[:1] == b"\x02":
+        return relative(previous, zlib.decompress(body[1:], -15))
+    return decode(body.decode(), previous)
+
+
 def reconstruct(previous,mode,body):
     if mode == 0:
         return b""
     if mode == 1:
         return zlib.decompress(body,-15)
-    assert mode == 2 and previous
+    assert mode in (2,3) and previous
     if not body:
         return previous
     patch = zlib.decompress(body,-15)
+    if mode == 3:
+        return relative(previous, patch)
     cursor = j = 0
     out = bytearray()
     while j<len(patch):
@@ -77,7 +113,8 @@ async def delayed_send(ws, message, delay):
     await ws.send_json(message)
 
 
-async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
+async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, rtt_ms, jitter_ms):
+    workload = Workload(scenario, fixture_db) if scenario in ("mixed","raid") else None
     randomizer = random.Random(186)
 
     def delay():
@@ -91,6 +128,7 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
     errors = []
     seq = 0
     total = 0
+    traffic = Counter()
     ticks = {}
     placement = {}
     positions = {}
@@ -122,9 +160,14 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
                     if msg.type==aiohttp.WSMsgType.BINARY:
                         total+=len(msg.data)
                         magic,epoch,tick,ack,pos,size,mode=struct.unpack_from("<4sIQIIIB",msg.data)
-                        assert magic==b'SM01' and tick>ticks.get(i,0)
+                        assert magic==(b'SM01' if stream_v1 else b'SM02') and tick>ticks.get(i,0)
+                        if not preparing:
+                            traffic["personal"] += size
+                            traffic["peers"] += len(msg.data)-29-size
+                            traffic["header"] += 29
+                            traffic["full"] += int(mode==1)
                         ticks[i]=tick
-                        prev=decode(msg.data[29:29+size].decode(),prev)
+                        prev=personal(prev,msg.data[29:29+size])
                         # Validate an entire representative crowd stream. Avoid
                         # decoding the same cell 100 times on the load generator.
                         if i==0:
@@ -145,17 +188,25 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
                         ack=frame['ack']
                     if i == 0 and not preparing:
                         arrivals.append(time.monotonic())
-                    if i not in lines or (preparing and scenario != "town") or scenario == "crowd":
+                    # Every personal delta advances its baseline. Parse game
+                    # objects once per acknowledged input on the load generator.
+                    acknowledged = i in sent and ack == seq and i not in timings
+                    if acknowledged:
+                        timings[i] = time.monotonic()-sent[i]
+                    if (workload and acknowledged) or i not in lines or (preparing and scenario != "town") or scenario == "crowd":
                         state=json.loads(prev)
+                        if workload:
+                            if not preparing and scenario == "mixed":
+                                expected = {"Field":"Chama"} if i < 90 else "Town"
+                                assert state[1]["scene"] == expected, (i,state[1]["scene"])
+                            workload.observe(i,state)
                         lines[i]=state[6]['line']
                         positions[i] = state[2]["center"][::2]
                         spawn.setdefault(i, positions[i])
                         placement[i]=(state[1]['scene'],state[2]['center'][2])
-                    if i in sent and ack==seq and i not in timings:
-                        timings[i]=time.monotonic()-sent[i]
                 errors.append('closed')
             except Exception as exc:
-                errors.append(str(exc))
+                errors.append(repr(exc))
 
         async def connect(i, overflow=False):
             h,actor=users[i]
@@ -165,7 +216,7 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
             await ws.send_json(dict(kind='Join',version=1,ticket=ticket))
             welcome=await ws.receive_json()
             assert welcome['kind']=='Welcome',welcome
-            await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream'))
+            await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse'))
             if overflow:
                 reply = await asyncio.wait_for(ws.receive_json(), 10)
                 assert reply["kind"] == "Error", reply["kind"]
@@ -202,6 +253,18 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
                 for start in range(len(sockets),n,25):
                     sockets.extend(await asyncio.gather(*(connect(i) for i in range(start,min(start+25,n)))))
                 await wait(lines,n)
+                if workload:
+                    await asyncio.gather(*(ws.close() for ws,_,_ in sockets))
+                    await asyncio.gather(*(task for _,_,task in sockets))
+                    assert errors.count("closed")==100,errors[:3]
+                    sockets.clear()
+                    errors.clear()
+                    lines.clear()
+                    ticks.clear()
+                    await workload.seed(users,run)
+                    for start in range(0,n,25):
+                        sockets.extend(await asyncio.gather(*(connect(i) for i in range(start,start+25))))
+                    await wait(lines,n)
                 assert max(Counter(lines.values()).values())<=100
                 print('joined',n,'lines',len(set(lines.values())),flush=True)
                 await asyncio.sleep(2)
@@ -215,22 +278,33 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
                         await asyncio.sleep(.1)
                     assert all(lines[i]==1+i%4 for i in range(n)), Counter(lines.values())
                     print("balanced", Counter(lines.values()))
-                if scenario == "field":
+                if scenario == "raid":
+                    seq += 1
+                    for ws,epoch,_ in sockets:
+                        await ws.send_json(workload.operation(epoch,seq,"Raid"))
+                    for _ in range(100):
+                        if all("Trial" in scene for scene,_ in placement.values()): break
+                        await asyncio.sleep(.05)
+                    assert len({str(scene) for scene,_ in placement.values()})==1 and "Trial" in placement[0][0], workload.states[0][6]
+                    print("entered raid",n,placement[0][0])
+                if scenario in ("field","mixed"):
+                    fighters = 90 if workload else n
                     # Walk from the inn to the south gate using ordinary validated input.
                     for _ in range(100):
                         seq += 1
-                        for i,(ws,epoch,_) in enumerate(sockets):
+                        for i,(ws,epoch,_) in enumerate(sockets[:fighters]):
                             scene,z=placement[i]
                             if scene!="Town": continue
                             await ws.send_json(dict(kind="Intent",version=1,epoch=epoch,sequence=seq,
                                 axis=[0,int(z<54)],travel="Interact" if z>=54 else None,
                                 pressed=0,held=0,jump=False,medicine=False))
-                        if all(scene=={"Field":"Chama"} for scene,_ in placement.values()): break
+                        if all(scene=={"Field":"Chama"} for scene,_ in (placement[i] for i in range(fighters))): break
                         await asyncio.sleep(.1)
-                    assert all(scene=={"Field":"Chama"} for scene,_ in placement.values()),list(placement.values())[:3]
-                    print("entered field",n)
+                    assert all(scene=={"Field":"Chama"} for scene,_ in (placement[i] for i in range(fighters))),list(placement.values())[:3]
+                    print("entered field",fighters)
                 arrivals.clear()
                 counts.clear()
+                traffic.clear()
                 preparing=False
                 started=time.monotonic()
                 first=total
@@ -243,7 +317,7 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
                     scheduled = []
                     for i,(ws,epoch,_) in enumerate(sockets):
                         axis = [(1,0,-1,0)[(seq-1)%4],
-                                int(scenario=="field" and time.monotonic()-started<3)]
+                                int(scenario in ("mixed","field") and time.monotonic()-started<3)]
                         if scenario == "crowd":
                             # Walk to staggered positions around the inn. The native
                             # observer stays at spawn. Use ordinary inputs only.
@@ -256,6 +330,8 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
                         message = dict(kind="Intent",version=1,epoch=epoch,sequence=seq,
                                        axis=axis,pressed=int(scenario=="field"),held=int(scenario=="field"),
                                        jump=False,medicine=False)
+                        if workload:
+                            message=workload.message(i,seq,len(samples)//n,message)
                         if rtt_ms:
                             scheduled.append(delayed_send(ws,message,delay()))
                         else:
@@ -275,15 +351,26 @@ async def main(port, hold, limit, scenario, legacy, rtt_ms, jitter_ms):
                     print("first socket crowd samples/min/max",len(counts),min(counts),max(counts))
                 if scenario=="crowd":
                     print("distinct positions",len({(round(x,1),round(z,1)) for x,z in positions.values()}))
-                if not legacy and scenario in ("town","crowd","field") and limit==100:
+                if not legacy and scenario in ("town","crowd","field","raid") and limit==100:
                     assert len(set(lines.values())) == 1, Counter(lines.values())
                     assert counts and min(counts)==100 and max(counts)==100, counts
                     print("verified full crowd",visible)
+                if workload:
+                    assert len(set(lines.values()))==1
+                    if scenario == "mixed" and not legacy:
+                        # Hunters may cross cell boundaries while hosts remain
+                        # near the gate. Scene membership is checked per seat.
+                        assert counts and min(counts)>0 and max(counts)==90, counts
                 samples.sort()
                 elapsed=time.monotonic()-started
+                if traffic:
+                    print("B/s/player", {k:round(traffic[k]/elapsed/n) for k in ("personal","peers","header")},
+                          "full peer blocks",traffic["full"])
                 print(n,'acks',len(samples),'p50/p95/p99/max ms',
                       *(round(1000*v,1) for v in [statistics.median(samples),samples[int(.95*len(samples))],samples[int(.99*len(samples))],max(samples)]),
                       'Hz',round((ticks[0]-start_tick)/elapsed,1),'bytes/s/player',round((total-first)/elapsed/n),'elapsed',round(elapsed,1),flush=True)
+                if workload:
+                    workload.verify()
             if limit < 2000: return
             await connect(2000, overflow=True)
             assert not errors, errors[:3]
@@ -299,7 +386,9 @@ if __name__=='__main__':
     parser.add_argument("port",type=int)
     parser.add_argument("hold",type=float)
     parser.add_argument("limit",type=int,choices=(99,100,500,1000,2000),nargs="?",default=100)
-    parser.add_argument("--scenario",choices=("town","spread","field","crowd"),default="town")
+    parser.add_argument("--scenario",choices=("town","spread","field","crowd","mixed","raid"),default="town")
+    parser.add_argument("--fixture-db", help="fresh local NAME_test database for mixed or raid")
+    parser.add_argument("--stream-v1", action="store_true", help="use original EnterStream")
     parser.add_argument("--legacy", action="store_true", help="use EnterDelta instead of binary")
     parser.add_argument("--rtt-ms", type=int, default=0, help="extra round trip for measured inputs and frames")
     parser.add_argument("--jitter-ms", type=int, default=0, help="one-way uniform jitter amplitude")
@@ -310,4 +399,8 @@ if __name__=='__main__':
         parser.error("crowd requires 99 or 100 connections")
     if args.limit!=100 and args.scenario in ("field","spread"):
         parser.error("field and spread require the 100-player benchmark")
+    if args.stream_v1 and args.legacy:
+        parser.error("choose only one protocol")
+    if args.scenario in ("mixed","raid") and (args.limit!=100 or args.hold<10 or not args.fixture_db):
+        parser.error("mixed and raid require 100 users, >=10 seconds and --fixture-db")
     asyncio.run(main(**vars(args)))

@@ -18,6 +18,7 @@ pub struct Block {
     previous: Option<Arc<str>>,
     full: OnceLock<Vec<u8>>,
     patch: OnceLock<Option<Vec<u8>>>,
+    sparse: OnceLock<Option<Vec<u8>>>,
     legacy: OnceLock<String>,
 }
 
@@ -32,12 +33,26 @@ impl Block {
             raw: raw.into(),
             full: OnceLock::new(),
             patch: OnceLock::new(),
+            sparse: OnceLock::new(),
             legacy: OnceLock::new(),
         }
     }
     fn full(&self) -> &[u8] {
         self.full
             .get_or_init(|| compress_to_vec(self.raw.as_bytes(), 4))
+    }
+    fn sparse(&self) -> Option<&[u8]> {
+        self.sparse
+            .get_or_init(|| {
+                let changes = diff(self.previous.as_deref()?, &self.raw)?;
+                if changes.is_empty() {
+                    return Some(changes);
+                }
+                let packed = compress_to_vec(&changes, 4);
+                (changes.len() < self.raw.len() / 2 || packed.len() < self.full().len())
+                    .then_some(packed)
+            })
+            .as_deref()
     }
     fn patch(&self) -> Option<&[u8]> {
         self.patch
@@ -90,38 +105,176 @@ impl Update {
 }
 #[derive(Default)]
 pub struct Encoder {
+    sparse: bool,
     last: u64,
     personal: String,
 }
 impl Encoder {
+    pub fn sparse() -> Self {
+        Self {
+            sparse: true,
+            ..Default::default()
+        }
+    }
     pub fn encode(&mut self, f: &Update) -> Vec<u8> {
         let mut state = f.data.clone();
         let (at, mode, peers) = if let Some((pos, len, b)) = &f.block {
             state.replace_range(*pos..pos + len, "[]");
-            let patch = if b.from == self.last { b.patch() } else { None };
+            let patch = if b.from != self.last {
+                None
+            } else if self.sparse {
+                b.sparse()
+            } else {
+                b.patch()
+            };
             self.last = b.id;
             match patch {
-                Some(p) => (*pos, 2, p),
+                Some(p) => (*pos, if self.sparse { 3 } else { 2 }, p),
                 None => (*pos, 1, b.full()),
             }
         } else {
             self.last = 0;
             (0, 0, &[][..])
         };
-        let body = personal_delta(&self.personal, &state);
+        let body = if self.sparse {
+            match diff(&self.personal, &state) {
+                Some(mut bytes) if bytes.len() <= 128 => {
+                    bytes.insert(0, 1);
+                    bytes
+                }
+                Some(bytes) if bytes.len() < state.len() / 2 => {
+                    let mut packed = compress_to_vec(&bytes, 1);
+                    packed.insert(0, 2);
+                    packed
+                }
+                _ => personal_delta(&self.personal, &state).into_bytes(),
+            }
+        } else {
+            personal_delta(&self.personal, &state).into_bytes()
+        };
         self.personal = state;
         let mut out = Vec::with_capacity(29 + body.len() + peers.len());
-        out.extend_from_slice(b"SM01");
+        out.extend_from_slice(if self.sparse { b"SM02" } else { b"SM01" });
         out.extend_from_slice(&f.epoch.to_le_bytes());
         out.extend_from_slice(&f.tick.to_le_bytes());
         out.extend_from_slice(&f.ack.to_le_bytes());
         out.extend_from_slice(&(at as u32).to_le_bytes());
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
         out.push(mode);
-        out.extend_from_slice(body.as_bytes());
+        out.extend_from_slice(&body);
         out.extend_from_slice(peers);
         out
     }
+}
+// Optional objects such as an active swing change the number of commas.
+// Look for a nearby common field to keep the rest of a crowded scene aligned.
+// This is only a byte matching heuristic. Quotes in names cannot change the
+// reconstructed data, since even a false match emits the exact replacement.
+fn key(span: &[u8]) -> Option<&[u8]> {
+    let text = span.strip_prefix(b"\"")?;
+    let end = text.iter().take(48).position(|&c| c == b'"')?;
+    (text.get(end + 1) == Some(&b':')).then_some(&text[..end])
+}
+
+fn extend_to<'a>(
+    field: Option<&[u8]>,
+    source: &'a [u8],
+    first: &'a [u8],
+    rest: &mut (impl Iterator<Item = &'a [u8]> + Clone),
+) -> Option<&'a [u8]> {
+    let field = field?;
+    let ahead = rest
+        .clone()
+        .take(24)
+        .position(|span| key(span) == Some(field))?;
+    let size = first.len() + rest.take(ahead + 1).map(<[u8]>::len).sum::<usize>();
+    source.get(..size)
+}
+
+// Relative byte offsets make repeating records compress alike even when
+// earlier fields grow. A span can split UTF-8. Validate only the final bytes.
+fn diff(old: &str, new: &str) -> Option<Vec<u8>> {
+    if old == new {
+        return Some(vec![]);
+    }
+    let mut out = Vec::new();
+    let mut prior = old.as_bytes().split_inclusive(|&b| b == b',');
+    let mut current = new.as_bytes().split_inclusive(|&b| b == b',');
+    let (mut left, mut right) = (old.as_bytes(), new.as_bytes());
+    let mut skip = 0;
+    while let Some(mut part) = current.next() {
+        let mut before = prior.next()?;
+        if before != part {
+            let (a, b) = (key(before), key(part));
+            if a != b {
+                if let Some(span) = extend_to(a, right, part, &mut current) {
+                    part = span;
+                } else if let Some(span) = extend_to(b, left, before, &mut prior) {
+                    before = span;
+                }
+            }
+        }
+        left = &left[before.len()..];
+        right = &right[part.len()..];
+        if before == part {
+            skip += part.len();
+            continue;
+        }
+        let prefix = before.iter().zip(part).take_while(|(a, b)| a == b).count();
+        let suffix = before[prefix..]
+            .iter()
+            .rev()
+            .zip(part[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let insert = &part[prefix..part.len() - suffix];
+        for n in [skip + prefix, before.len() - prefix - suffix, insert.len()] {
+            if n < 255 {
+                out.push(n as u8);
+            } else {
+                out.push(255);
+                out.extend_from_slice(&u32::try_from(n).ok()?.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(insert);
+        if out.len() > MAX_FRAME {
+            return None;
+        }
+        skip = suffix;
+    }
+    prior.next().is_none().then_some(out)
+}
+
+fn relative(old: &str, mut patch: &[u8]) -> Option<String> {
+    let mut remaining = old.as_bytes();
+    let mut out = Vec::with_capacity(old.len());
+    while !patch.is_empty() {
+        let mut number = || {
+            let (&n, rest) = patch.split_first()?;
+            patch = rest;
+            if n < 255 {
+                return Some(n as usize);
+            }
+            let n = word(patch, 0)?;
+            patch = patch.get(4..)?;
+            Some(n as usize)
+        };
+        let (skip, remove, size) = (number()?, number()?, number()?);
+        let (keep, rest) = remaining.split_at_checked(skip)?;
+        remaining = rest.get(remove..)?;
+        let (insert, rest) = patch.split_at_checked(size)?;
+        patch = rest;
+        if out.len() + keep.len() + insert.len() > MAX_FRAME {
+            return None;
+        }
+        out.extend_from_slice(keep);
+        out.extend_from_slice(insert);
+    }
+    if out.len() + remaining.len() > MAX_FRAME {
+        return None;
+    }
+    out.extend_from_slice(remaining);
+    String::from_utf8(out).ok()
 }
 fn word(bytes: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?))
@@ -152,8 +305,9 @@ pub struct Decoder {
 }
 impl Decoder {
     pub fn decode(&mut self, packet: &[u8], epoch: u32) -> Option<(u64, String)> {
+        let sparse = packet.starts_with(b"SM02");
         if packet.len() > MAX_FRAME
-            || !packet.starts_with(b"SM01")
+            || (!sparse && !packet.starts_with(b"SM01"))
             || epoch == 0
             || word(packet, 4)? != epoch
         {
@@ -165,8 +319,18 @@ impl Decoder {
         }
         let at = word(packet, 20)? as usize;
         let end = 29 + word(packet, 24)? as usize;
-        let body = std::str::from_utf8(packet.get(29..end)?).ok()?;
-        let state = restore(&self.personal, body.into())?;
+        let body = packet.get(29..end)?;
+        let state = match body {
+            [1, bytes @ ..] if sparse && !self.personal.is_empty() => {
+                relative(&self.personal, bytes)?
+            }
+            [2, bytes @ ..] if sparse && !self.personal.is_empty() => relative(
+                &self.personal,
+                &decompress_to_vec_with_limit(bytes, MAX_FRAME).ok()?,
+            )?,
+            [1 | 2, ..] => return None,
+            _ => restore(&self.personal, std::str::from_utf8(body).ok()?.into())?,
+        };
 
         let tail = &packet[end..];
         let inflate = || decompress_to_vec_with_limit(tail, MAX_FRAME).ok();
@@ -175,6 +339,8 @@ impl Decoder {
         let changed = match packet[28] {
             0 if tail.is_empty() => Some(String::new()),
             1 => Some(String::from_utf8(inflate()?).ok()?),
+            3 if sparse && !self.peers.is_empty() && tail.is_empty() => None,
+            3 if sparse && !self.peers.is_empty() => Some(relative(&self.peers, &inflate()?)?),
             2 if !self.peers.is_empty() && tail.is_empty() => None,
             2 if !self.peers.is_empty() => Some(apply(&self.peers, &inflate()?)?),
             _ => return None,
@@ -211,7 +377,29 @@ mod tests {
     use std::sync::Arc;
     #[test]
     fn skipped_frames_rebase_and_bad_packets_do_not_advance() {
-        let mut encoder = Encoder::default();
+        for mut encoder in [Encoder::default(), Encoder::sparse()] {
+            check(&mut encoder);
+        }
+    }
+    #[test]
+    fn relative_unicode_and_bounds() {
+        let old = format!("{},甲,东西,99,10", "a".repeat(300));
+        let next = old
+            .replace("甲", "申")
+            .replace("99", "9")
+            .replace("10", "100");
+        assert_eq!(relative(&old, &diff(&old, &next).unwrap()).unwrap(), next);
+        assert!(diff(&old, "a").is_none());
+        let idle = r#"["甲,乙",{"swing":null,"life":40,"end":1}]"#;
+        let active = r#"["甲,丙",{"swing":{"id":2,"hits":[1,2]},"life":39,"end":1}]"#;
+        for (a, b) in [(idle, active), (active, idle)] {
+            assert_eq!(relative(a, &diff(a, b).unwrap()).unwrap(), b);
+        }
+        for malformed in [&[255, 1][..], &[1, 0, 1], &[1, 0, 1, 255], &[0, 20, 0]] {
+            assert!(relative("甲", malformed).is_none());
+        }
+    }
+    fn check(encoder: &mut Encoder) {
         let mut decoder = Decoder::default();
         let mut prev = None;
         for tick in 1..=5 {
@@ -240,7 +428,22 @@ mod tests {
                 data,
             };
             let packet = encoder.encode(&frame);
-            assert_eq!(packet[28], if tick == 2 || tick == 5 { 2 } else { 1 });
+            assert_eq!(
+                packet[28],
+                if tick == 2 || tick == 5 {
+                    if encoder.sparse { 3 } else { 2 }
+                } else {
+                    1
+                }
+            );
+            if encoder.sparse && tick == 2 {
+                let mut corrupt = packet.clone();
+                corrupt[29] = 2; // Raw relative bytes are not DEFLATE.
+                assert!(decoder.decode(&corrupt, 7).is_none());
+                let mut corrupt = packet.clone();
+                corrupt[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+                assert!(decoder.decode(&corrupt, 7).is_none());
+            }
             assert!(decoder.decode(&packet, 8).is_none());
             assert!(decoder.decode(&packet[..28], 7).is_none());
             assert_eq!(

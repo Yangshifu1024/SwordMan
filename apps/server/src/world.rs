@@ -184,7 +184,7 @@ fn exchange(
         } else {
             None
         };
-        let start = Instant::now();
+        let step = crate::metrics::Step::begin(next);
         // A disconnected pilot still owns its place. Count a takeover once.
         let mut active = seats.len() + hosted.iter().filter(|id| !seats.contains_key(*id)).count();
         let mut oldest = 0;
@@ -246,6 +246,7 @@ fn exchange(
         if let Some(directory) = changed {
             revision=runtime.block_on(sqlx::query_scalar("UPDATE district_community SET directory=$1,revision=revision+1 WHERE shard=1 AND revision=$2 RETURNING revision").bind(directory).bind(revision).fetch_one(db)).map_err(io::Error::other)?;
         }
+        let publish = Instant::now();
         for state in updates {
             if let Some((epoch, sink)) = seats.get(&state.actor)
                 && *epoch == state.epoch
@@ -253,7 +254,7 @@ fn exchange(
                 sink.0.send_replace(Some(Arc::new(state)));
             }
         }
-        crate::metrics::tick(&settlement.timings, start, db_start, batch, oldest);
+        step.finish(&settlement.timings, db_start, publish, batch, oldest);
         next += period;
         // Recover brief scheduling delays with the same fixed steps.
         // Bound the backlog so a long suspension cannot fast-forward a fight.

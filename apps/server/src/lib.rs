@@ -247,8 +247,20 @@ async fn connected(
                 match decode(message)? {
                     Request::Join {..} => return Err(ErrorCode::ExpectedJoin),
                     Request::Ping {nonce} => Reply::Pong {nonce},
-                    mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta | Request::EnterStream) if seat.is_none()=> {if matches!(mode,Request::EnterStream){stream=Some(Default::default());}delta=matches!(mode,Request::EnterDelta);compact=matches!(mode,Request::EnterCompact);*seat=Some(hub.world.join(lease.entry(),hub.db.as_ref().ok_or(ErrorCode::Unavailable)?.clone())?);continue;}
-                    Request::Enter|Request::EnterCompact|Request::EnterDelta|Request::EnterStream=>return Err(ErrorCode::Unsupported),
+                    mode @ (Request::Enter | Request::EnterCompact | Request::EnterDelta
+                            | Request::EnterStream | Request::EnterSparse) => {
+                        if seat.is_some() { return Err(ErrorCode::Unsupported); }
+                        stream = match mode {
+                            Request::EnterStream => Some(Default::default()),
+                            Request::EnterSparse => Some(protocol::stream::Encoder::sparse()),
+                            _ => None,
+                        };
+                        delta = matches!(mode, Request::EnterDelta);
+                        compact = matches!(mode, Request::EnterCompact);
+                        let db = hub.db.as_ref().ok_or(ErrorCode::Unavailable)?;
+                        *seat = Some(hub.world.join(lease.entry(), db.clone())?);
+                        continue;
+                    }
                     Request::Intent(intent)=> {
                         if !intent.valid_for(lease.epoch as u32, sequence) {return Err(ErrorCode::InvalidIntent);}
                         sequence=intent.sequence;
