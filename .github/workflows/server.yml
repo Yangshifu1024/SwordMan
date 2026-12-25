@@ -27,6 +27,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+
 jobs:
   verify:
     name: Build and test server with PostgreSQL
@@ -46,9 +50,32 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Lint, test and build headless server
+      - name: Install Rust toolchain
+        id: rustc
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          ver=$(rustc +stable --version | tr -d '\r\n' | tr -c 'A-Za-z0-9._-' '_')
+          echo "key=$ver" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+            target/.rustc_info.json
+          key: linux-server-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            linux-server-${{ steps.rustc.outputs.key }}-
+
+      - name: Lint, test and build headless server
+        run: |
           cargo +stable fmt --all -- --check
           cargo +stable clippy --locked -p server -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings
           cargo +stable test --locked -p server -p swordman-simulation -p protocol -p game-core
@@ -93,6 +120,9 @@ jobs:
           path: ${{ runner.temp }}/runtime.tar
           retention-days: 1
           if-no-files-found: error
+
+      - name: Clean workspace artifacts before caching
+        run: cargo +stable clean --offline --workspace
 
   release:
     name: Publish server image
