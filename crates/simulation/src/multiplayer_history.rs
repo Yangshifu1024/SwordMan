@@ -390,7 +390,10 @@ fn hundred_swords_share_meshes_but_keep_independent_sockets() {
         crate::outfit::bind(
             &mut cmd,
             sword,
-            crate::character::School::Swordsman.definition().sword,
+            crate::character::School::Swordsman
+                .definition()
+                .mount
+                .weapon,
         );
         app.world_mut().flush();
         root
@@ -869,7 +872,8 @@ mod prediction_tests {
 
             app.update();
             if (10..=78).contains(&t) {
-                max_steady_error = max_steady_error.max(app.world().resource::<Network>().last_error);
+                max_steady_error =
+                    max_steady_error.max(app.world().resource::<Network>().last_error);
             }
 
             for raw in app.world().resource::<Bridge>().take_pending() {
@@ -1285,7 +1289,13 @@ mod prediction_tests {
         app.update();
         assert!(!app.world().resource::<InputQueue>().paused);
         let pilot = app.world().get::<crate::auto::Pilot>(entity).unwrap();
-        assert!(pilot.enabled(), "autopilot should stay active while settings open");
-        assert!(pilot.stats.ticks > 0, "autopilot should keep ticking while settings open");
+        assert!(
+            pilot.enabled(),
+            "autopilot should stay active while settings open"
+        );
+        assert!(
+            pilot.stats.ticks > 0,
+            "autopilot should keep ticking while settings open"
+        );
     }
 }

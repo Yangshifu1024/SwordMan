@@ -24,6 +24,10 @@ pub const QIGONG: [&str; 16] = School::Swordsman.definition().qigong;
 
 #[derive(Component, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
+    // Carries the school into detached progression views and peer snapshots.
+    // Sword saves and their wire layout stay byte-compatible.
+    #[serde(default, skip_serializing_if = "original")]
+    pub school: School,
     pub level: u16,
     pub xp: u64,
     pub prestige: u32,
@@ -32,9 +36,13 @@ pub struct Progress {
     pub enhancement: u8,
 }
 
+fn original(s: &School) -> bool {
+    *s == School::Swordsman
+}
 impl Default for Progress {
     fn default() -> Self {
         Self {
+            school: School::Swordsman,
             level: 1,
             xp: 0,
             prestige: 0,
@@ -146,11 +154,11 @@ impl Progress {
     }
 
     pub fn look(&self) -> u16 {
-        self.level / School::Swordsman.definition().growth.look_interval
+        self.level / self.school.definition().growth.look_interval
     }
 
     pub fn glow(&self) -> u8 {
-        self.enhancement / School::Swordsman.definition().growth.glow_interval
+        self.enhancement / self.school.definition().growth.glow_interval
     }
 
     fn earned(&self) -> u16 {
@@ -218,7 +226,7 @@ impl Progress {
 
     // Standalone previews and v1 progress fixtures use the original school.
     pub fn stats(&self) -> Stats {
-        School::Swordsman.stats(self)
+        self.school.stats(self)
     }
 }
 
@@ -245,14 +253,17 @@ impl School {
             wave,
             chain,
         ] = progress.qigong;
-        let life = base.life + base.life_per_level * n + n * n / 4;
+        let life = base.life + base.life_per_level * n + n * n / base.life_divisor;
         Stats {
             max_life: life * (100 + training.life_percent * i32::from(vitality)) / 100,
             attack: base.attack
-                + base.attack_per_level * n
-                + training.attack * i32::from(power)
-                + base.attack_per_enhancement * i32::from(progress.enhancement),
-            defense: base.defense + n + training.defense * i32::from(armor),
+                + (base.attack_per_level * n
+                    + training.attack * i32::from(power)
+                    + base.attack_per_enhancement * i32::from(progress.enhancement))
+                    / base.attack_divisor,
+            defense: base.defense
+                + n * base.defense_per_ten / 10
+                + training.defense * i32::from(armor),
             crit: base.crit + training.crit * f32::from(focus),
             crit_damage: base.crit_damage + training.crit_damage * f32::from(critical),
             dodge: base.dodge + training.dodge * f32::from(evasion),

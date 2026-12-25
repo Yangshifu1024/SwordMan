@@ -1,4 +1,5 @@
 //! Long-lived identity is separate from the replaceable movement and combat pose.
+mod archer;
 mod definition;
 mod swordsman;
 #[cfg(test)]
@@ -28,14 +29,17 @@ impl InnId {
     pub const CLOUD: Self = Self(301);
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum School {
+    #[default]
     Swordsman,
+    Archer,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Weapon {
     Daybreak(WeaponId),
+    Moonchaser(WeaponId),
 }
 
 #[derive(Component, Debug, PartialEq, Eq)]
@@ -58,11 +62,14 @@ pub struct Character {
 
 impl Character {
     pub fn swordsman(id: CharacterId, name: &str, weapon: WeaponId) -> Self {
+        Self::new(School::Swordsman, id, name, weapon)
+    }
+    pub fn new(school: School, id: CharacterId, name: &str, weapon: WeaponId) -> Self {
         Self {
             id,
             name: name.to_owned(),
-            school: School::Swordsman,
-            weapon: School::Swordsman.starter(weapon),
+            school,
+            weapon: school.starter(weapon),
             inn: InnId::RAIN,
         }
     }

@@ -37,7 +37,13 @@ fn swing(kind: Strike) -> Cue {
         Strike::Rising | Strike::Air3 => Cue::Rising,
         Strike::Heavy => Cue::Heavy,
         Strike::Plunge => Cue::Plunge,
-        Strike::Dash => Cue::Rush,
+        Strike::Dash
+        | Strike::Volley
+        | Strike::SkyVolley
+        | Strike::Retreat
+        | Strike::SkyRetreat
+        | Strike::Pierce
+        | Strike::SkyPierce => Cue::Rush,
     }
 }
 

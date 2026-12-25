@@ -79,6 +79,7 @@ impl Profile {
             || self.inn.destination().is_none()
             || self.region.is_some_and(|r| r.city() != self.city.scene())
             || self.progress.level < self.city.coach_level().max(self.inn.city().coach_level())
+            || self.school != self.progress.school
             || !self.school.accepts(self.weapon)
             || !(1..=self.school.stats(&self.progress).max_life).contains(&self.life)
             || !self.safe.iter().all(|v| v.abs() <= 86.)

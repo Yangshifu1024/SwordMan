@@ -42,6 +42,9 @@ impl Strike {
             Light | Return | Rising | Air1 | Air2 | Air3 => Technique::Chain,
             Heavy | Plunge => Technique::Cleave,
             Dash => Technique::Rush,
+            Volley | SkyVolley => Technique::Volley,
+            Pierce | SkyPierce => Technique::Pierce,
+            Retreat | SkyRetreat => Technique::Retreat,
         }
     }
 
@@ -77,6 +80,15 @@ impl Strike {
     pub(crate) fn resolve(self, tier: usize, stats: Stats) -> Skill {
         let grade = self.technique().definition().grades[tier];
         let (degrees, reach, distance) = match grade.range {
+            Range::Arrow { reach, retreat } => (
+                grade.degrees,
+                if retreat > 0. {
+                    reach
+                } else {
+                    reach * stats.reach
+                },
+                retreat * stats.dash,
+            ),
             Range::Combo { multiplier } => (
                 grade.degrees,
                 self.data().reach * multiplier * stats.reach,

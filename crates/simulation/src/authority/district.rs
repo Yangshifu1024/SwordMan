@@ -66,7 +66,7 @@ impl District {
         if !scene.is_city()
             || !h.grounded
             || h.combat.life <= 0
-            || h.combat.swing.is_some()
+            || h.combat.busy()
             || h.recall.ticks > 0
             || p.travel.combat > 0
         {

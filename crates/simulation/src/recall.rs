@@ -81,11 +81,7 @@ pub fn unavailable(
     if h.combat.life <= 0 {
         return Some("已败北");
     }
-    if !h.grounded
-        || h.velocity.length_squared() > 0.001
-        || h.combat.swing.is_some()
-        || h.combat.stop > 0
-    {
+    if !h.grounded || h.velocity.length_squared() > 0.001 || h.combat.busy() || h.combat.stop > 0 {
         return Some("请在地面站定");
     }
     let Some((_, p)) = inn.destination() else {
@@ -126,7 +122,7 @@ pub fn finish(h: &mut Hero, v: &mut Visit, inn: InnId) {
         || h.combat.invulnerable == 48
         || !h.grounded
         || h.combat.stop > 0
-        || h.combat.swing.is_some()
+        || h.combat.busy()
     {
         interrupted(h);
         return;

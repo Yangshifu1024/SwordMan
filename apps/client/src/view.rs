@@ -240,7 +240,8 @@ fn bind(
             continue;
         };
         crate::outfit::bind(&mut cmd, id, name.as_str());
-        if other.is_none() && name.as_str() == crate::character::School::Swordsman.definition().grip
+        if other.is_none()
+            && name.as_str() == crate::character::School::Swordsman.definition().mount.grip
         {
             cmd.entity(id).insert(crate::feedback::Grip);
         }

@@ -279,7 +279,7 @@ pub(crate) fn observe_actor(
     let struck = h.combat.invulnerable > travel.previous_invulnerability;
     travel.previous_invulnerability = h.combat.invulnerable;
     let near = h.grounded && point.near(v.position(h));
-    let hostile = h.combat.swing.is_some()
+    let hostile = h.combat.busy()
         || h.combat.wave.is_some()
         || struck
         || h.combat.stop > 0
@@ -331,7 +331,7 @@ pub(crate) fn destination(
         && (t.source != Some(v.scene)
             || !Point::at(v.scene).is_some_and(|a| a.near(v.position(h)))
             || !h.grounded
-            || h.combat.swing.is_some()
+            || h.combat.busy()
             || h.recall.ticks > 0
             || automatic);
     if t.blocked(s).is_some()
@@ -676,7 +676,7 @@ fn only_tour_can_leave_mid_attack_away_from_a_marker() {
     keys.press(KeyCode::KeyJ);
     app.update();
     let hero = app.world().get::<Hero>(id).unwrap();
-    assert!(!hero.grounded && hero.combat.swing.is_some());
+    assert!(!hero.grounded && hero.combat.busy());
     assert!(!Point::at(start).unwrap().near(Visit::local(hero)));
     let cooldown = hero.combat.cooldown;
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();

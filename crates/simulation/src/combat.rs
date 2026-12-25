@@ -33,6 +33,12 @@ pub enum Strike {
     Heavy,
     Plunge,
     Dash,
+    Volley,
+    SkyVolley,
+    Pierce,
+    SkyPierce,
+    Retreat,
+    SkyRetreat,
 }
 use Strike::*;
 
@@ -60,6 +66,9 @@ impl Strike {
             Air3 => ("AirSlash3", 6, 10, 23, 16, 2.35, 0.05, 1.95),
             Heavy => ("Heavy", 15, 20, 42, 26, 2.37, 0.1, 1.85),
             Plunge => ("Plunge", PLUNGE_HIT, 15, 36, 36, RADIUS, 0., 0.),
+            Volley | SkyVolley => ("Volley", 5, 6, 20, 12, 8., 0., 0.),
+            Pierce | SkyPierce => ("Pierce", 8, 9, 74, 14, 8., 0., 0.),
+            Retreat | SkyRetreat => ("Retreat", 3, 4, 24, 10, 7., 0., 0.),
             Dash => ("Lunge", 8, 15, 36, 18, 2.42, 0.65, 1.2),
         };
         Move {
@@ -78,8 +87,11 @@ impl Strike {
             .school()
             .definition()
             .combo
-            .air
-            .contains(&self)
+            .as_ref()
+            .map_or_else(
+                || matches!(self, SkyVolley | SkyPierce | SkyRetreat),
+                |c| c.air.contains(&self),
+            )
     }
     pub fn strong(self) -> bool {
         matches!(self, Heavy | Plunge | Rising | Air3)
@@ -280,6 +292,9 @@ impl Default for Combat {
 }
 
 impl Combat {
+    pub fn busy(&self) -> bool {
+        self.swing.is_some()
+    }
     pub fn diving(&self) -> bool {
         self.swing.as_ref().is_some_and(Swing::diving)
     }
@@ -339,7 +354,9 @@ impl Combat {
                 continue;
             }
             if art == Technique::Chain {
-                let combo = &art.school().definition().combo;
+                let Some(combo) = &art.school().definition().combo else {
+                    continue;
+                };
                 let spent = if airborne {
                     combo.ground.len() + self.air_count
                 } else {
@@ -388,7 +405,7 @@ impl Combat {
 
     fn allowed(&self, key: Strike, air: bool) -> Option<Strike> {
         let art = key.technique();
-        let combo = &art.school().definition().combo;
+        let combo = art.school().definition().combo.as_ref()?;
         if self.diving()
             || self.cooldown[key.slot()] != 0 && !(art == Technique::Chain && self.continuing(air))
         {
