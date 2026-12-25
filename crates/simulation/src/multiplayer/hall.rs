@@ -1,21 +1,24 @@
 //! One input owner and one HUD for the native clients.
 use super::*;
+use crate::hud::layout::{Bottom, DEFAULT_CHAT};
 use bevy::ui::RelativeCursorPosition;
 use bevy::{input::keyboard::KeyboardInput, window::Ime};
 #[derive(Resource, Default)]
-struct Hall {
+pub(crate) struct Hall {
     team: bool,
     context: Option<(String, Vec2)>,
     idle: f32,
     shift: Vec2,
     drag: Option<Vec2>,
-    lines: usize,
+    width: Option<f32>,
+    resizing: Option<(Vec2, f32, usize)>,
+    lines: Option<usize>,
     opacity: usize,
     open: bool,
     form: market::Form,
     channel: usize,
     tab: usize,
-    offset: usize,
+    hub: hub::State,
     target: String,
     text: String,
     editing_target: bool,
@@ -28,87 +31,18 @@ enum Part {
     Root,
     Feed(usize),
     Title,
+    Grip,
     Log,
-    Row(usize),
+
     Target,
     Entry,
     Action(usize),
 }
 #[derive(Component)]
 struct HallRoot;
-const BUTTONS: [&str; 16] = [
-    "附近",
-    "世界",
-    "队伍",
-    "私聊",
-    "邀请",
-    "接受",
-    "拒绝",
-    "离队",
-    "转让",
-    "解散",
-    "屏蔽",
-    "换线",
-    "角色名",
-    "写消息",
-    "发送",
-    "关闭",
-];
+#[path = "hub.rs"]
+mod hub;
 const TABS: [&str; 6] = ["队伍", "好友", "公会", "首领", "交易", "托管"];
-const FRIENDS: [&str; 16] = [
-    "申请好友",
-    "接受",
-    "拒绝",
-    "删除好友",
-    "邀请组队",
-    "私聊",
-    "屏蔽切换",
-    "清空名字",
-    "上一页",
-    "下一页",
-    "江湖",
-    "公会",
-    "角色名",
-    "写消息",
-    "发送",
-    "关闭",
-];
-const GUILD: [&str; 16] = [
-    "创建公会",
-    "申请入会",
-    "批准",
-    "拒绝",
-    "管理切换",
-    "移交会长",
-    "移出",
-    "发布公告",
-    "上一页",
-    "下一页",
-    "退出公会",
-    "解散公会",
-    "角色/会名",
-    "公会发言",
-    "发送",
-    "关闭",
-];
-const BOSS: [&str; 16] = [
-    "参加首领",
-    "附近",
-    "队伍",
-    "世界",
-    "邀请组队",
-    "接受",
-    "拒绝",
-    "离队",
-    "江湖",
-    "好友",
-    "公会",
-    "换线",
-    "角色名",
-    "写消息",
-    "发送",
-    "关闭",
-];
 #[path = "dock.rs"]
 mod dock;
 const CHANNELS: [&str; 6] = ["附近", "世界", "队伍", "私聊", "公会", "信息"];
@@ -117,7 +51,7 @@ pub(super) fn install(app: &mut App) {
         channel: 1,
         ..default()
     })
-    .add_systems(PostStartup, (setup, dock::setup))
+    .add_systems(PostStartup, (setup, dock::setup, hub::setup))
     .add_systems(
         PreUpdate,
         dock::pointer
@@ -135,7 +69,7 @@ pub(super) fn install(app: &mut App) {
             .before(crate::native_online::OnlineInput)
             .before(crate::settings::MenuInput),
     )
-    .add_systems(Update, draw);
+    .add_systems(Update, (draw, hub::draw));
 }
 fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
     let gold = Color::srgb_u8(255, 212, 143);
@@ -181,24 +115,28 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
                 }),
             ));
         }
-        for i in 0..3 {
-            b.spawn((
-                Part::Row(i),
-                RelativeCursorPosition::default(),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(103 + i * 29),
-                    left: px(8),
-                    width: px(344),
-                    height: px(26),
-                    align_items: AlignItems::Center,
-                    padding: UiRect::horizontal(px(9)),
-                    ..default()
-                },
-                BackgroundColor::default(),
-            ))
-            .with_child((Text::default(), font.clone(), TextColor(gold)));
-        }
+        b.spawn((
+            Part::Grip,
+            RelativeCursorPosition::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(5),
+                top: px(5),
+                width: px(30),
+                height: px(28),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(px(3)),
+                ..default()
+            },
+            BackgroundColor::default(),
+        ))
+        .with_child((
+            Text::new("↗"),
+            font.clone(),
+            TextColor(gold),
+            bevy::ui::FocusPolicy::Pass,
+        ));
         for (i, label) in CHANNELS.iter().enumerate() {
             b.spawn((
                 Part::Feed(i),
@@ -217,19 +155,15 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
             ))
             .with_child((Text::new(*label), font.clone(), TextColor(gold)));
         }
-        for (i, label) in BUTTONS.iter().enumerate() {
+        for (i, label) in [(14, "发送"), (15, "关闭")] {
             b.spawn((
                 Part::Action(i),
                 RelativeCursorPosition::default(),
                 Node {
                     position_type: PositionType::Absolute,
-                    left: px(if i >= 16 {
-                        8 + (i - 16) * 58
-                    } else {
-                        8 + (i % 4) * 87
-                    }),
-                    bottom: px(8 + (4 - i.min(16) / 4) * 31),
-                    width: px(if i >= 16 { 54 } else { 83 }),
+                    left: px(8 + (i - 14) * 174),
+                    bottom: px(7),
+                    width: px(170),
                     height: px(27),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
@@ -238,167 +172,39 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
                 },
                 BackgroundColor::default(),
             ))
-            .with_child((Text::new(*label), font.clone(), TextColor(gold)));
+            .with_child((Text::new(label), font.clone(), TextColor(gold)));
         }
     });
 }
 impl Hall {
+    pub(crate) fn preferred_width(&self) -> f32 {
+        self.width.unwrap_or(DEFAULT_CHAT)
+    }
+    fn layout(&self, view: Vec2) -> Bottom {
+        Bottom::new(view, Some(self.preferred_width()))
+    }
+    fn resize(&mut self, view: Vec2, cursor: Vec2) {
+        let Some((start, width, rows)) = self.resizing else {
+            return;
+        };
+        let delta = (cursor - start) / crate::hud::scale(view).max(0.001);
+        self.width = Some(Bottom::new(view, Some(width + delta.x)).chat);
+        self.lines = Some((rows as i32 - (delta.y / 21.).round() as i32).clamp(2, 12) as usize);
+    }
+
     fn chat(&self) -> bool {
         self.tab == 0 && !self.team
-    }
-    fn actions(&self) -> &'static [usize] {
-        match self.tab {
-            0 if self.team => &[4, 7, 8, 9, 11, 15],
-            0 => &[14, 15],
-            1 => &[0, 4, 5, 6, 1, 2, 3, 7, 8, 9, 15],
-            2 => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15],
-            3 => &[0, 4, 11, 15],
-            4 => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15],
-            _ => &[0, 1, 2, 3],
-        }
-    }
-    fn rows<'a>(&self, s: &'a Community) -> &'a [(String, String)] {
-        match self.tab {
-            1 => &s.roster.contacts,
-            2 => &s.roster.members,
-            _ => &[],
-        }
     }
     fn select(&mut self, tab: usize) {
         self.team = false;
         self.form = default();
         self.tab = tab;
-        self.offset = 0;
-        self.editing_target =
-            matches!(tab, 1..=3) || (tab == 0 && self.channel == 3 && self.target.is_empty());
-        if tab == 2 {
-            self.channel = 4;
-        }
+        self.hub = default();
+        self.preedit.clear();
+        self.composing = false;
+        self.editing_target = tab == 0 && self.channel == 3 && self.target.is_empty();
     }
     fn act(&mut self, i: usize, net: &mut Network) {
-        use game_core::community::Action as A;
-        if i >= 16 {
-            self.select(i - 16);
-            if self.tab == 4 {
-                net.operations.push(Operation::Social(Social::Browse(0)));
-                self.text.clear();
-            }
-            return;
-        }
-        if matches!(self.tab, 1 | 2) && (i == 8 || i == 9) {
-            self.offset = if i == 8 {
-                self.offset.saturating_sub(3)
-            } else {
-                (self.offset + 3).min(self.rows(&net.social).len().saturating_sub(1) / 3 * 3)
-            };
-            return;
-        }
-        let target = self.target.trim().to_string();
-        if self.tab == 5 {
-            match i {
-                0 => self.form.ready = true,
-                1 if self.form.ready => {
-                    net.operations.push(Operation::Social(Social::Host(true)));
-                    self.form.ready = false;
-                }
-                2 => {
-                    net.operations.push(Operation::Social(Social::Host(false)));
-                    self.form.ready = false;
-                }
-                3 => self.open = false,
-                _ => {}
-            }
-            return;
-        }
-        if self.tab == 4 {
-            if i != 10 {
-                self.form.pending = None;
-                self.form.tip.clear()
-            }
-            match i {
-                0..=5 => {
-                    if self.form.submit(i,&target,&self.text,net).is_none(){
-                        self.form.tip="请检查参数或刷新当前页单号".into()
-                    }
-                }
-                6..=8 => {
-                    if i==6 {self.form.page=self.form.page.saturating_sub(1)}
-                    else if i==7 {self.form.page=self.form.page.saturating_add(1)}
-                    net.operations.push(Operation::Social(Social::Browse(self.form.page)));
-                }
-                9 => {self.target.clear();self.text.clear();}
-                10 => if let Some((nonce,op))=self.form.pending.take(){
-                    net.operations.push(Operation::Social(Social::Market(nonce,op)));
-                    self.form.page=0;
-                    self.form.tip.clear();
-                },
-                12 => self.editing_target=true,
-                13 => self.editing_target=false,
-                14 => self.form.tip = "面交先填角色名，靠近至 5 米内。\n参数用空格分隔，点操作后再确认。\n面交 物品 数量 总价（60 秒内买断）\n上拍 物品 数量 起价 一口价（可省）\n竞价 单号 总价 · 买断或撤单只填单号\n拍卖 24 小时，超价退款和成交后点领取。".into(),
-                15 => self.open=false,
-                _ => {}
-            }
-            return;
-        }
-        let action = match (self.tab, i) {
-            (1, 0) => Some(A::Request),
-            (1, 1) => Some(A::Accept),
-            (1, 2) => Some(A::Decline),
-            (1, 3) => Some(A::Remove),
-            (1, 6) => Some(A::Block),
-            (2, 0) => Some(A::Found),
-            (2, 1) => Some(A::Apply),
-            (2, 2) => Some(A::Approve),
-            (2, 3) => Some(A::Deny),
-            (2, 4) => Some(A::Promote),
-            (2, 5) => Some(A::Transfer),
-            (2, 6) => Some(A::Expel),
-            (2, 7) => Some(A::Notice),
-            (2, 10) => Some(A::Leave),
-            (2, 11) => Some(A::Disband),
-            _ => None,
-        };
-        if let Some(action) = action {
-            let value = if matches!(action, A::Notice) {
-                std::mem::take(&mut self.text)
-            } else {
-                target
-            };
-            net.operations
-                .push(Operation::Social(Social::Directory(action, value)));
-            return;
-        }
-        let i = match (self.tab, i) {
-            (1, 5) => {
-                self.select(0);
-                3
-            }
-            (1, 7) => {
-                self.target.clear();
-                self.editing_target = true;
-                return;
-            }
-            (1, 10 | 11) => {
-                self.select(if i == 10 { 0 } else { 2 });
-                return;
-            }
-            (2, 13) => {
-                self.channel = 4;
-                self.editing_target = false;
-                return;
-            }
-            (3, 0) => {
-                net.operations.push(Operation::Social(Social::Raid));
-                self.open = false;
-                return;
-            }
-            (3, 1..=3) => [0, 0, 2, 1][i],
-            (3, 8..=10) => {
-                self.select(i - 8);
-                return;
-            }
-            _ => i,
-        };
         use Social::*;
         let target = self.target.trim().to_string();
         let a = match i {
@@ -406,30 +212,6 @@ impl Hall {
                 self.history = 0;
                 self.channel = i;
                 self.editing_target = i == 3 && target.is_empty();
-                return;
-            }
-            4 => Invite(target),
-            5 | 6 if net.social.proposal.is_some() => Ready(net.social.proposal.unwrap().0, i == 5),
-            5 => Accept,
-            6 => Reject,
-            7 => Leave,
-            8 => Lead(target),
-            9 => Disband,
-            10 => Block(target),
-            11 => {
-                let Ok(line) = target.parse() else {
-                    self.editing_target = true;
-                    self.target.clear();
-                    return;
-                };
-                Line(line)
-            }
-            12 => {
-                self.editing_target = true;
-                return;
-            }
-            13 => {
-                self.editing_target = false;
                 return;
             }
             14 => {
@@ -454,13 +236,12 @@ impl Hall {
                 return;
             }
         };
-        if matches!(a, Social::Ready(..)) {
-            self.open = false;
-        }
         net.operations.push(Operation::Social(a));
     }
     fn field(&mut self) -> &mut String {
-        self.form.pending = None;
+        if !self.chat() {
+            return self.hub.field(&mut self.form);
+        }
         if self.editing_target {
             &mut self.target
         } else {
@@ -484,7 +265,8 @@ fn input(
     mut keyboard: HallKeyboard,
     mut window: Single<&mut Window>,
     buttons: Query<(&Part, &RelativeCursorPosition)>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    cells: Query<(&hub::Cell, &RelativeCursorPosition)>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
     menu: Res<crate::settings::Menu>,
     panels: Res<crate::panels::Panels>,
     v: Single<&Visit, With<LocalPlayer>>,
@@ -515,12 +297,18 @@ fn input(
         hall.open = true;
     }
     let was = hall.open;
-    if hall.offset >= hall.rows(&net.social).len() {
-        hall.offset = 0;
+    let panel = was && !hall.chat();
+    if panel && mouse.just_pressed(MouseButton::Left) {
+        mouse.clear_just_pressed(MouseButton::Left);
+        if let Some(action) = cells
+            .iter()
+            .find_map(|(cell, rel)| rel.cursor_over.then(|| cell.action.clone()).flatten())
+        {
+            hall.click(action, &mut net);
+        }
     }
-
     for (p, interaction) in &buttons {
-        if !interaction.cursor_over || !mouse.just_pressed(MouseButton::Left) {
+        if panel || !interaction.cursor_over || !mouse.just_pressed(MouseButton::Left) {
             continue;
         }
         match *p {
@@ -534,29 +322,6 @@ fn input(
                 hall.open = !hall.open;
                 if hall.open {
                     hall.select(0);
-                }
-            }
-            Part::Row(i) if was && hall.tab == 4 => {
-                if let Some((id, _)) = net
-                    .social
-                    .market
-                    .lines()
-                    .nth(i + 1)
-                    .and_then(|l| l.strip_prefix('#'))
-                    .and_then(|l| l.split_once(' '))
-                {
-                    hall.form.pending = None;
-                    hall.form.tip.clear();
-                    hall.text = id.to_string();
-                    hall.editing_target = false;
-                    hall.preedit.clear();
-                }
-            }
-            Part::Row(i) if was => {
-                if let Some((name, _)) = hall.rows(&net.social).get(hall.offset + i) {
-                    hall.target = name.clone();
-                    hall.editing_target = hall.tab == 1;
-                    hall.preedit.clear();
                 }
             }
             Part::Entry => {
@@ -576,7 +341,13 @@ fn input(
             _ => (),
         }
     }
-    if !was {
+    if panel && (!hall.open || hall.chat() || hall.hub.focus.is_none()) {
+        if keys.just_pressed(KeyCode::Escape) && !hall.chat() {
+            hall.back();
+        }
+        keyboard.events.clear();
+        keyboard.ime.clear();
+    } else if !was {
         if keys.just_pressed(KeyCode::Enter) {
             hall.select(0);
             hall.open = true;
@@ -639,19 +410,26 @@ fn input(
             match ev.key_code {
                 KeyCode::Escape if !ev.repeat => {
                     hall.preedit.clear();
-                    hall.open = false;
+                    hall.back();
                 }
-                KeyCode::Tab
-                    if !ev.repeat
-                        && (matches!(hall.tab, 2 | 4) || hall.chat() && hall.channel == 3) =>
-                {
+                KeyCode::Tab | KeyCode::Enter if !ev.repeat && !hall.chat() => {
+                    hall.form_filter();
+                    hall.hub.focus = match (hall.tab, hall.hub.mode, hall.hub.focus) {
+                        (4, 1 | 2, Some(hub::Field::Quantity)) => Some(hub::Field::Price),
+                        (4, 1, Some(hub::Field::Price)) => Some(hub::Field::Buyout),
+                        (4, 2, Some(hub::Field::Price)) => Some(hub::Field::Name),
+                        _ => None,
+                    };
+                    break;
+                }
+                KeyCode::Tab if !ev.repeat && hall.chat() && hall.channel == 3 => {
                     hall.preedit.clear();
                     hall.editing_target = !hall.editing_target;
                 }
                 KeyCode::Enter if !ev.repeat => {
-                    if hall.editing_target && (hall.chat() || matches!(hall.tab, 2 | 4)) {
+                    if hall.editing_target {
                         hall.editing_target = false;
-                    } else if hall.chat() || hall.tab == 2 {
+                    } else if hall.chat() {
                         hall.act(14, &mut net);
                         if hall.chat() && hall.text.is_empty() {
                             hall.open = false;
@@ -680,14 +458,11 @@ fn input(
                 }
             }
         }
-        let field = if hall.editing_target {
-            &mut hall.target
-        } else {
-            &mut hall.text
-        };
+        let field = hall.field();
         if let Some((at, _)) = field.char_indices().nth(80) {
             field.truncate(at);
         }
+        hall.form_filter();
     }
     if !hall.open {
         hall.form = default();
@@ -697,8 +472,14 @@ fn input(
     if was || hall.open {
         keys.reset_all();
     }
-    window.ime_enabled = hall.open;
-    if hall.open {
+    window.ime_enabled = hall.open && (hall.chat() || hall.hub.focus.is_some());
+    if panel && hall.hub.focus.is_some() {
+        if mouse.pressed(MouseButton::Left)
+            && let Some(pos) = window.cursor_position()
+        {
+            window.ime_position = pos;
+        }
+    } else if hall.open {
         window.ime_position = Vec2::new(24.0, (window.resolution.height() - 48.0).max(24.0));
     }
 }
@@ -714,15 +495,21 @@ fn draw(
     mut nodes: Query<HallNode>,
     window: Single<&Window>,
     mut root: Single<&mut UiTransform, With<HallRoot>>,
-    player: Single<(&Bag, &Visit), With<LocalPlayer>>,
+    player: Single<&Visit, With<LocalPlayer>>,
     mut texts: Query<(&mut Text, &mut TextColor)>,
     (menu, panels): (Res<crate::settings::Menu>, Res<crate::panels::Panels>),
 ) {
-    let (bag, v) = player.into_inner();
+    let v = player.into_inner();
     let s = &net.social;
+    let size = window.resolution.size();
+    let layout = hall.layout(size);
+    let width = layout.chat;
+    let inner = width - 18.;
+    let rows = visible_rows(&hall, &layout, s.party.len());
     for (part, mut node, kids, interaction, bg) in &mut nodes {
         if *part == Part::Root {
-            node.display = if net.epoch == 0
+            node.display = if (hall.open && !hall.chat())
+                || net.epoch == 0
                 || s.line == 0
                 || menu.blocks_game()
                 || panels.blocks()
@@ -733,34 +520,27 @@ fn draw(
             } else {
                 Display::Flex
             };
-            let chat = !hall.open || hall.chat();
-            let rows = if hall.open {
-                hall.actions().len().div_ceil(4)
-            } else {
-                0
-            };
-            node.padding.bottom = px(6 + rows * 31);
-            node.width = px(362);
-            let size = window.resolution.size();
-            let k = crate::hud::scale(size).min(1.);
+            node.padding.bottom = px(if hall.open { 37 } else { 6 });
+            node.width = px(width);
+            let k = layout.unit;
             root.scale = Vec2::splat(k);
-            let height = if chat {
-                chat_height(&hall)
+            let height = chat_height(&hall, rows);
+            node.height = px(height);
+            let mut anchor = vec2(12., layout.chat_bottom) + hall.shift;
+            anchor.y = anchor.y.clamp(
+                layout.chat_bottom,
+                (layout.height - height).max(layout.chat_bottom),
+            );
+            let max_left = if anchor.y < 160. {
+                12.
             } else {
-                280. + rows as f32 * 31.
+                (layout.width - width).max(0.)
             };
-            let anchor = if chat {
-                vec2(12., 8.) * k + hall.shift
-            } else {
-                (size - vec2(362., height) * k) * 0.5
-            };
-            let anchor = anchor.clamp(Vec2::ZERO, (size - vec2(362., height) * k).max(Vec2::ZERO));
-            node.left = px(anchor.x - 181. * (1. - k));
-            node.bottom = px(anchor.y - height * 0.5 * (1. - k));
+            anchor.x = anchor.x.clamp(0., max_left);
+            node.left = px(anchor.x * k - width * 0.5 * (1. - k));
+            node.bottom = px(anchor.y * k - height * 0.5 * (1. - k));
             if let Some(mut bg) = bg {
-                let alpha = if !chat {
-                    247
-                } else if hall.idle > 5. && !hall.open {
+                let alpha = if hall.idle > 5. && !hall.open {
                     78
                 } else {
                     [204, 146, 238][hall.opacity]
@@ -769,19 +549,9 @@ fn draw(
             }
             continue;
         }
-        let chat = !hall.open || hall.chat();
         let visible = match *part {
-            Part::Feed(_) => chat,
-            Part::Row(_) => {
-                hall.open
-                    && (matches!(hall.tab, 1 | 2)
-                        || hall.tab == 4
-                            && !hall.form.tip.contains('\n')
-                            && hall.form.pending.is_none())
-            }
-            Part::Target => hall.open && hall.tab != 5 && (!chat || hall.channel == 3),
-            Part::Entry => hall.open && (chat || matches!(hall.tab, 2 | 4)),
-            Part::Action(i) => hall.open && hall.actions().contains(&i),
+            Part::Target => hall.open && hall.channel == 3,
+            Part::Entry | Part::Action(_) => hall.open,
             _ => true,
         };
         node.display = if visible {
@@ -792,17 +562,24 @@ fn draw(
         if !visible {
             continue;
         }
-        if let Part::Action(i) = *part {
-            let actions = hall.actions();
-            let slot = actions.iter().position(|v| *v == i).unwrap();
-            let cols = actions.len().min(4);
-            node.left = px(8 + slot % cols * (348 / cols));
-            node.width = px(348 / cols - 4);
-            node.bottom = px(7 + (actions.len().div_ceil(4) - 1 - slot / cols) * 31);
+        match *part {
+            Part::Title => node.width = px(inner - 32.),
+            Part::Log | Part::Target | Part::Entry => node.width = px(inner),
+            Part::Feed(i) => {
+                let stride = (inner + 4.) / 6.;
+                node.left = px(8. + i as f32 * stride);
+                node.width = px(stride - 4.);
+            }
+            Part::Action(i) => {
+                let stride = (inner + 4.) / 2.;
+                node.left = px(8. + (i - 14) as f32 * stride);
+                node.width = px(stride - 4.);
+            }
+            _ => {}
         }
         if *part == Part::Log {
-            node.margin.top = px(if chat { 29 } else { 0 });
-            node.height = px(if chat { line_count(&hall) * 21 } else { 154 });
+            node.margin.top = px(29);
+            node.height = px(rows * 21);
         }
         let label = match *part {
             Part::Feed(channel) => {
@@ -815,153 +592,24 @@ fn draw(
                 }
                 continue;
             }
-            Part::Log if chat => feed(&net, hall.channel, hall.history, line_count(&hall)),
-            Part::Log if hall.tab == 4 => {
-                if hall.form.pending.is_none() && !hall.form.tip.contains('\n') {
-                    format!(
-                        "{}\n{}",
-                        s.market.lines().next().unwrap_or("正在读取交易行"),
-                        if hall.form.tip.is_empty() {
-                            "点选货品填入单号，竞价时追加总价"
-                        } else {
-                            &hall.form.tip
-                        }
-                    )
-                } else if hall.form.tip.contains('\n') {
-                    hall.form.tip.clone()
-                } else {
-                    format!(
-                        "{}\n{}\n{}",
-                        s.market,
-                        if hall.form.pending.is_some() {
-                            "请确认以下操作"
-                        } else {
-                            s.messages.back().map_or("", String::as_str)
-                        },
-                        hall.form.tip
-                    )
-                }
-            }
-            Part::Log if hall.tab == 5 => {
-                let map = if let crate::scene::Scene::Field(r) = v.scene {
-                    r.name()
-                } else {
-                    "请到普通野外"
-                };
-                format!(
-                    "{} · {} · 余 {}分{}秒\n{} ×{} · 每趟补药最多10份\n断线即停，正常掉落按原规则交易。\n{}\n{}",
-                    map,
-                    if s.hosting { "托管中" } else { "未托管" },
-                    s.remaining / 60,
-                    s.remaining % 60,
-                    bag.quick.name(),
-                    bag.count(bag.quick),
-                    if hall.form.ready {
-                        "请点击确认开启，移动或出招立即接管"
+            Part::Grip => {
+                if let Some(mut bg) = bg {
+                    bg.0 = if hall.resizing.is_some() || interaction.is_some_and(|p| p.cursor_over)
+                    {
+                        Color::srgb_u8(22, 122, 113)
                     } else {
-                        "每账号滚动24小时最多12小时"
-                    },
-                    s.report
-                )
+                        Color::srgb_u8(25, 63, 70)
+                    };
+                }
+                continue;
             }
-            Part::Title if chat => format!(
+            Part::Log => feed(&net, hall.channel, hall.history, rows, columns(width)),
+            Part::Title => format!(
                 "{} 线   ·   {}     {}",
                 s.line,
                 CHANNELS[hall.channel],
                 if hall.open { "收起" } else { "Enter 聊天" }
             ),
-            Part::Title => format!(
-                "{}    ·    {} 线                                关闭",
-                TABS[hall.tab], s.line
-            ),
-            Part::Row(i) if hall.tab == 4 => {
-                let Some(lot) = s.market.lines().nth(i + 1) else {
-                    node.display = Display::None;
-                    continue;
-                };
-                if let Some(mut bg) = bg {
-                    bg.0 = if interaction.is_some_and(|p| p.cursor_over) {
-                        Color::srgb_u8(23, 100, 94)
-                    } else {
-                        Color::srgb_u8(28, 59, 67)
-                    };
-                }
-                lot.to_string()
-            }
-            Part::Row(i) => {
-                let Some((name, state)) = hall.rows(s).get(hall.offset + i) else {
-                    node.display = Display::None;
-                    continue;
-                };
-                if let Some(mut bg) = bg {
-                    bg.0 = if hall.target == *name || interaction.is_some_and(|p| p.cursor_over) {
-                        Color::srgb_u8(23, 100, 94)
-                    } else {
-                        Color::srgb_u8(28, 59, 67)
-                    };
-                }
-                format!("{}   ·   {state}", name)
-            }
-            Part::Log if matches!(hall.tab, 1 | 2) => {
-                let rows = hall.rows(s);
-                let title = if hall.tab == 1 {
-                    "好友与申请"
-                } else if s.roster.guild.is_empty() {
-                    "输入会名创建或申请"
-                } else {
-                    &s.roster.guild
-                };
-                let msg = s.messages.back().map_or("", String::as_str);
-                let notice = if hall.tab == 2 { &s.roster.notice } else { "" };
-                format!(
-                    "{title}   {} / {}   ·   {} 人\n{}\n{}",
-                    hall.offset / 3 + 1,
-                    rows.len().div_ceil(3).max(1),
-                    rows.len(),
-                    notice.chars().take(20).collect::<String>(),
-                    msg.chars().take(21).collect::<String>()
-                )
-            }
-            Part::Log if hall.tab == 3 => {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-                let left = 900 - now % 900;
-                format!(
-                    "风雷原    ·    天衡执令使     {} 线\n下一轮约 {:02}:{:02}    ·    满级城内报名\n击中后请留在附近，存活至击败。\n每轮可领一次    巅峰 +4000  砂 +10\n{}",
-                    s.line,
-                    left / 60,
-                    left % 60,
-                    history(s, hall.history)
-                )
-            }
-            Part::Log => {
-                let party = s
-                    .party
-                    .iter()
-                    .map(|m| m.1.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let info = if let Some((_, t, ready)) = s.proposal {
-                    format!(
-                        "{} · {}",
-                        t.name(),
-                        if ready {
-                            "已准备，等待队友"
-                        } else {
-                            "请选择接受或拒绝"
-                        }
-                    )
-                } else if let Some((_, n)) = &s.invite {
-                    format!("{n} 邀请你组队")
-                } else if party.is_empty() {
-                    "独行   ·   输入角色名邀请，输入数字换线".into()
-                } else {
-                    format!("队长  {party}")
-                };
-                format!("{}\n{}", info, feed(&net, hall.channel, hall.history, 6))
-            }
             Part::Target => {
                 let shown = if hall.editing_target && !hall.preedit.is_empty() {
                     format!("{}{}", hall.target, hall.preedit)
@@ -971,12 +619,8 @@ fn draw(
                 format!(
                     "{} {}    {}",
                     if hall.editing_target { "▶" } else { " " },
-                    if hall.tab == 2 {
-                        "角色名 / 会名"
-                    } else {
-                        "角色名 / 线号"
-                    },
-                    tail(&shown, 11)
+                    "私聊对象",
+                    tail(&shown, ((inner - 108.) / 15.) as usize)
                 )
             }
             Part::Entry => {
@@ -988,16 +632,14 @@ fn draw(
                 format!(
                     "{} {}   {}",
                     if hall.editing_target { " " } else { "▶" },
-                    if hall.tab == 4 {
-                        "参数"
-                    } else if hall.channel == 5 {
+                    if hall.channel == 5 {
                         "信息只读"
                     } else if hall.channel == 4 {
                         "公会"
                     } else {
-                        BUTTONS[hall.channel]
+                        CHANNELS[hall.channel]
                     },
-                    tail(&shown, 16)
+                    tail(&shown, ((inner - 96.) / 15.) as usize)
                 )
             }
             Part::Action(i) => {
@@ -1008,14 +650,13 @@ fn draw(
                         Color::srgb_u8(28, 59, 67)
                     }
                 }
-                [BUTTONS, FRIENDS, GUILD, BOSS, market::MARKET, market::HOST][hall.tab][i]
-                    .to_string()
+                if i == 14 { "发送" } else { "关闭" }.to_string()
             }
             _ => continue,
         };
         if let Ok((mut text, mut color)) = texts.get_mut(kids[0]) {
             if *part == Part::Log {
-                let [r, g, b] = if chat {
+                let [r, g, b] = {
                     [
                         [213, 235, 217],
                         [255, 222, 150],
@@ -1024,8 +665,6 @@ fn draw(
                         [125, 237, 175],
                         [193, 203, 211],
                     ][hall.channel]
-                } else {
-                    [219, 236, 224]
                 };
                 color.set_if_neq(TextColor(Color::srgb_u8(r, g, b)));
             }
@@ -1037,14 +676,20 @@ fn draw(
 }
 
 fn line_count(h: &Hall) -> usize {
-    if h.open {
-        6 + h.lines * 2
-    } else {
-        3 + h.lines * 2
-    }
+    h.lines.unwrap_or(if h.open { 6 } else { 3 })
 }
-fn chat_height(h: &Hall) -> f32 {
-    (70 + line_count(h) * 21
+fn columns(width: f32) -> usize {
+    ((width - 18.) / 8.).floor() as usize
+}
+const PARTY_TOP: f32 = 116.;
+const PARTY_STEP: f32 = 34.;
+fn visible_rows(h: &Hall, layout: &Bottom, members: usize) -> usize {
+    let top = PARTY_TOP + members.min(4) as f32 * PARTY_STEP + 6.;
+    let free = layout.height - top - layout.chat_bottom - chat_height(h, 0);
+    line_count(h).min(((free / 21.).floor() as usize).max(2))
+}
+fn chat_height(h: &Hall, rows: usize) -> f32 {
+    (76 + rows * 21
         + if h.open {
             60 + if h.channel == 3 { 29 } else { 0 }
         } else {
@@ -1061,11 +706,17 @@ fn tail(value: &str, limit: usize) -> &str {
 }
 // Keep the latest message intact even with a full backlog. Explicit breaks
 // also handle a pasted word that has no natural line breaking opportunities.
+#[cfg(test)]
 fn history(s: &Community, offset: usize) -> String {
-    wrap_log(&s.messages, offset, 6)
+    wrap_log(&s.messages, offset, 6, 42)
 }
-fn wrap_log(messages: &std::collections::VecDeque<String>, offset: usize, limit: usize) -> String {
-    logged_lines(messages, offset, limit)
+fn wrap_log(
+    messages: &std::collections::VecDeque<String>,
+    offset: usize,
+    limit: usize,
+    columns: usize,
+) -> String {
+    logged_lines(messages, offset, limit, columns)
         .into_iter()
         .map(|(line, _)| line)
         .collect::<Vec<_>>()
@@ -1077,6 +728,7 @@ fn logged_lines(
     messages: &std::collections::VecDeque<String>,
     offset: usize,
     limit: usize,
+    columns: usize,
 ) -> Vec<(String, &str)> {
     let mut lines = vec![];
     for message in messages.iter().rev().skip(offset) {
@@ -1084,7 +736,7 @@ fn logged_lines(
         let mut line = String::new();
         for c in message.chars() {
             let size = if c.is_ascii() { 1 } else { 2 };
-            if width + size > 42 {
+            if width + size > columns {
                 lines.push((std::mem::take(&mut line), message.as_str()));
                 width = 0;
             }
@@ -1099,8 +751,8 @@ fn logged_lines(
     lines.truncate(limit);
     lines
 }
-fn feed(net: &Network, channel: usize, offset: usize, n: usize) -> String {
-    let visible = wrap_log(&net.logs[channel], offset, n);
+fn feed(net: &Network, channel: usize, offset: usize, n: usize, columns: usize) -> String {
+    let visible = wrap_log(&net.logs[channel], offset, n, columns);
     if visible.is_empty() {
         return [
             "附近暂无消息",
@@ -1118,6 +770,39 @@ fn feed(net: &Network, channel: usize, offset: usize, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_chat_leaves_room_for_a_full_party_on_resize() {
+        let h = Hall {
+            open: true,
+            channel: 3,
+            lines: Some(12),
+            ..default()
+        };
+        for view in [vec2(800., 600.), vec2(1000., 648.), vec2(1920., 1080.)] {
+            let layout = h.layout(view);
+            let rows = visible_rows(&h, &layout, 4);
+            let top = layout.height - layout.chat_bottom - chat_height(&h, rows);
+            assert!(rows >= 2 && top >= PARTY_TOP + 4. * PARTY_STEP);
+        }
+    }
+    #[test]
+    fn chat_drag_limits_and_reflow_keep_the_original_sender() {
+        let mut h = Hall::default();
+        let view = vec2(1152., 648.);
+        h.resizing = Some((Vec2::ZERO, DEFAULT_CHAT, 3));
+        h.resize(view, vec2(1000., -1000.));
+        assert!(h.preferred_width() <= view.x * 0.36);
+        assert_eq!(line_count(&h), 12);
+        let wide = columns(h.preferred_width());
+        h.resize(view, vec2(-1000., 1000.));
+        assert_eq!(line_count(&h), 2);
+        let narrow = columns(h.preferred_width());
+        let messages = std::collections::VecDeque::from(["剑".repeat(24)]);
+        assert_eq!(logged_lines(&messages, 0, 6, wide).len(), 1);
+        let rows = logged_lines(&messages, 0, 6, narrow);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].1, messages[0]);
+    }
     #[test]
     fn chat_history_keeps_newest_long_message_and_composes_an_operation() {
         let mut s = Community::default();
@@ -1277,4 +962,36 @@ mod tests {
         assert!(!app.world().resource::<Hall>().open);
         assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
     }
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn preview_panel(app: &mut App) {
+    let Some(i) = std::env::args()
+        .find_map(|a| a.strip_prefix("--panel=")?.parse::<usize>().ok())
+        .filter(|i| *i < 6)
+    else {
+        return;
+    };
+    let mut h = Hall::default();
+    let mut n = app.world_mut().resource_mut::<Network>();
+    h.open_panel(i, &mut n);
+    let s = &mut n.social;
+    s.name = "隼".into();
+    s.remaining = 32654;
+    s.market="第1页 · 待领1笔 · 买0仅竞价\n#12 拍卖 淬锋砂×3 20金 买50 1860秒\n#9 我的 金疮药×10 35金 买0 86400秒\n#6 面交 破箭簇×8 10金 买10 49秒".into();
+    s.roster.contacts.extend([
+        ("山月".into(), "在线".into()),
+        ("长亭".into(), "离线".into()),
+    ]);
+    s.roster.guild = "白鹭盟".into();
+    s.roster.notice = "今晚戌时，青墨镇客栈集合。".into();
+    s.roster.members = vec![
+        ("隼".into(), "会长 · 在线".into()),
+        ("归云客".into(), "管理 · 在线".into()),
+        ("长亭".into(), "成员 · 离线".into()),
+    ];
+    if i == 4 {
+        h.click(hub::Click::Lot(12, 20), &mut n);
+    }
+    app.insert_resource(h);
 }

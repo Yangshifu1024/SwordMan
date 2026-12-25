@@ -65,9 +65,13 @@ fn main() {
                     } else {
                         "青墨行 · 破晓   /   青墨镇 · 赤霞城 · 北溟关 · 天阙城".into()
                     },
-                    resolution: if flag("--service-preview") && flag("--narrow") {
+                    resolution: if (flag("--service-preview") || flag("--social-preview"))
+                        && flag("--narrow")
+                    {
                         (800, 600)
-                    } else if flag("--service-preview") && flag("--wide") {
+                    } else if (flag("--service-preview") || flag("--social-preview"))
+                        && flag("--wide")
+                    {
                         (1512, 648)
                     } else if demo || battle_demo {
                         (800, 450)

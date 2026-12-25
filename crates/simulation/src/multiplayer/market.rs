@@ -1,109 +1,80 @@
-//! UI builds a typed, immutable quote. The server rechecks every field.
-use super::*;
+//! Adapt the existing three-lot server page. Never build orders from free-form chat.
+use crate::inventory::Item;
 use game_core::economy::Action;
 
-pub(super) const MARKET: [&str; 16] = [
-    "面交",
-    "上拍",
-    "竞价",
-    "买断",
-    "撤单",
-    "领一笔",
-    "上一页",
-    "下一页",
-    "刷新",
-    "清空",
-    "确认",
-    "取消",
-    "角色名",
-    "填参数",
-    "帮助",
-    "关闭",
-];
-pub(super) const HOST: [&str; 16] = [
-    "准备托管",
-    "确认开启",
-    "手动接管",
-    "关闭",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-    "",
-];
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Form {
-    pub page: usize,
-    pub tip: String,
-    pub pending: Option<(u64, Action)>,
-    pub ready: bool,
+    pub selected: Option<u64>,
+    pub item: Option<Item>,
+    pub quantity: String,
+    pub price: String,
+    pub buyout: String,
 }
-impl Form {
-    pub fn submit(&mut self, i: usize, name: &str, text: &str, net: &Network) -> Option<()> {
-        let mut fields = text.split_whitespace();
-        let mut number = || fields.next().and_then(|w| w.parse::<u64>().ok());
-        let op = match i {
-            0 | 1 => {
-                let mut f = text.split_whitespace();
-                let item = f.next()?.to_owned();
-                let quantity = f.next()?.parse().ok()?;
-                let price = f.next()?.parse().ok()?;
-                let buyout = if i == 1 {
-                    f.next().unwrap_or("0").parse().ok()?
-                } else {
-                    price
-                };
-                if f.next().is_some() || i == 0 && name.is_empty() {
-                    return None;
-                }
-                Action::Offer {
-                    item,
-                    quantity,
-                    price,
-                    buyout,
-                    to: if i == 0 { name.into() } else { String::new() },
-                }
-            }
-            2 => Action::Bid(number()?, number()?),
-            3 => Action::Buy(number()?),
-            4 => Action::Cancel(number()?),
-            5 => Action::Claim,
-            _ => return None,
-        };
-        if (2..=4).contains(&i) && fields.next().is_some() {
+
+#[derive(Debug)]
+pub(super) struct Listing<'a> {
+    pub id: u64,
+    pub kind: &'a str,
+    pub goods: &'a str,
+    pub price: u64,
+    pub buyout: u64,
+    pub remaining: u64,
+}
+impl<'a> Listing<'a> {
+    pub fn parse(line: &'a str) -> Option<Self> {
+        let mut words = line.split_whitespace();
+        let id = words.next()?.strip_prefix('#')?.parse().ok()?;
+        let kind = words.next()?;
+        if !matches!(kind, "我的" | "面交" | "拍卖") {
             return None;
         }
-        let listing = |key: &u64| {
-            let prefix = format!("#{key} ");
-            net.social
-                .market
-                .lines()
-                .find(|line| line.starts_with(&prefix))
+        let goods = words.next()?;
+        let price = words.next()?.strip_suffix('金')?.parse().ok()?;
+        let buyout = words.next()?.strip_prefix('买')?.parse().ok()?;
+        let remaining = words.next()?.strip_suffix('秒')?.parse().ok()?;
+        if words.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            id,
+            kind,
+            goods,
+            price,
+            buyout,
+            remaining,
+        })
+    }
+}
+pub(super) fn amount(s: &str) -> Option<u64> {
+    s.trim()
+        .parse()
+        .ok()
+        .filter(|v| (1..=1_000_000_000).contains(v))
+}
+impl Form {
+    pub fn offer(&self, target: Option<&str>, available: u32) -> Option<Action> {
+        let quantity = self.quantity.parse::<u32>().ok()?;
+        if quantity == 0 || quantity > available.min(999) {
+            return None;
+        }
+        let price = amount(&self.price)?;
+        let to = target.unwrap_or("").trim();
+        let buyout = if target.is_some() {
+            if to.is_empty() {
+                return None;
+            }
+            price
+        } else if self.buyout.is_empty() || self.buyout == "0" {
+            0
+        } else {
+            amount(&self.buyout).filter(|v| *v >= price)?
         };
-        self.tip = match &op {
-            Action::Offer {
-                item,
-                quantity,
-                price,
-                buyout,
-                to,
-            } => format!(
-                "{} {item}×{quantity} {price}金 买{buyout}",
-                if to.is_empty() { "上拍" } else { to }
-            ),
-            Action::Bid(k, g) => format!("{}\n确认竞价 {g}金？", listing(k)?),
-            Action::Buy(k) => format!("{}\n确认按一口价购买？", listing(k)?),
-            Action::Cancel(k) => format!("{}\n确认撤单？", listing(k)?),
-            Action::Claim => "领取第一笔待领款物".into(),
-        };
-        self.pending = Some((net.social.nonce, op));
-        Some(())
+        Some(Action::Offer {
+            item: self.item?.name().to_owned(),
+            quantity,
+            price,
+            buyout,
+            to: to.into(),
+        })
     }
 }

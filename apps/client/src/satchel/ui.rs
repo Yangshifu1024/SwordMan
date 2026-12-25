@@ -55,7 +55,7 @@ enum Caption {
 // A single transform keeps both pointer targets and text inside the logical
 // window. Using the shorter axis alone clips the right page in portrait mode.
 fn book_scale(size: Vec2) -> f32 {
-    (size.x / 1056.).min(size.y / 642.).min(1.5)
+    crate::hud::panel_scale(size, vec2(1056., 642.))
 }
 fn at([x, y, w, h]: [f32; 4]) -> Node {
     Node {

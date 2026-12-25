@@ -1,6 +1,7 @@
 mod bar;
 mod duel;
 mod icons;
+pub(crate) mod layout;
 pub(crate) use icons::online_icon;
 mod shortcuts;
 use crate::{
@@ -27,7 +28,14 @@ use std::collections::BTreeMap;
 
 /// Logical pixels per design unit for the action strip, chart and labels.
 pub(crate) fn scale(view: Vec2) -> f32 {
-    (view.x / 1152.).min(view.y / 648.).min(1.22)
+    let fit = (view.x / 1000.).min(view.y / 648.);
+    // On large monitors grow the interface more gently, leaving more of the world visible.
+    fit.min(1.25) + (fit - 1.25).max(0.) * 0.55
+}
+
+/// Fit the whole canvas, including its outside margins, in logical window units.
+pub(crate) fn panel_scale(view: Vec2, canvas: Vec2) -> f32 {
+    (view / canvas).min_element().min(scale(view).max(1.5))
 }
 
 pub struct Hud;
@@ -730,11 +738,18 @@ fn numbers(
     visit: Single<&Visit, With<LocalPlayer>>,
     arenas: Res<Arenas>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
-    mut values: Query<(&mut Damage, &mut Text, &mut TextColor, &mut Node)>,
+    mut values: Query<(
+        &mut Damage,
+        &mut Text,
+        &mut TextColor,
+        &mut Node,
+        &mut UiTransform,
+    )>,
 ) {
     let arena = arenas.get(visit.scene);
     let (camera, transform) = *camera;
-    for (mut slot, mut text, mut color, mut node) in &mut values {
+    let unit = camera.logical_viewport_size().map_or(1., scale);
+    for (mut slot, mut text, mut color, mut node, mut ui) in &mut values {
         if let Some(m) = arena.mobs.get(slot.index)
             && m.number_time > 0
             && let Ok(p) = camera.world_to_viewport(
@@ -743,8 +758,9 @@ fn numbers(
             )
         {
             let phase = 1. - m.number_time as f32 / 20.;
-            let left = px(p.x + if m.face.x > 0. { -53. } else { 31. });
-            let top = px(p.y - 42. - phase * 20.);
+            ui.set_if_neq(UiTransform::from_scale(Vec2::splat(unit)));
+            let left = px(p.x + unit * if m.face.x > 0. { -53. } else { 31. });
+            let top = px(p.y - (42. + phase * 20.) * unit);
             if node.display != Display::Flex || node.left != left || node.top != top {
                 node.display = Display::Flex;
                 node.left = left;
