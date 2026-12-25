@@ -218,13 +218,19 @@ mod tests {
         let (mut encoder, mut decoder) = (Encoder::motion(), Decoder::default());
         let moved = one.replace("0.25", "0.125");
         let mut previous = None;
-        for (tick, raw, mode) in [
-            (1, &one, 5),
-            (2, &moved, 6),
-            (3, &one, 0),
-            (4, &moved, 5),
-            (5, &one, 6),
+        // Tick 4 skipped tick 3: rebased on tick 2's state, not a full block.
+        // Tick 6 is another cell (no prior block) with different membership.
+        for (tick, raw, mode, cell) in [
+            (1, &one, 5, false),
+            (2, &moved, 6, false),
+            (3, &one, 0, false),
+            (4, &moved, 6, false),
+            (5, &one, 6, false),
+            (6, &two, 6, true),
         ] {
+            if cell {
+                previous = None;
+            }
             let block = std::sync::Arc::new(Block::new(raw.clone(), previous.as_deref()));
             previous = Some(block.clone());
             if mode == 0 {

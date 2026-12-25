@@ -9,7 +9,7 @@ use crate::{
 use miniz_oxide::{deflate::compress_to_vec, inflate::decompress_to_vec_with_limit};
 use motion::Motion;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
@@ -24,10 +24,18 @@ pub struct Block {
     prior_motion: Option<Arc<OnceLock<Option<Motion>>>>,
     motion_full: OnceLock<Vec<u8>>,
     motion_delta: OnceLock<Option<Vec<u8>>>,
+    /// Motion patches from older blocks (skipped frames, other cells),
+    /// keyed by the block the receiving connection last decoded.
+    rebased: Mutex<Vec<(u64, Rebased)>>,
     fields: OnceLock<Option<Vec<u8>>>,
     sparse: OnceLock<Option<Vec<u8>>>,
     legacy: OnceLock<String>,
 }
+
+/// The decoded motion state a connection holds, by block id.
+type Projection = Arc<OnceLock<Option<Motion>>>;
+/// A cached motion patch, or `None` when a full block is smaller.
+type Rebased = Option<Arc<Vec<u8>>>;
 
 impl Block {
     // Retain only the preceding raw bytes, never a chain of blocks. Compression
@@ -44,24 +52,24 @@ impl Block {
             prior_motion: old.map(|b| b.motion.clone()),
             motion_full: OnceLock::new(),
             motion_delta: OnceLock::new(),
+            rebased: Mutex::default(),
             fields: OnceLock::new(),
             sparse: OnceLock::new(),
             legacy: OnceLock::new(),
         }
     }
+    fn projection(&self) -> Option<&Motion> {
+        self.motion
+            .get_or_init(|| Motion::project(&self.raw))
+            .as_ref()
+    }
     // Only the projected values survive one frame. No prior Block is kept.
     fn motion(&self, consecutive: bool) -> Option<(u8, &[u8])> {
-        let current = self
-            .motion
-            .get_or_init(|| Motion::project(&self.raw))
-            .as_ref()?;
+        let current = self.projection()?;
         if consecutive
             && let Some(delta) = self.motion_delta.get_or_init(|| {
                 let previous = self.prior_motion.as_ref()?.get()?.as_ref()?;
-                let patch = current.patch(previous)?;
-                let packed = compress_to_vec(&patch, 4);
-                (patch.len() < self.raw.len() / 2 || packed.len() < self.full().len())
-                    .then_some(packed)
+                self.worthwhile(current.patch(previous)?)
             })
         {
             return Some((6, delta));
@@ -71,6 +79,29 @@ impl Block {
             self.motion_full
                 .get_or_init(|| compress_to_vec(&current.full(), 4)),
         ))
+    }
+    fn worthwhile(&self, patch: Vec<u8>) -> Option<Vec<u8>> {
+        let packed = compress_to_vec(&patch, 4);
+        (patch.len() < self.raw.len() / 2 || packed.len() < self.full().len()).then_some(packed)
+    }
+    /// A motion patch from the state of block `from`, for a connection that
+    /// skipped frames or changed cells. The decoder applies mode 6 to the
+    /// state it last decoded, so any earlier block works as a base.
+    fn rebase(&self, from: u64, old: &Motion) -> Rebased {
+        let current = self.projection()?;
+        let mut cache = self.rebased.lock().ok()?;
+        if let Some((_, hit)) = cache.iter().find(|(id, _)| *id == from) {
+            return hit.clone();
+        }
+        let patch = current
+            .patch(old)
+            .and_then(|p| self.worthwhile(p))
+            .map(Arc::new);
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((from, patch.clone()));
+        patch
     }
     fn full(&self) -> &[u8] {
         self.full
@@ -147,6 +178,8 @@ pub struct Encoder {
     last: u64,
     personal: String,
     fallback: Option<Fallback>,
+    /// Block id and motion state of the last frame sent with a projection.
+    prior: Option<(u64, Projection)>,
 }
 /// Why the most recent frame carried a complete shared block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +229,7 @@ impl Encoder {
     }
     pub fn encode(&mut self, f: &Update) -> Vec<u8> {
         let mut state = std::borrow::Cow::Borrowed(f.data.as_str());
+        let rebased;
         let (at, mode, peers) = if let Some((pos, len, b)) = &f.block {
             if f.data.get(*pos..pos + len) != Some("[]") {
                 state.to_mut().replace_range(*pos..pos + len, "[]");
@@ -211,7 +245,21 @@ impl Encoder {
                 Fallback::Shape
             };
             self.last = b.id;
+            // The motion state the decoder holds after this frame.
+            let prior = self.prior.take();
+            if self.motion && b.projection().is_some() {
+                self.prior = Some((b.id, b.motion.clone()));
+            }
             if self.motion
+                && !consecutive
+                && let Some((from, cell)) = &prior
+                && let Some(Some(old)) = cell.get()
+                && let Some(patch) = b.rebase(*from, old)
+            {
+                self.fallback = None;
+                rebased = patch;
+                (*pos, 6, rebased.as_slice())
+            } else if self.motion
                 && let Some((mode, data)) = b.motion(consecutive)
             {
                 self.fallback = (mode == 5).then_some(reason);
@@ -248,6 +296,7 @@ impl Encoder {
         } else {
             self.fallback = None;
             self.last = 0;
+            self.prior = None;
             (0, 0, &[][..])
         };
         let body = if self.sparse {
