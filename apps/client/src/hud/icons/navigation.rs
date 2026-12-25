@@ -268,3 +268,72 @@ fn pavilion(t: &mut Tile) {
     );
     band(t, RED, 29, 32, 6, 12);
 }
+
+// Online shortcuts share the same enamel ground as the local action row.
+pub(crate) fn online_icon(index: usize) -> Image {
+    let mut t = Tile::new(if index == 3 { CRIMSON } else { JADE_GLAZE });
+    match index {
+        0 => blades(&mut t),
+        1 => {
+            for (x, y, c) in [(41, 22, GOLD), (23, 28, ICE)] {
+                t.halo(x, y, 10, 10, INK);
+                t.halo(x, y, 8, 8, c);
+                t.facet(
+                    INK,
+                    [
+                        (x - 16, y + 21),
+                        (x - 11, y + 10),
+                        (x + 11, y + 10),
+                        (x + 16, y + 21),
+                    ],
+                );
+                t.facet(
+                    c,
+                    [
+                        (x - 13, y + 19),
+                        (x - 9, y + 12),
+                        (x + 9, y + 12),
+                        (x + 13, y + 19),
+                    ],
+                );
+            }
+        }
+        2 => {
+            band(&mut t, GOLD, 13, 10, 4, 45);
+            t.facet(RED, [(17, 12), (55, 15), (45, 25), (54, 37), (17, 34)]);
+            t.facet(SILK, [(31, 16), (41, 24), (31, 31), (23, 23)]);
+            t.glint(15, 10, 6, SUN);
+        }
+        3 => {
+            t.facet(
+                GOLD,
+                [
+                    (5, 14),
+                    (22, 27),
+                    (32, 10),
+                    (42, 27),
+                    (59, 14),
+                    (48, 44),
+                    (32, 54),
+                    (16, 44),
+                ],
+            );
+            t.facet(
+                CRIMSON,
+                [(14, 29), (32, 37), (50, 29), (42, 41), (32, 49), (22, 41)],
+            );
+            t.glint(32, 26, 8, SUN);
+        }
+        4 => {
+            for (x, y) in [(39, 25), (24, 38)] {
+                t.halo(x, y, 17, 17, BRASS);
+                t.halo(x, y - 2, 15, 15, GOLD);
+                t.halo(x, y - 2, 12, 12, BRASS);
+                band(&mut t, SUN, x - 6, y - 8, 12, 12);
+                band(&mut t, INK, x - 4, y - 6, 8, 8);
+            }
+        }
+        _ => taiji(&mut t),
+    }
+    t.finish()
+}

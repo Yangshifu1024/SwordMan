@@ -377,7 +377,7 @@ fn spawn(
 
 fn animate(
     models: Res<ModelsByKind>,
-    arenas: Res<Arenas>,
+    (arenas, network): (Res<Arenas>, Option<Res<crate::multiplayer::Network>>),
     player: Single<(&Hero, &Visit), With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     armour: Res<Armour>,
@@ -420,23 +420,30 @@ fn animate(
             continue;
         }
         vis.set_if_neq(Visibility::Visible);
+        let age = network.as_ref().map_or(0., |n| n.motion.age());
+        let timer = |v: u8| (v as f32 - age).max(0.);
+        let (position, face, walk) = if let Some(n) = &network {
+            n.motion.pose(m)
+        } else {
+            let distance = (m.pos - m.previous).xz().length();
+            let walk = if m.grounded && distance > 0.002 {
+                (m.stride - (1. - alpha) * distance * crate::enemy::STRIDE_RATE).sin()
+            } else {
+                0.
+            };
+            (m.previous.lerp(m.pos, alpha), m.face, walk)
+        };
         let dead = if m.hp == 0 {
-            1. - m.fallen as f32 / 20.
+            1. - timer(m.fallen) / 20.
         } else {
             0.
         };
         root.set_if_neq(Transform {
-            translation: m.previous.lerp(m.pos, alpha),
-            rotation: Quat::from_rotation_y((-m.face.y).atan2(m.face.x))
+            translation: position,
+            rotation: Quat::from_rotation_y((-face.y).atan2(face.x))
                 * Quat::from_rotation_z(dead * 1.43),
             scale: Vec3::splat(0.9 * m.scale() * (1. - dead * dead)),
         });
-        let distance = (m.pos - m.previous).xz().length();
-        let walk = if m.grounded && distance > 0.002 {
-            (m.stride - (1. - alpha) * distance * crate::enemy::STRIDE_RATE).sin()
-        } else {
-            0.
-        };
         let kind = if m.kind == Kind::Guard {
             usize::from(m.elite())
         } else {
@@ -451,10 +458,13 @@ fn animate(
             windup: m.windup,
             slash: m.slash,
         });
-        if !last.set_if_neq(LastPose(pose)) && last.0.is_some() {
+        if !last.set_if_neq(LastPose(pose))
+            && last.0.is_some()
+            && (network.is_none() || (m.slash == 0 && m.flash == 0 && m.windup == 0))
+        {
             continue;
         }
-        let flash = (m.flash as f32 / 10.).powi(2);
+        let flash = (timer(m.flash) / 10.).powi(2);
         let leader = m.kind.is_leader();
         let awakened = leader && m.leader_phase();
         let breathing = if leader {
@@ -462,8 +472,8 @@ fn animate(
         } else {
             0.
         };
-        let wind = m.windup as f32 / m.charge() as f32;
-        let strike = m.slash as f32 / 10.;
+        let wind = timer(m.windup) / m.charge() as f32;
+        let strike = timer(m.slash) / 10.;
         let bob = 0.032 * walk.abs() - 0.085 * strike;
         let lift = if m.windup > 0 {
             (1. - wind).min(0.35) / 0.35

@@ -71,7 +71,8 @@ impl PeerClock {
         } else {
             1.5
         };
-        self.buffer_secs += (self.target_buffer_secs - self.buffer_secs) * (1. - (-rate * dt).exp());
+        self.buffer_secs +=
+            (self.target_buffer_secs - self.buffer_secs) * (1. - (-rate * dt).exp());
         self.buffer_secs = self.buffer_secs.clamp(PEER_BUFFER_MIN, PEER_BUFFER_MAX);
     }
 
@@ -163,7 +164,13 @@ impl PeerTimeline {
     fn evaluate(&self, render_tick: f64) -> Option<(Hero, Vec3, f32, f32, Option<Vec2>)> {
         let first = self.samples.front()?;
         if render_tick <= first.tick as f64 {
-            return Some((first.hero.clone(), first.feet, first.yaw, first.stride, None));
+            return Some((
+                first.hero.clone(),
+                first.feet,
+                first.yaw,
+                first.stride,
+                None,
+            ));
         }
         for pair in self.samples.iter().zip(self.samples.iter().skip(1)) {
             let (a, b) = pair;
@@ -175,7 +182,8 @@ impl PeerTimeline {
                 let yaw = a.yaw + diff.sin().atan2(diff.cos()) * t;
                 let stride = a.stride + (b.stride - a.stride) * t;
                 let flat_delta = (b.feet - a.feet).xz();
-                let moving_dir = (flat_delta.length_squared() > 4e-6).then(|| flat_delta.normalize());
+                let moving_dir =
+                    (flat_delta.length_squared() > 4e-6).then(|| flat_delta.normalize());
                 let mut pose_hero = if t < 1. {
                     a.hero.clone()
                 } else {
@@ -188,20 +196,19 @@ impl PeerTimeline {
                 ) && sa.started_at == sb.started_at
                     && sa.kind == sb.kind
                 {
-                    let f = f32::from(sa.frame())
-                        + (f32::from(sb.frame()) - f32::from(sa.frame())) * t;
+                    let f =
+                        f32::from(sa.frame()) + (f32::from(sb.frame()) - f32::from(sa.frame())) * t;
                     out_s.set_frame(f.round() as u8);
                 }
                 return Some((pose_hero, raw_feet, yaw, stride, moving_dir));
             }
         }
         let last = self.samples.back()?;
-        let over_secs = (((render_tick - last.tick as f64) / f64::from(game_core::TICK_HZ))
-            .max(0.) as f32)
+        let over_secs = (((render_tick - last.tick as f64) / f64::from(game_core::TICK_HZ)).max(0.)
+            as f32)
             .min(PEER_EXTRAPOLATE_MAX);
-        let can_extrapolate = last.hero.combat.life > 0
-            && last.hero.combat.stop == 0
-            && last.hero.recall.ticks == 0;
+        let can_extrapolate =
+            last.hero.combat.life > 0 && last.hero.combat.stop == 0 && last.hero.recall.ticks == 0;
         let raw_feet = if can_extrapolate {
             if last.hero.grounded {
                 last.feet + vec3(last.velocity.x, 0., last.velocity.z) * over_secs
@@ -266,6 +273,7 @@ fn animate(
         return;
     }
     let dt = time.delta_secs();
+    net.motion.advance(dt);
     if net.predict && net.synced && !net.social.hosting && !pilot.enabled() {
         local.decay_visual_offset(dt);
     } else {
@@ -539,10 +547,24 @@ mod prediction_tests {
         let step = app.world().resource::<Time<Fixed>>().timestep();
         let half_step = Duration::from_nanos(step.as_nanos().div_ceil(2) as u64);
         app.insert_resource(TimeUpdateStrategy::ManualDuration(half_step));
-        submit_actions(&mut app, 1, Actions { jump: true, ..default() });
+        submit_actions(
+            &mut app,
+            1,
+            Actions {
+                jump: true,
+                ..default()
+            },
+        );
         app.update();
         assert_eq!(app.world().resource::<Network>().staged_inputs.len(), 1);
-        submit_actions(&mut app, 2, Actions { direction: Vec2::X, ..default() });
+        submit_actions(
+            &mut app,
+            2,
+            Actions {
+                direction: Vec2::X,
+                ..default()
+            },
+        );
         app.update();
         let net = app.world().resource::<Network>();
         assert_eq!(net.history.back().unwrap().actions.len(), 2);
@@ -567,12 +589,9 @@ mod prediction_tests {
         let snapshot: Snapshot = serde_json::from_str(&report.data).unwrap();
         let confirmed_tick = snapshot.2.combat.tick;
         assert_eq!(snapshot.2.jumps(), 2);
-        app.world().resource::<Bridge>().inject(
-            report.epoch,
-            report.tick,
-            report.ack,
-            snapshot,
-        );
+        app.world()
+            .resource::<Bridge>()
+            .inject(report.epoch, report.tick, report.ack, snapshot);
         app.update();
 
         let hero = app.world().get::<Hero>(entity).unwrap();
@@ -581,17 +600,12 @@ mod prediction_tests {
         assert_eq!(hero.combat.tick, confirmed_tick + 1, "extra replay step");
     }
 
-    fn run_rtt_scenario(up_delay: usize, down_delay: usize) {
+    fn run_rtt_scenario(up_delay: usize, down_delay: usize, jitter: bool) {
         use protocol::world::{Change, Command as WireCmd};
         let mut server = crate::authority::TestAuthority::new();
         server.join(1, 1, "行者1");
         server.place_in_town(1, crate::town::SPAWN);
-        let mut mob = Demon::new(
-            crate::town::SPAWN.x + 1.1,
-            crate::town::SPAWN.y,
-            20,
-            240,
-        );
+        let mut mob = Demon::new(crate::town::SPAWN.x + 1.1, crate::town::SPAWN.y, 20, 240);
         mob.kind = crate::wild::Kind::Fox;
         server.add_mob(Scene::Town, mob);
 
@@ -726,7 +740,13 @@ mod prediction_tests {
             }
             for rep in server.step(arriving) {
                 let snap: Snapshot = serde_json::from_str(&rep.data).unwrap();
-                to_client.push_back((t + down_delay, rep.epoch, rep.tick, rep.ack, snap));
+                // Preserve socket ordering while allowing a late packet to batch with its successor.
+                let delay = if jitter {
+                    down_delay + [0, 2, 1, 4][(rep.tick as usize / 3) % 4]
+                } else {
+                    down_delay
+                };
+                to_client.push_back((t + delay, rep.epoch, rep.tick, rep.ack, snap));
             }
         }
 
@@ -782,9 +802,10 @@ mod prediction_tests {
 
     #[test]
     fn prediction_converges_under_simulated_rtt_with_holds_jumps_swings_and_operations() {
-        for (up, down) in [(1, 2), (3, 3), (6, 6)] {
-            run_rtt_scenario(up, down);
+        for (up, down) in [(1, 1), (1, 2), (2, 3), (3, 3), (4, 5), (6, 6)] {
+            run_rtt_scenario(up, down, false);
         }
+        run_rtt_scenario(2, 1, true);
     }
 
     #[test]
@@ -829,8 +850,18 @@ mod prediction_tests {
                 < 0.005
         );
 
-        // Large discrepancy (>= 0.3 m): immediate snap, increments corrections.
-        let mut large = Hero::in_town(crate::town::SPAWN + vec2(0.60, 0.));
+        // A walking correction in the old snap range must converge without a jump.
+        let mut middle = Hero::in_town(crate::town::SPAWN + vec2(0.60, 0.));
+        middle.placement = small.placement;
+        let error = middle.reconcile_predicted(&small, 1.);
+        assert!((error - 0.45).abs() < 0.001);
+        assert!(middle.display_feet(1.).distance(small.feet(1.)) < 0.001);
+        for _ in 0..30 {
+            middle.decay_visual_offset(1. / 60.);
+        }
+        assert!(middle.display_feet(1.).distance(middle.feet(1.)) < 0.005);
+        // Large discrepancy (beyond the correction window): immediate snap, increments corrections.
+        let mut large = Hero::in_town(crate::town::SPAWN + vec2(1.60, 0.));
         large.placement = small.placement;
         app.world().resource::<Bridge>().inject(
             1,
@@ -861,7 +892,11 @@ mod prediction_tests {
                 "stale history entry seq=9 survived transition"
             );
             if expect_empty {
-                assert!(history.is_empty(), "expected empty history, got {}", history.len());
+                assert!(
+                    history.is_empty(),
+                    "expected empty history, got {}",
+                    history.len()
+                );
             } else {
                 // Same-frame FixedUpdate after PreUpdate receive may push 1 fresh idle tick.
                 assert!(

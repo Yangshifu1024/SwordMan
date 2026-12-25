@@ -96,8 +96,30 @@ enum Event {
 }
 pub(crate) type WireFrame = (u64, u32, Box<crate::multiplayer::Snapshot>);
 
+#[derive(Default, Clone, Copy)]
+struct Latency {
+    last: Option<Instant>,
+    sample: Option<Instant>,
+    ms: f32,
+    average: f32,
+    jitter: f32,
+}
+impl Latency {
+    fn observe(&mut self, now: Instant, elapsed: Duration) {
+        let ms = elapsed.as_secs_f32() * 1000.;
+        if self.sample.is_none() {
+            self.average = ms;
+        } else {
+            self.average += (ms - self.average) * 0.25;
+            self.jitter += ((ms - self.ms).abs() - self.jitter) * 0.25;
+        }
+        self.sample = Some(now);
+        self.ms = ms;
+    }
+}
 #[derive(Default)]
 struct Transport {
+    latency: Latency,
     epoch: u32,
     frame: Option<WireFrame>,
     pending: Vec<String>,
@@ -107,6 +129,43 @@ type Shared = Arc<Mutex<Transport>>;
 #[derive(Resource)]
 pub(crate) struct Bridge(Shared);
 impl Bridge {
+    pub fn status(&self, details: bool, line: u16) -> Option<(String, Color)> {
+        let l = {
+            let t = self.0.lock().unwrap();
+            if t.epoch == 0 {
+                return None;
+            }
+            t.latency
+        };
+        let age = l.last?.elapsed().as_secs_f32();
+        let (mut text, rgb) = if age > 1. {
+            ("连接不稳定".to_string(), [255, 115, 98])
+        } else if l.sample.is_none_or(|s| s.elapsed().as_secs() > 5) {
+            ("测量中".to_string(), [178, 202, 206])
+        } else {
+            let color = match l.average.round() as u32 {
+                0..=60 => [103, 230, 181],
+                61..=120 => [245, 219, 116],
+                121..=200 => [255, 165, 80],
+                _ => [255, 115, 98],
+            };
+            (format!("{} 线  ·  {:.0} ms", line, l.average), color)
+        };
+        if details {
+            text.push_str(&format!(
+                "\n{}  ·  最近响应 {:.0} ms 前",
+                ORIGIN,
+                age * 1000.
+            ));
+            if l.sample.is_some() {
+                text.push_str(&format!(
+                    "\n实时 {:.0} ms   平均 {:.0} ms   抖动 {:.0} ms",
+                    l.ms, l.average, l.jitter
+                ));
+            }
+        }
+        Some((text, Color::srgb_u8(rgb[0], rgb[1], rgb[2])))
+    }
     pub fn leave(&self) {
         self.0.lock().unwrap().leave = true;
     }
@@ -251,6 +310,7 @@ impl Api {
         let mut last = Instant::now();
         let mut nonce = 0u32;
         let mut heartbeat = last;
+        let mut awaiting = false;
         loop {
             match ws.read() {
                 Ok(message @ (Message::Text(_) | Message::Binary(_))) => {
@@ -260,6 +320,14 @@ impl Api {
                         _ => unreachable!(),
                     }
                     last = Instant::now();
+                    if awaiting && link.pong == nonce {
+                        awaiting = false;
+                        leave
+                            .lock()
+                            .unwrap()
+                            .latency
+                            .observe(last, last.duration_since(heartbeat));
+                    }
                     if !ready {
                         *leave.lock().unwrap() = Transport::default();
                         ws.send(Message::text(r#"{"kind":"EnterMotion"}"#))
@@ -282,6 +350,7 @@ impl Api {
                         if t.epoch == 0 {
                             out.send(Event::Connected).map_err(|_| closed)?;
                         }
+                        t.latency.last = Some(last);
                         t.epoch = link.epoch;
                         let obsolete = t.frame.replace((link.tick, link.ack, parsed));
                         drop(t);
@@ -314,7 +383,10 @@ impl Api {
                 let _ = ws.close(None);
                 return Ok(());
             }
-            if heartbeat.elapsed() >= Duration::from_secs(3) {
+            if nonce == 0
+                || heartbeat.elapsed() >= Duration::from_secs(if awaiting { 4 } else { 1 })
+            {
+                awaiting = true;
                 nonce = nonce.wrapping_add(1);
                 ws.send(Message::text(link.ping(nonce)))
                     .map_err(|_| closed)?;
@@ -1237,4 +1309,23 @@ mod tests {
         assert_eq!(app.world().resource::<Panel>().step, Step::Connected);
         assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
     }
+}
+
+#[test]
+fn connection_badge_uses_measured_rtt_and_expires_stale_frames() {
+    let b = Bridge::mock(1);
+    assert!(b.status(false, 2).is_none());
+    let now = Instant::now();
+    {
+        let mut t = b.0.lock().unwrap();
+        t.latency.last = Some(now);
+        t.latency.observe(now, Duration::from_millis(40));
+        t.latency.observe(now, Duration::from_millis(80));
+    }
+    let status = b.status(true, 2).unwrap().0;
+    assert!(status.contains("2 线") && status.contains("50 ms") && status.contains("抖动 10 ms"));
+    b.0.lock().unwrap().latency.last = Some(now - Duration::from_secs(2));
+    assert_eq!(b.status(false, 2).unwrap().0, "连接不稳定");
+    b.0.lock().unwrap().epoch = 0;
+    assert!(b.status(false, 2).is_none());
 }

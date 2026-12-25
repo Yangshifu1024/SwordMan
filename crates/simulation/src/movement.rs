@@ -97,6 +97,7 @@ impl Default for Hero {
     }
 }
 
+pub(crate) const SNAP_DISTANCE: f32 = 1.2;
 impl Hero {
     pub fn field(region: crate::scene::Region, local: Vec2) -> Self {
         let mut h = Hero::default();
@@ -601,7 +602,7 @@ impl Hero {
         if self.placement == old.placement
             && self.combat.life > 0
             && old.combat.life > 0
-            && err < 0.3
+            && err < SNAP_DISTANCE
         {
             self.visual_offset = if err >= 0.0005 { delta } else { Vec3::ZERO };
         } else {
@@ -610,7 +611,13 @@ impl Hero {
         err
     }
     pub(crate) fn decay_visual_offset(&mut self, dt: f32) {
-        self.visual_offset *= (-18. * dt).exp();
+        // A medium correction should not overpower a walking step.
+        let rate = if self.visual_offset.length_squared() > 0.15 * 0.15 {
+            10.
+        } else {
+            22.
+        };
+        self.visual_offset *= (-rate * dt).exp();
         if self.visual_offset.length_squared() < 1e-6 {
             self.visual_offset = Vec3::ZERO;
         }

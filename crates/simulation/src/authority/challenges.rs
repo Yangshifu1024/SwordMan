@@ -127,7 +127,7 @@ impl Realm {
                 180_000,
             );
             for p in self.players.values_mut() {
-                p.social.note("世界首领已现身 · 从江湖面板加入风雷原")
+                p.social.note("世界首领已现身 · 点击首领图标加入风雷原")
             }
         }
     }

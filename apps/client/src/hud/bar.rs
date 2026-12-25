@@ -391,6 +391,7 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
     });
     ui.spawn((
         Fps,
+        bevy::ui::RelativeCursorPosition::default(),
         Node {
             left: px(14),
             top: px(86),

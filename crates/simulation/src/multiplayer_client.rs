@@ -35,7 +35,8 @@ pub(crate) struct PredictedTick {
 }
 
 const PREDICT_LIMIT: usize = 60;
-const SNAP_DISTANCE: f32 = 0.3;
+#[path = "multiplayer/motion.rs"]
+mod motion;
 
 fn env_flag(name: &str) -> bool {
     !matches!(
@@ -50,6 +51,7 @@ fn env_flag(name: &str) -> bool {
 
 #[derive(Resource)]
 pub(crate) struct Network {
+    pub(crate) motion: motion::Tracks,
     pub ledger: crate::endgame::Ledger,
     social: Community,
     show_host: bool,
@@ -77,12 +79,14 @@ pub(crate) struct Network {
     history: std::collections::VecDeque<PredictedTick>,
     pub(crate) corrections: u64,
     pub(crate) last_error: f32,
+    diagnostics: Diagnostics,
     pub(crate) peer_clock: PeerClock,
 }
 
 impl Default for Network {
     fn default() -> Self {
         Self {
+            motion: default(),
             ledger: default(),
             social: default(),
             show_host: false,
@@ -110,6 +114,7 @@ impl Default for Network {
             history: std::collections::VecDeque::new(),
             corrections: 0,
             last_error: 0.,
+            diagnostics: default(),
             peer_clock: PeerClock::default(),
         }
     }
@@ -272,6 +277,11 @@ fn receive(
     if tick <= net.server_tick {
         return;
     }
+    let now = env.real.elapsed_secs_f64();
+    let stats = &mut net.diagnostics;
+    if let Some(last) = stats.arrival.replace(now) {
+        stats.max_gap_ms = stats.max_gap_ms.max((now - last) * 1000.);
+    }
     let prev_server_tick = net.server_tick;
     net.server_tick = tick;
     let (profile, mut visit, mut hero, journal, nearby, mobs, social) = *frame;
@@ -282,7 +292,7 @@ fn receive(
     let ack_tick = social.ack_tick;
     let hosting = social.hosting;
     if social.proposal.is_some() && net.social.proposal.is_none() {
-        panels.notify("秘境准备 · 按 Enter 打开江湖确认".into());
+        panels.notify("秘境准备 · 请在右侧邀请框确认".into());
     }
     if let Some(message) = social.messages.back()
         && net.social.messages.back() != Some(message)
@@ -352,6 +362,12 @@ fn receive(
     let scene = v.scene;
     {
         let arena = arenas.get_mut(scene);
+        net.motion.push(
+            &mobs,
+            tick,
+            env.real.elapsed_secs_f64(),
+            same_line && same_actor_scene,
+        );
         arena.mobs = mobs;
         arena.trial = net.social.run.take();
     }
@@ -368,7 +384,12 @@ fn receive(
         }
         *h = hero;
     } else {
-        if net.intent_seq == 0 && net.history.iter().all(|t| t.seq == 0 && t.actions.is_empty()) {
+        if net.intent_seq == 0
+            && net
+                .history
+                .iter()
+                .all(|t| t.seq == 0 && t.actions.is_empty())
+        {
             net.history.clear();
         } else {
             // An ACK can land inside a step containing several render frames.
@@ -424,7 +445,16 @@ fn receive(
         }
         let err = replayed.reconcile_predicted(&h, env.fixed.overstep_fraction());
         net.last_error = err;
-        if err >= SNAP_DISTANCE {
+        net.diagnostics.peak = net.diagnostics.peak.max(err);
+        if ack_tick > 0 {
+            net.diagnostics.ack_age = net.diagnostics.ack_age.max(tick.saturating_sub(ack_tick));
+        }
+        if err >= crate::movement::SNAP_DISTANCE {
+            debug!(
+                "movement snap tick={tick} ack={ack} input_age={} history={} error={err:.3} previous_tick={prev_server_tick}",
+                tick.saturating_sub(ack_tick),
+                net.history.len()
+            );
             net.corrections += 1;
         }
         *h = replayed;
@@ -432,10 +462,12 @@ fn receive(
     if net.peer_timeline {
         let existing_map: std::collections::HashMap<_, _> =
             others.iter().map(|(_, o)| (o.id, o)).collect();
-        let distinct_peer_step = nearby.iter().any(|(id, _, h, ..)| match existing_map.get(id) {
-            Some(other) => !other.timeline.is_reused_block(h),
-            None => true,
-        });
+        let distinct_peer_step = nearby
+            .iter()
+            .any(|(id, _, h, ..)| match existing_map.get(id) {
+                Some(other) => !other.timeline.is_reused_block(h),
+                None => true,
+            });
         net.peer_clock.observe(
             tick,
             env.real.elapsed_secs_f64(),
@@ -494,6 +526,7 @@ fn receive(
         let owner = crate::view::remote(&mut cmd, &assets, next);
         cmd.spawn((
             Label(owner),
+            bevy::ui::RelativeCursorPosition::default(),
             Text::new(name),
             TextLayout::justify(Justify::Center),
             TextFont::from_font_size(15.).with_font(ink.body.clone()),
@@ -543,7 +576,35 @@ fn labels(
     }
 }
 
+#[derive(Default)]
+struct Diagnostics {
+    arrival: Option<f64>,
+    max_gap_ms: f64,
+    peak: f32,
+    ack_age: u64,
+    last_snaps: u64,
+}
 impl Network {
+    pub(crate) fn report_motion(&mut self) {
+        let d = &mut self.diagnostics;
+        eprintln!(
+            "online line={} hard_snaps={} max_error={:.3} max_snapshot_gap_ms={:.1} max_ack_age_ticks={} mob_buffer_ms={:.1}",
+            self.social.line,
+            self.corrections.saturating_sub(d.last_snaps),
+            d.peak,
+            d.max_gap_ms,
+            d.ack_age,
+            self.motion.buffer_ms()
+        );
+        *d = Diagnostics {
+            arrival: d.arrival,
+            last_snaps: self.corrections,
+            ..default()
+        };
+    }
+    pub(crate) fn line(&self) -> u16 {
+        self.social.line
+    }
     fn sample_and_send_intent(
         &mut self,
         link: &Bridge,
@@ -707,4 +768,22 @@ fn transmit(
         };
         link.send(serde_json::to_string(&request).unwrap());
     }
+}
+
+/// Render the actual social UI with a disposable local roster and no socket.
+#[cfg(debug_assertions)]
+pub(crate) fn preview(app: &mut App) {
+    let mut net = Network {
+        epoch: 1,
+        ..default()
+    };
+    net.social.line = 1;
+    net.social.invite = Some((2, "归云客".into()));
+    net.social
+        .roster
+        .contacts
+        .push(("归云客".into(), "待确认".into()));
+    net.logs[1].push_back("〔世界〕归云客  青竹林有人一起练剑吗？".into());
+    app.insert_resource(net);
+    hall::install(app);
 }

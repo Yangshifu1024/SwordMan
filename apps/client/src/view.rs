@@ -514,6 +514,7 @@ fn markers(
 
 // Count animated character roots inside the viewport. This does not test occlusion.
 pub(crate) fn measure_online(
+    mut net: ResMut<crate::multiplayer::Network>,
     time: Res<Time<Real>>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     models: Query<&GlobalTransform, With<Kestrel>>,
@@ -548,6 +549,7 @@ pub(crate) fn measure_online(
             percentile(95),
             percentile(99)
         );
+        net.report_motion();
         samples.clear();
         *elapsed = 0.;
     }

@@ -1,6 +1,7 @@
 mod bar;
 mod duel;
 mod icons;
+pub(crate) use icons::online_icon;
 mod shortcuts;
 use crate::{
     character::{Character, LocalPlayer},
@@ -159,12 +160,23 @@ impl FrameSample {
 fn frame_rate(
     time: Res<Time<Real>>,
     mut sample: Local<FrameSample>,
-    mut label: Single<&mut Text, With<Fps>>,
+    mut label: Single<(&mut Text, &mut TextColor, &bevy::ui::RelativeCursorPosition), With<Fps>>,
+    bridge: Option<Res<crate::native_online::Bridge>>,
+    net: Option<Res<crate::multiplayer::Network>>,
 ) {
     if let Some(fps) = sample.push(time.delta_secs_f64()) {
-        let value = format!("{fps:.0} FPS   ·   {:.1} ms", 1000. / fps);
-        if label.0 != value {
-            label.0 = value;
+        let mut value = format!("{fps:.0} FPS");
+        let mut color = PAPER;
+        if let (Some(bridge), Some(net)) = (bridge, net)
+            && let Some((status, tint)) = bridge.status(label.2.cursor_over, net.line())
+        {
+            value.push_str("   ·   ");
+            value.push_str(&status);
+            color = tint;
+        }
+        label.1.set_if_neq(TextColor(color));
+        if label.0.0 != value {
+            label.0.0 = value;
         }
     }
 }
@@ -714,6 +726,7 @@ fn update(
     }
 }
 fn numbers(
+    network: Option<Res<crate::multiplayer::Network>>,
     visit: Single<&Visit, With<LocalPlayer>>,
     arenas: Res<Arenas>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
@@ -724,7 +737,10 @@ fn numbers(
     for (mut slot, mut text, mut color, mut node) in &mut values {
         if let Some(m) = arena.mobs.get(slot.index)
             && m.number_time > 0
-            && let Ok(p) = camera.world_to_viewport(transform, m.pos + Vec3::Y * 1.86 * m.scale())
+            && let Ok(p) = camera.world_to_viewport(
+                transform,
+                network.as_ref().map_or(m.pos, |n| n.motion.pose(m).0) + Vec3::Y * 1.86 * m.scale(),
+            )
         {
             let phase = 1. - m.number_time as f32 / 20.;
             let left = px(p.x + if m.face.x > 0. { -53. } else { 31. });

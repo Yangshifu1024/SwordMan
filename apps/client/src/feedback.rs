@@ -349,7 +349,7 @@ fn draw(
         With<LocalPlayer>,
     >,
     prefs: Res<crate::settings::Settings>,
-    arenas: Res<Arenas>,
+    (arenas, network): (Res<Arenas>, Option<Res<crate::multiplayer::Network>>),
     time: Res<Time<Fixed>>,
     grips: Query<&GlobalTransform, With<Grip>>,
     batch: Single<(&Mesh3d, &mut Visibility, &mut Trail)>,
@@ -370,12 +370,17 @@ fn draw(
     brush.up = up;
     brush.detail = prefs.quality.shadows != crate::settings::Shadows::Off;
     brush.clear();
+    let position = |m: &crate::enemy::Demon| {
+        network
+            .as_ref()
+            .map_or_else(|| m.previous.lerp(m.pos, alpha), |n| n.motion.pose(m).0)
+    };
     for m in arena
         .mobs
         .iter()
         .filter(|m| m.pos.distance_squared(feet) < 19. * 19.)
     {
-        let p = m.previous.lerp(m.pos, alpha);
+        let p = position(m);
         if m.hp > 0 {
             let floor = match visit.scene {
                 Scene::Field(region) => crate::terrain::height(region, (p - region.origin()).xz()),
@@ -575,7 +580,7 @@ fn draw(
         .iter()
         .filter(|m| m.hp > 0 && m.pos.distance_squared(feet) < 19. * 19.)
     {
-        let p = m.previous.lerp(m.pos, alpha) + Vec3::Y * m.bar_height() + up * 0.14;
+        let p = position(m) + Vec3::Y * m.bar_height() + up * 0.14;
         let width = 1.03 * m.scale();
         let fill = m.hp as f32 / m.max as f32;
         brush.bar(p, width + 0.056, 0.137, [0.015, 0.009, 0.027, 1.]);

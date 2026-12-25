@@ -7,6 +7,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
+pub(crate) use navigation::online_icon;
 pub(super) use navigation::{pickup, shortcut};
 
 const SIDE: usize = 128;

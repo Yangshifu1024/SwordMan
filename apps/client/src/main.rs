@@ -120,6 +120,10 @@ fn main() {
         native_online::install(&mut app);
     } else {
         app.add_plugins(simulation::Simulation);
+        #[cfg(debug_assertions)]
+        if flag("--preview") && flag("--social-preview") {
+            multiplayer::preview(&mut app);
+        }
     }
     if battle_demo || battle {
         *app.world_mut()
