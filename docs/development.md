@@ -108,7 +108,7 @@ cargo run --release --locked -- --field-profile
 
 ## 推送标签构建
 
-推送到 `main` 会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。PR 则按各工作流配置的文件路径分别触发检查。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查。服务端执行编译、原子存档测试与 MySQL 8.0 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
+推送到 `main` 会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。PR 则按各工作流配置的文件路径分别触发检查。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查（PR/主干 macOS 检查固定使用 `macos-15`，避开拥挤的 `macos-latest` 机池；[rerun-unstarted.yml](../.github/workflows/rerun-unstarted.yml) 会在检测到托管运行器 0 步分配超时取消时自动执行 `--failed` 重试，上限 5 次尝试）。服务端执行编译、原子存档测试与 MySQL 8.0 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
 
 推送 `v*.*.*` 标签会启动正式发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时推送分支和标签时，分支任务会跳过，已启动且未完成的分支任务可能被标签工作流取消。删除标签不会执行构建。
 
