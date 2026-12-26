@@ -1,12 +1,12 @@
 # 青墨行（SwordMan）开发指南
 
-[下载与游玩](../README.md) · [开发手册](README.md) · [项目交接](milestones/handoff.md) · [游戏设计](design/game-design.md)
+[下载与游玩](../README.md) · [开发手册](README.md) · [游戏设计](design/game-design.md) · [变更记录](CHANGELOG.md)
 
 [源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [PR 合并与分支清理](#pr-合并与分支清理) · [构建与发布](#推送标签构建) · [官网发布](#官网发布) · [CI 缓存](#ci-缓存) · [构建空间](#管理构建空间) · [Sculta](#sculta)
 
 ## 桌面联网版
 
-工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](milestones/m18/perf-i2-ad.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[百人联机压测基线](performance/README.md#server-scale)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
 
 ## 从源码启动
 
@@ -49,7 +49,7 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked --no-fail-fast
 ```
 
-[交接与回归命令](milestones/handoff.md)包括登录、场景预热、城内交易、居民、装备和野外测试。[四章回归](milestones/m17-report.md#复现)另列满级、巡猎与存档复测命令。运行预览时可使用 `cargo run --release --locked -- --preview`，或在构建后将下列参数传给 `target/release/swordman`。
+常用预览入口覆盖登录、场景预热、城内交易、居民、装备和野外测试，满级与巡猎复测命令见[一、二章续航基线](world/chapters-1-2.md#auto-hunt)及[野区扩容](world/field-expansion.md#tuning)。运行预览时可使用 `cargo run --release --locked -- --preview`，或在构建后将下列参数传给 `target/release/swordman`。
 
 | 参数 | 验证内容或输出位置 |
 | --- | --- |
@@ -65,7 +65,7 @@ cargo test --workspace --locked --no-fail-fast
 | `--demo` / `--battle-demo` | 移动 270 帧、战斗 210 帧，分别写入 `target/demo/`、`target/battle-demo/` |
 | `--flip-demo` | 八方向三段跳各 60 帧，写入 `target/flip-demo/` |
 
-启动时先在登录页预热，角色骨骼与模型就绪后在插画下绘制实际场景。可见网格和渲染管线连续多帧稳定后才开放操作。进入新阶段或增加渲染管线时重新计时，详见[启动与渲染实测](milestones/m17-report.md#前台野外采样)。
+启动时先在登录页预热，角色骨骼与模型就绪后在插画下绘制实际场景。可见网格和渲染管线连续多帧稳定后才开放操作。进入新阶段或增加渲染管线时重新计时，详见[客户端性能与启动预热基线](performance/README.md#client)。
 
 ## 性能采样
 
@@ -77,11 +77,11 @@ cargo run --release --locked -- --field-profile
 
 `--profile` 自动跑五个场景，加 `--continuous` 可暂时取消更新频率限制。`--field-profile` 依次采集分散、交战、聚集和密集震地，写入 `target/perf/field-frames.csv`。加 `--field-quick` 进行短测，单独写入 `target/perf/field-quick.csv`。桌面默认高画质，可加 `--field-low` 或 `--field-medium`。每次换档前保留上一份 CSV。
 
-[前台野外三档画质](milestones/m17-report.md#前台野外采样) · [同屏实战容量](performance/capacity.md) · [前台基线](performance/foreground-capacity.md) · [Metal 呈现](performance/metal-timing.md) · [启动预热](performance/metal-performance.md) · [群战收支](world/field-balance.md)
+[客户端、Metal 呈现与同屏容量基线](performance/README.md#client) · [百人联机压测基线](performance/README.md#server-scale) · [群战续航与经验曲线](world/chapters-1-2.md#auto-hunt)
 
 ## 代码导览
 
-- [固定模拟入口](../crates/simulation/src/simulation.rs) 与 [双端协议边界](milestones/m18/boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../crates/simulation/src/save/profile.rs)，本机存储通过 Store 提交。
+- [固定模拟入口](../crates/simulation/src/simulation.rs) 与 [双端协议边界](design/gameplay-architecture.md#boundary) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../crates/simulation/src/save/profile.rs)，本机存储通过 Store 提交。
 - [问鼎江湖](../crates/simulation/src/endgame/) 使用独立场景和每次挑战的临时状态。只有材料、巅峰、通关与穿戴记录进入原版角色存档。操作见[满级挑战](playing.md#问鼎江湖)。用 `cargo test --release --locked endgame` 复测单人输入、满包、暂停、写入冲突和重试，用 `cargo test --release --locked protocol::tests` 复测协议。
 
 - [本地输入](../crates/simulation/src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../crates/simulation/src/character.rs)解析。[场景](../crates/simulation/src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
@@ -92,7 +92,7 @@ cargo run --release --locked -- --field-profile
 - [战斗](../crates/simulation/src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../crates/simulation/src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../apps/client/src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../apps/client/src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。[弓手战斗](../crates/simulation/src/archery.rs)处理蓄力与飞箭碰撞，[长弓与衣装](../apps/client/src/longbow.rs)负责角色外观和弓光。
 - [测试](../apps/client/src/tests.rs) 覆盖移动与跳跃、八方向群攻、93 个目标的命中去重、追击登台、跳跃躲刀、连段衔接和重开。另有[输入时序](../apps/client/src/tests/input.rs)和[双角色与切图](../apps/client/src/tests/instances.rs)回归。[演示](../apps/client/src/demo.rs) 将模拟按键送入实际输入系统，使用每秒 30 帧的固定采样。战斗路线检查九种剑招均有命中且成功清场。
 
-[双城交付报告](milestones/m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](milestones/m17-report.md)
+[一、二章与挂机基线](world/chapters-1-2.md) · [十二野区扩容与首领](world/field-expansion.md) · [北溟关与天阙城](world/chapters-3-4.md) · [历史版本记录](CHANGELOG.md)
 
 ## PR 合并与分支清理
 
@@ -115,16 +115,16 @@ cargo run --release --locked -- --field-profile
 - **客户端**并行构建 Windows x86_64、Linux x86_64 和 macOS arm64 安装包。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 验证失败会阻止客户端 Release 发布。
 - **服务端**完成联机回归后，推送同标签 GHCR 镜像并自动部署至生产服务器（连接独立云 MySQL 8.0）。从旧 PostgreSQL 版本升级或迁至新服务器时请核对[独立云 MySQL 8.0 部署说明](online.md#自建生产环境)。
 
-四个安装包的文件名都包含完整标签。以 [v0.6.0](releases/v0.6.0.md) 为例，发布后在 **Releases → Assets** 下应看到以下文件。
+四个安装包的文件名都包含完整标签。以 [v0.6.2](releases/v0.6.2.md) 为例，发布后在 **Releases → Assets** 下应看到以下文件。
 
 | 平台 | 安装包 |
 | --- | --- |
-| Windows x64 | `SwordMan-v0.6.0-windows-x86_64-setup.exe` |
-| macOS Apple 芯片 | `SwordMan-v0.6.0-macos-arm64.dmg` |
-| Linux DEB | `SwordMan-v0.6.0-linux-amd64.deb` |
-| Linux RPM | `SwordMan-v0.6.0-linux-x86_64.rpm` |
+| Windows x64 | `SwordMan-v0.6.2-windows-x86_64-setup.exe` |
+| macOS Apple 芯片 | `SwordMan-v0.6.2-macos-arm64.dmg` |
+| Linux DEB | `SwordMan-v0.6.2-linux-amd64.deb` |
+| Linux RPM | `SwordMan-v0.6.2-linux-x86_64.rpm` |
 
-四个安装包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 逐月 v0.6.0` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
+四个安装包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 逐月 v0.6.2` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 
 也可以在 **Actions → Build SwordMan client** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](../packaging/README.md)。
 

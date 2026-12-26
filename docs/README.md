@@ -10,15 +10,15 @@
 | --- | --- |
 | 游玩、按键、练招、满级挑战与巡览 | [游玩指南](playing.md) · [动作音效与来源](../assets/foley/README.md) · [八方向三段跳](world/screens/triple-jump.mp4) · [战斗名牌](world/screens/nameplates.mp4) |
 | 源码构建、预览截图、发版与安装包 | [开发指南](development.md) · [各平台打包](../packaging/README.md) · [macOS 签名与公证](../packaging/macos/README.md) |
-| 账号、选角、交易托管与自建服务器 | [联网指南](online.md) |
+| 账号、选角、交易托管与独立云 MySQL 8.0 部署 | [联网指南](online.md) |
 
 ## 核心设计与联机架构
 
 | 主题 | 文档入口 |
 | --- | --- |
 | 玩法、成长、经济、武功进阶与登录取名 | [游戏设计文档 v1.3](design/game-design.md) · [武功进阶](design/game-design.md#skill-progression) · [分阶段验收](design/game-design.md#delivery) · [登录原型](ui/login.html) |
-| 门派配置、单机与联机权威边界 | [门派与联机扩展设计](design/gameplay-architecture.md) · [门派配置](design/gameplay-architecture.md#schools) · [权威边界](design/gameplay-architecture.md#authority) |
-| 网络同步优化与百人首领短测 | [SM05 网络同步优化方案](design/network-sm05.md) · [SM05 百人首领短测与回放](design/network-sm05-benchmark.md) |
+| 门派配置、单机与联机权威边界及协议契约 | [门派与联机扩展设计](design/gameplay-architecture.md) · [门派配置](design/gameplay-architecture.md#schools) · [权威边界与 WSS 契约](design/gameplay-architecture.md#boundary) |
+| 网络同步优化与百人首领短测 | [SM05 网络同步优化方案](design/network-sm05.md) · [九轮短测与回放](design/network-sm05.md#sm05-benchmark) |
 | 战斗界面与客户端增量更新 | [战斗界面、动作条与聊天验收](design/ui-upgrade.md) · [联网原生客户端增量更新调研](design/incremental-updates.md) |
 
 ## 门派职业与数值平衡
@@ -26,8 +26,8 @@
 | 门派 / 专题 | 设计与数据入口 |
 | --- | --- |
 | 八大门派总纲与演进路线 | [八大门派总纲](classes/roadmap.md) · [八职业统一数值表](classes/balance.csv)（由 `tools/class-balance.py` 生成） |
-| 弓手 ·《逐月》（已正式开放） | [设计方案](classes/archer/design.md) · [开发与验收记录](classes/archer/report.md) · [数值模拟](classes/archer/balance.md) · [平衡表](classes/archer/balance.csv) · [建角与试玩](playing.md#逐月试玩) · [联网升级](online.md#逐月升级与建角) |
-| 伞客 · 听雨 | [设计](classes/umbrella.md) · [开发计划](classes/umbrella/plan.md) · [实装与验收](classes/umbrella/report.md) |
+| 弓手 ·《逐月》（已正式开放） | [设计方案](classes/archer/design.md) · [验收与数值/移动靶报告](classes/archer/report.md) · [数值复算](classes/archer/report.md#balance) · [平衡表](classes/archer/balance.csv) · [建角与试玩](playing.md#逐月试玩) · [联网升级](online.md#逐月升级与建角) |
+| 伞客 ·《听雨》（底层已预埋，默认关闭） | [设计方案](classes/umbrella/design.md) · [实装与验收](classes/umbrella/report.md) · [试玩](playing.md#听雨试玩) |
 | 后续五大新职业（按序规划） | [枪客·惊澜](classes/spear.md) · [刀盾·霜刃](classes/shieldblade.md) · [医侠·青囊](classes/physician.md) · [拳宗·撼山](classes/pugilist.md) · [琴客·清商](classes/zither.md) |
 
 ## 美术规范与世界场景
@@ -35,18 +35,17 @@
 | 主题 | 文档入口 |
 | --- | --- |
 | 角色、兵器、怪物、特效与建筑资产 | [美术规范与验收基准](art/style-guide.md) · [色卡](art/palette.svg) · [Sculta 建筑与道具库](art/environment/README.md) |
-| 第一、二章城镇、路线与经济基线 | [青墨镇](world/qingmo.md) · [人物与商铺](world/qingmo-services.md#people) · [茶马古道](world/chama.md) · [第一章路线与经济](world/chapter-route.md) · [茶马续航实测](world/field-balance.md) · [赤霞城与挂机](world/chixia.md) |
-| 第三、四章与十二野区扩容 | [北溟关与天阙城草案](world/chapters-3-4.md) · [逐图数量与布点](world/field-expansion.md#counts) · [十二位首领](world/field-expansion.md#leaders) · [热图](world/survey.md) · [实机图鉴](world/field-art.md) · [交付报告](world/field-report.md) |
+| 第一、二章城镇、路线与续航基线 | [青墨镇与城内服务](world/qingmo.md) · [常驻人物](world/qingmo.md#people) · [一、二章路线与续航](world/chapters-1-2.md) · [挂机规则](world/chapters-1-2.md#auto-hunt) · [经验曲线](world/chapters-1-2.md#经验曲线校准与高等级推算) |
+| 第三、四章与十二野区扩容 | [北溟关与天阙城](world/chapters-3-4.md) · [逐图数量与布点](world/field-expansion.md#counts) · [十二位首领](world/field-expansion.md#leaders) · [网格测量与热图](world/field-expansion.md#survey) · [首领图鉴](world/field-expansion.md#art) |
 
-## 性能、版本与历史归档
+## 性能与版本记录
 
 | 主题 | 文档入口 |
 | --- | --- |
-| 性能、渲染、Metal 呈现与同屏容量 | [性能专题导览](performance/README.md) · [第一轮帧时间](performance/overview.md) · [同屏容量](performance/capacity.md) · [前台容量](performance/foreground-capacity.md) · [Metal 预热](performance/metal-performance.md) · [Metal 时序](performance/metal-timing.md) · [上屏采样工具](../tools/metal/README.md) |
-| 正式版本说明 | [v0.6.2](releases/v0.6.2.md) · [v0.6.1](releases/v0.6.1.md) · [v0.6.0](releases/v0.6.0.md) · [v0.5.3](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [v0.3.0](releases/v0.3.0.md) · [v0.2.0](releases/v0.2.0.md) |
-| 历史里程碑归档（M14～M18） | [里程碑归档索引](milestones/README.md) · [早期交接](milestones/handoff.md) · [M18.6 百人性能验收](milestones/m18/perf-i2-hij.md) · [M18.4～18.6 交接](milestones/m18/handoff.md) |
+| 客户端帧耗、Metal 呈现与百人压测基线 | [性能与压测基线](performance/README.md) · [客户端与 Metal](performance/README.md#client) · [百人联机压测](performance/README.md#server-scale) · [上屏采样工具](../tools/metal/README.md) |
+| 版本说明与历史变更 | [当前版 v0.6.2](releases/v0.6.2.md) · [历史变更记录（v0.2.0～v0.6.0）](CHANGELOG.md) |
 
-后续开发以[游戏设计文档](design/game-design.md)中的已确认决策为依据。查当前可玩行为时看项目说明，查模型、武器和特效时看[美术规范](art/style-guide.md)。调整平衡数值时同步更新设计文档中的首轮参数和对应验收案例。
+后续开发以[游戏设计文档](design/game-design.md)中的已确认决策为依据。查当前可玩行为时看项目说明，查模型、武器和特效时看[美术规范](art/style-guide.md)。调整平衡数值时同步更新模拟脚本与对应职业文档。早期 M14～M18 里程碑归档、过程原图与原始 `.zip` 采样包均保留在 Git 历史中。
 
 ## 已验证的制作经验
 
@@ -71,4 +70,4 @@ Sculta 用米、Z 向上、正面朝 −Y，导出后 Bevy 的 Y 向上、Z 向�
 
 ## 文档与产物
 
-长期保留设计依据、可编辑地图、当前资产目录、验收图与可重现步骤。性能原始采样写入 `target/perf/`，长期结论写入[性能专题](performance/README.md)。每次巡览输出到 `target/qingmo/`，移动和战斗帧分别在 `target/demo/`、`target/battle-demo/`。更新文档时只替换需要对照的代表帧。临时截图、旧版本对比、完整录像与原始测量数据留在构建目录。
+长期保留设计依据、可编辑地图、当前资产目录、代表截图与可重现步骤。性能原始采样写入 `target/perf/`，长期结论写入[性能与压测基线](performance/README.md)。每次巡览输出到 `target/qingmo/`，移动和战斗帧分别在 `target/demo/`、`target/battle-demo/`。更新文档时只替换需要对照的代表帧。临时截图、旧版本对比、完整录像与原始测量数据留在构建目录。

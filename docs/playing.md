@@ -57,7 +57,7 @@ v0.6.0 起单机和联网都默认开放弓手，无需启动参数。已有剑�
 2. **追查商队**　升至 5 级后在云脚茶田收集货签，深入落铃驿击败铁辕，找到马夫。救人后可随马夫回南门。松烟岭的马铃和白芦渡的红绳可按任意顺序调查。到墨坊和归帆埠分别交付后开放北闸。按 T 打开六项委托，直接按 Enter 可轮换追踪。点选委托或按上下键查看目标、交付人和奖励，再确认追踪或取消。
 3. **补给与成长**　去百草集买药，左右切换单份、十份或最大数量。Q 可把药设为快捷药。去鸣铁铺查看下一级强化花费，持有金币与淬锋砂后确认强化。按 G 打开气功页，点选或用方向键选择气功，查看下一重的属性变化后再按 Enter 投一点。青岚庭教头可洗点。角色每五级更新衣装和武器外形，强化每五级提升一档剑光或弓光，两条进度独立保存。
 
-[城内十位常驻人物与服务](world/qingmo-services.md) · [人物对话](world/screens/dialogue.png) · [强化报价](world/screens/forge.png) · [委托详情](world/screens/quests.png) · [角色属性](world/screens/seals.png) · [武功进阶](world/screens/skills.png) · [气功修炼](world/screens/training.png)
+[城内十位常驻人物与服务](world/qingmo.md#people) · [人物对话](world/screens/dialogue.png) · [强化报价](world/screens/forge.png) · [委托详情](world/screens/quests.png) · [角色属性](world/screens/seals.png) · [武功进阶](world/screens/skills.png) · [气功修炼](world/screens/training.png)
 
 ## 青岚庭连招
 

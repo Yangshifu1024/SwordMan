@@ -43,7 +43,7 @@ unset ADMIN_PASSWORD
 
 本地 `local-db` Profile 启动的 MySQL 8.0 不开放宿主机端口，数据保存在 `mysqldata`。服务端默认从源码构建，也可将同版本、同架构的 Linux 程序放到 `target/deploy/server`，用 `SERVER_TARGET=prebuilt docker compose up --build -d`。用 `docker compose --profile local-db down` 停止并保留卷。更换本地端口设置 `PORT`，测试用桌面包需重新编译。
 
-已有独立云 MySQL 8.0 时直接设置 `DATABASE_URL`（同地域 VPC 内网明文示例：`mysql://swordman:<密码>@<内网地址>:3306/swordman?ssl-mode=DISABLED`；若启用 TLS 可改为 `REQUIRED` 或 `VERIFY_IDENTITY` 并附带 `ssl-ca`），运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动时自动执行[版本化迁移](../apps/server/migrations/)（新基线为 `0001_initial.sql`，包含全部表结构、弓手职业与六栏位）。服务端连接池会自动设置会话为 UTC 时区（`+00:00`）与 `READ-COMMITTED` 隔离级别。缺少数据库地址时仅允许[回环监听](milestones/m18/web-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
+已有独立云 MySQL 8.0 时直接设置 `DATABASE_URL`（同地域 VPC 内网明文示例：`mysql://swordman:<密码>@<内网地址>:3306/swordman?ssl-mode=DISABLED`；若启用 TLS 可改为 `REQUIRED` 或 `VERIFY_IDENTITY` 并附带 `ssl-ca`），运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动时自动执行[版本化迁移](../apps/server/migrations/)（新基线为 `0001_initial.sql`，包含全部表结构、弓手职业与六栏位）。服务端连接池会自动设置会话为 UTC 时区（`+00:00`）与 `READ-COMMITTED` 隔离级别。缺少数据库地址时仅允许回环监听（见[双模式权威边界](design/gameplay-architecture.md#boundary)），角色服务不可用。数据库连接或迁移失败时停止启动。
 
 ## C1 账号与 C2 角色
 
@@ -57,9 +57,9 @@ unset ADMIN_PASSWORD
 
 ## D1～D3 · 原版场景、战斗与成长
 
-- **同图同步**　角色档案连接收到 `Welcome` 后发送 `EnterMotion`（SM04）。升级时先部署服务端，再更新原生客户端。服务端进程通过[大区调度器](../apps/server/src/world.rs)调用[共享模拟库](../crates/simulation/src/authority.rs)，按 60 Hz 推进，默认每 3 步发送一次快照。服务端保留 `EnterFields`、`EnterSparse`、`EnterStream` 和旧的文本入口。位置与进行中的冷却、脱战倒计时合并写入，计时开始和结束立即保存，正常离线时提交最后快照。正常每秒提交一次非经济检查点。进程异常终止时，位置和倒计时回退至最近成功提交的检查点，数据库积压会扩大回退窗口。经济变动在发布前同步提交。详见[性能与复测](milestones/m18/perf-i2-ad.md)。客户端从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
+- **同图同步**　角色档案连接收到 `Welcome` 后发送 `EnterMotion`（SM04）。升级时先部署服务端，再更新原生客户端。服务端进程通过[大区调度器](../apps/server/src/world.rs)调用[共享模拟库](../crates/simulation/src/authority.rs)，按 60 Hz 推进，默认每 3 步发送一次快照。服务端保留 `EnterFields`、`EnterSparse`、`EnterStream` 和旧的文本入口。位置与进行中的冷却、脱战倒计时合并写入，计时开始和结束立即保存，正常离线时提交最后快照。正常每秒提交一次非经济检查点。进程异常终止时，位置和倒计时回退至最近成功提交的检查点，数据库积压会扩大回退窗口。经济变动在发布前同步提交。详见[性能与复测](performance/README.md#server-scale)。客户端从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
 - **战斗**　客户端把键盘、改键和 HUD 输入编码成[统一意图](../crates/protocol/src/lib.rs)。服务端按 60 Hz 运行原版[固定模拟](../crates/simulation/src/simulation.rs)和碰撞，约 20 Hz 返回状态。手动操作连续 45 个模拟步（750 毫秒）没有收到输入时，服务端松开按键并取消蓄力。角色代次、序号、场景和实例隔离旧连接与重复命令。普通野怪按下方贡献规则确定归属，再按原版规则发放经验与个人掉落，自动拾取遵守行囊过滤，F 手动拾取。野外败北后 E 回城。
-- **存档**　[角色记录](../crates/simulation/src/authority.rs)包含地图与落点、气血、冷却、进度、金币、行囊、未拾取掉落及剩余时间、武器、强化、任务与路标。服务端校验商店、训练和传送条件。角色记录变化时，先按控制代次与会话校验写入 PostgreSQL，再发帧。查看档案不会创建模拟角色。临时副本重登回到安全城镇，客户端不能上传本地档案或奖励。
+- **存档**　[角色记录](../crates/simulation/src/authority.rs)包含地图与落点、气血、冷却、进度、金币、行囊、未拾取掉落及剩余时间、武器、强化、任务与路标。服务端校验商店、训练和传送条件。角色记录变化时，先按控制代次与会话校验写入 MySQL 8.0，再发帧。查看档案不会创建模拟角色。临时副本重登回到安全城镇，客户端不能上传本地档案或奖励。
 
 ## M18.3 · 共享世界
 
@@ -113,7 +113,7 @@ unset ADMIN_PASSWORD
 | B 组队 | 准备请求绑定队伍顺序、分线和一次性编号。超时、拒绝、人员变化或失去资格时取消。每个房间每步推进一次。断线后 60 秒内，如原线有位置且房间仍有人、尚未结束，可凭该角色最近一次房内存档重入。退队不会重置他人进度。离线期间结束的房间不补发奖励。 |
 | C 世界首领 | 每线按 UTC 整刻轮换，首人报名时开场。个人贡献按该场实际伤害累计，结算轮次保存在角色档案中。换线不重置领奖资格，满线沿用百人上限。 |
 | D 好友 | 角色编号绑定关系。双向申请自动成为好友，屏蔽阻断聊天与邀请。状态取在线会话，托管状态另见角色列表。 |
-| E 公会 | 同区跨线。公会、成员、管理、申请和公告由单个大区模拟进程顺序处理。主机通过 PostgreSQL 版本校验写入关系数据，成功后再发布快照。当前按大区整体写入，适用于现有单实例部署，封测需评估大量社交变更对延迟的影响。 |
+| E 公会 | 同区跨线。公会、成员、管理、申请和公告由单个大区模拟进程顺序处理。主机通过 MySQL 8.0 版本校验写入关系数据，成功后再发布快照。当前按大区整体写入，适用于现有单实例部署，封测需评估大量社交变更对延迟的影响。 |
 
 ### F 回归
 

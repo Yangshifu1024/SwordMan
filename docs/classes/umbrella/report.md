@@ -1,6 +1,6 @@
 # 听雨实装与验收
 
-原型与压测基线为 `main@600e8cc`，提交前同步至逐月 v0.6.1（`3ea7d19`），开发分支为 `feat/umbrella-tingyu`。评审范围见[开发计划](plan.md)，实际数值见[职业表](../umbrella.md)。本次交付供试玩和评审，保留默认关闭的建角开关。
+原型与压测基线为 `main@600e8cc`，提交前同步至逐月 v0.6.1（`3ea7d19`），开发分支为 `feat/umbrella-tingyu`。实际数值与三阶段设计见[职业设计](design.md)。本次交付供试玩和评审，保留默认关闭的建角开关。
 
 ## 怎样验证归伞
 
@@ -18,7 +18,7 @@
 
 ## 数据与联机
 
-- PostgreSQL 17 隔离库应用迁移 0008。用 `tools/check-archer.py 18095 --umbrella` 新建，重启并关闭开关后追加 `--closed` 复查。六栏、旧版客户端拦截、存量重登均通过。两次双 WebSocket 对照分别有 31、30 个共同快照，飞伞位置和阶段一致。
+- 开发期曾在 PostgreSQL 17 隔离库验证原迁移 `0008`（现已并入 MySQL 8.0 基线 [0001_initial.sql](../../../apps/server/migrations/0001_initial.sql)）。用 `tools/check-archer.py 18095 --umbrella` 新建，重启并关闭开关后追加 `--closed` 复查。六栏、旧版客户端拦截、存量重登均通过。两次双 WebSocket 对照分别有 31、30 个共同快照，飞伞位置和阶段一致。
 - `SWORDMAN_RECORD_UMBRELLA="$PWD/target" cargo test --workspace --locked umbrella` 生成双视角快照和延迟表。双视角用例对比同场伤害和归手。预测用例在 30/60/120 Hz、RTT 0/80/160 ms、单向抖动 0/30 ms、预测开关共 36 组中检查每次起手唯一的权威离手步。两项测试独立，未逐组重演两客户端全程掉落。
 - [升级与回退](../../online.md#听雨升级与建角)须兼顾已有伞客。任一运行时问题需保留可读三职业的服务端，关闭开关仅暂停新建。
 
@@ -48,7 +48,7 @@
 
 ## 百人压测
 
-Linux x86_64，共享四核配额，PostgreSQL 17，服务端 release 构建，回环 WebSocket，100 个独立角色。每轮使用全新隔离库，先建角、进场，再记录，观察首个客户端实际可见的飞伞峰值。场景用 `tools/test-scale.py` 的 `crowd`、`field`、`raid`，分别追加 `--umbrellas N`、弓伞混合的 `--archers 50` 或齐投的 `--synchronized`。首领场需用 `--fixture-db` 指定以 `_test` 结尾的本机空测试库。
+Linux x86_64，共享四核配额，PostgreSQL 17（开发期历史压测环境），服务端 release 构建，回环 WebSocket，100 个独立角色。每轮使用全新隔离库，先建角、进场，再记录，观察首个客户端实际可见的飞伞峰值。场景用 `tools/test-scale.py` 的 `crowd`、`field`、`raid`，分别追加 `--umbrellas N`、弓伞混合的 `--archers 50` 或齐投的 `--synchronized`。首领场需用 `--fixture-db` 指定以 `_test` 结尾的本机空测试库。
 
 开发初筛时同时运行编译、软件渲染和测试。debug 城镇 20 伞仅 25.1 Hz，确认 P95/P99 为 342.3/391.4 ms。下表为 release 初筛，不能当作独占机器的性能基准。
 

@@ -1,6 +1,6 @@
 # 《青墨行·青囊》医侠职业设计与开发计划
 
-**评审基线为 [v0.5.3](../releases/v0.5.3.md)（`dca8dab`）。** 新版本名《青墨行·青囊》，推出顺序位于伞客《听雨》（[umbrella.md](umbrella.md)）之后、总第 6 职业，恰好填满当前联网版 **6 栏角色名册**。初始兵械为「青囊」（背负药篓 + 鹤嘴药杵与飞针）。以下玩法、数值及工期均为设计提案，尚未实装。单机和联网共用战斗规则，各自保存进度。
+**评审基线为 [v0.5.3](../CHANGELOG.md#v053)（`dca8dab`）。** 新版本名《青墨行·青囊》，推出顺序位于伞客《听雨》（[umbrella.md](umbrella/design.md)）之后、总第 6 职业，恰好填满当前联网版 **6 栏角色名册**。初始兵械为「青囊」（背负药篓 + 鹤嘴药杵与飞针）。以下玩法、数值及工期均为设计提案，尚未实装。单机和联网共用战斗规则，各自保存进度。
 
 全局推出顺序与跨职业平衡见 [八大门派总纲](roadmap.md)。
 
@@ -176,13 +176,13 @@ Lv.1～4 初始为粗布头巾、素编竹篓、木头药杵与米白短衫。�
 | 场景 | 权威结算与验证重点 |
 | --- | --- |
 | [普通野外](../../crates/simulation/src/authority/rewards.rs) | 600 步贡献与 20 m 胜队规则；飞针与丹囊爆印写入 `damage_log`，灵雾回血**不写** |
-| [世界首领](../../crates/simulation/src/authority/challenges.rs) | 严格按 `party_id` **跨队不互奶**；`v0.5.3` 下灵雾周期回血与非致死扣血合并落盘屏障，杜绝百人高频写入 PostgreSQL 检查点 |
+| [世界首领](../../crates/simulation/src/authority/challenges.rs) | 严格按 `party_id` **跨队不互奶**；`v0.5.3` 下灵雾周期回血与非致死扣血合并落盘屏障，杜绝百人高频写入 MySQL 8.0 检查点 |
 | [问鼎与组队房间](../../crates/simulation/src/authority/district/acceptance.rs) | 离场或切层销毁本人旧雾；纯站雾不攻击的角色不得白拿首通或首领奖 |
 | [自动巡猎](../../crates/simulation/src/auto/hunt.rs) 与 [托管](../../crates/simulation/src/authority/district/hosting.rs) | `4.5～6.0 m` 连续 `J` 叠满 3 印后接 `K` 引爆铺雾并站雾作战，低血或遭近身时 `L` 后撤 |
 
 ### 5.4 两套存档分别演进
 
-- **联网（PostgreSQL）**：在 `0010_umbrella.sql` 之后新增迁移 `0011_physician.sql`，扩白名单加入 `'Physician'`（**第 6 门派，恰满现有 6 栏名册**），同步更新 [`characters.rs`](../../apps/server/src/characters.rs)。蚀骨印与灵雾阵域**绝不落库**；关闭新建后存量医侠仍须正常加载。
+- **联网（MySQL 8.0）**：在 `0010_umbrella.sql` 之后新增迁移 `0011_physician.sql`，扩白名单加入 `'Physician'`（**第 6 门派，恰满现有 6 栏名册**），同步更新 [`characters.rs`](../../apps/server/src/characters.rs)。蚀骨印与灵雾阵域**绝不落库**；关闭新建后存量医侠仍须正常加载。
 - **单机**：沿用 [`save.rs`](../../crates/simulation/src/save.rs) / [`save_desktop.rs`](../../crates/simulation/src/save_desktop.rs) 按槽独立 `revision` 原子写入，禁止跨端覆盖。
 
 ## 6. 开发计划与验收
