@@ -358,7 +358,7 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         ..default()
     };
     let mut portrait = ImageNode::new(ink.dawn.clone()).with_mode(NodeImageMode::Stretch);
-    portrait.rect = Some(Rect::new(1091., 186., 1409., 504.));
+    portrait.rect = Some(SWORDSMAN_PORTRAIT);
     ui.spawn((
         Node {
             left: px(14),
@@ -376,6 +376,7 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
     ))
     .with_children(|ui| {
         ui.spawn((
+            Portrait,
             portrait,
             Node {
                 width: px(62),

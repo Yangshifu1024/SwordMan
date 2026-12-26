@@ -12,7 +12,7 @@ pub(super) static SCHOOL: SchoolDef = SchoolDef {
     name: "伞客",
     manual: "听雨伞诀",
     scripture: "流云奇经",
-    model: "embedded://swordman/kestrel.glb",
+    model: "embedded://swordman/raincaller.glb",
     mount: Mount {
         grip: "UmbrellaGrip",
         weapon: "Umbrella",

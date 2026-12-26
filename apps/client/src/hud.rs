@@ -56,6 +56,7 @@ impl Plugin for Hud {
                     update,
                     bar::fit,
                     shortcuts::sync,
+                    sync_portraits,
                     duel::sync,
                     sync_player_name,
                     numbers,
@@ -107,6 +108,62 @@ pub(crate) struct Ink {
     pub serif: Handle<Font>,
     pub dawn: Handle<Image>,
     pub size: Vec2,
+}
+const SWORDSMAN_PORTRAIT: Rect = Rect::new(1091., 186., 1409., 504.);
+
+#[derive(Component)]
+struct Portrait;
+
+#[derive(Resource)]
+struct Portraits {
+    swordsman: Handle<Image>,
+    archer: Handle<Image>,
+    umbrella: Handle<Image>,
+    character_icons: [Handle<Image>; 3],
+}
+
+impl Portraits {
+    fn avatar(&self, school: crate::character::School) -> (&Handle<Image>, Option<Rect>) {
+        use crate::character::School;
+        match school {
+            School::Swordsman => (&self.swordsman, Some(SWORDSMAN_PORTRAIT)),
+            School::Archer => (&self.archer, None),
+            School::Umbrella => (&self.umbrella, None),
+        }
+    }
+
+    fn character_icon(&self, school: crate::character::School) -> &Handle<Image> {
+        use crate::character::School;
+        let index = match school {
+            School::Swordsman => 0,
+            School::Archer => 1,
+            School::Umbrella => 2,
+        };
+        &self.character_icons[index]
+    }
+}
+
+fn sync_portraits(
+    actor: Single<&Character, With<LocalPlayer>>,
+    portraits: Res<Portraits>,
+    mut avatar: Query<&mut ImageNode, (With<Portrait>, Without<shortcuts::CharacterIcon>)>,
+    mut icon: Query<&mut ImageNode, (With<shortcuts::CharacterIcon>, Without<Portrait>)>,
+) {
+    let (image, rect) = portraits.avatar(actor.school);
+    for mut node in &mut avatar {
+        if &node.image != image {
+            node.image = image.clone();
+        }
+        if node.rect != rect {
+            node.rect = rect;
+        }
+    }
+    let handle = portraits.character_icon(actor.school);
+    for mut node in &mut icon {
+        if &node.image != handle {
+            node.image = handle.clone();
+        }
+    }
 }
 #[derive(Component)]
 enum Meter {
@@ -219,15 +276,10 @@ fn setup(
     .find_map(|p| std::fs::read(p).ok())
     .map(|b| fonts.add(Font::from_bytes(b)))
     .unwrap_or_else(|| font.clone().unwrap_or_default());
-    let dawn = Image::from_buffer(
+    let dawn = load_png(
         include_bytes!("../../../docs/ui/qingmo-dawn.png"),
-        ImageType::Format(ImageFormat::Png),
-        CompressedImageFormats::NONE,
-        true,
-        ImageSampler::linear(),
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .expect("embedded Qingmo dawn PNG");
+        "embedded Qingmo dawn PNG",
+    );
     let ink = Ink {
         body: font.clone().unwrap_or_default(),
         serif,
@@ -244,10 +296,44 @@ fn setup(
     crate::settings::spawn(&mut cmd, font.clone());
     damage_numbers(&mut cmd, &ink.body);
     let (icons, medicines) = load_icons(&mut images);
+    let portraits = load_portraits(&mut images, ink.dawn.clone());
     bar::spawn(&mut cmd, &ink, &icons, &mut images);
     cmd.insert_resource(ink);
     cmd.insert_resource(icons);
     cmd.insert_resource(medicines);
+    cmd.insert_resource(portraits);
+}
+
+fn load_png(bytes: &[u8], label: &str) -> Image {
+    Image::from_buffer(
+        bytes,
+        ImageType::Format(ImageFormat::Png),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::linear(),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .expect(label)
+}
+
+fn load_portraits(images: &mut Assets<Image>, dawn: Handle<Image>) -> Portraits {
+    use crate::character::School;
+    let archer = images.add(load_png(
+        include_bytes!("../../../assets/portraits/archer.png"),
+        "embedded archer portrait PNG",
+    ));
+    let umbrella = images.add(load_png(
+        include_bytes!("../../../assets/portraits/umbrella.png"),
+        "embedded umbrella portrait PNG",
+    ));
+    let character_icons = [School::Swordsman, School::Archer, School::Umbrella]
+        .map(|school| images.add(icons::character_icon(school)));
+    Portraits {
+        swordsman: dawn,
+        archer,
+        umbrella,
+        character_icons,
+    }
 }
 
 // Share one camera target and stacking root per pool. Each FixedNode still

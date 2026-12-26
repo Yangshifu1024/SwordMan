@@ -33,9 +33,6 @@ struct BodyPoseKey {
     grounded: bool,
     running: bool,
     stride_q: i32,
-    rain_away: bool,
-    rain_glide: bool,
-    rain_action: Option<(u8, u8, u8)>,
     bow_draw: Option<(crate::combat::Strike, u8, bool, bool, u8)>,
     bow_pitch_q: i8,
     bow_flash_q: Option<u8>,
@@ -48,7 +45,6 @@ struct ArticulatedBody {
 fn pose(h: &Hero, p: &Progress, tassel: bool) -> BodyPoseKey {
     let running = h.running();
     let combat = h.display_combat();
-    let rain = combat.rain;
     let bow = combat.bow;
     let draw = bow.and_then(|b| b.draw);
     let bow_flash_q = bow
@@ -80,11 +76,6 @@ fn pose(h: &Hero, p: &Progress, tassel: bool) -> BodyPoseKey {
         } else {
             0
         },
-        rain_away: rain.is_some_and(|r| r.flight.is_some()),
-        rain_glide: rain.is_some_and(|r| r.glide),
-        rain_action: rain
-            .and_then(|r| r.action)
-            .map(|a| (a.slot, a.index, a.age.floor() as u8)),
         bow_draw: draw.map(|d| {
             (
                 d.kind,
@@ -104,6 +95,20 @@ struct Replaced;
 #[derive(Component)]
 struct FlightMesh {
     hash: u64,
+}
+#[derive(Component)]
+struct ParasolFlightMesh {
+    hash: u64,
+}
+#[derive(Component)]
+struct ParasolGlowMesh {
+    hash: u64,
+}
+#[derive(Default)]
+struct FlightScratch {
+    unlit: Stonework,
+    parasol_body: Stonework,
+    parasol_glow: Stonework,
 }
 
 // Polygonal frusta oriented along arbitrary joint axes.
@@ -203,9 +208,7 @@ pub(crate) fn stage_names(p: &Progress) -> (&'static str, &'static str) {
     (ARMOR[usize::from(p.look())], AURA[usize::from(p.glow())])
 }
 pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
-    if p.school == School::Umbrella {
-        return parasol::body(h, p, tassel);
-    }
+    debug_assert_eq!(p.school, School::Archer);
     let look = Livery::new(p);
     let combat = h.display_combat();
     let tick = combat.tick;
@@ -437,7 +440,7 @@ fn dress(
             },
             |o| (&o.hero, &o.progress, o.tassel),
         );
-        let articulated = matches!(p.school, School::Archer | School::Umbrella);
+        let articulated = p.school == School::Archer;
         let mut found = false;
         for e in children.iter() {
             if let Ok((mesh, mut current)) = parts.get_mut(e) {
@@ -478,6 +481,12 @@ fn dress(
     }
 }
 
+type FlightQueries<'w, 's> = (
+    Query<'w, 's, (Entity, &'static Mesh3d, &'static mut FlightMesh)>,
+    Query<'w, 's, (Entity, &'static Mesh3d, &'static mut ParasolFlightMesh)>,
+    Query<'w, 's, (Entity, &'static Mesh3d, &'static mut ParasolGlowMesh)>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn flights(
     mut cmd: Commands,
@@ -497,10 +506,9 @@ fn flights(
         Res<Arenas>,
         Res<Time<Fixed>>,
     ),
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut current: Query<(Entity, &Mesh3d, &mut FlightMesh)>,
-    mut scratch: Local<Stonework>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    (mut current, mut parasol_body, mut parasol_glow): FlightQueries,
+    mut scratch: Local<FlightScratch>,
 ) {
     let (v, h, actor, progress, bag) = *local;
     let arena = arenas.get(v.scene);
@@ -524,10 +532,18 @@ fn flights(
                 .map(|peer| &peer.progress)
         }
     };
-    let s = &mut *scratch;
+    let FlightScratch {
+        unlit: s,
+        parasol_body: p_body,
+        parasol_glow: p_glow,
+    } = &mut *scratch;
     s.clear();
-    let mut active = parasol::effects(
-        s,
+    p_body.clear();
+    p_glow.clear();
+    let mut active = false;
+    let mut parasol_active = parasol::flight(
+        p_body,
+        p_glow,
         h,
         local_feet,
         progress,
@@ -535,8 +551,9 @@ fn flights(
         detail,
     );
     for o in &others {
-        active |= parasol::effects(
-            s,
+        parasol_active |= parasol::flight(
+            p_body,
+            p_glow,
             &o.hero,
             o.hero.display_feet(1.),
             &o.progress,
@@ -691,6 +708,62 @@ fn flights(
             Mesh3d(meshes.add(s.to_mesh())),
             MeshMaterial3d(materials.add(StandardMaterial {
                 unlit: true,
+                cull_mode: None,
+                ..default()
+            })),
+        ));
+    }
+    if let Ok((id, mesh, mut state)) = parasol_body.single_mut() {
+        if !parasol_active {
+            cmd.entity(id).despawn();
+        } else {
+            let hash = p_body.fingerprint();
+            if state.hash != hash
+                && let Some(mut asset) = meshes.get_mut(&mesh.0)
+            {
+                state.hash = hash;
+                *asset = p_body.to_mesh();
+            }
+        }
+    } else if parasol_active {
+        cmd.spawn((
+            ParasolFlightMesh {
+                hash: p_body.fingerprint(),
+            },
+            NoFrustumCulling,
+            Mesh3d(meshes.add(p_body.to_mesh())),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                perceptual_roughness: 0.56,
+                metallic: 0.14,
+                cull_mode: None,
+                ..default()
+            })),
+        ));
+    }
+    let glow_active = parasol_active && p_glow.fingerprint() != Stonework::default().fingerprint();
+    if let Ok((id, mesh, mut state)) = parasol_glow.single_mut() {
+        if !glow_active {
+            cmd.entity(id).despawn();
+        } else {
+            let hash = p_glow.fingerprint();
+            if state.hash != hash
+                && let Some(mut asset) = meshes.get_mut(&mesh.0)
+            {
+                state.hash = hash;
+                *asset = p_glow.to_mesh();
+            }
+        }
+    } else if glow_active {
+        cmd.spawn((
+            ParasolGlowMesh {
+                hash: p_glow.fingerprint(),
+            },
+            NoFrustumCulling,
+            bevy::light::NotShadowCaster,
+            Mesh3d(meshes.add(p_glow.to_mesh())),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                unlit: true,
+                alpha_mode: AlphaMode::Add,
                 cull_mode: None,
                 ..default()
             })),

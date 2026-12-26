@@ -26,6 +26,17 @@ pub(in crate::hud) fn shortcut(action: Shortcut) -> Image {
     t.finish()
 }
 
+pub(in crate::hud) fn character_icon(school: crate::character::School) -> Image {
+    use crate::character::School;
+    let mut t = Tile::new(JADE_GLAZE);
+    match school {
+        School::Swordsman => swordsman(&mut t),
+        School::Archer => archer(&mut t),
+        School::Umbrella => umbrella(&mut t),
+    }
+    t.finish()
+}
+
 fn band(t: &mut Tile, color: u32, x: i32, y: i32, w: i32, h: i32) {
     t.facet(color, [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]);
 }
@@ -67,6 +78,94 @@ fn swordsman(t: &mut Tile) {
     t.facet(GOLD, [(12, 23), (29, 5), (25, 23)]);
     t.facet(RED, [(22, 10), (29, 4), (40, 11)]);
     t.facet(SUN, [(1, 19), (29, 23), (61, 19), (51, 25), (12, 25)]);
+}
+
+// Moonchaser's high ponytail with white feather, recurve bow and quiver fletching.
+fn archer(t: &mut Tile) {
+    // White-fletched arrows rising behind the right shoulder.
+    for (x, y) in [(41, 19), (47, 22), (52, 27)] {
+        t.facet(WHITE, [(x, y), (x + 5, y - 5), (x + 6, y), (x + 1, y + 6)]);
+        t.facet(
+            BRASS,
+            [
+                (x - 9, y + 17),
+                (x - 1, y + 3),
+                (x + 1, y + 5),
+                (x - 7, y + 19),
+            ],
+        );
+    }
+    // Bamboo quiver body behind right shoulder.
+    t.facet(BRASS, [(33, 35), (43, 31), (47, 47), (35, 52)]);
+    t.facet(GOLD, [(33, 35), (43, 31), (45, 35), (35, 39)]);
+    // Flowing red ribbon behind neck and shoulder.
+    t.facet(RED, [(31, 36), (51, 36), (62, 31), (57, 42), (40, 44)]);
+    // Indigo-teal martial tunic shoulders.
+    t.facet(DEEP, [(8, 57), (12, 44), (30, 36), (48, 44), (54, 57)]);
+    t.facet(TEAL, [(10, 56), (14, 44), (29, 37), (30, 56)]);
+    t.facet(BLUE, [(23, 39), (30, 45), (36, 39), (32, 49), (27, 49)]);
+    // Head, headband, high ponytail and white feather hairpin.
+    t.facet(SILK, [(20, 21), (32, 22), (31, 36), (22, 36)]);
+    t.facet(INK, [(18, 17), (35, 16), (37, 31), (26, 35), (19, 26)]);
+    t.facet(INK, [(30, 14), (44, 10), (54, 16), (46, 20), (35, 19)]);
+    t.facet(WHITE, [(25, 12), (20, 5), (27, 7), (30, 13)]);
+    t.facet(BLUE, [(18, 18), (36, 17), (36, 22), (18, 22)]);
+    // Crimson collar scarf.
+    t.facet(
+        CRIMSON,
+        [(16, 34), (29, 39), (42, 35), (39, 44), (27, 47), (18, 42)],
+    );
+    t.facet(FIRE, [(17, 34), (30, 39), (41, 35), (29, 42), (19, 39)]);
+    // Recurve longbow sweeping boldly along the left edge.
+    t.facet(WHITE, [(19, 8), (20, 8), (16, 54), (15, 54)]);
+    t.arc(BRASS, [(19, 7), (2, 29), (16, 55)], 5.5);
+    t.arc(GOLD, [(19, 7), (4, 29), (16, 55)], 3.2);
+    t.facet(SUN, [(16, 6), (21, 5), (21, 12), (15, 12)]);
+    t.facet(SUN, [(13, 50), (19, 51), (18, 57), (12, 56)]);
+}
+
+// Raincaller's tilted oil-paper parasol, high hair bun, jade pin and ivory lapel.
+fn umbrella(t: &mut Tile) {
+    // Flowing ivory and jade shoulder streamers to the right.
+    t.facet(WHITE, [(37, 40), (53, 41), (61, 49), (53, 53), (40, 46)]);
+    t.facet(JADE, [(39, 43), (56, 44), (60, 51), (46, 48)]);
+    // Jade-teal scholar-martial robe and ivory crossed lapel.
+    t.facet(DEEP, [(8, 57), (13, 45), (31, 38), (50, 45), (55, 57)]);
+    t.facet(TEAL, [(11, 56), (14, 45), (31, 39), (33, 56)]);
+    t.facet(
+        WHITE,
+        [(22, 39), (32, 52), (40, 40), (35, 38), (31, 45), (27, 38)],
+    );
+    t.facet(GOLD, [(20, 40), (31, 54), (33, 52), (23, 38)]);
+    // Bamboo parasol shaft angled over the left shoulder.
+    t.facet(BRASS, [(9, 52), (41, 15), (44, 17), (12, 54)]);
+    t.facet(GOLD, [(9, 52), (28, 30), (30, 31), (11, 54)]);
+    // Head, serene dark hair, high bun and gilded jade hairpin.
+    t.facet(SILK, [(24, 24), (37, 25), (35, 39), (26, 39)]);
+    t.facet(INK, [(22, 22), (39, 21), (39, 36), (29, 38), (23, 30)]);
+    t.facet(INK, [(25, 16), (34, 15), (35, 23), (24, 23)]);
+    t.facet(GOLD, [(17, 19), (41, 15), (41, 18), (17, 22)]);
+    t.halo(18, 20, 3, 3, JADE);
+    // Opened oil-paper parasol canopy framing the upper half.
+    t.facet(
+        DEEP,
+        [(13, 18), (26, 9), (43, 6), (57, 16), (62, 29), (42, 24)],
+    );
+    t.facet(
+        WHITE,
+        [(14, 17), (28, 8), (44, 6), (57, 16), (60, 25), (40, 21)],
+    );
+    t.facet(SILK, [(26, 11), (44, 6), (56, 16), (40, 17)]);
+    t.facet(
+        TEAL,
+        [(13, 18), (40, 21), (62, 29), (60, 25), (40, 18), (15, 15)],
+    );
+    // Bamboo ribs fanning beneath the canopy and golden apex finial.
+    t.facet(BRASS, [(42, 8), (24, 16), (25, 18), (43, 10)]);
+    t.facet(BRASS, [(43, 8), (41, 21), (43, 21), (45, 8)]);
+    t.facet(BRASS, [(44, 8), (54, 23), (56, 22), (45, 7)]);
+    t.facet(GOLD, [(40, 4), (47, 5), (46, 9), (39, 8)]);
+    t.facet(SUN, [(41, 3), (45, 3), (45, 6), (41, 6)]);
 }
 
 fn blades(t: &mut Tile) {
