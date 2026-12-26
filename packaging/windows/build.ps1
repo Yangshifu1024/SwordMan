@@ -10,5 +10,5 @@ New-Item -ItemType Directory -Force target | Out-Null
 & $rc.FullName /nologo /fo target\swordman.res target\swordman.rc
 if ($LASTEXITCODE) { throw 'Failed to compile the Windows icon' }
 
-cargo +stable rustc --release --locked --bin swordman -- -C "link-arg=$PWD\target\swordman.res"
+cargo +stable rustc -p client --release --locked --bin swordman -- -C "link-arg=$PWD\target\swordman.res"
 if ($LASTEXITCODE) { throw 'Failed to build SwordMan' }

@@ -1,0 +1,13 @@
+quality,stage,aa,shadows,focused_samples,interval_p50_ms,interval_p95_ms,interval_max_ms,process_peak_rss_kib
+低,spread,Off,Off,60,117.42,258.53,508.50,1455368
+低,skirmish,Off,Off,60,101.60,125.16,146.71,1455368
+低,crowd,Off,Off,60,130.81,200.94,241.06,1455368
+低,plunge,Off,Off,60,150.57,246.12,267.10,1455368
+中,spread,Fxaa,Medium,60,220.64,351.75,444.03,1443512
+中,skirmish,Fxaa,Medium,60,189.49,703.66,989.92,1443512
+中,crowd,Fxaa,Medium,60,209.28,349.86,836.10,1443512
+中,plunge,Fxaa,Medium,60,224.35,325.44,388.06,1443512
+高,spread,Msaa4,High,60,253.68,332.90,501.88,1478160
+高,skirmish,Msaa4,High,60,227.57,373.07,473.51,1478160
+高,crowd,Msaa4,High,60,257.11,302.53,401.03,1478160
+高,plunge,Msaa4,High,60,213.80,564.61,670.61,1478160

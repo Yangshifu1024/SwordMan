@@ -1,0 +1,273 @@
+//! Independent idle pose of the player's GLB. The outfit systems attach the
+//! same armour, blade and particles to both rigs using the same local profile.
+use super::{Page, Panels, paper::Library, spin::Spin};
+use crate::{
+    character::LocalPlayer,
+    court::geometry::Stonework,
+    loading::Loading,
+    progression::Progress,
+    view::{MODEL, WorldCamera},
+};
+use bevy::{
+    camera::{RenderTarget, ScalingMode, visibility::RenderLayers},
+    core_pipeline::tonemapping::Tonemapping,
+    light::cluster::ClusterConfig,
+    prelude::*,
+    render::render_resource::TextureFormat,
+    world_serialization::WorldInstanceReady,
+};
+
+const STAGE: RenderLayers = RenderLayers::layer(1);
+const START_ANGLE: f32 = -0.64;
+
+#[derive(Component)]
+struct DisplayModel(Handle<Gltf>);
+#[derive(Component)]
+pub(super) struct Viewport;
+#[derive(Component)]
+struct Idle(AnimationNodeIndex);
+#[derive(Component)]
+pub(crate) struct PreviewPart;
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(PostStartup, setup)
+        .add_systems(Update, (display, bow_preview));
+}
+
+pub(super) fn target() -> Image {
+    Image::new_target_texture(768, 768, TextureFormat::Rgba8UnormSrgb, None)
+}
+
+fn setup(
+    mut cmd: Commands,
+    library: Res<Library>,
+    assets: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    cmd.spawn((
+        Viewport,
+        Camera3d::default(),
+        Camera {
+            order: -1,
+            is_active: false,
+            // An opaque background retains the additive sword light when the
+            // target is composited by an ordinary UI image.
+            clear_color: Color::srgb_u8(13, 45, 53).into(),
+            ..default()
+        },
+        RenderTarget::Image(library.model.clone().into()),
+        Projection::from(OrthographicProjection {
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: 1.,
+            },
+            ..OrthographicProjection::default_3d()
+        }),
+        ClusterConfig::Single,
+        Tonemapping::Linear,
+        STAGE,
+    ));
+    for (location, illuminance, color) in [
+        (vec3(-4., 6., 6.), 5100., Color::srgb(1., 0.94, 0.85)),
+        (vec3(4., 3., -4.), 3300., Color::srgb(0.55, 0.9, 1.)),
+    ] {
+        cmd.spawn((
+            STAGE,
+            DirectionalLight {
+                illuminance,
+                color,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(location).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+    }
+    let matte = materials.add(StandardMaterial {
+        unlit: true,
+        ..default()
+    });
+    cmd.spawn((
+        STAGE,
+        Mesh3d(meshes.add(backdrop())),
+        MeshMaterial3d(matte.clone()),
+        Transform::from_xyz(0., 0.95, -2.8),
+    ));
+    cmd.spawn((
+        DisplayModel(assets.load(MODEL)),
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
+        Visibility::Hidden,
+        Transform::default(),
+    ))
+    .observe(bind)
+    .with_child((
+        Plinth,
+        STAGE,
+        Mesh3d(meshes.add(plinth())),
+        MeshMaterial3d(matte),
+    ));
+}
+
+// A shallow pool of turquoise light behind the silhouette. Vertex colour
+// keeps the backdrop opaque for additive blade particles.
+fn backdrop() -> Mesh {
+    let mut mesh = Plane3d::new(Vec3::Z, Vec2::splat(4.))
+        .mesh()
+        .subdivisions(23)
+        .build();
+    let colors: Vec<_> = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap()
+        .iter()
+        .map(|&p| {
+            let t = (Vec3::from_array(p).length() / 3.6).clamp(0., 1.);
+            Color::srgb_u8(43, 103, 105)
+                .to_linear()
+                .mix(&Color::srgb_u8(5, 20, 32).to_linear(), t)
+                .to_f32_array()
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
+}
+
+fn plinth() -> Mesh {
+    let mut stone = Stonework::default();
+    stone.taper(-Vec3::Y * 0.085, -Vec3::Y * 0.015, 0.93, 0.96, 32, 0x081c24);
+    stone.taper(-Vec3::Y * 0.016, -Vec3::Y * 0.003, 0.96, 0.95, 32, 0x214952);
+    stone.ring(Vec3::ZERO, 0.94, 0.016, 64, 0xc69e60);
+    stone.ring(Vec3::ZERO, 0.84, 0.01, 64, 0x658580);
+    stone.taper(-Vec3::Y * 0.003, Vec3::ZERO, 0.45, 0.46, 24, 0x102b34);
+    stone.finish()
+}
+
+fn bind(
+    event: On<WorldInstanceReady>,
+    mut cmd: Commands,
+    children: Query<&Children>,
+    roots: Query<&DisplayModel>,
+    (gltfs, mut graphs): (Res<Assets<Gltf>>, ResMut<Assets<AnimationGraph>>),
+    players: Query<(), With<AnimationPlayer>>,
+    names: Query<&Name>,
+) {
+    let model = gltfs.get(&roots.get(event.entity).unwrap().0).unwrap();
+    for part in children.iter_descendants(event.entity) {
+        cmd.entity(part).insert((PreviewPart, STAGE));
+        if let Ok(name) = names.get(part) {
+            crate::outfit::bind_preview(&mut cmd, part, name.as_str(), &STAGE);
+        }
+        if players.contains(part) {
+            let (graph, clip) = AnimationGraph::from_clip(model.named_animations["Idle"].clone());
+            cmd.entity(part)
+                .insert((AnimationGraphHandle(graphs.add(graph)), Idle(clip)));
+        }
+    }
+}
+
+type PreviewCamera = (With<Viewport>, Without<WorldCamera>);
+type PreviewModel = (With<DisplayModel>, Without<Viewport>);
+
+fn display(
+    (panels, spin): (Res<Panels>, Res<Spin>),
+    boot: Option<Res<Loading>>,
+    world: Single<&Camera, With<WorldCamera>>,
+    progress: Single<&Progress, With<LocalPlayer>>,
+    camera: Single<(&mut Camera, &mut Projection, &mut Transform), PreviewCamera>,
+    model: Single<(&mut Transform, &mut Visibility), PreviewModel>,
+    mut idle: Query<(&Idle, &mut AnimationPlayer)>,
+) {
+    let (mut cam, mut projection, mut eye) = camera.into_inner();
+    let (mut root, mut visibility) = model.into_inner();
+    let active = panels.page == Some(Page::Character) || (boot.is_some() && world.is_active);
+    if cam.is_active != active {
+        cam.is_active = active;
+        *visibility = if active {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    for (Idle(clip), mut player) in &mut idle {
+        if active != player.is_playing_animation(*clip) {
+            if active {
+                player.play(*clip).repeat();
+            } else {
+                player.stop_all();
+            }
+        }
+    }
+    if !active {
+        return;
+    }
+    // Frame the entire resting blade, including the longest level-200 tip.
+    // Rotate about the hero's feet, with a small framing offset toward the sword.
+    let look = f32::from(progress.look()) / 40.;
+    let rotation = Quat::from_rotation_y(START_ANGLE + spin.radians);
+    root.set_if_neq(Transform::from_rotation(rotation));
+    let center = rotation * Vec3::X * (0.15 + look * 0.17) + Vec3::Y * (1.23 + 0.26 * look);
+    let camera_pose =
+        Transform::from_translation(center + vec3(0., 1.6, 10.)).looking_at(center, Vec3::Y);
+    eye.set_if_neq(camera_pose);
+    let height = 2.94 + 0.62 * look;
+    if let Projection::Orthographic(lens) = projection.as_ref()
+        && lens.scale != height
+        && let Projection::Orthographic(lens) = &mut *projection
+    {
+        lens.scale = height;
+    }
+}
+
+#[derive(Component)]
+struct Plinth;
+#[derive(Component)]
+struct BowPreview;
+#[derive(Component)]
+struct HiddenForBow;
+fn bow_preview(
+    mut cmd: Commands,
+    root: Single<(Entity, &Children), With<DisplayModel>>,
+    local: Single<(&Progress, &crate::inventory::Bag), With<LocalPlayer>>,
+    parts: Query<(Has<Plinth>, Has<BowPreview>, Has<HiddenForBow>)>,
+    mut assets: ResMut<Assets<Mesh>>,
+    mut paints: ResMut<Assets<StandardMaterial>>,
+    mut cache: Local<Option<(u16, u8, bool, crate::character::School)>>,
+) {
+    let (p, bag) = *local;
+    let bow = p.school != crate::character::School::Swordsman;
+    let tassel = bag.unlocked.contains(&crate::inventory::Product::Tassel);
+    let key = (p.look(), p.glow(), tassel, p.school);
+    let (id, children) = *root;
+    let mut ready = false;
+    for child in children.iter() {
+        let Ok((stand, model, hidden)) = parts.get(child) else {
+            continue;
+        };
+        if model {
+            if !bow || *cache != Some(key) {
+                cmd.entity(child).despawn();
+            } else {
+                ready = true;
+            }
+        } else if !stand && bow && !hidden {
+            cmd.entity(child).insert((HiddenForBow, Visibility::Hidden));
+        } else if !bow && hidden {
+            cmd.entity(child)
+                .remove::<HiddenForBow>()
+                .insert(Visibility::Inherited);
+        }
+    }
+    if bow && !ready {
+        *cache = Some(key);
+        cmd.spawn((
+            BowPreview,
+            STAGE,
+            ChildOf(id),
+            Mesh3d(assets.add(crate::longbow::body(&default(), p, tassel))),
+            MeshMaterial3d(paints.add(StandardMaterial {
+                cull_mode: None,
+                ..default()
+            })),
+        ));
+    }
+}

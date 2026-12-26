@@ -93,8 +93,8 @@ def leader(paths):
                                                        'aa', 'shadows', 'offscreen')) for row in rows)
                 intervals = [int(row['interval_us']) for row in rows]
                 entries[scene].append((intervals, int(rows[0]['main_us'])))
-        if len(seen) != 12 or any(len(v) != run for v in entries.values()):
-            raise SystemExit(f'{path}: expected the same twelve scenes in every trace')
+        if len(seen) not in (12, 17) or any(len(v) != run for v in entries.values()):
+            raise SystemExit(f'{path}: expected the same twelve scenes (legacy) or seventeen scenes in every trace')
     if len(settings) != 1:
         raise SystemExit('Compare traces with matching window, pacing and quality settings')
     if unfocused:

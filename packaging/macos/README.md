@@ -1,6 +1,6 @@
 # macOS 发行签名与 Apple 公证
 
-SwordMan 通过 GitHub Releases 分发 Apple Silicon 版。首次发布需要一张带私钥的 **Developer ID Application** 证书和 Apple 公证凭据。配置完成后，推送 `v0.3.0` 这类版本标签即可触发自动签名和公证。
+《青墨行》（SwordMan）通过 GitHub Releases 分发 Apple Silicon 版。首次发布需要一张带私钥的 **Developer ID Application** 证书和 Apple 公证凭据。配置完成后，推送 `v0.6.0` 这类版本标签即可触发自动签名和公证。
 
 ## 1. 确认 Apple 会员和团队
 
@@ -64,14 +64,16 @@ gh secret list --repo Yangshifu1024/SwordMan --env macos-release --json name --j
 
 ## 5. 发布与验收
 
-[Build SwordMan](../../.github/workflows/build-tag.yml) 在单独的 macOS 构建机上编译。中间文件 `macos-build-input` 在 Actions 保留一天，供新的签名构建机下载。它不进入 GitHub Release。签名步骤在临时钥匙串中导入证书，只选择该团队的一张有效 Developer ID Application 证书，结束时清理钥匙串。
+[Build SwordMan client](../../.github/workflows/client.yml) 的 `macos` 任务只申请一次 `macos-latest` 构建机。编译完成后，发布脚本直接使用本机的 `target/release/swordman`，无需上传和下载中间文件。
+
+证书和 Apple 凭据仅在签名公证步骤注入。脚本在临时钥匙串中导入证书，只选择该团队的一张有效 Developer ID Application 证书，退出时清理钥匙串。编译与签名共享文件系统和进程环境，步骤级凭据限制不能提供独立机器的隔离。发布前应审核标签所指提交中的工作流、打包脚本和依赖变更。
 
 DMG 内的 `SwordMan.app` 启用强化运行时和安全时间戳，镜像另行签名。脚本向 Apple 提交整个 DMG，在收到 `Accepted` 后装订并验证票据，再检查 Gatekeeper 评估结果。工作流只上传通过验证的 DMG 作为 macOS 发布附件。任何签名或公证失败，整个 Release 都会停止发布，保留已有草稿。
 
 下载正式版后，在含 DMG 文件的目录执行以下验证。
 
 ```sh
-image=SwordMan-macos-arm64.dmg
+image=SwordMan-v0.6.0-macos-arm64.dmg
 hdiutil verify "$image"
 codesign --verify --strict --verbose "$image"
 xcrun stapler validate "$image"
@@ -88,6 +90,6 @@ spctl --assess --type open --context context:primary-signature -vv "$image"
 | 公证认证失败 | 核对 Apple 账户、Team ID 和 App 专用密码。更改 Apple 账户主密码后，需重新生成 App 专用密码。 |
 | Apple 拒绝或超时 | 在 Actions 的签名步骤查看 DMG 的提交 ID 及 Apple 问题列表。超时不会撤销 Apple 已收到的提交。 |
 | 需要更新凭据 | 可重新运行配置脚本。若只更换 App 专用密码，运行 `gh secret set APPLE_APP_SPECIFIC_PASSWORD --repo Yangshifu1024/SwordMan --env macos-release`，在交互提示中输入。 |
-| 修复凭据后重新构建 | 在当前版本的 Actions 运行中选「Re-run failed jobs」。若中间文件已过期，重跑全部任务。旧的临时签名工作流不要重跑。 |
+| 修复凭据后重新构建 | 在 Actions 运行中选「Re-run failed jobs」。合并后的 macOS 任务会从编译开始重跑。重试旧标签仍沿用该标签原有的工作流。 |
 
 参考 [GitHub 的 Apple 证书导入说明](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)、[Apple 发行签名指南](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)、[磁盘映像打包指南](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution/)和[公证自动化指南](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)。

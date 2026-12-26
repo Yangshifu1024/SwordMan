@@ -1,0 +1,347 @@
+const PEER_BUFFER_DEFAULT: f32 = 0.075;
+const PEER_BUFFER_MIN: f32 = 0.060;
+const PEER_BUFFER_MAX: f32 = 0.200;
+const PEER_EXTRAPOLATE_MAX: f32 = 0.100;
+
+pub(crate) struct PeerClock {
+    initialized: bool,
+    est_tick: f64,
+    pub(crate) buffer_secs: f32,
+    target_buffer_secs: f32,
+    last_peer_arrival: Option<f64>,
+    intervals: std::collections::VecDeque<f32>,
+}
+
+impl Default for PeerClock {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            est_tick: 0.,
+            buffer_secs: PEER_BUFFER_DEFAULT,
+            target_buffer_secs: PEER_BUFFER_DEFAULT,
+            last_peer_arrival: None,
+            intervals: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+impl PeerClock {
+    fn observe(&mut self, tick: u64, now: f64, distinct_peer_step: bool, same_line: bool) {
+        if !self.initialized || !same_line || (tick as f64 - self.est_tick).abs() > 30. {
+            self.initialized = true;
+            self.est_tick = tick as f64;
+            self.last_peer_arrival = Some(now);
+            if !same_line {
+                self.intervals.clear();
+                self.buffer_secs = PEER_BUFFER_DEFAULT;
+                self.target_buffer_secs = PEER_BUFFER_DEFAULT;
+            }
+            return;
+        }
+        let drift = tick as f64 - self.est_tick;
+        self.est_tick += drift * if drift > 0. { 0.25 } else { 0.05 };
+        if distinct_peer_step {
+            if let Some(prev) = self.last_peer_arrival {
+                let dt = (now - prev) as f32;
+                if (0.015..=0.50).contains(&dt) {
+                    if self.intervals.len() == 32 {
+                        self.intervals.pop_front();
+                    }
+                    self.intervals.push_back(dt);
+                    if self.intervals.len() >= 4 {
+                        let mut sorted: Vec<f32> = self.intervals.iter().copied().collect();
+                        sorted.sort_unstable_by(f32::total_cmp);
+                        let p95 = sorted[(sorted.len() * 95).div_ceil(100) - 1];
+                        self.target_buffer_secs =
+                            (p95 * 1.15).clamp(PEER_BUFFER_MIN, PEER_BUFFER_MAX);
+                    }
+                }
+            }
+            self.last_peer_arrival = Some(now);
+        }
+    }
+
+    fn advance(&mut self, dt: f32) {
+        if !self.initialized {
+            return;
+        }
+        self.est_tick += f64::from(dt) * f64::from(game_core::TICK_HZ);
+        let rate = if self.target_buffer_secs > self.buffer_secs {
+            8.
+        } else {
+            1.5
+        };
+        self.buffer_secs +=
+            (self.target_buffer_secs - self.buffer_secs) * (1. - (-rate * dt).exp());
+        self.buffer_secs = self.buffer_secs.clamp(PEER_BUFFER_MIN, PEER_BUFFER_MAX);
+    }
+
+    pub(crate) fn render_tick(&self) -> f64 {
+        self.est_tick - f64::from(self.buffer_secs) * f64::from(game_core::TICK_HZ)
+    }
+}
+
+struct PeerSample {
+    tick: u64,
+    feet: Vec3,
+    velocity: Vec3,
+    yaw: f32,
+    stride: f32,
+    hero: Hero,
+}
+
+#[derive(Default)]
+pub(crate) struct PeerTimeline {
+    samples: std::collections::VecDeque<PeerSample>,
+    catchup_offset: Vec3,
+}
+
+impl PeerTimeline {
+    fn is_reused_block(&self, hero: &Hero) -> bool {
+        let Some(last) = self.samples.back() else {
+            return false;
+        };
+        last.hero.combat.life > 0
+            && hero.combat.life > 0
+            && (hero.combat.tick, hero.combat.stop, hero.placement)
+                == (
+                    last.hero.combat.tick,
+                    last.hero.combat.stop,
+                    last.hero.placement,
+                )
+    }
+
+    fn push(
+        &mut self,
+        tick: u64,
+        hero: Hero,
+        same_line: bool,
+        current_visible: Vec3,
+        render_tick: f64,
+    ) -> bool {
+        let feet = hero.feet(1.);
+        let reset = !same_line
+            || self.samples.back().is_some_and(|last| {
+                last.hero.placement != hero.placement
+                    || (last.hero.combat.life == 0 && hero.combat.life > 0)
+                    || last.feet.distance_squared(feet) > 36.
+            });
+        if reset {
+            self.samples.clear();
+            self.catchup_offset = Vec3::ZERO;
+        } else if self.is_reused_block(&hero)
+            || self.samples.back().is_some_and(|last| tick <= last.tick)
+        {
+            return false;
+        }
+        let was_extrapolating = self
+            .samples
+            .back()
+            .is_some_and(|last| render_tick > last.tick as f64);
+        self.samples.push_back(PeerSample {
+            tick,
+            feet,
+            velocity: hero.velocity,
+            yaw: hero.yaw,
+            stride: hero.stride,
+            hero,
+        });
+        while self.samples.len() > 2 && self.samples[1].tick as f64 <= render_tick {
+            self.samples.pop_front();
+        }
+        while self.samples.len() > 16 {
+            self.samples.pop_front();
+        }
+        if was_extrapolating
+            && let Some((_, raw_feet, ..)) = self.evaluate(render_tick)
+            && current_visible.distance_squared(raw_feet) < 2.25
+        {
+            self.catchup_offset = current_visible - raw_feet;
+        }
+        true
+    }
+
+    fn evaluate(&self, render_tick: f64) -> Option<(Hero, Vec3, f32, f32, Option<Vec2>)> {
+        let first = self.samples.front()?;
+        if render_tick <= first.tick as f64 {
+            return Some((
+                first.hero.clone(),
+                first.feet,
+                first.yaw,
+                first.stride,
+                None,
+            ));
+        }
+        for pair in self.samples.iter().zip(self.samples.iter().skip(1)) {
+            let (a, b) = pair;
+            if render_tick <= b.tick as f64 {
+                let span = (b.tick - a.tick).max(1) as f64;
+                let t = ((render_tick - a.tick as f64) / span).clamp(0., 1.) as f32;
+                let raw_feet = a.feet.lerp(b.feet, t);
+                let diff = b.yaw - a.yaw;
+                let yaw = a.yaw + diff.sin().atan2(diff.cos()) * t;
+                let stride = a.stride + (b.stride - a.stride) * t;
+                let flat_delta = (b.feet - a.feet).xz();
+                let moving_dir =
+                    (flat_delta.length_squared() > 4e-6).then(|| flat_delta.normalize());
+                let mut pose_hero = if t < 1. {
+                    a.hero.clone()
+                } else {
+                    b.hero.clone()
+                };
+                if let (Some(sa), Some(sb), Some(out_s)) = (
+                    &a.hero.combat.swing,
+                    &b.hero.combat.swing,
+                    &mut pose_hero.combat.swing,
+                ) && sa.started_at == sb.started_at
+                    && sa.kind == sb.kind
+                {
+                    let f =
+                        f32::from(sa.frame()) + (f32::from(sb.frame()) - f32::from(sa.frame())) * t;
+                    out_s.set_frame(f.round() as u8);
+                }
+                return Some((pose_hero, raw_feet, yaw, stride, moving_dir));
+            }
+        }
+        let last = self.samples.back()?;
+        let over_secs = (((render_tick - last.tick as f64) / f64::from(game_core::TICK_HZ)).max(0.)
+            as f32)
+            .min(PEER_EXTRAPOLATE_MAX);
+        let can_extrapolate =
+            last.hero.combat.life > 0 && last.hero.combat.stop == 0 && last.hero.recall.ticks == 0;
+        let raw_feet = if can_extrapolate {
+            if last.hero.grounded {
+                last.feet + vec3(last.velocity.x, 0., last.velocity.z) * over_secs
+            } else {
+                let mut p = last.feet
+                    + last.velocity * over_secs
+                    + Vec3::NEG_Y * (0.5 * 30. * over_secs * over_secs);
+                p.y = p.y.max(last.hero.support_y);
+                p
+            }
+        } else {
+            last.feet
+        };
+        let stride = last.stride
+            + if can_extrapolate {
+                last.velocity.xz().length() * over_secs
+            } else {
+                0.
+            };
+        let moving_dir = (can_extrapolate
+            && over_secs < PEER_EXTRAPOLATE_MAX
+            && last.velocity.xz().length_squared() > 0.02)
+            .then(|| last.velocity.xz().normalize());
+        Some((last.hero.clone(), raw_feet, last.yaw, stride, moving_dir))
+    }
+
+    fn sample_into(&mut self, out: &mut Hero, render_tick: f64, dt: f32) {
+        self.catchup_offset *= (-16. * dt).exp();
+        if self.catchup_offset.length_squared() < 1e-6 {
+            self.catchup_offset = Vec3::ZERO;
+        }
+        let Some((mut pose_hero, raw_feet, yaw, stride, moving_dir)) = self.evaluate(render_tick)
+        else {
+            return;
+        };
+        if let Some(first) = self.samples.front()
+            && render_tick <= first.tick as f64
+        {
+            self.catchup_offset = Vec3::ZERO;
+        }
+        pose_hero.yaw = yaw;
+        pose_hero.stride = stride;
+        pose_hero.set_remote_feet(raw_feet + self.catchup_offset, moving_dir);
+        *out = pose_hero;
+    }
+}
+
+fn animate(
+    time: Res<Time<Real>>,
+    mut net: ResMut<Network>,
+    pilot: Single<&crate::auto::Pilot, With<LocalPlayer>>,
+    mut local: Single<&mut Hero, With<LocalPlayer>>,
+    mut peers: Query<&mut Other>,
+) {
+    if net.epoch == 0 {
+        return;
+    }
+    let dt = time.delta_secs();
+    net.motion.advance(dt);
+    if net.predict && net.synced && !net.social.hosting && !pilot.enabled() {
+        local.decay_visual_offset(dt);
+    } else {
+        let [x, z] = net.previous.0;
+        let dir = vec2(x as f32, z as f32).normalize_or_zero();
+        local.animate_network(dt, Some(dir));
+    }
+    if net.peer_timeline {
+        net.peer_clock.advance(dt);
+        let render_tick = net.peer_clock.render_tick();
+        for mut peer in &mut peers {
+            let other = &mut *peer;
+            other.timeline.sample_into(&mut other.hero, render_tick, dt);
+        }
+    } else {
+        for mut peer in &mut peers {
+            peer.hero.animate_network(dt, None);
+        }
+    }
+}
+
+impl Network {
+    pub fn restock_pending(&self) -> bool {
+        self.refill.is_some() || self.waiting.is_some()
+    }
+    pub fn restock(&mut self, order: Order, gold: u64) {
+        self.refill = Some((order, gold));
+    }
+}
+
+impl Network {
+    fn ingest(&mut self, s: &Community, j: &Journal) {
+        if self.social.party.first() != s.party.first() {
+            self.logs[2].clear();
+            self.arrivals[2] = 0;
+        }
+        if self.social.roster.guild != s.roster.guild {
+            self.logs[4].clear();
+            self.arrivals[4] = 0;
+        }
+        let count = if s.serial < self.social.serial {
+            s.serial
+        } else {
+            s.serial - self.social.serial
+        };
+        for line in s.messages.iter().rev().take(count as usize).rev() {
+            let Some(channel) = ["〔附近", "〔世界", "〔队伍", "〔私聊", "〔公会"]
+                .iter()
+                .position(|tag| line.starts_with(tag))
+            else {
+                continue;
+            };
+            if channel == 2 && s.party.is_empty() {
+                continue;
+            }
+            self.logs[channel].push_back(line.clone());
+            self.arrivals[channel] += 1;
+        }
+        let count = if j.serial < self.seen_info {
+            j.serial
+        } else {
+            j.serial - self.seen_info
+        };
+        let newest = j.lines.iter().rev().take(count as usize);
+        self.arrivals[5] += newest.len() as u64;
+        self.logs[5].extend(newest.rev().cloned());
+        self.seen_info = j.serial;
+        for log in &mut self.logs {
+            while log.len() > 100 {
+                log.pop_front();
+            }
+        }
+    }
+    pub(crate) fn hosting_panel(&mut self) {
+        self.show_host = true;
+    }
+}

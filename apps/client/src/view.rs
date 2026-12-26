@@ -1,0 +1,563 @@
+use crate::{
+    character::LocalPlayer,
+    combat::Strike,
+    movement::{FLIP_TICKS, HALF_HEIGHT, Hero, JUMP_SPEED},
+    scene::Scene,
+    town::Visit,
+};
+use avian3d::prelude::SpatialQuery;
+use bevy::animation::AnimationTargetId;
+use bevy::{
+    asset::io::embedded::EmbeddedAssetRegistry,
+    camera::ScalingMode,
+    core_pipeline::tonemapping::Tonemapping,
+    light::{CascadeShadowConfigBuilder, NotShadowCaster},
+    prelude::*,
+    world_serialization::WorldInstanceReady,
+};
+use std::{f32::consts::FRAC_PI_2, path::Path};
+
+pub(crate) const MODEL: &str = crate::character::School::Swordsman.definition().model;
+
+/// Gameplay and startup systems must ignore offscreen views and their lights.
+#[derive(Component)]
+#[cfg_attr(
+    target_os = "macos",
+    derive(Clone, bevy::render::extract_component::ExtractComponent)
+)]
+#[cfg_attr(target_os = "macos", extract_app(bevy::render::RenderApp))]
+pub(crate) struct WorldCamera;
+
+#[derive(Component)]
+pub(crate) struct WorldSun;
+
+/// The orthographic frame determines apparent distance. Only the practice
+/// court uses a close-up, including when entered directly from the command line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CameraMode {
+    Explore,
+    Court,
+    TownMap,
+    FieldMap,
+}
+
+impl Visit {
+    pub(crate) fn camera_mode(&self) -> CameraMode {
+        match (self.scene, self.map) {
+            (Scene::Court(_), _) => CameraMode::Court,
+            (Scene::Trial(..), _) => CameraMode::Explore,
+            (Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque, true) => {
+                CameraMode::TownMap
+            }
+            (Scene::Field(_), true) => CameraMode::FieldMap,
+            (_, false) => CameraMode::Explore,
+        }
+    }
+}
+
+impl CameraMode {
+    pub(crate) fn pitch(self) -> f32 {
+        match self {
+            Self::Court => 39_f32.to_radians(),
+            Self::Explore => crate::town::PITCH,
+            Self::TownMap | Self::FieldMap => crate::town::OVERHEAD,
+        }
+    }
+    pub(crate) fn scale(self) -> ScalingMode {
+        let (min_width, min_height) = match self {
+            Self::Court => (10., 10.3),
+            Self::Explore => (15., 16.2),
+            Self::TownMap => (188., 144.),
+            Self::FieldMap => (245., 254.),
+        };
+        ScalingMode::AutoMin {
+            min_width,
+            min_height,
+        }
+    }
+}
+
+pub struct Presentation;
+impl Plugin for Presentation {
+    fn build(&self, app: &mut App) {
+        app.world()
+            .resource::<EmbeddedAssetRegistry>()
+            .insert_asset(
+                "assets/kestrel.glb".into(),
+                Path::new("swordman/kestrel.glb"),
+                &include_bytes!("../../../assets/kestrel.glb")[..],
+            );
+        app.init_resource::<SharedGraph>()
+            .insert_resource(GlobalAmbientLight {
+                brightness: 670.,
+                color: Color::srgb(0.86, 0.92, 1.),
+                ..default()
+            })
+            .add_systems(Startup, setup)
+            .add_systems(Update, (pose, follow, markers));
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct Kestrel(Handle<Gltf>);
+
+#[derive(Component)]
+pub(crate) struct Rig {
+    owner: Entity,
+    layers: [Layer; 2],
+}
+#[derive(Resource, Default)]
+struct SharedGraph(Option<(Handle<AnimationGraph>, [Layer; 2])>);
+#[derive(Clone)]
+struct Layer {
+    clips: std::sync::Arc<[AnimationNodeIndex]>,
+    weights: Vec<f32>,
+    current: usize,
+}
+
+#[derive(Component)]
+enum Marker {
+    Foot,
+    Landing,
+    AirStep,
+}
+
+pub(crate) fn remote(
+    cmd: &mut Commands,
+    assets: &AssetServer,
+    other: crate::multiplayer::Other,
+) -> Entity {
+    cmd.spawn((
+        Kestrel(assets.load(MODEL)),
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
+        Transform::from_translation(other.hero.display_feet(1.)),
+        other,
+    ))
+    .observe(bind)
+    .id()
+}
+
+fn setup(
+    mut cmd: Commands,
+    assets: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    cmd.spawn((
+        WorldCamera,
+        Camera3d::default(),
+        if cfg!(target_os = "macos") {
+            bevy::light::cluster::ClusterConfig::Single
+        } else {
+            default()
+        },
+        bevy::anti_alias::fxaa::Fxaa {
+            enabled: false,
+            ..default()
+        },
+        bevy::light::ShadowFilteringMethod::default(),
+        Tonemapping::Linear,
+        Projection::from(OrthographicProjection {
+            scaling_mode: CameraMode::Court.scale(),
+            ..OrthographicProjection::default_3d()
+        }),
+        Transform::from_rotation(Quat::from_rotation_x(-CameraMode::Court.pitch())),
+    ));
+    cmd.spawn((
+        WorldSun,
+        DirectionalLight {
+            illuminance: 5300.,
+            shadow_maps_enabled: true,
+            color: Color::srgb(1., 0.946, 0.878),
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            num_cascades: 1,
+            minimum_distance: 8.,
+            maximum_distance: 43.,
+            ..default()
+        }
+        .build(),
+        Transform::from_xyz(-5., 9., 4.).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    cmd.spawn((
+        Kestrel(assets.load(MODEL)),
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
+        Transform::default(),
+    ))
+    .observe(bind);
+
+    for (kind, mesh, color) in [
+        (
+            Marker::Foot,
+            Mesh::from(Circle::new(0.405)),
+            Color::srgba_u8(13, 30, 49, 113),
+        ),
+        (
+            Marker::Landing,
+            Mesh::from(Annulus::new(0.38, 0.425)),
+            Color::srgb_u8(138, 255, 242),
+        ),
+        (
+            Marker::AirStep,
+            Mesh::from(Annulus::new(0.43, 0.47)),
+            Color::srgb_u8(255, 230, 148),
+        ),
+    ] {
+        cmd.spawn((
+            kind,
+            Mesh3d(meshes.add(mesh)),
+            NotShadowCaster,
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: color,
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            })),
+            Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+        ));
+    }
+}
+
+fn bind(
+    event: On<WorldInstanceReady>,
+    mut cmd: Commands,
+    children: Query<&Children>,
+    roots: Query<(&Kestrel, Option<&crate::multiplayer::Other>)>,
+    (gltfs, mut graphs, mut cache): (
+        Res<Assets<Gltf>>,
+        ResMut<Assets<AnimationGraph>>,
+        ResMut<SharedGraph>,
+    ),
+    players: Query<(), With<AnimationPlayer>>,
+    joints: Query<(&Name, Option<&AnimationTargetId>)>,
+) {
+    let (root, other) = roots.get(event.entity).unwrap();
+    let model = gltfs.get(&root.0).unwrap();
+    let mut graph = AnimationGraph::new();
+    for id in children.iter_descendants(event.entity) {
+        let Ok((name, joint)) = joints.get(id) else {
+            continue;
+        };
+        crate::outfit::bind(&mut cmd, id, name.as_str());
+        if other.is_none()
+            && name.as_str() == crate::character::School::Swordsman.definition().mount.grip
+        {
+            cmd.entity(id).insert(crate::feedback::Grip);
+        }
+        if cache.0.is_none()
+            && let Some(joint) = joint
+        {
+            let legs = ["Thigh", "Shin", "Foot"]
+                .iter()
+                .any(|p| name.starts_with(p));
+            graph.add_target_to_mask_group(*joint, if legs { 0 } else { 1 });
+        }
+    }
+    // Run the legs independently while the arms swing. The two jump samples
+    // let the second takeoff blend from any point of the first jump.
+    let (handle, layers) = cache
+        .0
+        .get_or_insert_with(|| {
+            let layers = [1, 2].map(|mask| {
+                let clips: Vec<_> = ["Idle", "Run", "Jump", "Jump", "Land"]
+                    .into_iter()
+                    .chain(Strike::ALL.map(|k| k.data().clip))
+                    .chain(["Flip"])
+                    .map(|name| {
+                        graph.add_clip_with_mask(
+                            model.named_animations[name].clone(),
+                            mask,
+                            1.,
+                            graph.root,
+                        )
+                    })
+                    .collect();
+                let mut weights = vec![0.; clips.len()];
+                weights[0] = 1.;
+                Layer {
+                    clips: clips.into(),
+                    weights,
+                    current: 0,
+                }
+            });
+            (graphs.add(graph), layers)
+        })
+        .clone();
+    let player = children
+        .iter_descendants(event.entity)
+        .find(|&id| players.contains(id))
+        .expect("Kestrel animation root");
+    cmd.entity(player).insert((
+        AnimationGraphHandle(handle),
+        Rig {
+            layers,
+            owner: event.entity,
+        },
+    ));
+}
+
+fn pose(
+    progress: Single<&crate::progression::Progress, With<LocalPlayer>>,
+    hero: Single<&Hero, With<LocalPlayer>>,
+    fixed: Res<Time<Fixed>>,
+    time: Res<Time>,
+    mut models: Query<(&mut Transform, Option<&crate::multiplayer::Other>), With<Kestrel>>,
+    mut rigs: Query<(&mut Rig, &mut AnimationPlayer)>,
+) {
+    for (mut rig, mut player) in &mut rigs {
+        let Ok((mut model, remote)) = models.get_mut(rig.owner) else {
+            continue;
+        };
+        let (hero, progress) = remote.map_or((*hero, *progress), |o| (&o.hero, &o.progress));
+        let alpha = if hero.combat.stop > 0 {
+            1.
+        } else {
+            fixed.overstep_fraction()
+        };
+        let mut next = *model;
+        next.translation = hero.display_feet(alpha);
+        // A slight side-on guard keeps the blade visible when running along the view axis.
+        let guard_angle = if progress.school != crate::character::School::Swordsman {
+            0.
+        } else {
+            0.36 * hero.yaw.sin().powi(6)
+        };
+        let flip = hero.flip_at(alpha);
+        let attack = hero.visible_swing();
+        let dir = hero.combat.face;
+        let yaw = if let Some(a) = hero.combat.rain.as_ref().and_then(|r| r.action) {
+            (-a.dir.y).atan2(a.dir.x)
+        } else if attack.is_some() {
+            (-dir.y).atan2(dir.x)
+        } else {
+            hero.yaw - guard_angle
+        };
+        next.rotation = Quat::from_rotation_y(yaw);
+        if hero.combat.life == 0 {
+            next.rotation *= Quat::from_rotation_z(-1.32);
+        } else if let Some(frame) = flip {
+            // Rotate the entire rig (including both hands and the equipped sword)
+            // about the capsule centre. Local +X is forward, +Y is up.
+            let t = frame / f32::from(FLIP_TICKS);
+            let turn = -std::f32::consts::TAU * t * t * (3. - 2. * t);
+            let guard = guard_angle * (2. * t - 1.).powi(6);
+            let rotation = Quat::from_rotation_y(hero.yaw - guard) * Quat::from_rotation_z(turn);
+            let pivot = Vec3::Y * HALF_HEIGHT;
+            next.rotation = rotation;
+            next.translation += pivot - rotation * pivot;
+        }
+
+        model.set_if_neq(next);
+        let (clip, frame) = if hero.recall.ticks > 0 {
+            // Retain the two-handed guard from the rising sword's preparation.
+            // Ease into the pose, breathe, then raise the head on the final beat.
+            let t = (hero.recall.ticks - 1) as f32;
+            (
+                5 + Strike::Heavy as usize,
+                (t / 36.).clamp(0., 1.)
+                    * (3.35 + 0.33 * (t / 20.).sin() + 1.4 * ((t - 252.) / 48.).max(0.)),
+            )
+        } else if let Some(frame) = flip {
+            (5 + Strike::ALL.len(), frame)
+        } else if !hero.grounded {
+            let index = if hero.jumps() <= 1 { 3 } else { 2 };
+            (
+                index,
+                ((JUMP_SPEED - hero.vertical_speed()) * 2.).clamp(0., 36.),
+            )
+        } else if hero.landing > 0 {
+            (4, (7 - hero.landing) as f32)
+        } else if hero.running() {
+            (1, (hero.stride_at(alpha) * 60. / 5.) % 28.)
+        } else {
+            (0, (time.elapsed_secs() * 60.) % 144.)
+        };
+        for (idx, layer) in rig.layers.iter_mut().enumerate() {
+            let (clip, frame) = match attack {
+                Some(a)
+                    if idx == 0
+                        || a.kind.aerial()
+                        || a.diving()
+                        || hero.combat.lifted()
+                        || (hero.grounded
+                            && (!hero.running() || a.kind == Strike::Plunge && a.t <= 18)) =>
+                {
+                    if idx == 1 && a.kind == Strike::Rising && !a.has_hit() && a.t > 7 {
+                        (0, 0.)
+                    } else {
+                        let pose = if a.kind == Strike::Plunge && (14..=20).contains(&a.frame()) {
+                            let contact = 14. + progress.look() as f32 * 0.5;
+                            contact + (34. - contact) * a.frame().saturating_sub(17) as f32 / 3.
+                        } else {
+                            a.animation_frame()
+                        };
+                        (5 + a.kind as usize, pose)
+                    }
+                }
+                _ => (clip, frame),
+            };
+            let blend = if hero.combat.stop > 0 {
+                1.
+            } else {
+                1. - (-time.delta_secs() * if clip >= 4 { 65. } else { 26. }).exp()
+            };
+            let previous = std::mem::replace(&mut layer.current, clip);
+            let Layer { clips, weights, .. } = layer;
+            for (i, (&node, weight)) in clips.iter().zip(weights.iter_mut()).enumerate() {
+                // Inactive clips have already been stopped. Keep the exact
+                // residual weight for the next transition but avoid redundant
+                // AnimationPlayer hash table removals.
+                if i != clip && i != previous && *weight == 0. {
+                    continue;
+                }
+                let was_active = i == previous || *weight > 0.001;
+                *weight *= 1. - blend;
+                if i == clip {
+                    *weight += blend;
+                    player
+                        .play(node)
+                        .pause()
+                        .set_seek_time(frame / 60.)
+                        .set_weight(*weight);
+                } else if *weight > 0.001 {
+                    player.play(node).pause().set_weight(*weight);
+                } else if was_active {
+                    player.stop(node);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn follow(
+    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    fixed: Res<Time<Fixed>>,
+    time: Res<Time>,
+    mut camera: Single<&mut Transform, With<WorldCamera>>,
+    mut placement: Local<Option<u64>>,
+) {
+    let (hero, visit) = player.into_inner();
+    let pitch = visit.camera_mode().pitch();
+    camera.rotation = Quat::from_rotation_x(-pitch);
+    let offset = vec3(0., pitch.sin(), pitch.cos());
+    if visit.map {
+        camera.translation = (if let Scene::Field(r) = visit.scene {
+            r.origin() + vec3(0., 0., 120.)
+        } else {
+            visit.scene.origin() + vec3(4., 0., 3.)
+        }) + offset * 180.;
+        *placement = None;
+        return;
+    }
+    let feet = hero.display_feet(fixed.overstep_fraction());
+    let mut focus = feet;
+    if visit.in_town() {
+        // Ease north a little so the three storeys fit above the approaching hero.
+        let distance = (feet - visit.scene.origin()).xz().distance(vec2(0., -55.));
+        let t = ((20. - distance) / 15.).clamp(0., 1.);
+        focus.z -= 5.4 * t * t * (3. - 2. * t);
+    }
+    // Track terrain height, but only partly track the arc to keep the landing in view.
+    focus.y = 1.34 + hero.support_y.lerp(feet.y, 0.2);
+    let target = focus + offset * 25.;
+    if *placement != Some(hero.placement) {
+        camera.translation = target;
+        *placement = Some(hero.placement);
+    } else {
+        let dt = time.delta_secs();
+        let next = camera.translation.lerp(target, 1. - (-12. * dt).exp());
+        camera.translation =
+            next.with_y(camera.translation.y.lerp(target.y, 1. - (-6. * dt).exp()));
+    }
+}
+
+fn markers(
+    hero: Single<&Hero, With<LocalPlayer>>,
+    fixed: Res<Time<Fixed>>,
+    query: SpatialQuery,
+    mut marks: Query<(
+        &Marker,
+        &mut Transform,
+        &mut Visibility,
+        &MeshMaterial3d<StandardMaterial>,
+    )>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let feet = hero.display_feet(fixed.overstep_fraction());
+    let origin = feet + Vec3::Y * 0.12;
+    let floor = query
+        .cast_ray(origin, Dir3::NEG_Y, 12., false, &default())
+        .map(|hit| origin.y - hit.distance)
+        .unwrap_or(0.);
+    for (kind, mut transform, mut visibility, material) in &mut marks {
+        transform.translation = feet.with_y(floor + 0.032);
+        *visibility = Visibility::Visible;
+        match kind {
+            Marker::Foot => {}
+            Marker::Landing => {
+                transform.translation.y += 0.004;
+                if hero.grounded {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+            Marker::AirStep => {
+                if let Some((pos, age)) = hero.air_step_origin {
+                    let phase = age as f32 / 16.;
+                    transform.translation = pos + Vec3::Y * 0.05;
+                    transform.scale = Vec3::splat(0.75 + phase * 1.2);
+                    materials
+                        .get_mut(&material.0)
+                        .unwrap()
+                        .base_color
+                        .set_alpha(1. - phase);
+                } else {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+        }
+    }
+}
+
+// Count animated character roots inside the viewport. This does not test occlusion.
+pub(crate) fn measure_online(
+    mut net: ResMut<crate::multiplayer::Network>,
+    time: Res<Time<Real>>,
+    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    models: Query<&GlobalTransform, With<Kestrel>>,
+    rigs: Query<&Rig>,
+    mut samples: Local<Vec<(f64, usize)>>,
+    mut elapsed: Local<f64>,
+) {
+    let (cam, transform) = *camera;
+    let Some(size) = cam.logical_viewport_size() else {
+        return;
+    };
+    let visible = rigs
+        .iter()
+        .filter_map(|rig| models.get(rig.owner).ok())
+        .filter(|model| {
+            cam.world_to_viewport(transform, model.translation() + Vec3::Y)
+                .is_ok_and(|p| Rect::from_corners(Vec2::ZERO, size).contains(p))
+        })
+        .count();
+    let dt = time.delta_secs_f64();
+    samples.push((dt * 1000., visible));
+    *elapsed += dt;
+    if *elapsed >= 5. {
+        samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let n = samples.len();
+        let percentile = |p: usize| samples[(n * p).div_ceil(100) - 1].0;
+        eprintln!(
+            "online viewport={size} min_visible={} fps={:.2} frame_ms p50={:.2} p95={:.2} p99={:.2}",
+            samples.iter().map(|s| s.1).min().unwrap(),
+            n as f64 / *elapsed,
+            percentile(50),
+            percentile(95),
+            percentile(99)
+        );
+        net.report_motion();
+        samples.clear();
+        *elapsed = 0.;
+    }
+}

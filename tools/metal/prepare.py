@@ -20,7 +20,9 @@ HERE = ROOT / 'target/metal-probe'
 TARGET = HERE / 'objects'
 HAL = 'wgpu-hal-30.0.2'
 CHECKSUM = 'a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff'
-FILES = ['Cargo.toml', 'Cargo.lock', 'src', 'assets', 'docs/ui/qingmo-dawn.png']
+BASE_FILES = ['Cargo.toml', 'Cargo.lock', 'assets', 'docs/ui/qingmo-dawn.png']
+FILES = BASE_FILES + ['apps/client/Cargo.toml', 'apps/client/src', 'apps/server/Cargo.toml',
+                      'apps/server/src', 'crates']
 
 
 def replace_one(text, before, after):
@@ -101,8 +103,11 @@ def snapshot(stage, revision):
     rev = subprocess.check_output(
         ['git', 'rev-parse', '--verify', '--end-of-options', revision + '^{commit}'],
         cwd=ROOT, text=True).strip()
+    workspace = subprocess.check_output(
+        ['git', 'ls-tree', '--name-only', rev, 'apps/client/Cargo.toml'], cwd=ROOT)
+    files = FILES if workspace else BASE_FILES + ['src']
     archive = stage / 'source.tar'
-    subprocess.run(['git', 'archive', '--format=tar', '--output', archive, rev, '--', *FILES],
+    subprocess.run(['git', 'archive', '--format=tar', '--output', archive, rev, '--', *files],
                    cwd=ROOT, check=True)
     with tarfile.open(archive) as src:
         for member in src:
@@ -120,17 +125,20 @@ def snapshot(stage, revision):
 
 def prepare_app(app, backend):
     manifest = app / 'Cargo.toml'
-    if re.search(r'(?m)^\[(workspace|patch\.crates-io)\]', manifest.read_text()):
+    client = app / 'apps/client' if (app / 'apps/client').exists() else app
+    if re.search(r'(?m)^\[patch\.crates-io\]', manifest.read_text()):
         raise ValueError('check existing workspace or path patches before proceeding')
     with manifest.open('a') as file:
-        file.write('\n[workspace]\n\n[patch.crates-io]\nwgpu-hal = { path = "../'
+        if client == app:
+            file.write('\n[workspace]\n')
+        file.write('\n[patch.crates-io]\nwgpu-hal = { path = "../'
                    + backend.name + '" }\n')
     lock = app / 'Cargo.lock'
     header = '[[package]]\nname = "wgpu-hal"\nversion = "30.0.2"\n'
     registry = ('source = "registry+https://github.com/rust-lang/crates.io-index"\n'
                 f'checksum = "{CHECKSUM}"\n')
     lock.write_text(replace_one(lock.read_text(), header + registry, header))
-    capacity = app / 'src/capacity.rs'
+    capacity = client / 'src/capacity.rs'
     text = capacity.read_text()
     if 'mod metal_probe;' not in text:
         pattern = r'fn\s+start\s*\([^{}]*\)\s*\{\s*let\s+now\s*=\s*Instant::now\(\);'
@@ -141,7 +149,7 @@ def prepare_app(app, backend):
         capacity.write_text(text)
     elif 'metal_probe::boundary(r.tick, WARM, END);' not in text:
         raise ValueError('unrecognized capacity probe hooks')
-    helper = app / 'src/capacity/metal_probe.rs'
+    helper = client / 'src/capacity/metal_probe.rs'
     helper.parent.mkdir(exist_ok=True)
     shutil.copyfile(SOURCES / 'metal_probe.rs', helper)
     return publish(app, 'swordman')

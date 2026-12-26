@@ -1,0 +1,44 @@
+//! Recover only positive evidence from a v0.2.0 journal. Opening a chapter
+//! or accepting its letter is possible without visiting a single camp.
+use super::{City, Quest, Quests, Region};
+
+impl Quests {
+    pub(crate) fn visited_region(&self, region: Region) -> bool {
+        use Quest::*;
+        let progressed = |quest| {
+            self.claimed.contains(&quest) || self.active.get(&quest).is_some_and(|&n| n > 0)
+        };
+        match region {
+            Region::Chama => {
+                self.iron_down || self.rescued || progressed(Wolves) || progressed(Cargo)
+            }
+            // These maps did not exist in saves predating discovery.
+            Region::Frost
+            | Region::Lake
+            | Region::Mine
+            | Region::Ridge
+            | Region::Palace
+            | Region::Skyway
+            | Region::Stars
+            | Region::Tombs
+            | Region::Citadel
+            | Region::Empyrean => false,
+            Region::Pine => progressed(Pine),
+            Region::Reed => progressed(Reed),
+            Region::Gorge => progressed(Gorge),
+            Region::Canyon => progressed(Cart) || progressed(WaterMap),
+            Region::Dunes => progressed(Oasis),
+            Region::Sun => self.sun_defeated || progressed(Sluice) || progressed(Sun),
+        }
+    }
+
+    pub(crate) fn visited_chixia(&self) -> bool {
+        self.claimed.iter().any(|q| q.city() == City::Chixia)
+            || [Region::Canyon, Region::Dunes, Region::Sun]
+                .into_iter()
+                .any(|r| self.visited_region(r))
+    }
+}
+
+#[cfg(test)]
+mod tests;

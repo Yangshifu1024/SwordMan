@@ -50,6 +50,11 @@ class TestLeader(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('without focus', result.stderr)
 
+    def test_current_seventeen_regions(self):
+        result = self.report(self.trace(scenes=17))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('68 frames, slow entry/second/rest: 17/0/0', result.stdout)
+
     def test_reject_missing_scene(self):
         self.assertIn('twelve scenes', self.report(self.trace(scenes=11)).stderr)
 

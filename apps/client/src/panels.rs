@@ -1,0 +1,820 @@
+//! Local overlays consume their own keys before the fixed simulation samples input.
+mod dialogue;
+mod manual;
+mod model;
+pub(crate) mod model_preview;
+mod spin;
+pub(crate) use model::PreviewPart;
+pub(crate) mod paper;
+mod runes;
+mod sheets;
+mod trials;
+#[derive(Component)]
+pub(crate) struct ChallengeButton;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    character::{Character, LocalPlayer},
+    inventory::{Bag, Product},
+    movement::Hero,
+    progression::Progress,
+    quests::{Npc, Quests},
+    save::{Profile, Session},
+    services::{Customer, Dialogue, Effect, Order, snapshot},
+    settings::Menu,
+    town::Visit,
+};
+use bevy::{ecs::system::SystemParam, prelude::*};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
+    Character,
+    Skills,
+    Bag,
+    Training,
+    Tasks,
+    Trials,
+    Talk,
+}
+
+#[derive(Resource, Default)]
+pub struct Panels {
+    pub mark: Option<crate::scene::Region>,
+    page: Option<Page>,
+    closing: bool,
+    selected: usize,
+    form: manual::Selection,
+    inspect: Option<usize>,
+    clicked: Option<paper::Action>,
+    failed: bool,
+    status: String,
+    dialogue: Option<Dialogue>,
+    message: String,
+    headline: Option<&'static str>,
+    remaining: f32,
+}
+impl Panels {
+    fn show_skills(&mut self, p: &Progress) {
+        self.page = Some(Page::Skills);
+        self.form = manual::Selection::current(p);
+        self.dialogue = None;
+    }
+    fn close(&mut self) {
+        self.page = None;
+        self.closing = true;
+        self.dialogue = None;
+        self.inspect = None;
+    }
+    pub fn bag_open(&self) -> bool {
+        self.page == Some(Page::Bag)
+    }
+    pub fn blocks(&self) -> bool {
+        self.page.is_some() || self.closing
+    }
+    pub fn notify(&mut self, message: String) {
+        self.message = message;
+        self.headline = None;
+        self.remaining = 5.;
+    }
+}
+pub fn closed(panels: Option<Res<Panels>>) -> bool {
+    panels.is_none_or(|p| p.page.is_none())
+}
+
+pub fn install(app: &mut App) {
+    if app.is_plugin_added::<bevy::render::RenderPlugin>() {
+        model::install(app);
+    }
+    app.init_resource::<Panels>()
+        .init_resource::<spin::Spin>()
+        .add_systems(
+            PreUpdate,
+            (
+                pointer,
+                input,
+                spin::drag.run_if(crate::settings::menu_closed),
+            )
+                .chain()
+                .after(bevy::ui::UiSystems::Focus)
+                .after(bevy::input::InputSystems)
+                .after(crate::settings::MenuInput)
+                .run_if(not(resource_exists::<crate::loading::Loading>))
+                .run_if(not(resource_exists::<crate::login::Login>)),
+        )
+        .add_systems(Startup, paper::load)
+        .add_systems(Update, (notices, toast, draw).chain());
+}
+fn pointer(
+    mut panels: ResMut<Panels>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    challenge: Query<&bevy::ui::RelativeCursorPosition, With<ChallengeButton>>,
+    mut regions: Query<(
+        &paper::Action,
+        &bevy::ui::RelativeCursorPosition,
+        &mut BorderColor,
+    )>,
+) {
+    panels.clicked = None;
+    if panels.page.is_none()
+        && mouse.just_pressed(MouseButton::Left)
+        && challenge.iter().any(|p| p.cursor_over)
+    {
+        panels.clicked = Some(paper::Action::Key(KeyCode::KeyV));
+    }
+    for (&action, position, mut edge) in &mut regions {
+        edge.set_if_neq(BorderColor::all(
+            if position.cursor_over && mouse.pressed(MouseButton::Left) {
+                paper::JADE
+            } else if position.cursor_over {
+                paper::GOLD
+            } else {
+                Color::NONE
+            },
+        ));
+        if position.cursor_over && mouse.just_pressed(MouseButton::Left) {
+            panels.clicked = Some(action);
+        }
+    }
+}
+
+type Components<'a> = (
+    &'a mut Character,
+    &'a mut Hero,
+    &'a mut Visit,
+    &'a mut Progress,
+    &'a mut Bag,
+    &'a mut Quests,
+);
+#[allow(clippy::too_many_arguments)]
+pub fn input(
+    mut net: Option<ResMut<crate::multiplayer::Network>>,
+    mut panels: ResMut<Panels>,
+    menu: Res<Menu>,
+    (keys, controls): (
+        Res<ButtonInput<KeyCode>>,
+        Option<Res<crate::input::Controls>>,
+    ),
+    settings: Res<crate::settings::Settings>,
+    mut session: Option<ResMut<Session>>,
+    mut arenas: ResMut<crate::scene::Arenas>,
+    local: Single<Components, With<LocalPlayer>>,
+) {
+    let (mut c, mut h, mut v, mut p, mut b, mut q) = local.into_inner();
+    panels.closing = false;
+    if menu.blocks_game() || v.map {
+        return;
+    }
+    let active = panels.page;
+    use KeyCode::*;
+    use paper::Action;
+    // Local synthetic edges never enter the gameplay or menu key stream.
+    let clicked = panels.clicked.is_some();
+    let mut pointer_keys = ButtonInput::default();
+    let keys = if let Some(action) = panels.clicked.take() {
+        match action {
+            Action::Navigate(page) => {
+                if matches!(
+                    active,
+                    Some(Page::Character | Page::Skills | Page::Tasks | Page::Training | Page::Bag)
+                ) && matches!(
+                    page,
+                    Page::Character | Page::Skills | Page::Tasks | Page::Training | Page::Bag
+                ) && (page != Page::Training || h.combat.life > 0)
+                {
+                    panels.page = Some(page);
+                    panels.status.clear();
+                    panels.failed = false;
+                    panels.inspect = None;
+                    if page == Page::Skills {
+                        panels.show_skills(&p);
+                    }
+                }
+                return;
+            }
+            Action::Dismiss => pointer_keys.press(Escape),
+            Action::Key(k) => pointer_keys.press(k),
+            Action::Form(form) => {
+                panels.form = form;
+                return;
+            }
+            Action::Train(i) => {
+                panels.selected = i;
+                panels.status.clear();
+                return;
+            }
+            Action::Inspect(i) => {
+                panels.inspect = Some(i);
+                return;
+            }
+            Action::Quick => {
+                pointer_keys.press(ShiftLeft);
+                pointer_keys.press(settings.extra[0]);
+            }
+            Action::Option(i) | Action::Adjust(i) => {
+                if let Some(dialogue) = &mut panels.dialogue {
+                    dialogue.select(i);
+                }
+                pointer_keys.press(if matches!(action, Action::Adjust(_)) {
+                    ArrowRight
+                } else {
+                    Enter
+                });
+            }
+        }
+        &pointer_keys
+    } else {
+        &*keys
+    };
+    let shortcut = controls.as_ref().and_then(|c| c.shortcut);
+    let pressed = |idx: usize| {
+        keys.just_pressed(settings.extra[idx]) || shortcut == Some(settings.extra[idx])
+    };
+    let trial_key = keys.just_pressed(KeyV) && (clicked || !settings.bindings().any(|k| k == KeyV));
+    if active.is_none() {
+        if trial_key && v.in_town() && p.level == 200 && (session.is_some() || net.is_some()) {
+            panels.page = Some(Page::Trials);
+            panels.inspect = Some(v.home() as usize);
+        } else if pressed(10) {
+            panels.show_skills(&p);
+        } else if pressed(6) {
+            panels.page = Some(Page::Character)
+        } else if pressed(5) {
+            panels.page = Some(Page::Bag)
+        } else if pressed(7) && h.combat.life > 0 {
+            panels.page = Some(Page::Training)
+        } else if pressed(8) {
+            panels.page = Some(Page::Tasks)
+        } else if pressed(2)
+            && let Some(npc) = crate::residents::nearby(&h, &v)
+        {
+            let mut d = if npc == Npc::Boatman && !v.in_town() {
+                Dialogue::return_ferry()
+            } else {
+                Dialogue::new(npc)
+            };
+            d.sync_keys(&settings);
+            panels.dialogue = Some(d);
+            panels.page = Some(Page::Talk);
+            h.recall.ticks = 0;
+        }
+        if panels.page.is_some() {
+            panels.status.clear();
+            panels.failed = false;
+            v.reading = false;
+        }
+        return;
+    }
+    if active != Some(Page::Talk)
+        && (keys.just_pressed(Escape)
+            || active == Some(Page::Skills) && pressed(10)
+            || active == Some(Page::Bag) && pressed(5)
+            || matches!(active, Some(Page::Character | Page::Skills)) && pressed(6)
+            || active == Some(Page::Training) && pressed(7)
+            || active == Some(Page::Tasks) && pressed(8))
+    {
+        panels.close();
+        return;
+    }
+    let enter = keys.just_pressed(Enter);
+    if active == Some(Page::Trials) {
+        if trial_key {
+            panels.close();
+            return;
+        }
+        let i = panels.inspect.unwrap_or(0);
+        let t = crate::endgame::Trial::ALL[i];
+        if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
+            panels.inspect = Some((i + if keys.just_pressed(ArrowUp) { 5 } else { 1 }) % 6);
+            panels.status.clear();
+            return;
+        }
+        let start = enter || (t == crate::endgame::Trial::Tower && keys.just_pressed(KeyR));
+        if let Some(net) = net.as_deref_mut() {
+            use crate::multiplayer::{Challenge, Operation};
+            if keys.just_pressed(KeyG)
+                && !matches!(
+                    t,
+                    crate::endgame::Trial::Tower | crate::endgame::Trial::Wind
+                )
+            {
+                net.operations
+                    .push(Operation::Social(crate::multiplayer::Social::Propose(t)));
+                panels.close();
+                return;
+            }
+            let action = if start {
+                panels.close();
+                Challenge::Enter(t, enter)
+            } else if keys.just_pressed(KeyF) {
+                Challenge::Claim
+            } else if keys.any_just_pressed([KeyB, KeyC]) {
+                Challenge::Cycle(keys.just_pressed(KeyB))
+            } else {
+                return;
+            };
+            net.operations.push(Operation::Challenge(action));
+            return;
+        }
+        let Some(s) = session.as_deref_mut() else {
+            panels.close();
+            return;
+        };
+        if start {
+            let floor = if t == crate::endgame::Trial::Tower && enter {
+                s.ledger().resume()
+            } else {
+                1
+            };
+            match crate::endgame::enter(&mut v, &mut h, &p, &mut arenas, t, floor) {
+                Ok(()) => panels.close(),
+                Err(err) => panels.status = err,
+            }
+        } else if keys.any_just_pressed([KeyB, KeyC, KeyF]) {
+            let mut data = snapshot(&c, &h, &v, &p, &b, &q, Some(s));
+            let msg = if keys.just_pressed(KeyF) {
+                let got = data.endgame.claim(&mut data.bag);
+                if got == 0 {
+                    panels.status = "暂无待领材料，或行囊已满".into();
+                    return;
+                }
+                format!("已领取淬锋砂 × {got}")
+            } else {
+                data.endgame.cycle(keys.just_pressed(KeyB));
+                if &data.endgame == s.ledger() {
+                    panels.status = "尚未解锁，完成挑战后可穿戴".into();
+                    return;
+                }
+                "穿戴已保存".into()
+            };
+            match s.write(data) {
+                Ok(()) => {
+                    *b = s.snapshot().bag;
+                    panels.status = msg;
+                }
+                Err(err) => panels.status = err,
+            }
+        }
+        return;
+    }
+    if active == Some(Page::Character) && (enter || pressed(10)) {
+        panels.show_skills(&p);
+        return;
+    }
+    if active == Some(Page::Skills) {
+        if enter {
+            panels.page = Some(Page::Character);
+        } else {
+            panels.form.navigate(keys);
+        }
+        return;
+    }
+    if active == Some(Page::Tasks) {
+        let all = crate::quests::Quest::at(v.home());
+        if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
+            let focus = panels
+                .inspect
+                .or_else(|| all.iter().position(|&t| Some(t) == q.current_at(v.home())))
+                .unwrap_or(0);
+            let step = if keys.just_pressed(ArrowDown) {
+                1
+            } else {
+                all.len() - 1
+            };
+            panels.inspect = Some((focus + step) % all.len());
+        } else if enter {
+            if let Some(i) = panels.inspect {
+                q.follow(all[i]);
+            } else {
+                q.cycle_at(v.home());
+            }
+        }
+        return;
+    }
+    if !matches!(active, Some(Page::Training | Page::Talk)) {
+        return;
+    }
+    if active == Some(Page::Training) {
+        let delta = if keys.just_pressed(ArrowUp) {
+            -4
+        } else if keys.just_pressed(ArrowDown) {
+            4
+        } else if keys.just_pressed(ArrowLeft) {
+            -1
+        } else if keys.just_pressed(ArrowRight) {
+            1
+        } else {
+            0
+        };
+        if delta != 0 {
+            panels.selected = (panels.selected as i32 + delta).rem_euclid(16) as usize;
+            panels.status.clear();
+        }
+        if !enter {
+            return;
+        }
+    }
+    if active == Some(Page::Talk) {
+        let Some(d) = &panels.dialogue else { return };
+        if Some(d.npc) != crate::residents::nearby(&h, &v) {
+            panels.close();
+            return;
+        }
+        if keys.get_just_pressed().next().is_none() {
+            return;
+        }
+        panels.status.clear();
+    }
+    let mut customer = Customer {
+        character: &mut c,
+        hero: &mut h,
+        visit: &mut v,
+        progress: &mut p,
+        bag: &mut b,
+        quests: &mut q,
+    };
+    let mut execute = |customer: &mut Customer, order: Order, session: Option<&mut Session>| {
+        if let Some(net) = net.as_deref_mut() {
+            net.operations
+                .push(crate::multiplayer::Operation::Order(order));
+            return Ok(Effect::None);
+        }
+        let ticket = customer.prepare(session.as_deref(), order);
+        customer.execute(session, &mut arenas, &ticket)
+    };
+    let result = if active == Some(Page::Training) {
+        execute(
+            &mut customer,
+            Order::Train(panels.selected),
+            session.as_deref_mut(),
+        )
+    } else if let Some(d) = &mut panels.dialogue {
+        let profile = customer.snapshot(session.as_deref());
+        d.dispatch(keys, &profile, |order| {
+            execute(&mut customer, order, session.as_deref_mut())
+        })
+    } else {
+        return;
+    };
+    apply_effect(&mut panels, &c, &mut v, &p, result);
+}
+
+pub(crate) fn apply_effect(
+    panels: &mut Panels,
+    c: &Character,
+    v: &mut Visit,
+    p: &Progress,
+    result: Result<Effect, String>,
+) {
+    panels.failed = false;
+    match result {
+        Err(e) => {
+            panels.failed = true;
+            panels.status = e;
+        }
+        Ok(Effect::None) => {}
+        Ok(Effect::Close) => panels.close(),
+        Ok(Effect::Mark(r)) => {
+            panels.mark = Some(r);
+            panels.close();
+            v.map = true;
+        }
+        Ok(Effect::Skills) => panels.show_skills(p),
+        Ok(Effect::Save(msg)) => panels.status = msg,
+        Ok(Effect::CoachRide) => {
+            panels.close();
+            panels.mark = None;
+            panels.notify(format!(
+                "驿车抵达{}    归燕诀仍指向{}",
+                v.home().name(),
+                c.inn.destination().unwrap().0
+            ));
+        }
+        Ok(Effect::Ferry | Effect::SouthGate) => {
+            panels.close();
+            panels.notify(
+                if v.in_town() {
+                    "抵达青墨镇"
+                } else {
+                    "抵达白芦渡"
+                }
+                .into(),
+            );
+        }
+    }
+}
+fn notices(
+    mut panels: ResMut<Panels>,
+    local: Single<(&mut Hero, &mut crate::loot::Journal), With<LocalPlayer>>,
+) {
+    let (mut h, mut journal) = local.into_inner();
+    if let Some(text) = h.recall.notice.take() {
+        panels.notify(text.into());
+    }
+    let milestone = journal.milestone.take();
+    let rare = journal.rare.take();
+    if milestone.is_none() && rare.is_none() {
+        return;
+    }
+    let title = match &milestone {
+        Some(message) if message.contains('\n') => "武功进阶",
+        Some(_) => "修为精进",
+        None => "珍品入囊",
+    };
+    let mut message = milestone.unwrap_or_default();
+    if let Some(rare) = rare {
+        if !message.is_empty() {
+            message.push('\n');
+        }
+        message += &format!("拾获珍品   ·   {}", rare.name());
+    }
+    panels.notify(message);
+    panels.headline = Some(title);
+}
+
+const SEALS: [Product; 2] = [Product::FishSeal, Product::PineSeal];
+
+#[derive(Component)]
+struct Notice;
+#[derive(Component)]
+struct NoticeHeading;
+#[derive(Component)]
+struct NoticeBody;
+#[derive(Component)]
+struct Overlay;
+
+pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
+    cmd.spawn((
+        Overlay,
+        GlobalZIndex(31),
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba_u8(1, 13, 22, 168)),
+    ));
+    cmd.spawn((
+        Notice,
+        GlobalZIndex(29),
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            top: percent(14),
+            width: percent(100),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(|root| {
+        root.spawn((
+            NoticeHeading,
+            Node {
+                padding: UiRect::axes(px(12), px(8)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(paper::GOLD),
+            Text::default(),
+            TextFont::from_font_size(16.).with_font(font.clone()),
+            TextColor(paper::INK),
+            TextLayout::no_wrap(),
+            Pickable::IGNORE,
+        ));
+        root.spawn((
+            NoticeBody,
+            Node {
+                max_width: percent(76),
+                padding: UiRect::axes(px(18), px(9)),
+                border: UiRect::horizontal(px(2.)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba_u8(8, 34, 41, 240)),
+            BorderColor::all(paper::GOLD),
+            Text::default(),
+            TextFont::from_font_size(16.).with_font(font),
+            TextColor(paper::PAPER),
+            TextLayout::default().with_justify(Justify::Center),
+            Pickable::IGNORE,
+        ));
+    });
+}
+
+type NoticePart<T> = (With<T>, Without<NoticeHeading>);
+
+fn toast(
+    mut panels: ResMut<Panels>,
+    time: Res<Time>,
+    menu: Res<Menu>,
+    local: Single<(&Visit, &Hero), With<LocalPlayer>>,
+    root: Single<&mut Node, NoticePart<Notice>>,
+    heading: Single<(&mut Node, &mut Text), With<NoticeHeading>>,
+    body: Single<(&mut Text, &mut TextColor), NoticePart<NoticeBody>>,
+) {
+    let (local, hero) = local.into_inner();
+    // Reading a panel or the map should not consume a level-up notification.
+    let hidden = panels.page.is_some() || menu.blocks_game() || local.map;
+    if !hidden && panels.remaining > 0. {
+        panels.remaining = (panels.remaining - time.delta_secs()).max(0.);
+    }
+    let show = !hidden && panels.remaining > 0.;
+    let mut root = root.into_inner();
+    let display = if show { Display::Flex } else { Display::None };
+    if root.display != display {
+        root.display = display;
+    }
+    if !show {
+        return;
+    }
+    // Reserve the same space for both boss bars. A den discovery notice
+    // can remain on screen as the leader engages and the bar fades in.
+    let near_boss = if let crate::scene::Scene::Field(r) = local.scene {
+        let p = local.position(hero);
+        let close = |center: Vec2| center.distance_squared(p) < 26. * 26.;
+        close(crate::wild::sites::leader(r)) || r.boss_home().is_some_and(close)
+    } else {
+        false
+    };
+    let top = percent(if near_boss { 22. } else { 14. });
+    if root.top != top {
+        root.top = top;
+    }
+    let (mut node, mut title) = heading.into_inner();
+    let (mut text, mut color) = body.into_inner();
+    let display = if panels.headline.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    if let Some(s) = panels.headline
+        && title.0 != s
+    {
+        title.0 = s.into();
+    }
+    color.set_if_neq(TextColor(if panels.headline.is_some() {
+        paper::JADE
+    } else {
+        paper::PAPER
+    }));
+    if text.0 != panels.message {
+        text.0.clone_from(&panels.message);
+    }
+}
+
+// UI trees are only rebuilt on actual page changes. Keeping the tree intact
+// between interactions also keeps pointer hit-testing stable.
+#[derive(PartialEq)]
+struct Sheet {
+    page: Page,
+    profile: Profile,
+    scale: f32,
+    dialogue: Option<Dialogue>,
+    selected: usize,
+    form: manual::Selection,
+    inspect: Option<usize>,
+    status: String,
+    failed: bool,
+    settings: crate::settings::Settings,
+}
+
+type SheetPlayer<'a> = (
+    &'a Character,
+    &'a Progress,
+    &'a Hero,
+    &'a Bag,
+    &'a Quests,
+    &'a Visit,
+);
+
+#[derive(SystemParam)]
+pub(crate) struct SheetAssets<'w> {
+    ink: Res<'w, crate::hud::Ink>,
+    art: Res<'w, paper::Library>,
+    icons: Res<'w, crate::satchel::icons::Icons>,
+    skills: Res<'w, crate::hud::Emblems>,
+}
+
+impl SheetAssets<'_> {
+    pub(crate) fn canvas<'a, 'w>(
+        &'a self,
+        children: &'a mut ChildSpawnerCommands<'w>,
+        scale: f32,
+    ) -> paper::Canvas<'a, 'w> {
+        paper::Canvas {
+            children,
+            scale,
+            ink: &self.ink,
+            art: &self.art,
+            icons: &self.icons,
+            skills: &self.skills,
+        }
+    }
+}
+
+type SheetState<'w> = (
+    Res<'w, Panels>,
+    Res<'w, crate::settings::Settings>,
+    Option<Res<'w, Session>>,
+    Option<Res<'w, crate::multiplayer::Network>>,
+);
+
+fn draw(
+    mut cmd: Commands,
+    (panels, settings, session, net): SheetState,
+    window: Single<&Window>,
+    root: Single<(Entity, &mut Node), With<Overlay>>,
+    local: Single<SheetPlayer, With<LocalPlayer>>,
+    assets: SheetAssets,
+    mut last: Local<Option<Sheet>>,
+) {
+    let (entity, mut node) = root.into_inner();
+    let Some(page) = panels.page.filter(|&p| p != Page::Bag) else {
+        if last.take().is_some() {
+            node.display = Display::None;
+            cmd.entity(entity).despawn_children();
+        }
+        return;
+    };
+    let (c, p, h, b, q, v) = *local;
+    let size = window.resolution.size();
+    let tabs = matches!(
+        page,
+        Page::Character | Page::Skills | Page::Training | Page::Tasks
+    );
+    let scale = crate::hud::panel_scale(size, vec2(900., if tabs { 578. } else { 545. }));
+    if scale <= 0. {
+        return;
+    }
+    let mut profile = snapshot(c, h, v, p, b, q, session.as_deref());
+    if let Some(net) = &net {
+        profile.endgame = net.ledger.clone();
+    }
+    // Saving a defeated character requires a respawn. Show their actual HP here.
+    profile.life = h.combat.life;
+    let sheet = Sheet {
+        profile,
+        scale,
+        page,
+        dialogue: panels.dialogue.clone(),
+        selected: panels.selected,
+        form: panels.form,
+        inspect: panels.inspect,
+        status: panels.status.clone(),
+        failed: panels.failed,
+        settings: *settings,
+    };
+    if last.as_ref() == Some(&sheet) {
+        return;
+    }
+    node.display = Display::Flex;
+    cmd.entity(entity).despawn_children().with_children(|root| {
+        root.spawn(Node {
+            top: px(if tabs { 20. * scale } else { 0. }),
+            width: px(864. * scale),
+            height: px(500. * scale),
+            ..default()
+        })
+        .with_children(|children| {
+            let mut ui = assets.canvas(children, scale);
+            ui.base();
+            if tabs {
+                ui.navigation(page, &settings, sheet.profile.life > 0);
+            }
+            match page {
+                Page::Character => sheets::character(&mut ui, &sheet.profile),
+                Page::Training => sheets::training(
+                    &mut ui,
+                    &sheet.profile,
+                    sheet.selected,
+                    &sheet.status,
+                    sheet.failed,
+                ),
+                Page::Skills => manual::render(&mut ui, c, p, &settings, sheet.form),
+                Page::Trials => trials::render(
+                    &mut ui,
+                    &sheet.profile.endgame,
+                    net.is_some(),
+                    sheet.inspect.unwrap_or(0),
+                    &sheet.status,
+                ),
+                Page::Tasks => sheets::tasks(&mut ui, &sheet.profile, sheet.inspect),
+                Page::Talk => {
+                    if let Some(d) = &sheet.dialogue {
+                        dialogue::render(&mut ui, d, &sheet.profile, &sheet.status, sheet.failed);
+                    }
+                }
+                Page::Bag => unreachable!(),
+            }
+        });
+    });
+    *last = Some(sheet);
+}

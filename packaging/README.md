@@ -1,8 +1,21 @@
-# SwordMan 安装包
+# 青墨行（SwordMan）安装包
 
-[标签工作流](../.github/workflows/build-tag.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
+[客户端工作流](../.github/workflows/client.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release 和四个安装包的文件名。标签的数字部分须与工作区版本一致。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
 
-在仓库根目录执行对应平台的命令。下例使用与 [Cargo.toml](../Cargo.toml) 一致的版本号 `0.3.0`。打包只生成文件，不会执行安装。
+推送 `main` 或提交相关 PR 会执行检查。主分支还会[预热三端发布依赖](../docs/development.md#ci-缓存)，PR 与标签只读共享缓存。只有推送版本标签才会从标签源码构建安装包、签名公证 macOS 应用并发布 GitHub Release。最新正式版的四个附件就绪后自动[发布官网](../docs/development.md#官网发布)，候选版不会更新下载页。
+
+桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
+
+以 `v0.7.0` 为例，Actions 和 GitHub Release 使用相同文件名。候选版保留完整后缀，如 `SwordMan-v0.7.0-rc.1-macos-arm64.dmg`。
+
+| 平台 | 文件名 |
+| --- | --- |
+| Windows x64 | `SwordMan-v0.7.0-windows-x86_64-setup.exe` |
+| macOS Apple Silicon | `SwordMan-v0.7.0-macos-arm64.dmg` |
+| Linux DEB | `SwordMan-v0.7.0-linux-amd64.deb` |
+| Linux RPM | `SwordMan-v0.7.0-linux-x86_64.rpm` |
+
+在仓库根目录执行对应平台的命令。打包开发版时使用工作区 [Cargo.toml](../Cargo.toml) 的版本号。打包只生成文件，不会执行安装。
 
 ## Windows x64
 
@@ -10,77 +23,41 @@
 
 ```powershell
 ./packaging/windows/build.ps1
-& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /DVERSION=0.3.0 /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$').Matches[0].Groups[1].Value
+& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" "/DOUTPUT=SwordMan-v$version-windows-x86_64-setup.exe" packaging/windows/installer.nsi
 ```
 
 ## macOS Apple Silicon
 
-正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。工作流在单独的构建机上签名应用和 DMG，完成 DMG 的公证、票据装订和验证后才会发布。
+正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。macOS 任务在同一台机器上编译、签名、公证并验证 DMG。证书和 Apple 凭据仅在签名公证步骤注入。工作流在票据装订和验证通过后发布。
 
 以下命令供本地测试，使用临时签名，不向 Apple 提交公证。脚本使用 `iconutil` 生成图标，组装 `SwordMan.app` 并校验 arm64 架构。镜像内包含应用和指向 `/Applications` 的快捷方式。脚本优先用 `diskutil` 创建压缩只读 DMG，旧系统使用 `hdiutil`。
 
 ```sh
 cargo +stable build --release --locked --bin swordman
-PACKAGE_VERSION=0.3.0 bash packaging/macos/build.sh target/SwordMan-macos-arm64.dmg
-hdiutil verify target/SwordMan-macos-arm64.dmg
+export PACKAGE_VERSION=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
+image="target/SwordMan-v$PACKAGE_VERSION-macos-arm64.dmg"
+bash packaging/macos/build.sh "$image"
+hdiutil verify "$image"
 ```
 
 验收时打开 DMG，确认可以将应用拖到“应用程序”文件夹。推出映像后从复制出的应用启动，验证图标、版本号和启动预热。
 
 ## Linux x86_64 · DEB 和 RPM
 
-[Linux 工作流](../.github/workflows/linux.yml)在 Ubuntu 24.04 上编译一次，使用同一份可执行文件构建 DEB 和 RPM。也可以从 Actions 单独触发该工作流，无需 Apple 凭据，只向 Actions 上传这两个安装包，不创建 GitHub Release。
+[客户端工作流](../.github/workflows/client.yml) 的 `linux` 任务在 Ubuntu 24.04 上编译一次，使用同一份可执行文件构建 DEB 和 RPM。只有推送版本标签才会打包并上传安装文件。
 
 两个包都包含 `/usr/bin/swordman`、应用菜单入口和图标。DEB 面向 Ubuntu 24.04，RPM 面向 Fedora。安装 RPM 时，DNF 会按依赖安装 Noto Sans CJK 和 Noto Serif CJK 字体。编译依赖见 Linux 工作流。打包和检查还需安装 `desktop-file-utils`、`rpm`、`rpm2cpio`、`cpio` 和 `binutils`。
 
 ```sh
 cargo +stable build --release --locked --bin swordman
 desktop-file-validate packaging/linux/swordman.desktop
-PACKAGE_VERSION=0.3.0 bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
-PACKAGE_VERSION=0.3.0 bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
-dpkg-deb --contents target/SwordMan-linux-amd64.deb
-rpm -qpl target/SwordMan-linux-x86_64.rpm
-rpm -qpR target/SwordMan-linux-x86_64.rpm
+export PACKAGE_VERSION=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
+deb="target/SwordMan-v$PACKAGE_VERSION-linux-amd64.deb"
+rpm_file="target/SwordMan-v$PACKAGE_VERSION-linux-x86_64.rpm"
+bash packaging/linux/build.sh "$deb"
+bash packaging/linux/build.sh "$rpm_file"
+dpkg-deb --contents "$deb"
+rpm -qpl "$rpm_file"
+rpm -qpR "$rpm_file"
 ```
-
-## WebAssembly
-
-在 macOS 或 Linux 上使用 Rust stable、与 Cargo.lock 匹配的 wasm-bindgen CLI、zip 和 unzip。运行以下命令后访问 [本地游戏](http://127.0.0.1:8000/)。部署时解压 `target/SwordMan-web.zip`，让服务器以 `application/wasm` 提供 `.wasm`，建议开启 HTTP 压缩。
-
-```sh
-rustup target add --toolchain stable wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
-bash packaging/web/build.sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory target/web
-```
-
-打包脚本只编译游戏入口。改动平台相关代码时，可用以下命令同时检查 Web 游戏和测试代码。第二条命令会编译并链接测试用的 WASM 文件，跳过执行。
-
-```sh
-cargo +stable clippy --locked --target wasm32-unknown-unknown --all-targets --all-features -- -D warnings
-cargo +stable test --locked --release --target wasm32-unknown-unknown --no-run
-```
-
-浏览器回归时，使用临时浏览器配置创建角色。进入青墨镇后移动几步，等至少 3 秒让角色存档，再修改帧率上限并应用。刷新页面后继续游戏，核对角色名、位置和帧率设置。登录页出现时后台仍可能在预热。
-
-按 C 打开角色面板，拖动模型转一圈，检查斗笠、飘带、甲片和剑刃的明暗。Bevy 的 WebGL 2 渲染器每个视图只支持一盏方向光，预览相机所在的图层用两盏远距离点光源保留主光和轮廓光。可对照 [Chrome 低画质实机截图](../docs/world/screens/web-character.png)，画面为 Lv.200 剑客持破晓 +100 的待机姿势。
-
-[Web 工作流](../.github/workflows/web.yml) 也可从 Actions 单独触发，仅上传构建产物。升级 wasm-bindgen 时同步更新工作流中的 CLI 版本和 Linux 归档的 SHA-256。
-
-Web 字体取自 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)，使用 FontTools 固定字重 400，保留汉字、拉丁字母和常用标点符号。字体嵌入 WASM，压缩包附带 [SIL Open Font License](web/OFL.txt)。
-
-## 图标
-
-[1024 像素 PNG 主图](../assets/icon.png) 采用[美术规范](../docs/art-style-guide.md)中隼的斗笠、红巾与破晓的冰蓝刃口。macOS 打包时直接读取主图。修改主图后，可在装有 Node.js 的 macOS 上重新生成 Windows 多尺寸图标和 Linux 桌面图标。
-
-```sh
-npx --yes png-to-ico@3.0.2 assets/icon.png > packaging/windows/SwordMan.ico
-sips -Z 512 assets/icon.png --out packaging/linux/swordman.png
-```
-
-<details>
-<summary>内置 ImageGen 的原始提示词</summary>
-
-Design the single finished square desktop game icon for SwordMan, an original Chinese wuxia game. No lettering. A striking close-up emblem of its masked wandering swordsman facing right in 3/4 view. His VERY wide angular upturned Chinese conical reed hat in dark peacock teal with a brilliant warm gold rim casts a deep ink shadow over a black half-mask. A single narrow light eye visible. A bold vermilion red scarf billows to the left in one sharp sweeping ribbon, teal overlapping shoulder plates, a broad diagonal shard of icy blue steel greatsword with a dark spine and near-white bevel rises in the lower right foreground. Golden round rising sun behind the hat on a deep midnight indigo background. Hero fills the square. Readable silhouette even at 32px. Crisp stylized low-poly faceted game key art, large graphic planes of flat color, strong directional light, minimal details, graphic negative shapes, intentional hard corners and clean edges. Palette #1D1D36 #0D5263 #098F94 #FF371C #FFAB33 #DDFFFF. Keep an elegant focal point and clear separation. Full bleed edge to edge square artwork, no border, no text, no watermark, no mockup, no badge frame, no margins, no rounded corners, no backdrop outside the artwork.
-
-</details>

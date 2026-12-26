@@ -1,0 +1,270 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Claim(Quest),
+    Bind,
+    Rest,
+    Skills,
+    Respec,
+    Enhance,
+    Preview,
+    Buy(Product),
+    Sell,
+    Mark(Region),
+    Ferry,
+    Rescue,
+    SouthGate,
+    CoachRide(coach::Ride),
+    Talk,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Dialogue {
+    pub npc: Npc,
+    returning: bool,
+    selected: usize,
+    detail: Option<Action>,
+    quantity: usize,
+    row: usize,
+    selling: Vec<Item>,
+    medicine: KeyCode,
+    medicine_label: String,
+    // Freeze the displayed terms until confirmed, including a "max" order.
+    quote: Quote,
+}
+
+impl Dialogue {
+    pub fn new(npc: Npc) -> Self {
+        Self {
+            npc,
+            returning: false,
+            selected: 0,
+            detail: None,
+            quantity: 0,
+            row: 0,
+            selling: Vec::new(),
+            medicine: KeyCode::KeyQ,
+            medicine_label: "Q".into(),
+            quote: Quote::default(),
+        }
+    }
+
+    pub fn return_ferry() -> Self {
+        Self {
+            returning: true,
+            ..Self::new(Npc::Boatman)
+        }
+    }
+
+    pub fn sync_keys(&mut self, settings: &Settings) {
+        self.medicine = settings.extra[0];
+        self.medicine_label = settings.key_label(8);
+        if self.medicine_conflicts() {
+            self.medicine_label.insert_str(0, "Shift + ");
+        }
+    }
+
+    fn medicine_conflicts(&self) -> bool {
+        use KeyCode::*;
+        matches!(
+            self.medicine,
+            Enter | ArrowLeft | ArrowRight | ArrowUp | ArrowDown
+        )
+    }
+
+    fn menu(&self, p: &Profile) -> Vec<Action> {
+        use Action::*;
+        use Region::*;
+        if self.returning {
+            return vec![Ferry];
+        }
+        let mut options = Vec::with_capacity(6);
+        let home = p.city == crate::scene::City::Qingmo;
+        options.extend(p.quests.deliveries_at(p.city, self.npc).map(Claim));
+        match self.npc {
+            Npc::Inn => options.extend([Bind, Rest]),
+            Npc::Clerk => {
+                options.extend(coach::Ride::available(p).map(CoachRide));
+                if home {
+                    let regions = match p.progress.level {
+                        0..=11 => [Chama, Pine],
+                        12..=14 => [Pine, Chama],
+                        15..=29 => [Pine, Reed],
+                        30..=35 => [Reed, Gorge],
+                        _ => [Gorge, Reed],
+                    };
+                    options.extend(regions.map(Mark));
+                } else {
+                    options.extend(p.city.scene().gates().map(Mark));
+                }
+            }
+            Npc::Keeper | Npc::Granny => {}
+            Npc::Coach => options.extend([Skills, Respec]),
+            Npc::Smith => options.extend([Enhance, Preview]),
+            Npc::Ink | Npc::Boatman if !home => {}
+            Npc::Ink => options.push(Mark(Pine)),
+            Npc::Herbalist => {}
+            Npc::Trader => options.push(Sell),
+            Npc::Boatman => options.push(Ferry),
+            Npc::Driver => options.push(if p.quests.rescued() {
+                SouthGate
+            } else {
+                Rescue
+            }),
+        }
+        options.extend(
+            transaction::stock(self.npc, p.city.scene())
+                .iter()
+                .copied()
+                .filter(|product| *product != Product::PineSeal || p.quests.pine_unlocked())
+                .map(Buy),
+        );
+        options.push(Talk);
+        options
+    }
+
+    // Pointer selection shares the same key-driven validation as the keyboard.
+    // Quantities use the preceding index so the forwarded right arrow selects
+    // the clicked value and refreshes the frozen quote exactly once.
+    pub fn select(&mut self, index: usize) {
+        match self.detail {
+            None => self.selected = index,
+            Some(Action::Buy(product)) if !product.cosmetic() => {
+                self.quantity = (index % 3 + 2) % 3
+            }
+            Some(Action::Sell) => self.row = index % Item::JUNK.len(),
+            _ => {}
+        }
+    }
+
+    fn order_size(&self, p: &Profile, product: Product) -> u32 {
+        match self.quantity {
+            0 => 1,
+            1 => 10,
+            _ => p.bag.max_buy(product, p.quests.pine_unlocked()),
+        }
+    }
+
+    pub(crate) fn dispatch(
+        &mut self,
+        keys: &ButtonInput<KeyCode>,
+        staged: &Profile,
+        confirm_order: impl FnOnce(Order) -> Result<Effect, String>,
+    ) -> Result<Effect, String> {
+        use Action::*;
+        use KeyCode::*;
+        if keys.just_pressed(Escape) {
+            return Ok(if self.detail.take().is_some() {
+                Effect::None
+            } else {
+                Effect::Close
+            });
+        }
+        let vertical = axis(keys, ArrowUp, ArrowDown);
+        let horizontal = axis(keys, ArrowLeft, ArrowRight);
+        let confirm = keys.just_pressed(Enter);
+        let quick = keys.just_pressed(self.medicine)
+            && (!self.medicine_conflicts() || keys.any_pressed([ShiftLeft, ShiftRight]));
+        if !confirm && !quick && horizontal == 0 && vertical == 0 {
+            return Ok(Effect::None);
+        }
+        let menu = self.menu(staged);
+        let Some(action) = self.detail else {
+            self.selected = wrap(self.selected, vertical, menu.len());
+            if !confirm || vertical != 0 {
+                return Ok(Effect::None);
+            }
+            let action = menu[self.selected];
+            match action {
+                Mark(r) => return Ok(Effect::Mark(r)),
+                Skills => return Ok(Effect::Skills),
+                Respec if staged.progress.spent() == 0 => return Err("尚未分配气功点".into()),
+                Buy(product) if staged.bag.unlocked.contains(&product) => {
+                    return Err("已拥有这款装饰".into());
+                }
+                _ => {}
+            }
+            self.detail = Some(action);
+            self.quantity = 0;
+            self.row = 0;
+            self.selling = Item::JUNK
+                .into_iter()
+                .filter(|i| !staged.bag.locked.contains(i) && staged.bag.count(*i) > 0)
+                .collect();
+            self.quote = self.terms(action, staged);
+            return Ok(Effect::None);
+        };
+
+        if !menu.contains(&action) {
+            self.detail = None;
+            return Err("服务有变，请重新选择".into());
+        }
+        if quick
+            && let Buy(product) = action
+            && matches!(product.contents(), [(_, 1)])
+        {
+            return confirm_order(Order::Quick(product));
+        }
+        if vertical != 0 || horizontal != 0 {
+            match action {
+                Buy(product) if !product.cosmetic() => {
+                    self.quantity = wrap(self.quantity, horizontal, 3)
+                }
+                Sell => {
+                    self.row = wrap(self.row, vertical, Item::JUNK.len());
+                    let item = Item::JUNK[self.row];
+                    if horizontal != 0
+                        && !staged.bag.locked.contains(&item)
+                        && staged.bag.count(item) > 0
+                    {
+                        if self.selling.contains(&item) {
+                            self.selling.retain(|&i| i != item);
+                        } else {
+                            self.selling.push(item);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            self.quote = self.terms(action, staged);
+            return Ok(Effect::None);
+        }
+
+        if !confirm {
+            return Ok(Effect::None);
+        }
+        let current = self.terms(action, staged);
+        if self.quote != current {
+            self.quote = current;
+            return Err("报价已更新，请再次确认".into());
+        }
+        let order = match action {
+            Claim(q) => Order::Claim(q),
+            Bind => Order::Bind,
+            Rest => Order::Rest,
+            Respec => Order::Respec,
+            Enhance => Order::Enhance,
+            Buy(product) => Order::Buy(product, self.order_size(staged, product)),
+            Sell => Order::Sell(self.selling.clone()),
+            Ferry => Order::Ferry,
+            Rescue => Order::Rescue,
+            CoachRide(ride) => Order::CoachRide(ride.to),
+            SouthGate => Order::SouthGate,
+            Talk | Preview => {
+                self.detail = None;
+                return Ok(Effect::None);
+            }
+            Mark(_) | Skills => unreachable!("immediate actions never open a detail page"),
+        };
+        let result = confirm_order(order)?;
+        self.detail = None;
+        Ok(result)
+    }
+}
+
+fn axis(keys: &ButtonInput<KeyCode>, negative: KeyCode, positive: KeyCode) -> isize {
+    isize::from(keys.just_pressed(positive)) - isize::from(keys.just_pressed(negative))
+}
+
+fn wrap(value: usize, delta: isize, count: usize) -> usize {
+    (value as isize + delta).rem_euclid(count as isize) as usize
+}

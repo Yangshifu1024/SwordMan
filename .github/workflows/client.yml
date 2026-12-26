@@ -1,0 +1,459 @@
+name: Build SwordMan client
+run-name: Build SwordMan client ${{ github.ref_name }}
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - apps/client/**
+      - crates/**
+      - assets/**
+      - packaging/**
+      - .github/scripts/**
+      - .github/workflows/client.yml
+      - .github/actions/**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+  # Only tag builds package installers. Keep the full tag, including any RC suffix.
+  WINDOWS_PACKAGE: SwordMan-${{ github.ref_name }}-windows-x86_64-setup.exe
+  MACOS_PACKAGE: SwordMan-${{ github.ref_name }}-macos-arm64.dmg
+  DEB_PACKAGE: SwordMan-${{ github.ref_name }}-linux-amd64.deb
+  RPM_PACKAGE: SwordMan-${{ github.ref_name }}-linux-x86_64.rpm
+
+jobs:
+  version:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      number: ${{ steps.tag.outputs.number }}
+      origin: ${{ steps.endpoint.outputs.origin }}
+      run: ${{ steps.dedup.outputs.run }}
+    steps:
+      - name: Deduplicate branch and release tag runs
+        id: dedup
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" != "tag" ]]; then
+            matched=$(git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*.*.*' | awk -v sha="$GITHUB_SHA" '
+              $1 == sha {
+                ref = $2
+                sub(/^refs\/tags\//, "", ref)
+                sub(/\^\{\}$/, "", ref)
+                if (ref ~ /^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$/) print ref
+              }
+            ' | head -n 1)
+            if [[ -n "$matched" ]]; then
+              echo "Commit $GITHUB_SHA already has release tag $matched; skipping branch CI."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=30" \
+              --jq '.workflow_runs[] | select(.name == env.GITHUB_WORKFLOW and .id != (env.GITHUB_RUN_ID | tonumber) and .head_branch == "main" and .status != "completed") | .id')
+            for id in $ids; do
+              echo "Cancelling superseded main CI run $id for commit $GITHUB_SHA"
+              gh run cancel "$id" -R "$GITHUB_REPOSITORY" || true
+            done
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.dedup.outputs.run == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: tag
+        if: steps.dedup.outputs.run == 'true'
+        shell: bash
+        run: |
+          number=$(sed -n 's/^version = "\([0-9]\+\.[0-9]\+\.[0-9]\+\)"$/\1/p' Cargo.toml | head -n 1)
+          if [[ -z "$number" ]]; then
+            echo "::error::Failed to read numeric workspace version from Cargo.toml"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ || "${BASH_REMATCH[1]}" != "$number" ]]; then
+              echo "::error::Expected a release tag matching workspace version $number"
+              exit 1
+            fi
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Validate native server address and port
+        if: steps.dedup.outputs.run == 'true'
+        id: endpoint
+        env:
+          SWORDMAN_SERVER_HOST: ${{ vars.SWORDMAN_SERVER_HOST }}
+          SWORDMAN_SERVER_PORT: ${{ vars.SWORDMAN_SERVER_PORT }}
+        run: node .github/scripts/server-origin.mjs
+
+  test:
+    name: Test client and shared simulation
+    needs: version
+    if: needs.version.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config libasound2-dev libudev-dev libx11-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: ./.github/actions/rust-cache
+        id: cache
+        with:
+          profile: client-test
+
+      - name: Lint and test client
+        shell: bash
+        run: |
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p game-core -p protocol -p swordman-simulation 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p client --lib 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: login:: native_online:: tests::endgame tests::instances 2>&1 | tee -a "$BUILD_LOG"
+
+      - uses: ./.github/actions/save-rust-cache
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.hit != 'true'
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
+
+  windows-check:
+    name: Check Windows x64 build
+    if: needs.version.outputs.run == 'true' && (github.event_name != 'push' || github.ref_type != 'tag')
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'Rust installation failed' }
+      - uses: ./.github/actions/rust-cache
+        id: cache
+        with:
+          profile: client-check
+
+      - name: Check Windows binary
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+        shell: bash
+        run: cargo +stable check --locked -p client --bin swordman 2>&1 | tee "$BUILD_LOG"
+
+      - uses: ./.github/actions/save-rust-cache
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.hit != 'true'
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
+
+  windows:
+    name: Build Windows x64 installer
+    if: needs.version.outputs.run == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'Rust installation failed' }
+      - uses: ./.github/actions/rust-cache
+        id: cache
+        with:
+          profile: client-release
+
+      - name: Build Windows binary with icon
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+        run: |
+          ./packaging/windows/build.ps1 2>&1 | Tee-Object -FilePath $env:BUILD_LOG
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build Windows installer
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" "/DOUTPUT=$env:WINDOWS_PACKAGE" packaging/windows/installer.nsi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/${{ env.WINDOWS_PACKAGE }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
+
+  linux:
+    name: Build Linux x86_64 DEB and RPM
+    if: needs.version.outputs.run == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ pkg-config desktop-file-utils libasound2-dev libudev-dev libx11-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 rpm rpm2cpio cpio binutils
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+      - uses: ./.github/actions/rust-cache
+        id: cache
+        with:
+          profile: client-release
+
+      - name: Build Linux binary
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+        shell: bash
+        run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
+
+      - name: Package and verify both installers
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          desktop-file-validate packaging/linux/swordman.desktop
+          bash packaging/linux/build.sh "target/$DEB_PACKAGE"
+          bash packaging/linux/build.sh "target/$RPM_PACKAGE"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/${{ env.DEB_PACKAGE }}
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/${{ env.RPM_PACKAGE }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
+
+  macos-check:
+    name: Check macOS arm64 build
+    if: needs.version.outputs.run == 'true' && (github.event_name != 'push' || github.ref_type != 'tag')
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+      - uses: ./.github/actions/rust-cache
+        id: cache
+        with:
+          profile: client-check
+
+      - name: Check macOS binary
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+        shell: bash
+        run: cargo +stable check --locked -p client --bin swordman 2>&1 | tee "$BUILD_LOG"
+
+      - uses: ./.github/actions/save-rust-cache
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.hit != 'true'
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
+
+  macos:
+    name: Build, sign and notarize macOS arm64
+    if: needs.version.outputs.run == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: version
+    runs-on: macos-latest
+    environment: macos-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+      - uses: ./.github/actions/rust-cache
+        id: cache
+        with:
+          profile: client-release
+
+      - name: Build macOS binary
+        env:
+          SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
+        shell: bash
+        run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
+
+      # Keep credentials scoped to this step. Compilation and signing share a runner.
+      - name: Sign, notarize and verify the macOS disk image
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.number }}
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: bash packaging/macos/release.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: target/${{ env.MACOS_PACKAGE }}
+          archive: false
+          if-no-files-found: error
+
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [test, windows, linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: SwordMan-${{ github.ref_name }}-*
+          path: dist
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Publish desktop installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          current=$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::error::Release tag moved during this build"
+            exit 1
+          fi
+          assets=(
+            "dist/$WINDOWS_PACKAGE"
+            "dist/$DEB_PACKAGE"
+            "dist/$RPM_PACKAGE"
+            "dist/$MACOS_PACKAGE"
+          )
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "::error::Missing or empty release asset: $asset"
+              exit 1
+            fi
+          done
+
+          if draft=$(gh release view --json isDraft --jq .isDraft -- "$GITHUB_REF_NAME"); then
+            gh release upload --clobber -- "$GITHUB_REF_NAME" "${assets[@]}"
+            if [[ "$draft" == true ]]; then
+              gh release edit --draft=false -- "$GITHUB_REF_NAME"
+            fi
+          else
+            title="SwordMan $GITHUB_REF_NAME"
+            notes="docs/releases/$GITHUB_REF_NAME.md"
+            flags=(--generate-notes)
+            if [[ -s "$notes" ]]; then
+              heading=$(head -n 1 "$notes")
+              if [[ "$heading" == "# "*" $GITHUB_REF_NAME" ]]; then
+                name=${heading#\# }
+                name=${name% "$GITHUB_REF_NAME"}
+                title="《${name// · /·}》$GITHUB_REF_NAME"
+              fi
+              flags=(--notes-file "$notes")
+            fi
+            gh release create --verify-tag "${flags[@]}" --title "$title" \
+              -- "$GITHUB_REF_NAME" "${assets[@]}"
+          fi
+
+  pages:
+    name: Publish the official website
+    needs: release
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+    permissions:
+      contents: write
+      pages: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      tag: ${{ github.ref_name }}

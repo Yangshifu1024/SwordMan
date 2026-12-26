@@ -1,0 +1,167 @@
+//! Moonchaser. Timing is in 60 Hz steps and distances in metres.
+use super::{Weapon, definition::*};
+use crate::combat::{
+    COOLDOWN,
+    Strike::{self, *},
+};
+pub(super) static BOW: WeaponDef = WeaponDef {
+    kind: WeaponKind::Longbow,
+    name: "逐月",
+    equip: Weapon::Moonchaser,
+};
+
+pub(super) static SCHOOL: SchoolDef = SchoolDef {
+    enabled: true,
+    name: "弓手",
+    manual: "逐月弓诀",
+    scripture: "望舒经",
+    model: "embedded://swordman/kestrel.glb",
+    mount: Mount {
+        grip: "BowGrip",
+        weapon: "Longbow",
+        tip: "Nock",
+    },
+    weapons: &[WeaponKind::Longbow],
+    starter: &BOW,
+    slots: [Volley, Pierce, Retreat],
+    chapters: ["外功", "内功", "身法", "弓术"],
+    qigong: [
+        "强弓",
+        "破甲劲",
+        "凝神诀",
+        "贯虹劲",
+        "培元功",
+        "铁布衫",
+        "回春诀",
+        "长生诀",
+        "踏雪无痕",
+        "移形换影",
+        "燕子三抄水",
+        "流星赶月",
+        "鹰眼",
+        "疾弦",
+        "满弓",
+        "百步穿杨",
+    ],
+    traits: [
+        "攻击力",
+        "忽视护体",
+        "会心概率",
+        "会心伤害",
+        "气血上限",
+        "护体",
+        "击杀回血",
+        "药品效果",
+        "移动速度",
+        "闪避概率",
+        "空中机动",
+        "退燕距离与伤害",
+        "连珠与贯云射程",
+        "连珠速度",
+        "满弦伤害",
+        "远射增伤",
+    ],
+    growth: Growth {
+        life: 80,
+        life_per_level: 10,
+        life_quadratic: 1,
+        life_divisor: 5,
+        attack: 25,
+        attack_per_level: 5,
+        attack_per_enhancement: 5,
+        attack_divisor: 2,
+        defense: 3,
+        defense_divisor: 10,
+        defense_growth: 9,
+        crit: 0.09,
+        crit_damage: 1.6,
+        dodge: 0.06,
+        speed: 5.94,
+        look_interval: 5,
+        glow_interval: 5,
+    },
+    training: Training {
+        attack: 5,
+        penetration: 0.02,
+        crit: 0.012,
+        crit_damage: 0.042,
+        life_percent: 2,
+        defense: 2,
+        regen: 1,
+        healing: 0.02,
+        speed: 0.01,
+        dodge: 0.01,
+        air: 0.008,
+        dash: 0.005,
+        reach: 0.01,
+        attack_speed: 0.01,
+        wave: 0.01,
+        chain_bonus: 0.,
+    },
+    combo: None,
+};
+const fn grade(name: &'static str, effect: &'static str, reach: f32, retreat: f32) -> Grade {
+    Grade {
+        name,
+        effect,
+        degrees: 360.,
+        range: Range::Arrow { reach, retreat },
+    }
+}
+const fn technique(
+    ground: Strike,
+    airborne: Strike,
+    icons: [usize; 2],
+    grades: [Grade; 7],
+) -> TechniqueDef {
+    TechniqueDef {
+        ground,
+        airborne,
+        icons,
+        hold: matches!(ground, Volley | Pierce),
+        cooldown: COOLDOWN,
+        grades,
+    }
+}
+pub(super) static VOLLEY: TechniqueDef = technique(
+    Volley,
+    SkyVolley,
+    [8, 11],
+    [
+        grade("连珠箭", "走射三箭，周身齐射五人", 8., 0.),
+        grade("疾羽", "第三箭威力提升，齐射六人", 8.2, 0.),
+        grade("鸣镝", "第三箭飞行加快，齐射七人", 8.4, 0.),
+        grade("流矢", "连射更远，齐射八人", 8.6, 0.),
+        grade("飞星", "走射移速升至七成五，齐射九人", 8.8, 0.),
+        grade("追风", "连射更远，齐射十人", 9., 0.),
+        grade("连星", "连射射程达峰，齐射十一人", 9.2, 0.),
+    ],
+);
+pub(super) static PIERCE: TechniqueDef = technique(
+    Pierce,
+    SkyPierce,
+    [9, 12],
+    [
+        grade("贯云箭", "松键齐射五人，满弦重击", 12., 0.),
+        grade("破雾", "满弦威力提升，齐射六人", 12.3, 0.),
+        grade("穿林", "满弦副目标增伤，齐射七人", 12.6, 0.),
+        grade("断水", "满弦提前至第34步，齐射八人", 12.9, 0.),
+        grade("裂帛", "满弦前三目标全伤，齐射九人", 13.2, 0.),
+        grade("穿云", "满弦副目标再增伤，齐射十人", 13.5, 0.),
+        grade("逐月", "满弦提前至第32步，齐射十一人", 14., 0.),
+    ],
+);
+pub(super) static RETREAT: TechniqueDef = technique(
+    Retreat,
+    SkyRetreat,
+    [10, 13],
+    [
+        grade("退燕射", "周身齐射五人，背离主目标后撤", 7., 2.4),
+        grade("掠影", "提升退射伤害，齐射六人", 7., 2.45),
+        grade("回风", "退射箭程增加，齐射七人", 7.5, 2.5),
+        grade("轻鸿", "提升退射伤害，齐射八人", 7.5, 2.55),
+        grade("归羽", "退射箭程增加，齐射九人", 8., 2.6),
+        grade("惊鸿", "提升退射伤害，齐射十人", 8., 2.65),
+        grade("燕返", "退射威力距离达峰，齐射十一人", 8., 2.7),
+    ],
+);
