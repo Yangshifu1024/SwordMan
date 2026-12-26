@@ -97,13 +97,11 @@ impl Strike {
             .definition()
             .combo
             .as_ref()
-            .map_or_else(
-                || {
-                    matches!(
-                        self,
-                        SkyVolley | SkyPierce | SkyRetreat | SkyInk | SkyVortex | SkyBreeze
-                    )
-                },
+            .map_or(
+                matches!(
+                    self,
+                    SkyVolley | SkyPierce | SkyRetreat | SkyInk | SkyVortex | SkyBreeze
+                ),
                 |c| c.air.contains(&self),
             )
     }
