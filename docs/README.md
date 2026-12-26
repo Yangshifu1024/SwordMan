@@ -27,7 +27,7 @@
 | --- | --- |
 | 八大门派总纲与演进路线 | [八大门派总纲](classes/roadmap.md) · [八职业统一数值表](classes/balance.csv)（由 `tools/class-balance.py` 生成） |
 | 弓手 ·《逐月》（已正式开放） | [设计方案](classes/archer/design.md) · [开发与验收记录](classes/archer/report.md) · [数值模拟](classes/archer/balance.md) · [平衡表](classes/archer/balance.csv) · [建角与试玩](playing.md#逐月试玩) · [联网升级](online.md#逐月升级与建角) |
-| 伞客 · 听雨 | [设计](classes/umbrella.md) · [开发计划](classes/umbrella/plan.md) · [实装与验收](classes/umbrella/report.md) |
+| 伞客 · 听雨 | [设计](classes/umbrella.md) · [开发计划](classes/umbrella/plan.md) · [实装记录](classes/umbrella/report.md) · [百人复测与开放](classes/umbrella/acceptance.md) |
 | 后续五大新职业（按序规划） | [枪客·惊澜](classes/spear.md) · [刀盾·霜刃](classes/shieldblade.md) · [医侠·青囊](classes/physician.md) · [拳宗·撼山](classes/pugilist.md) · [琴客·清商](classes/zither.md) |
 
 ## 美术规范与世界场景

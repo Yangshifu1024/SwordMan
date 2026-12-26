@@ -403,3 +403,21 @@ fn connection_badge_uses_measured_rtt_and_expires_stale_frames() {
     b.0.lock().unwrap().epoch = 0;
     assert!(b.status(false, 2).is_none());
 }
+
+#[test]
+fn creation_cycles_through_every_enabled_school_and_wraps() {
+    let (mut panel, _, _) = test_panel();
+    panel.step = Step::Create(1);
+    let mut expected = vec![School::Swordsman];
+    if game_core::archer_creation_enabled(std::env::var("SWORDMAN_ARCHER").as_deref().ok()) {
+        expected.push(School::Archer);
+    }
+    if game_core::umbrella_creation_enabled(std::env::var("SWORDMAN_UMBRELLA").as_deref().ok()) {
+        expected.push(School::Umbrella);
+    }
+    for school in expected {
+        assert_eq!(classes()[panel.class_index], school);
+        panel.input_with_mods(KeyCode::Tab, "", false, false);
+    }
+    assert_eq!(panel.class_index, 0);
+}

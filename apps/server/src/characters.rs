@@ -134,9 +134,26 @@ pub async fn play(
         return Ok(Json(json!({"confirm":epoch})));
     }
     let ticket = auth::secret();
-    sqlx::query("DELETE FROM entries WHERE expires<=UTC_TIMESTAMP(6)")
-        .execute(&state.db)
-        .await?;
+    // A range DELETE locks entries_expiry before PRIMARY, the reverse of
+    // ticket consumption. Discover stale keys without locks, then delete a
+    // bounded batch by primary key, rechecking expiry after any lock wait.
+    let mut stale: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT ticket FROM entries WHERE expires<=UTC_TIMESTAMP(6) ORDER BY expires LIMIT 32",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    if !stale.is_empty() {
+        stale.sort_unstable();
+        let mut cleanup = QueryBuilder::<MySql>::new(
+            "DELETE e FROM entries AS e FORCE INDEX (PRIMARY) WHERE e.ticket IN (",
+        );
+        let mut keys = cleanup.separated(",");
+        for key in stale {
+            keys.push_bind(key);
+        }
+        cleanup.push(") AND e.expires<=UTC_TIMESTAMP(6)");
+        cleanup.build().execute(&state.db).await?;
+    }
     sqlx::query(
         "INSERT INTO entries(ticket,session,actor,expected_epoch,expires)
         VALUES(?,?,?,?,DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 30 SECOND))",

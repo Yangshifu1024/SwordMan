@@ -250,3 +250,57 @@ fn umbrella_all_forms_and_growth() {
         );
     }
 }
+
+#[test]
+fn umbrella_training_refunds_and_tier_boundaries() {
+    let mut p = Progress {
+        school: School::Umbrella,
+        ..default()
+    };
+    let slots = p.school.definition().slots;
+    for (tier, level) in SKILL_LEVELS.into_iter().enumerate() {
+        for delta in [-1, 0, 1] {
+            p.level = level.saturating_add_signed(delta).max(1);
+            let expected = if delta < 0 {
+                tier.saturating_sub(1)
+            } else {
+                tier
+            };
+            for strike in slots {
+                let form = strike.technique().definition();
+                assert_eq!(strike.skill(&p).name, form.grades[expected].name);
+                assert_eq!(form.airborne.skill(&p).tier, expected);
+                assert!(form.airborne.aerial());
+                assert!(!strike.aerial());
+            }
+        }
+    }
+    p.level = 200;
+    for slot in 0..16 {
+        let points = p.points();
+        for rank in 1..=20 {
+            p.train(slot).unwrap();
+            assert_eq!(p.qigong[slot], rank);
+            p.validate().unwrap();
+        }
+        assert!(p.train(slot).is_err());
+        let mut life = p.stats().max_life;
+        let mut gold = p.respec_cost() - 1;
+        let before = p.clone();
+        assert!(p.respec(&mut gold, &mut life).is_err());
+        assert_eq!(before, p);
+        gold += 1;
+        assert_eq!(p.respec(&mut gold, &mut life), Ok(20));
+        assert_eq!(
+            (gold, p.points(), p.spent(), life),
+            (0, points, 0, p.stats().max_life)
+        );
+    }
+    let (mut gold, mut sand) = (u64::MAX, u32::MAX);
+    for step in 1..=100 {
+        p.enhance(&mut gold, &mut sand).unwrap();
+        assert_eq!(p.enhancement, step);
+        assert_eq!(p.stats().attack, 21 + 21 * (199 + i32::from(step)) / 10);
+    }
+    assert!(p.enhance(&mut gold, &mut sand).is_err());
+}
