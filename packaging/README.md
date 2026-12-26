@@ -6,14 +6,14 @@
 
 桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
 
-以 `v0.6.0` 为例，Actions 和 GitHub Release 使用相同文件名。候选版保留完整后缀，如 `SwordMan-v0.6.0-rc.1-macos-arm64.dmg`。
+以 `v0.6.1` 为例，Actions 和 GitHub Release 使用相同文件名。候选版保留完整后缀，如 `SwordMan-v0.6.1-rc.1-macos-arm64.dmg`。
 
 | 平台 | 文件名 |
 | --- | --- |
-| Windows x64 | `SwordMan-v0.6.0-windows-x86_64-setup.exe` |
-| macOS Apple Silicon | `SwordMan-v0.6.0-macos-arm64.dmg` |
-| Linux DEB | `SwordMan-v0.6.0-linux-amd64.deb` |
-| Linux RPM | `SwordMan-v0.6.0-linux-x86_64.rpm` |
+| Windows x64 | `SwordMan-v0.6.1-windows-x86_64-setup.exe` |
+| macOS Apple Silicon | `SwordMan-v0.6.1-macos-arm64.dmg` |
+| Linux DEB | `SwordMan-v0.6.1-linux-amd64.deb` |
+| Linux RPM | `SwordMan-v0.6.1-linux-x86_64.rpm` |
 
 在仓库根目录执行对应平台的命令。打包开发版时使用工作区 [Cargo.toml](../Cargo.toml) 的版本号。打包只生成文件，不会执行安装。
 

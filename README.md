@@ -1,8 +1,8 @@
 # <img src="assets/icon.png" alt="" width="48" height="48" align="absmiddle"> 青墨行 · 逐月
 
-**《青墨行》**（英文名 **SwordMan**，当前版本 **v0.6.0《逐月》**）是一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」或挽起长弓「逐月」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
+**《青墨行》**（英文名 **SwordMan**，当前版本 **v0.6.1《逐月》**）是一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」或挽起长弓「逐月」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
 
-**[下载 v0.6.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.6.0)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.6.0.md)
+**[下载 v0.6.1](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.6.1)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.6.1.md)
 
 [官方网站](https://swordman.io/) · 默认进入离线单机模式，登录页右上角可切换「联网江湖」，支持账号登录、六个角色栏位、组队秘境、公会与城内交易，详见[联网指南](docs/online.md)。
 
@@ -16,18 +16,18 @@
 
 ## 安装
 
-**从 v0.5.3 升级可沿用原单机剑客。** 请先退出游戏，备份[角色与设置](#存档与备份)。旧版无法读取弓手的 v3 存档，回退时请使用升级前的副本。联网协议已升至 v2，客户端与服务器需配套升级。[自建服务器升级指南](docs/online.md#逐月升级与建角)
+**从 v0.6.0 升级可无缝沿用单机存档与 v2 联网协议**（推荐客户端与服务器同步更新以完整显示多目标齐射）；从 v0.5.3 升级请先退出游戏并备份[角色与设置](#存档与备份)，联网协议需升至 v2 配套升级。旧版无法读取弓手的 v3 存档，回退时请使用升级前的副本。[自建服务器升级指南](docs/online.md#逐月升级与建角)
 
 | 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [SwordMan-v0.6.0-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.0/SwordMan-v0.6.0-windows-x86_64-setup.exe) |
-| macOS Apple Silicon | [SwordMan-v0.6.0-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.0/SwordMan-v0.6.0-macos-arm64.dmg) |
-| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-v0.6.0-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.0/SwordMan-v0.6.0-linux-amd64.deb) |
-| Linux x86_64 · Fedora（RPM） | [SwordMan-v0.6.0-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.0/SwordMan-v0.6.0-linux-x86_64.rpm) |
+| Windows x64 | [SwordMan-v0.6.1-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.1/SwordMan-v0.6.1-windows-x86_64-setup.exe) |
+| macOS Apple Silicon | [SwordMan-v0.6.1-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.1/SwordMan-v0.6.1-macos-arm64.dmg) |
+| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-v0.6.1-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.1/SwordMan-v0.6.1-linux-amd64.deb) |
+| Linux x86_64 · Fedora（RPM） | [SwordMan-v0.6.1-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.1/SwordMan-v0.6.1-linux-x86_64.rpm) |
 
 - **Windows**　运行安装程序，按向导完成安装，从开始菜单启动。安装程序尚未签名，系统可能提示无法验证发布者。可在系统的“已安装的应用”中卸载。
 - **macOS**　打开 DMG，将 `SwordMan.app` 拖到“应用程序”，推出磁盘映像后启动。升级时先退出旧版，再替换原应用。
-- **Linux**　在下载目录运行 `sudo apt install ./SwordMan-v0.6.0-linux-amd64.deb` 或 `sudo dnf install ./SwordMan-v0.6.0-linux-x86_64.rpm`，安装后从应用菜单启动。
+- **Linux**　在下载目录运行 `sudo apt install ./SwordMan-v0.6.1-linux-amd64.deb` 或 `sudo dnf install ./SwordMan-v0.6.1-linux-x86_64.rpm`，安装后从应用菜单启动。
 
 [其他版本与下载文件](https://github.com/Yangshifu1024/SwordMan/releases)
 
@@ -35,7 +35,7 @@
 
 1. **选择职业并取名**　单机有两个栏位，联网有六个栏位。选定空栏和职业后，输入 1～8 个汉字、英文字母或数字，也可以随机取名后修改。按 Enter 确认。下次登录可继续游戏或改名，进度会保留。
 2. **接第一份委托**　「古道狼患」会自动接取。按 **M** 看地图，走到南门，按 **E** 进入茶马古道，沿车辙找到断辕坡，击败十只灰脊狼。回听雨客栈找顾三娘交付。
-3. **到青岚庭练习**　前往镇子西北，在门口按 **F** 自由练习，按 **E** 挑战守卫。剑客按住 **J** 挑飞对手，空中第三刀命中后按 **K** 震地。弓手边走边射，等敌人排成一线后松开蓄满的 **K**，再用 **L** 拉开距离。按 **Tab** 回镇。
+3. **到青岚庭练习**　前往镇子西北，在门口按 **F** 自由练习，按 **E** 挑战守卫。剑客按住 **J** 挑飞对手，空中第三刀命中后按 **K** 震地。弓手走位时可自动锁定周身多个目标齐射，蓄满 **K** 爆发重击，再用 **L** 反身后撤拉开距离。按 **Tab** 回镇。
 
 [听雨客栈出生点](docs/world/screens/arrival.png) · [青墨镇全景](docs/world/screens/map.jpg) · [委托与补给](docs/playing.md#跟着商队的线索走) · [连招和三段跳](docs/playing.md#青岚庭连招) · [三段跳演示](docs/world/screens/triple-jump.mp4)
 
@@ -46,7 +46,7 @@
 | W / A / S / D | 移动，组合两个方向可斜跑 |
 | 空格 | 依次起跳、二段跳、空中前翻，每段单独按一次 |
 | J / K / L（剑客） | 连斩、重劈、突进。空中按 K 震地 |
-| J / K / L（弓手） | 连珠箭、贯云箭、退燕射。按住 J 连射，按住 K 蓄力，松开离弦 |
+| J / K / L（弓手） | 连珠箭、贯云箭、退燕射。周身 360° 自动索敌多目标齐射（5～11 人），按住 J 连射，按住 K 蓄力松开离弦，L 背离主目标后撤 |
 | E / F | 交互、手动拾取。在演武场门口分别为挑战、练习 |
 | Q / R | 使用快捷药、施展归燕诀回登记客栈。回城需站定 5 秒 |
 | M / Tab | 开关区域图，地图内按 Tab 切换山河舆图。演武场内按 Tab 回镇 |
@@ -56,7 +56,7 @@
 
 在「Esc → 画面设置 → 战斗界面」选择标准、紧凑或专注布局。左键点击动作，按住贯云箭可蓄力。悬停查看冷却与射程，右键可改键。角色、武功、气功和任务共用页签。聊天按频道保留草稿，支持折叠、回看和未读提醒。
 
-**行囊剩余 10 格或更少时**，快捷栏会提示「将满」或「已满」。按 **B** 查看占格最多的三种物品。选中物品按 **F** 定位拾取规则，再按 **Enter** 切换。过滤只影响自动拾取，已有物品会保留。野外按 **F** 仍可手动拾取。
+**野外 18 米内符合自动拾取规则且行囊放得下的掉落物会自动磁吸飞向角色；** 行囊剩余 10 格或更少时，快捷栏会提示「将满」或「已满」。按 **B** 查看占格最多的三种物品。选中物品按 **F** 定位拾取规则，再按 **Enter** 切换。过滤只影响自动拾取，已有物品会保留。野外按 **F** 仍可将 18 米内被过滤的物品拉回手动拾取。
 
 ## 四章路线
 
