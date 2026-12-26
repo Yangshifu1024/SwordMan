@@ -7,3 +7,6 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 glam = { version = "0.33.12", default-features = false, features = ["std", "i32"] }
+
+[dev-dependencies]
+serde_json.workspace = true

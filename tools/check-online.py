@@ -2,6 +2,7 @@
 import os
 import secrets
 import time
+from urllib.parse import quote
 from playwright.sync_api import sync_playwright, expect
 
 url = os.environ.get("TEST_ORIGIN", "http://127.0.0.1:8080")
@@ -218,10 +219,22 @@ with sync_playwright() as pw:
     api(first, "characters", {"slot": 7, "name": role}, status=400)
     api(first, "characters", {"slot": 2, "name": role, "school": "Unknown"}, status=400)
     schools = ["Swordsman", "Archer"] * 3
+    chinese_name = "侠" + secrets.token_hex(3)
     for slot, school in enumerate(schools[1:], start=2):
-        api(first, "characters", {"slot": slot, "name": secrets.token_hex(4), "school": school})
+        name = chinese_name if slot == 2 else secrets.token_hex(4)
+        api(first, "characters", {"slot": slot, "name": name, "school": school})
     roster = api(first, "characters")
     assert [(c["slot"], c["school"]) for c in roster] == list(enumerate(schools, start=1))
+    # 账号与角色由服务端按页筛选。筛选后，超出范围的页码回到末页。
+    accounts = api(admin, f"{admin_api}/overview?tab=0&q={username}&filter=1&page=999")
+    assert accounts["page"] == 0 and accounts["total"] == 1 and "roles" not in accounts
+    assert accounts["players"][0]["roles"] == 6
+    roles = api(admin, f"{admin_api}/overview?tab=1&q={username}&filter=2")
+    assert roles["total"] == len(roles["roles"]) == 6 and "players" not in roles
+    found = api(admin, f"{admin_api}/overview?tab=1&q={quote(chinese_name)}")
+    assert found["total"] == 1 and found["roles"][0]["name"] == chinese_name
+    assert api(admin, f"{admin_api}/overview?tab=1&q={username}&filter=1")["total"] == 0
+    api(admin, f"{admin_api}/overview?tab=5", status=400)
     char = actor["id"]
     ticket = admission(first, char)
     stale = admission(first, char)

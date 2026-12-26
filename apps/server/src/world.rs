@@ -1,4 +1,5 @@
 //! One authoritative district, owned by the simulation thread.
+use crate::ack_trace;
 use protocol::{
     ErrorCode,
     world::{Change, Command, Update},
@@ -6,7 +7,11 @@ use protocol::{
 use std::{
     collections::BTreeMap,
     io,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::watch;
@@ -53,9 +58,13 @@ struct District {
     deleted: mpsc::Sender<u64>,
     tx: mpsc::SyncSender<Event>,
     thread: std::thread::JoinHandle<()>,
+    recovering: Arc<AtomicBool>,
 }
 #[derive(Default)]
-pub struct Host(Mutex<Option<District>>);
+pub struct Host {
+    district: Mutex<Option<District>>,
+    reserve: Arc<swordman_simulation::LineReserve>,
+}
 pub struct Seat {
     actor: u64,
     epoch: u32,
@@ -64,8 +73,20 @@ pub struct Seat {
     pub rx: watch::Receiver<Option<Arc<Update>>>,
 }
 impl Host {
+    pub fn prepare(&self) {
+        self.reserve.prepare();
+    }
+
+    // 无人入场时没有线程。恢复期间不能只看数据库连通性。
+    pub fn healthy(&self) -> bool {
+        self.district.lock().is_ok_and(|host| {
+            host.as_ref()
+                .is_none_or(|d| !d.recovering.load(Ordering::Acquire) && !d.thread.is_finished())
+        })
+    }
+
     pub fn forget(&self, actor: u64) {
-        if let Ok(host) = self.0.lock()
+        if let Ok(host) = self.district.lock()
             && let Some(district) = host.as_ref()
         {
             let _ = district.deleted.send(actor);
@@ -73,7 +94,7 @@ impl Host {
     }
 
     pub fn join(&self, cmd: Command, owner: u64, db: sqlx::MySqlPool) -> Result<Seat, ErrorCode> {
-        let mut host = self.0.lock().map_err(|_| ErrorCode::Unavailable)?;
+        let mut host = self.district.lock().map_err(|_| ErrorCode::Unavailable)?;
         let (output, rx) = watch::channel(None);
         let (done, finished) = tokio::sync::oneshot::channel();
         let actor = cmd.actor;
@@ -89,6 +110,9 @@ impl Host {
             Instant::now(),
         );
         if let Some(district) = host.as_ref() {
+            if district.recovering.load(Ordering::Acquire) && !district.thread.is_finished() {
+                return Err(ErrorCode::Unavailable);
+            }
             match district.tx.try_send(event) {
                 Ok(()) => {
                     return Ok(Seat {
@@ -107,11 +131,24 @@ impl Host {
         let (deleted, removals) = mpsc::channel();
         tx.try_send(event).map_err(|_| ErrorCode::Unavailable)?;
         let runtime = tokio::runtime::Handle::current();
+        let reserve = self.reserve.clone();
+        let recovering = Arc::new(AtomicBool::new(false));
+        let status = recovering.clone();
         let thread = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
-                if let Err(err) = exchange(events, removals, &db, &runtime) {
+                // 完整存档失败时，旧连接、待发布帧和未提交世界一并销毁。
+                // 只重载已落库状态，不重放失败指令。重载本身失败则停止，
+                // 等待下一次入场创建新线程，避免持续故障时循环重试。
+                while let Err(err) =
+                    exchange(&events, &removals, &db, &runtime, reserve.clone(), &status)
+                {
                     eprintln!("world stopped: {err}");
+                    if status.swap(true, Ordering::AcqRel) {
+                        return;
+                    }
+                    for _ in events.try_iter().take(8192) {}
+                    std::thread::sleep(Duration::from_millis(250));
                 }
             })
             .map_err(|_| ErrorCode::Unavailable)?;
@@ -119,6 +156,7 @@ impl Host {
             deleted,
             tx: tx.clone(),
             thread,
+            recovering,
         });
         Ok(Seat {
             actor,
@@ -129,7 +167,7 @@ impl Host {
         })
     }
     pub fn close(&self) -> Option<std::thread::JoinHandle<()>> {
-        self.0
+        self.district
             .lock()
             .ok()
             .and_then(|mut host| host.take())
@@ -157,10 +195,12 @@ impl Seat {
 }
 
 fn exchange(
-    events: mpsc::Receiver<Event>,
-    removals: mpsc::Receiver<u64>,
+    events: &mpsc::Receiver<Event>,
+    removals: &mpsc::Receiver<u64>,
     db: &sqlx::MySqlPool,
     runtime: &tokio::runtime::Handle,
+    reserve: Arc<swordman_simulation::LineReserve>,
+    recovering: &AtomicBool,
 ) -> io::Result<()> {
     // Only the host can access MySQL. Never expose a changed roster
     // until the district revision has committed.
@@ -192,15 +232,18 @@ fn exchange(
     let mut persist = crate::checkpoints::Pipeline::new(writer, db.clone(), runtime.clone());
     let mut pending = false;
     let mut sim = swordman_simulation::SimulationHost::new(directory, ledger)?;
+    sim.use_reserve(reserve);
     for id in stale {
         sim.forget_character(id);
     }
     let mut seats = BTreeMap::<u64, (u32, Output)>::new();
 
     let publish_tx = publisher()?;
+    recovering.store(false, Ordering::Release);
     let mut next = Instant::now();
     let period = Duration::from_secs_f64(1. / game_core::TICK_HZ as f64);
     let mut revoke = Vec::new();
+    let mut tick = 0u64;
     loop {
         let mut commands = std::mem::take(&mut revoke);
         // The seat owns its latest snapshot independently of socket delivery.
@@ -269,6 +312,9 @@ fn exchange(
             sim.forget_character(id);
         }
         let batch = commands.len();
+        tick += 1;
+        let simulation = Instant::now();
+        ack_trace::inputs(&commands, tick, simulation);
         let (updates, changed, settlement) = sim.advance(commands, owners)?;
         pending = settlement.pending;
         let updates: Vec<Arc<Update>> = updates.into_iter().map(Arc::new).collect();
@@ -277,12 +323,30 @@ fn exchange(
         let db_start = Instant::now();
         let (now, done) = persist.step(&updates, &settlement, changed)?;
         let publish_start = Instant::now();
+        if ack_trace::enabled() {
+            eprintln!(
+                "ack_step {tick} {} {} {} {} {} {}",
+                ack_trace::us(simulation),
+                ack_trace::us(db_start),
+                ack_trace::us(publish_start),
+                updates.len(),
+                now.len(),
+                u8::from(settlement.ledger.is_some())
+            );
+        }
         revoke.extend(done.revoke);
         publish(&publish_tx, &mut seats, done.frames)?;
         publish(&publish_tx, &mut seats, now)?;
         drop(done.released);
         drop(updates);
-        step.finish(&settlement.timings, db_start, publish_start, batch, oldest);
+        step.finish(
+            tick,
+            &settlement.timings,
+            db_start,
+            publish_start,
+            batch,
+            oldest,
+        );
         next += period;
         // Recover brief scheduling delays with the same fixed steps.
         // Bound the backlog so a long suspension cannot fast-forward a fight.
@@ -310,6 +374,16 @@ fn publish(
             // A committed job may finish after a newer frame went out.
             && sink.latest.as_ref().is_none_or(|l| l.tick < frame.tick)
         {
+            if ack_trace::enabled() && sink.latest.as_ref().is_none_or(|f| f.ack != frame.ack) {
+                eprintln!(
+                    "ack_publish {} {} {} {} {}",
+                    frame.actor,
+                    frame.epoch,
+                    frame.ack,
+                    frame.tick,
+                    ack_trace::us(Instant::now())
+                );
+            }
             sink.latest = Some(frame.clone());
             entries.push((sink.tx.clone(), frame));
         }

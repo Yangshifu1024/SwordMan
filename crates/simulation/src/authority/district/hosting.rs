@@ -41,6 +41,7 @@ impl District {
         bot.toggle();
         world.entity_mut(e).insert(bot);
         self.hosts.insert(id, Run { second: now });
+        self.meter_changes.insert(id);
         self.meter_dirty = true;
         self.edit(id).social.note("托管已开启，手动操作即接管");
     }
@@ -66,6 +67,7 @@ impl District {
         if self.hosts.remove(&id).is_none() {
             return;
         }
+        self.meter_changes.insert(id);
         self.book.reports.insert(id, self.report(id, why));
         self.meter_dirty = true;
         let p = self.player(id);
@@ -84,7 +86,8 @@ impl District {
         world.get_mut::<InputCursor>(e).unwrap().0 = seq;
         self.edit(id).social.note(why);
     }
-    pub(super) fn maintain(&mut self, now: u64) {
+    pub(super) fn maintain(&mut self, now: u64) -> bool {
+        let mut renewed = false;
         for id in self.hosts.keys().copied().collect::<Vec<_>>() {
             let owner = self.owner(id);
             let pilot = self.lines[&self.routes[&id]]
@@ -98,7 +101,7 @@ impl District {
                 if self.book.usage.entry(owner).or_default().reserve(now) {
                     self.hosts.get_mut(&id).unwrap().second = now;
                     self.book.reports.insert(id, self.report(id, "托管中"));
-                    self.meter_dirty = true;
+                    renewed = true;
                     continue;
                 } else {
                     "额度用尽"
@@ -108,5 +111,6 @@ impl District {
             };
             self.stop(id, why);
         }
+        renewed
     }
 }

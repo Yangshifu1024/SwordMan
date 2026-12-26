@@ -2,4 +2,4 @@
 // Desktop-only helpers on shared types are intentionally unused here.
 #![allow(dead_code, unused_imports)]
 include!("modules.rs");
-pub use authority::SimulationHost;
+pub use authority::{LineReserve, SimulationHost};

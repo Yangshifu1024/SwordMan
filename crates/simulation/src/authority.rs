@@ -44,7 +44,7 @@ fn teammate(id: u64, line: u16, entity: EntityRef<'_>) -> Teammate {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Record {
     #[serde(default)]
     last_raid: u64,
@@ -66,6 +66,8 @@ mod challenges;
 mod district;
 mod rewards;
 struct Player {
+    // 仅复用上次归一化记录的序列化结果。它不是已提交基线，也不参与判断提交成功。
+    durable_cache: Option<Box<(Record, String)>>,
     last_raid: u64,
     ledger: crate::endgame::Ledger,
     social: crate::multiplayer::Community,
@@ -74,10 +76,8 @@ struct Player {
     /// Server tick at which the latest accepted Intent arrived.
     accepted_at: u64,
     last: u64,
-    /// Held keys of the last accepted intent, excluding one-shot presses.
-    keys: u64,
-    /// Changed keys await an early snapshot (prompt acknowledgement).
-    pending: bool,
+    /// 已写入上一张快照的确认序号，覆盖普通输入、托管心跳与社交操作。
+    sent_ack: u32,
     /// Tick of the last snapshot.
     sent: u64,
     safe: Vec2,
@@ -121,6 +121,45 @@ fn cell(h: &Hero) -> (i32, i32) {
     let pos = h.feet(1.);
     ((pos.x / 48.).floor() as i32, (pos.z / 48.).floor() as i32)
 }
+// 同机压测才记录超过约半步预算的分线阶段，不在常规路径读取环境变量。
+fn trace_slow_stages() -> bool {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRACE.get_or_init(|| std::env::var("SWORDMAN_TRACE_ACK").as_deref() == Ok("1"))
+}
+
+/// 每个任务只写自己的角色。所有任务都由同一个 scope 直接创建，Bevy 按提交顺序
+/// 返回各批结果，保持 BTreeMap 的角色顺序。退出作用域后再清除一次性提示。
+fn encode_crowd(
+    mut players: Vec<(&u64, &mut Player)>,
+    encode: impl Fn(u64, &mut Player) -> io::Result<Report> + Sync,
+) -> io::Result<Vec<Report>> {
+    use bevy::tasks::{TaskPool, TaskPoolBuilder};
+    static POOL: std::sync::OnceLock<TaskPool> = std::sync::OnceLock::new();
+    let pool = POOL.get_or_init(|| {
+        TaskPoolBuilder::new()
+            .num_threads(2)
+            .thread_name("snapshot".into())
+            .build()
+    });
+    let mut frames = Vec::with_capacity(players.len());
+    let size = players.len().div_ceil(3);
+    let chunks = pool.scope(|scope| {
+        for chunk in players.chunks_mut(size) {
+            let encode = &encode;
+            scope.spawn(async move {
+                chunk
+                    .iter_mut()
+                    .map(|(id, p)| encode(**id, p))
+                    .collect::<io::Result<Vec<_>>>()
+            });
+        }
+    });
+    for chunk in chunks {
+        frames.extend(chunk?);
+    }
+    Ok(frames)
+}
+
 struct Realm {
     local_mates: PartyPositions,
     blocks: BTreeMap<Cell, std::sync::Arc<protocol::stream::Block>>,
@@ -306,6 +345,7 @@ impl Realm {
         self.players.insert(
             id,
             Player {
+                durable_cache: None,
                 last_raid: record.last_raid,
                 ledger: p.endgame,
                 social: default(),
@@ -317,8 +357,7 @@ impl Realm {
                 },
                 accepted_at: 0,
                 last: self.tick,
-                keys: 0,
-                pending: false,
+                sent_ack: 0,
                 sent: 0,
                 safe: p.safe.into(),
                 travel,
@@ -346,20 +385,9 @@ impl Realm {
         let world = self.app.world_mut();
         match change {
             Change::Keys(intent) => {
-                let keys = u64::from(intent.axis[0] as u8)
-                    | u64::from(intent.axis[1] as u8) << 8
-                    | u64::from(intent.held) << 16
-                    | u64::from(intent.jump) << 24
-                    | u64::from(intent.medicine) << 25
-                    | u64::from(intent.travel.is_some()) << 26;
-                let pressed = intent.pressed != 0 || intent.released != 0 || intent.cancel;
                 if let Some(command) = player.binding.accept(intent) {
                     player.accepted_at = self.tick;
                     player.last = self.tick;
-                    if pressed || keys != player.keys {
-                        player.keys = keys;
-                        player.pending = true;
-                    }
                     world.resource_mut::<InputQueue>().submit(command);
                 }
             }
@@ -388,13 +416,14 @@ impl Realm {
     }
     #[cfg(all(test, not(headless)))]
     fn step(&mut self, events: Vec<Event>) -> io::Result<Vec<Report>> {
-        self.step_with_parties(events, &PartyPositions::default())
+        self.step_with_parties(events, &PartyPositions::default(), true)
     }
 
     fn step_with_parties(
         &mut self,
         events: Vec<Event>,
         remote_mates: &PartyPositions,
+        single_line: bool,
     ) -> io::Result<Vec<Report>> {
         let start = std::time::Instant::now();
         self.app.world_mut().resource_mut::<Costs>().0 = [0; 6];
@@ -426,7 +455,9 @@ impl Realm {
             .iter()
             .filter_map(|(id, p)| p.social.party.first().map(|x| (*id, x.0)))
             .collect();
+        let world_start = std::time::Instant::now();
         self.app.update();
+        let world_end = std::time::Instant::now();
         for (&id, p) in &self.players {
             if self
                 .app
@@ -460,10 +491,20 @@ impl Realm {
             }
         }
         let snapshot = std::time::Instant::now();
-        self.app.world_mut().resource_mut::<Costs>().0[0] = start.elapsed().as_micros() as u64;
-        // Snapshot on the 20 Hz cadence, at most every other step. Changed
-        // keys pull the next snapshot forward; settlement and autopilot
-        // hand-back force one now. Blocks are rebuilt on the cadence only.
+        let sim_us = snapshot.duration_since(start).as_micros() as u64;
+        self.app.world_mut().resource_mut::<Costs>().0[0] = sim_us;
+        if sim_us >= 8_000 && trace_slow_stages() {
+            eprintln!(
+                "slow_sim line={} tick={} before_us={} world_us={} after_us={}",
+                self.line,
+                self.tick,
+                world_start.duration_since(start).as_micros(),
+                world_end.duration_since(world_start).as_micros(),
+                snapshot.duration_since(world_end).as_micros()
+            );
+        }
+        // 常规快照 20 Hz。新确认可提前到间隔两步的首个时机，即使按键未变。
+        // 结算或托管交接仍可立即出帧。共享块继续按原节奏刷新。
         let force = std::mem::take(&mut self.force);
         let cadence = self.force_frame || self.tick.is_multiple_of(3);
         let tick = self.tick;
@@ -475,13 +516,14 @@ impl Realm {
                 self.force_frame
                     || force.contains(id)
                     || gap >= 4
-                    || gap >= 2 && (p.pending || cadence)
+                    || gap >= 2 && (p.sent_ack != p.binding.accepted || cadence)
             })
             .map(|(&id, _)| id)
             .collect();
         if due.is_empty() {
             return Ok(vec![]);
         }
+        let batch_size = due.len();
         let due = |actor: &u64| due.contains(actor);
         for p in self.players.values() {
             let mut actor = self.app.world_mut().entity_mut(p.entity);
@@ -580,12 +622,19 @@ impl Realm {
         }
         // All recipients see the same monster state for this tick. Lazily
         // serialize each visible monster once, preserving per-observer culling.
-        let mut mob_cache = BTreeMap::<Scene, Vec<Option<String>>>::new();
-        let mut frames = Vec::with_capacity(self.players.len());
-        for (&actor, player) in &mut self.players {
-            if !due(&actor) {
-                continue;
-            }
+        let arenas = world.resource::<Arenas>();
+        let mob_cache: BTreeMap<_, _> = groups
+            .keys()
+            .map(|&scene| {
+                let cache: Vec<_> = (0..arenas.get(scene).mobs.len())
+                    .map(|_| std::sync::OnceLock::new())
+                    .collect();
+                (scene, cache)
+            })
+            .collect();
+        let private_start = std::time::Instant::now();
+        let batch = self.players.iter_mut().filter(|(actor, _)| due(actor));
+        let encode = |actor: u64, player: &mut Player| -> io::Result<Report> {
             let social = &mut player.social;
             social.members.clear();
             social
@@ -665,7 +714,15 @@ impl Realm {
             for drop in &mut record.drops {
                 drop.coalesce_for_durable();
             }
-            let durable = serde_json::to_string(&record)?;
+            let durable = if let Some(cached) = &player.durable_cache
+                && cached.0 == record
+            {
+                cached.1.clone()
+            } else {
+                let json = serde_json::to_string(&record)?;
+                player.durable_cache = Some(Box::new((record.clone(), json.clone())));
+                json
+            };
             record.profile.safe = safe;
             record.profile.life = profile_life;
             record.profile.bag.medicine_cd = medicine_cd;
@@ -686,9 +743,7 @@ impl Realm {
                 None
             };
             data.extend_from_slice(b",[");
-            let cache = mob_cache
-                .entry(scene)
-                .or_insert_with(|| vec![None; mobs.len()]);
+            let cache = &mob_cache[&scene];
             let feet = h.feet(1.);
             let mut first = true;
             for (mob, entry) in mobs.iter().zip(cache) {
@@ -702,10 +757,10 @@ impl Realm {
                     data.push(b',');
                 }
                 first = false;
-                let raw = match entry {
-                    Some(raw) => raw,
-                    None => entry.insert(serde_json::to_string(mob)?),
-                };
+                let raw = entry
+                    .get_or_init(|| serde_json::to_string(mob))
+                    .as_ref()
+                    .map_err(|e| io::Error::other(e.to_string()))?;
                 data.extend_from_slice(raw.as_bytes());
             }
             data.extend_from_slice(b"],");
@@ -735,7 +790,7 @@ impl Realm {
             serde_json::to_writer(&mut data, &player.social)?;
             data.push(b']');
             let data = String::from_utf8(data).map_err(io::Error::other)?;
-            frames.push(Report {
+            let frame = Report {
                 actor,
                 epoch: player.binding.epoch,
                 tick: self.tick,
@@ -744,10 +799,19 @@ impl Realm {
                 durable,
                 block,
                 data,
-            });
+            };
             player.sent = self.tick;
-            player.pending = false;
-        }
+            player.sent_ack = player.binding.accepted;
+            Ok(frame)
+        };
+        // 战斗和共享块已结算。只有单线大批量快照拆分个人编码，多线沿用分线并行。
+        let frames = if single_line && batch_size >= 48 {
+            encode_crowd(batch.collect(), encode)?
+        } else {
+            batch
+                .map(|(&id, player)| encode(id, player))
+                .collect::<io::Result<_>>()?
+        };
         for (actor, player) in &self.players {
             if !due(actor) {
                 continue;
@@ -761,7 +825,19 @@ impl Realm {
             log.rare = None;
             log.milestone = None;
         }
-        self.app.world_mut().resource_mut::<Costs>().0[1] = snapshot.elapsed().as_micros() as u64;
+        let end = std::time::Instant::now();
+        let snapshot_us = end.duration_since(snapshot).as_micros() as u64;
+        self.app.world_mut().resource_mut::<Costs>().0[1] = snapshot_us;
+        if snapshot_us >= 8_000 && trace_slow_stages() {
+            eprintln!(
+                "slow_snapshot line={} tick={} frames={} shared_us={} private_us={}",
+                self.line,
+                tick,
+                batch_size,
+                private_start.duration_since(snapshot).as_micros(),
+                end.duration_since(private_start).as_micros()
+            );
+        }
         Ok(frames)
     }
 }
@@ -869,6 +945,33 @@ fn operate(world: &mut World, player: &mut Player, op: Operation, tick: u64) {
         }
     });
 }
+/// 每个服务只预建一条空线。绝不把用过的世界交给下一批玩家。
+#[cfg(headless)]
+#[derive(Default)]
+pub struct LineReserve(std::sync::Mutex<Option<std::thread::JoinHandle<Realm>>>);
+
+#[cfg(headless)]
+impl LineReserve {
+    pub fn prepare(&self) {
+        let mut slot = self.0.lock().unwrap();
+        if slot.is_none() {
+            *slot = std::thread::Builder::new()
+                .name("line-warmup".into())
+                .spawn(Realm::new)
+                .ok();
+        }
+    }
+
+    fn take(&self) -> Realm {
+        let ready = self.0.lock().unwrap().take();
+        let line = ready
+            .and_then(|task| task.join().ok())
+            .unwrap_or_else(Realm::new);
+        self.prepare();
+        line
+    }
+}
+
 #[cfg(headless)]
 pub struct SimulationHost(district::District);
 #[cfg(headless)]
@@ -892,6 +995,9 @@ impl SimulationHost {
         }
         Ok(Self(realm))
     }
+    pub fn use_reserve(&mut self, reserve: std::sync::Arc<LineReserve>) {
+        self.0.reserve = Some(reserve);
+    }
     pub fn forget_character(&mut self, id: u64) {
         self.0.forget_character(id);
     }
@@ -910,11 +1016,15 @@ impl SimulationHost {
         let dirty = std::mem::take(&mut realm.meter_dirty) || !realm.book.journal.is_empty();
         let change = protocol::world::Settlement {
             timings: realm.timings(),
+            directory_wait: realm.directory_wait.take(),
+            meter_wait: realm.meter_wait.take(),
+            market_wait: std::mem::take(&mut realm.book.market_wait),
+            market_readers: std::mem::take(&mut realm.market_readers),
             ledger: dirty
                 .then(|| serde_json::to_string(&realm.book))
                 .transpose()?,
             journal: std::mem::take(&mut realm.book.journal),
-            required: std::mem::take(&mut realm.wallets).into_iter().collect(),
+            required: std::mem::take(&mut realm.wallets),
             hosted: realm.hosts.keys().copied().collect(),
             pending: !realm.book.lots.is_empty(),
         };

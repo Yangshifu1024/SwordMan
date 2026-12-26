@@ -104,6 +104,93 @@ fn submit_actions(app: &mut App, seq: u64, actions: Actions) {
 }
 
 #[test]
+fn saturated_transport_preserves_input_operation_and_refill_sequence() {
+    let (mut app, _) = client_app();
+    let bridge = app.world().resource::<Bridge>();
+    let snapshot = make_snapshot(
+        Hero::in_town(crate::town::SPAWN),
+        Visit::start(),
+        vec![],
+        false,
+        0,
+    );
+    bridge.inject(1, 3, 0, snapshot);
+    app.update();
+    let bridge = app.world().resource::<Bridge>();
+    bridge.take_pending();
+    for _ in 0..64 {
+        bridge.try_send(1, || Some(("queued".into(), ()))).unwrap();
+    }
+    let mut net = app.world_mut().resource_mut::<Network>();
+    let seq = net.sequence;
+    net.operations.push(Operation::Social(Social::Warp(12)));
+    net.restock(Order::Rest, 42);
+    submit_actions(
+        &mut app,
+        1,
+        Actions {
+            jump: true,
+            ..default()
+        },
+    );
+    app.update();
+    let net = app.world().resource::<Network>();
+    assert_eq!(net.sequence, seq);
+    assert!(net.waiting.is_none() && net.refill.is_some());
+    assert_eq!(net.operations.len(), 1);
+    assert_eq!(app.world().resource::<Bridge>().take_pending().len(), 64);
+    app.update();
+    let messages = app.world().resource::<Bridge>().take_pending();
+    assert_eq!(messages.len(), 3);
+    let requests: Vec<Request> = messages
+        .iter()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert!(matches!(&requests[0], Request::Intent(i) if i.jump && i.sequence == seq+1));
+    assert!(matches!(&requests[1], Request::Operation{ sequence, .. } if *sequence == seq+2));
+    let net = app.world().resource::<Network>();
+    assert_eq!(net.waiting, Some((seq + 3, 42)));
+    assert!(net.operations.is_empty() && net.refill.is_none());
+
+    // 容量只够发送前一项，后一项留在原连接，代次切换后不得重发。
+    let bridge = app.world().resource::<Bridge>();
+    for _ in 0..63 {
+        bridge.try_send(1, || Some(("queued".into(), ()))).unwrap();
+    }
+    app.world_mut()
+        .resource_mut::<Network>()
+        .operations
+        .extend([
+            Operation::Social(Social::Warp(13)),
+            Operation::Social(Social::Warp(14)),
+        ]);
+    app.update();
+    assert_eq!(app.world().resource::<Network>().operations.len(), 1);
+    submit_actions(
+        &mut app,
+        2,
+        Actions {
+            jump: true,
+            ..default()
+        },
+    );
+    app.update();
+    let bridge = app.world().resource::<Bridge>();
+    assert_eq!(bridge.take_pending().len(), 64);
+    let snapshot = make_snapshot(
+        Hero::in_town(crate::town::SPAWN),
+        Visit::start(),
+        vec![],
+        false,
+        0,
+    );
+    bridge.inject(2, 1, 0, snapshot);
+    app.update();
+    assert!(app.world().resource::<Bridge>().take_pending().is_empty());
+    assert!(app.world().resource::<Network>().operations.is_empty());
+}
+
+#[test]
 fn partial_ack_replays_movement_without_repeating_jump_at_120_hz() {
     use protocol::world::{Change, Command as WireCmd};
 

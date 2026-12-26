@@ -357,9 +357,14 @@ fn receive(
     assets: Res<AssetServer>,
     ink: Res<crate::hud::Ink>,
     env: PredictEnv,
+    mut queue: ResMut<InputQueue>,
 ) {
     let (epoch, frame) = link.frame();
     if net.epoch != epoch {
+        if net.epoch != 0 {
+            // 旧连接因背压暂存的输入不能交给新角色。
+            queue.clear();
+        }
         let (predict, peer_timeline) = (net.predict, net.peer_timeline);
         *net = Network {
             epoch,
@@ -778,65 +783,73 @@ impl Network {
         pilot_enabled: bool,
         now: f64,
     ) -> Option<(crate::input::Actions, bool)> {
-        let hold = queue.between_samples() && pilot_enabled && !self.restock_pending();
-        let mut a = queue.drain_online();
-        let mut intent = Intent::sample(a, self.epoch, self.sequence + 1);
-        // A 120 Hz rendering frame need not contain a 60 Hz pilot tick.
-        // Retain held controls only. Never repeat an edge.
-        if hold {
-            (intent.axis, intent.held) = self.previous;
-            a.direction = vec2(intent.axis[0] as f32, intent.axis[1] as f32);
-            for (n, slot) in a.slots.iter_mut().enumerate() {
-                slot.held = intent.held & (1 << n) != 0;
+        link.try_send(self.epoch, || {
+            let hold = queue.between_samples() && pilot_enabled && !self.restock_pending();
+            let mut a = queue.drain_online();
+            let mut intent = Intent::sample(a, self.epoch, self.sequence + 1);
+            // A 120 Hz rendering frame need not contain a 60 Hz pilot tick.
+            // Retain held controls only. Never repeat an edge.
+            if hold {
+                (intent.axis, intent.held) = self.previous;
+                a.direction = vec2(intent.axis[0] as f32, intent.axis[1] as f32);
+                for (n, slot) in a.slots.iter_mut().enumerate() {
+                    slot.held = intent.held & (1 << n) != 0;
+                }
             }
-        }
-        let sample = (intent.axis, intent.held);
-        let changed = self.previous != sample
-            || intent.pressed != 0
-            || intent.released != 0
-            || intent.cancel
-            || a.jump
-            || a.medicine
-            || a.travel.is_some();
-        let refresh = sample != ([0, 0], 0) && now - self.last >= KEEPALIVE_SECS;
-        if changed || refresh {
-            self.previous = sample;
-            self.last = now;
-            self.sequence = intent.sequence;
-            self.intent_seq = intent.sequence;
-            link.send(serde_json::to_string(&Request::Intent(intent)).unwrap());
-            return Some((a, changed));
-        }
-        None
+            let sample = (intent.axis, intent.held);
+            let changed = self.previous != sample
+                || intent.pressed != 0
+                || intent.released != 0
+                || intent.cancel
+                || a.jump
+                || a.medicine
+                || a.travel.is_some();
+            let refresh = sample != ([0, 0], 0) && now - self.last >= KEEPALIVE_SECS;
+            if changed || refresh {
+                self.previous = sample;
+                self.last = now;
+                self.sequence = intent.sequence;
+                self.intent_seq = intent.sequence;
+                return Some((
+                    serde_json::to_string(&Request::Intent(intent)).unwrap(),
+                    (a, changed),
+                ));
+            }
+            None
+        })
     }
 
-    fn send_keepalive(&mut self, link: &Bridge, now: f64) -> crate::input::Actions {
-        let (axis, held) = self.previous;
-        self.sequence += 1;
-        self.intent_seq = self.sequence;
-        self.last = now;
-        let intent = Intent {
-            version: protocol::VERSION,
-            epoch: self.epoch,
-            sequence: self.sequence,
-            axis,
-            pressed: 0,
-            released: 0,
-            cancel: false,
-            held,
-            jump: false,
-            medicine: false,
-            travel: None,
-        };
-        link.send(serde_json::to_string(&Request::Intent(intent)).unwrap());
-        crate::input::Actions {
-            direction: vec2(axis[0] as f32, axis[1] as f32),
-            slots: std::array::from_fn(|n| crate::input::SlotInput {
-                pressed: false,
-                held: held & (1 << n) != 0,
-            }),
-            ..default()
-        }
+    fn send_keepalive(&mut self, link: &Bridge, now: f64) -> Option<crate::input::Actions> {
+        link.try_send(self.epoch, || {
+            let (axis, held) = self.previous;
+            self.sequence += 1;
+            self.intent_seq = self.sequence;
+            self.last = now;
+            let intent = Intent {
+                version: protocol::VERSION,
+                epoch: self.epoch,
+                sequence: self.sequence,
+                axis,
+                pressed: 0,
+                released: 0,
+                cancel: false,
+                held,
+                jump: false,
+                medicine: false,
+                travel: None,
+            };
+            Some((
+                serde_json::to_string(&Request::Intent(intent)).unwrap(),
+                crate::input::Actions {
+                    direction: vec2(axis[0] as f32, axis[1] as f32),
+                    slots: std::array::from_fn(|n| crate::input::SlotInput {
+                        pressed: false,
+                        held: held & (1 << n) != 0,
+                    }),
+                    ..default()
+                },
+            ))
+        })
     }
 }
 
@@ -874,8 +887,10 @@ fn predict_step(
             state_changed |= changed;
             tick_actions.push((net.intent_seq, a));
         }
-    } else if net.previous != ([0, 0], 0) && now - net.last >= KEEPALIVE_SECS {
-        let a = net.send_keepalive(&link, now);
+    } else if net.previous != ([0, 0], 0)
+        && now - net.last >= KEEPALIVE_SECS
+        && let Some(a) = net.send_keepalive(&link, now)
+    {
         tick_actions.push((net.intent_seq, a));
     }
     let arena = arenas.get(visit.scene);
@@ -922,26 +937,45 @@ fn transmit(
                 let seq = net.intent_seq;
                 net.staged_inputs.push((seq, a, changed));
             }
-        } else if net.previous != ([0, 0], 0) && now - net.last >= KEEPALIVE_SECS {
-            let a = net.send_keepalive(&link, now);
+        } else if net.previous != ([0, 0], 0)
+            && now - net.last >= KEEPALIVE_SECS
+            && let Some(a) = net.send_keepalive(&link, now)
+        {
             let seq = net.intent_seq;
             net.staged_inputs.push((seq, a, false));
         }
     } else {
         net.sample_and_send_intent(&link, &mut queue, pilot.enabled(), now);
     }
-    if let Some((order, before)) = net.refill.take() {
-        net.operations.push(Operation::Order(order));
-        net.waiting = Some((net.sequence + net.operations.len() as u32, before));
+    // 只移除已入队的前缀。补给回执绑定实际入队时的序号，不能预估。
+    let send = |op: &Operation, sequence| {
+        link.try_send(epoch, || {
+            let request = Request::Operation {
+                epoch,
+                sequence,
+                data: serde_json::to_string(op).unwrap(),
+            };
+            Some((serde_json::to_string(&request).unwrap(), ()))
+        })
+        .is_some()
+    };
+    let mut sent = 0;
+    for op in &net.operations {
+        if !send(op, net.sequence + sent + 1) {
+            break;
+        }
+        sent += 1;
     }
-    for op in std::mem::take(&mut net.operations) {
+    net.sequence += sent;
+    net.operations.drain(..sent as usize);
+    if net.operations.is_empty()
+        && let Some((order, before)) = &net.refill
+        && send(&Operation::Order(order.clone()), net.sequence + 1)
+    {
+        let before = *before;
         net.sequence += 1;
-        let request = Request::Operation {
-            epoch,
-            sequence: net.sequence,
-            data: serde_json::to_string(&op).unwrap(),
-        };
-        link.send(serde_json::to_string(&request).unwrap());
+        net.waiting = Some((net.sequence, before));
+        net.refill = None;
     }
 }
 

@@ -378,6 +378,7 @@ fn stock_escrow_outbid_restart_and_exactly_once_delivery() {
         to: to.into(),
     };
     d.market(1, 1, offer("客2")).unwrap();
+    assert_eq!(std::mem::take(&mut d.book.market_wait), [1, 2].into());
     assert!(d.market(1, 1, offer("")).is_err());
     assert!(d.market(3, 1, Buy(1)).is_err());
     d.market(2, 1, Buy(1)).unwrap();
@@ -385,9 +386,13 @@ fn stock_escrow_outbid_restart_and_exactly_once_delivery() {
     d.market(2, 2, Bid(2, 11)).unwrap();
     assert!(d.market(1, 3, Cancel(2)).is_err());
     assert!(d.market(3, 1, Bid(2, 11)).is_err());
+    d.book.market_wait.clear();
     d.market(3, 1, Bid(2, 12)).unwrap();
+    assert_eq!(d.book.market_wait, [1, 2, 3].into());
     d.book = serde_json::from_str(&serde_json::to_string(&d.book).unwrap()).unwrap();
+    assert!(d.book.market_wait.is_empty());
     d.book.expire(u64::MAX, None);
+    assert_eq!(d.book.market_wait, [1, 3].into());
     d.book.expire(u64::MAX, None);
     for id in 1..=3 {
         while d.market(id, d.book.next(id), Claim).is_ok() {}
@@ -499,4 +504,39 @@ fn archer_two_owners_six_witnesses_and_another_line() {
         }
     }
     assert_eq!(d.player(1).binding.accepted, 0);
+}
+
+#[test]
+fn hosting_changes_and_renewals_force_only_characters_sharing_the_account() {
+    let mut d = setup(3);
+    d.owners.extend([(1, 42), (2, 42), (3, 43)]);
+    let e = d.player(1).entity;
+    let w = d.lines.get_mut(&1).unwrap().app.world_mut();
+    let field = crate::scene::Region::Chama;
+    w.entity_mut(e).insert((
+        Hero::field(field, vec2(0., 5.)),
+        Visit {
+            scene: Scene::Field(field),
+            ..default()
+        },
+    ));
+    w.resource_mut::<Arenas>().get_mut(Scene::Field(field));
+    social(&mut d, 1, Social::Host(true));
+    assert_eq!(d.step(vec![]).unwrap().len(), 2);
+    assert!(d.meter_dirty);
+    assert_eq!(d.meter_wait, Some([1, 2].into()));
+    // 模拟上一秒已提交，避免依赖测试机时钟边界。
+    d.meter_dirty = false;
+    d.hosts.get_mut(&1).unwrap().second = 0;
+    d.book.usage.clear();
+    let frames = d.step(vec![]).unwrap();
+    assert!(d.meter_dirty);
+    assert_eq!(d.meter_wait, Some([1, 2].into()));
+    assert_eq!(frames.iter().map(|f| f.actor).collect::<Vec<_>>(), [1, 2]);
+    assert!(d.book.reports[&1].contains("托管中"));
+    d.meter_dirty = false;
+    social(&mut d, 1, Social::Host(false));
+    assert_eq!(d.step(vec![]).unwrap().len(), 3);
+    assert!(d.meter_dirty);
+    assert_eq!(d.meter_wait, Some([1, 2].into()));
 }

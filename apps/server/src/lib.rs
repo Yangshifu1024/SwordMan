@@ -1,4 +1,5 @@
 //! Headless transport and persistent play. No access to client saves.
+mod ack_trace;
 mod admin;
 mod auth;
 mod characters;
@@ -161,12 +162,19 @@ pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Rout
         closing,
         slots: Arc::new(Semaphore::new(SLOTS)),
     });
+    let health_world = hub.world.clone();
+    if persistent {
+        hub.world.prepare();
+    }
     let app = Router::new()
         .route(
             "/healthz",
             get(move || async move {
                 if *health_closing.borrow() {
                     return (StatusCode::SERVICE_UNAVAILABLE, "shutting down");
+                }
+                if !health_world.healthy() {
+                    return (StatusCode::SERVICE_UNAVAILABLE, "world unavailable");
                 }
                 if let Some(db) = probe
                     && sqlx::query("SELECT 1").execute(&db).await.is_err()
@@ -189,6 +197,7 @@ pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Rout
         .with_state(hub.clone());
     let accounts = db.clone();
     let app = if let Some(db) = db {
+        tokio::spawn(auth::clean_sessions(db.clone(), Arc::downgrade(&hub.world)));
         app.merge(routes::api(
             auth::Accounts::new(db, hub.world.clone()),
             admin_path,
@@ -523,6 +532,8 @@ async fn write(
             } => {
                 let frame = update?;
                 let ack = frame.ack;
+                let identity = (frame.actor, frame.epoch, frame.tick);
+                let encoding = ack_trace::enabled().then(std::time::Instant::now);
                 let (rx, codec) = output.take().expect("seat output");
                 let (next, message) = hub.encoders.encode(codec, frame).await?;
                 output = Some((rx, next));
@@ -533,8 +544,14 @@ async fn write(
                 metrics::elapsed("套接字发送", started);
                 let mut pending = pending.lock().unwrap();
                 while pending.front().is_some_and(|(seq, _)| *seq <= ack) {
-                    let (_, received) = pending.pop_front().unwrap();
+                    let (sequence, received) = pending.pop_front().unwrap();
                     metrics::elapsed("输入至发送", received);
+                    if let Some(encoding) = encoding {
+                        let (actor, epoch, tick) = identity;
+                        eprintln!("ack_send {actor} {epoch} {sequence} {tick} {} {} {} {}",
+                            ack_trace::us(received), ack_trace::us(encoding),
+                            ack_trace::us(started), ack_trace::us(std::time::Instant::now()));
+                    }
                 }
                 continue;
             }

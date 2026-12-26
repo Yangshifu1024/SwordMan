@@ -218,7 +218,18 @@ fn party_telemetry_syncs_across_scenes_and_lines_and_clears_on_leave() {
             .reset_to(Hero::field(Region::Pine, vec2(12., 34.)));
     }
     d.transfer_line(3, 1, 2, Scene::Town);
-    d.step(vec![]).unwrap();
+    let mut frames = d.step(vec![]).unwrap();
+    // 换线时跨线缓存本步就应更新。成员列表在观察者的首张快照中刷新，
+    // 上一步若已提前确认组队操作，则本步受两步最小间隔约束。
+    assert_eq!(d.remote_mates[&2].scene, Scene::Field(Region::Pine));
+    assert_eq!(d.remote_mates[&3].line, 2);
+    for _ in 0..3 {
+        if frames.iter().any(|f| f.actor == 1) {
+            break;
+        }
+        frames = d.step(vec![]).unwrap();
+    }
+    assert!(frames.iter().any(|f| f.actor == 1));
     let m1 = &d.player(1).social.members;
     assert_eq!(m1.len(), 2);
     let m2 = m1.iter().find(|m| m.id == 2).unwrap();
@@ -541,4 +552,57 @@ fn party_warp_respects_duels_hit_stop_and_cross_line_combat() {
         .stop = 0;
     d.dispatch(act(1, 5, Social::Warp(2))).unwrap();
     assert_eq!(d.routes[&1], 2);
+}
+
+#[test]
+fn notice_holds_members_even_between_snapshots_and_mixed_changes_hold_everyone() {
+    use game_core::community::Action;
+    let mut d = District::default();
+    d.step((1..=4).map(join).collect()).unwrap();
+    d.directory.act(1, Action::Found, "青墨").unwrap();
+    d.directory.act(2, Action::Apply, "青墨").unwrap();
+    d.directory.act(1, Action::Approve, "侠2").unwrap();
+    d.refresh = true;
+    d.step(vec![]).unwrap();
+    d.step(vec![act(
+        1,
+        1,
+        Social::Directory(Action::Notice, "新公告".into()),
+    )])
+    .unwrap();
+    assert_eq!(d.directory_wait, Some([1, 2].into()));
+    d.step(vec![
+        act(3, 1, Social::Block("侠4".into())),
+        act(4, 1, Social::Directory(Action::Found, "归云".into())),
+    ])
+    .unwrap();
+    assert!(d.dirty && d.directory_wait.is_none());
+}
+
+#[test]
+fn new_sequences_acknowledge_unchanged_keys_and_social_without_replaying_old_input() {
+    use crate::authority::tests::keys;
+    let mut d = District::default();
+    d.step(vec![join(1), join(2)]).unwrap();
+    d.step(vec![]).unwrap();
+    assert_eq!(d.step(vec![]).unwrap().len(), 2); // 第三步常规快照
+    assert!(d.step(vec![keys(1, 1, 0)]).unwrap().is_empty());
+    let frames = d
+        .step(vec![
+            keys(1, 2, 0),
+            act(2, 1, Social::Say(Channel::World, "甲".into())),
+        ])
+        .unwrap();
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| (f.actor, f.tick, f.ack))
+            .collect::<Vec<_>>(),
+        [(1, 5, 2), (2, 5, 1)]
+    );
+    assert!(d.step(vec![keys(1, 1, 0)]).unwrap().is_empty());
+    assert!(d.step(vec![keys(1, 2, 0)]).unwrap().is_empty());
+    let frames = d.step(vec![keys(1, 3, 0)]).unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!((frames[0].tick, frames[0].ack), (8, 3));
 }

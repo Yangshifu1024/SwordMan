@@ -140,6 +140,7 @@ struct Transport {
     pending: Vec<String>,
     leave: bool,
 }
+const OUTBOX_LIMIT: usize = 64;
 type Shared = Arc<Mutex<Transport>>;
 #[derive(Resource)]
 pub(crate) struct Bridge(Shared);
@@ -149,6 +150,9 @@ impl Bridge {
             let t = self.0.lock().unwrap();
             if t.epoch == 0 {
                 return None;
+            }
+            if t.pending.len() >= OUTBOX_LIMIT {
+                return Some(("发送拥堵，操作排队中".into(), Color::srgb_u8(255, 165, 80)));
             }
             t.latency
         };
@@ -188,11 +192,19 @@ impl Bridge {
         let mut t = self.0.lock().unwrap();
         (t.epoch, t.frame.take())
     }
-    pub fn send(&self, msg: String) {
+    // 检查代次和容量后才消费输入，避免网络线程在检查与入队之间替换连接。
+    pub fn try_send<T>(
+        &self,
+        epoch: u32,
+        build: impl FnOnce() -> Option<(String, T)>,
+    ) -> Option<T> {
         let mut t = self.0.lock().unwrap();
-        if t.epoch > 0 && t.pending.len() < 64 {
-            t.pending.push(msg);
+        if epoch == 0 || t.epoch != epoch || t.leave || t.pending.len() >= OUTBOX_LIMIT {
+            return None;
         }
+        let (message, sent) = build()?;
+        t.pending.push(message);
+        Some(sent)
     }
 }
 type Result<T> = std::result::Result<T, String>;
