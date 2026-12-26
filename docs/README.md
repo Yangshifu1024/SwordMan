@@ -43,7 +43,7 @@
 | 主题 | 文档入口 |
 | --- | --- |
 | 性能、渲染、Metal 呈现与同屏容量 | [性能专题导览](performance/README.md) · [第一轮帧时间](performance/overview.md) · [同屏容量](performance/capacity.md) · [前台容量](performance/foreground-capacity.md) · [Metal 预热](performance/metal-performance.md) · [Metal 时序](performance/metal-timing.md) · [上屏采样工具](../tools/metal/README.md) |
-| 正式版本说明 | [v0.6.1](releases/v0.6.1.md) · [v0.6.0](releases/v0.6.0.md) · [v0.5.3](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [v0.3.0](releases/v0.3.0.md) · [v0.2.0](releases/v0.2.0.md) |
+| 正式版本说明 | [v0.6.2](releases/v0.6.2.md) · [v0.6.1](releases/v0.6.1.md) · [v0.6.0](releases/v0.6.0.md) · [v0.5.3](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [v0.3.0](releases/v0.3.0.md) · [v0.2.0](releases/v0.2.0.md) |
 | 历史里程碑归档（M14～M18） | [里程碑归档索引](milestones/README.md) · [早期交接](milestones/handoff.md) · [M18.6 百人性能验收](milestones/m18/perf-i2-hij.md) · [M18.4～18.6 交接](milestones/m18/handoff.md) |
 
 后续开发以[游戏设计文档](design/game-design.md)中的已确认决策为依据。查当前可玩行为时看项目说明，查模型、武器和特效时看[美术规范](art/style-guide.md)。调整平衡数值时同步更新设计文档中的首轮参数和对应验收案例。

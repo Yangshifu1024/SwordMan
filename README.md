@@ -1,8 +1,8 @@
 # <img src="assets/icon.png" alt="" width="48" height="48" align="absmiddle"> 青墨行 · 逐月
 
-**《青墨行》**（英文名 **SwordMan**，当前版本 **v0.6.1《逐月》**）是一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」或挽起长弓「逐月」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
+**《青墨行》**（英文名 **SwordMan**，当前版本 **v0.6.2《逐月》**）是一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」或挽起长弓「逐月」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
 
-**[下载 v0.6.1](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.6.1)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.6.1.md)
+**[下载 v0.6.2](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.6.2)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.6.2.md)
 
 [官方网站](https://swordman.io/) · 默认进入离线单机模式，登录页右上角可切换「联网江湖」，支持账号登录、六个角色栏位、组队秘境、公会与城内交易，详见[联网指南](docs/online.md)。
 
@@ -16,18 +16,18 @@
 
 ## 安装
 
-**从 v0.6.0 升级可无缝沿用单机存档与 v2 联网协议**（推荐客户端与服务器同步更新以完整显示多目标齐射）；从 v0.5.3 升级请先退出游戏并备份[角色与设置](#存档与备份)，联网协议需升至 v2 配套升级。旧版无法读取弓手的 v3 存档，回退时请使用升级前的副本。[自建服务器升级指南](docs/online.md#逐月升级与建角)
+**从 v0.6.0 升级可无缝沿用单机存档**（推荐客户端与服务器同步更新以完整显示多目标齐射）；自建服务端自 v0.6.2 起切换为独立云 MySQL 8.0，请参考[部署指南](docs/online.md#自建生产环境)。从 v0.5.3 升级请先退出游戏并备份[角色与设置](#存档与备份)，旧版无法读取弓手的 v3 存档。
 
 | 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [SwordMan-v0.6.1-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.1/SwordMan-v0.6.1-windows-x86_64-setup.exe) |
-| macOS Apple Silicon | [SwordMan-v0.6.1-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.1/SwordMan-v0.6.1-macos-arm64.dmg) |
-| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-v0.6.1-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.1/SwordMan-v0.6.1-linux-amd64.deb) |
-| Linux x86_64 · Fedora（RPM） | [SwordMan-v0.6.1-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.1/SwordMan-v0.6.1-linux-x86_64.rpm) |
+| Windows x64 | [SwordMan-v0.6.2-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.2/SwordMan-v0.6.2-windows-x86_64-setup.exe) |
+| macOS Apple Silicon | [SwordMan-v0.6.2-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.2/SwordMan-v0.6.2-macos-arm64.dmg) |
+| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-v0.6.2-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.2/SwordMan-v0.6.2-linux-amd64.deb) |
+| Linux x86_64 · Fedora（RPM） | [SwordMan-v0.6.2-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.2/SwordMan-v0.6.2-linux-x86_64.rpm) |
 
 - **Windows**　运行安装程序，按向导完成安装，从开始菜单启动。安装程序尚未签名，系统可能提示无法验证发布者。可在系统的“已安装的应用”中卸载。
 - **macOS**　打开 DMG，将 `SwordMan.app` 拖到“应用程序”，推出磁盘映像后启动。升级时先退出旧版，再替换原应用。
-- **Linux**　在下载目录运行 `sudo apt install ./SwordMan-v0.6.1-linux-amd64.deb` 或 `sudo dnf install ./SwordMan-v0.6.1-linux-x86_64.rpm`，安装后从应用菜单启动。
+- **Linux**　在下载目录运行 `sudo apt install ./SwordMan-v0.6.2-linux-amd64.deb` 或 `sudo dnf install ./SwordMan-v0.6.2-linux-x86_64.rpm`，安装后从应用菜单启动。
 
 [其他版本与下载文件](https://github.com/Yangshifu1024/SwordMan/releases)
 
