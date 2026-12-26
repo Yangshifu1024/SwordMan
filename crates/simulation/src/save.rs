@@ -57,25 +57,56 @@ impl Session {
     pub fn slot(&self) -> (u64, crate::character::School) {
         (self.data.id.0, self.data.school)
     }
+    fn read_slot(&self, id: CharacterId) -> Result<Option<(Profile, u64, bool)>, String> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        let Some(mut r) = store.load(id)? else {
+            return Ok(None);
+        };
+        let recovered = r.missing_inn || r.data.inn.destination().is_none();
+        if recovered {
+            r.data.inn = InnId::RAIN;
+        }
+        r.data.validate()?;
+        Ok(Some((r.data, r.revision, recovered)))
+    }
+
+    pub fn preview_slot(&self, id: CharacterId) -> Result<Option<Profile>, String> {
+        if id == self.data.id {
+            if let Some(error) = &self.error {
+                return Err(error.clone());
+            }
+            return Ok((self.revision != 0).then(|| self.snapshot()));
+        }
+        Ok(self.read_slot(id)?.map(|r| r.0))
+    }
+
+    pub fn delete_selected(&mut self) -> Result<(), String> {
+        if self.active || self.error.is_some() || self.revision == 0 {
+            return Err("当前角色无法删除".into());
+        }
+        let store = self.store.as_ref().ok_or("临时角色无法删除")?;
+        let result = store.delete(self.data.id, self.revision);
+        self.first = false;
+        self.reload();
+        result
+    }
+
     pub fn reload(&mut self) {
-        let Some(store) = &self.store else { return };
+        if self.store.is_none() {
+            return;
+        }
         self.error = None;
         self.recovered_inn = false;
         self.name = None;
         self.revision = 0;
         self.data = Profile::fresh(self.data.id, default());
-        match store.load(self.data.id) {
-            Ok(Some(mut r)) => {
-                if r.missing_inn || r.data.inn.destination().is_none() {
-                    self.recovered_inn = true;
-                    r.data.inn = InnId::RAIN;
-                }
-                if let Err(err) = r.data.validate() {
-                    self.error = Some(err);
-                    return;
-                }
-                self.revision = r.revision;
-                self.data = r.data;
+        match self.read_slot(self.data.id) {
+            Ok(Some((data, revision, recovered))) => {
+                self.recovered_inn = recovered;
+                self.revision = revision;
+                self.data = data;
                 self.name = (!self.data.name.is_empty()).then(|| self.data.name.clone());
             }
             Ok(None) => {}

@@ -15,6 +15,7 @@ fn panel() -> Panel {
         name: String::new(),
         preedit: String::new(),
         roles: vec![],
+        selected: 0,
         class_index: 0,
         notice: String::new(),
     }
@@ -24,7 +25,6 @@ fn visible_controls(p: &Panel) -> Vec<Control> {
     use Control::*;
     let all = [
         Hint,
-        Random,
         Row(0),
         Row(1),
         Row(2),
@@ -40,10 +40,9 @@ fn visible_controls(p: &Panel) -> Vec<Control> {
             Row(i) => p.row_visible(i),
             Primary => matches!(
                 p.step,
-                Step::Account | Step::Password | Step::Repeat | Step::Create(_) | Step::Confirm(..)
+                Step::Account | Step::Password | Step::Repeat | Step::Confirm(..)
             ),
             Secondary => !matches!(p.step, Step::Waiting | Step::Connected),
-            Random => matches!(p.step, Step::Create(_)),
             Hint => !p.line(c).is_empty(),
             Notice => !p.notice_line().0.is_empty(),
             Offline => false,
@@ -58,19 +57,13 @@ fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
 }
 
 #[test]
-fn every_lobby_mode_has_only_expected_rows_and_zero_overlaps() {
+fn account_and_takeover_controls_have_expected_rows_and_zero_overlaps() {
     let mut p = panel();
     p.notice = "测试提示".into();
-    p.roles = vec![
-        json!({"slot": 1, "id": "1", "name": "青墨", "level": 10, "school": "Swordsman"}),
-        json!({"slot": 4, "id": "2", "name": "晚照", "level": 20, "school": "Swordsman", "online": true}),
-    ];
     let cases: &[(bool, Step, &[u8])] = &[
         (false, Step::Account, &[0, 1]),
         (true, Step::Account, &[0, 1, 2]),
         (true, Step::Repeat, &[0, 1, 2]),
-        (false, Step::Pick, &[0, 1, 2, 3, 4, 5]),
-        (false, Step::Create(2), &[0, 1, 2]),
         (false, Step::Confirm("1".into(), 1), &[]),
         (false, Step::Waiting, &[]),
     ];
@@ -101,7 +94,7 @@ fn every_lobby_mode_has_only_expected_rows_and_zero_overlaps() {
 }
 
 #[test]
-fn register_and_create_fields_render_labels_badges_and_preedit() {
+fn register_fields_render_labels_and_badges() {
     let mut p = panel();
     p.register = true;
     p.step = Step::Account;
@@ -129,25 +122,20 @@ fn register_and_create_fields_render_labels_badges_and_preedit() {
     assert!(!p.field_view(1).unwrap().invalid);
     assert_eq!(p.field_view(2).unwrap().badge, "一致");
     assert!(!p.field_view(2).unwrap().invalid);
+}
 
-    p.roles = vec![json!({"slot": 1, "name": "沈听澜"})];
+#[test]
+fn roster_reads_occupation_school_and_status_and_excludes_taken_names() {
+    let mut p = panel();
+    p.roles =
+        vec![json!({"slot": 1, "name": "沈听澜", "level": 34, "school":"Archer", "hosted":true})];
+    assert_eq!(p.card(1).description(), "弓手    Lv.34    托管中");
+    assert!(matches!(p.card(2), Card::Empty));
     p.step = Step::Create(2);
     p.name = "青墨".into();
     p.preedit = "jianke".into();
-    let name_field = p.field_view(0).unwrap();
-    assert_eq!(name_field.label, "名　　号");
-    assert_eq!(name_field.value, "青墨");
-    assert_eq!(name_field.preedit, "jianke");
-    assert!(!name_field.placeholder);
-    assert_eq!(name_field.badge, "2 / 8");
-
-    p.click(Control::Random, 0);
+    p.role_click(crate::login::Control::Secondary, 0);
     assert!(p.preedit.is_empty());
     assert_ne!(p.name, "沈听澜");
     assert!(game_core::validate_name(&p.name).is_ok());
-
-    p.name = "九八七六五四三二一".into();
-    assert_eq!(p.field_view(0).unwrap().badge, "9 / 8");
-    assert!(p.field_view(0).unwrap().invalid);
-    assert!(p.notice_line().0.contains("最多 8 个字"));
 }

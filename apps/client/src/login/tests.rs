@@ -21,7 +21,7 @@ fn names_are_trimmed_and_counted_by_character() {
 #[test]
 fn suggestions_exclude_the_current_and_saved_name() {
     for seed in 0..30 {
-        let suggested = suggestion(" 叶知秋 ", Some("柳青川"), seed);
+        let suggested = suggestion_excluding(" 叶知秋 ", &["柳青川"], seed);
         assert!(!["叶知秋", "柳青川"].contains(&suggested));
         assert!(validate_name(suggested).is_ok());
     }
@@ -114,4 +114,34 @@ fn quit_shortcuts_preserve_a_rename_and_allow_returning_to_the_field() {
             Some(Control::Cancel)
         );
     }
+}
+
+#[test]
+fn delete_confirmation_defaults_to_cancel_and_locks_slot_and_class() {
+    use Control::*;
+    let mut state = Login {
+        mode: Mode::Delete,
+        focus: Cancel,
+        ..default()
+    };
+    for clicked in [Slot(2), Class(School::Archer), Submit, Delete] {
+        assert_eq!(state.action(&keys(&[]), false, Some(clicked)), None);
+    }
+    for key in [KeyCode::Escape, KeyCode::Enter] {
+        assert_eq!(state.action(&keys(&[key]), false, None), Some(Cancel));
+    }
+    assert_eq!(
+        state.action(&keys(&[]), false, Some(ConfirmDelete)),
+        Some(ConfirmDelete)
+    );
+    state.mode = Mode::Returning;
+    assert_eq!(state.action(&keys(&[]), false, Some(ConfirmDelete)), None);
+    assert_eq!(
+        state.action(&keys(&[]), false, Some(Slot(2))),
+        Some(Slot(2))
+    );
+    assert_eq!(
+        state.action(&keys(&[]), false, Some(Class(School::Archer))),
+        None
+    );
 }

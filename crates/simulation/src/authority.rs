@@ -836,6 +836,10 @@ impl SimulationHost {
         }
         Ok(Self(realm))
     }
+    pub fn forget_character(&mut self, id: u64) {
+        self.0.forget_character(id);
+    }
+
     pub fn advance(
         &mut self,
         events: Vec<Event>,

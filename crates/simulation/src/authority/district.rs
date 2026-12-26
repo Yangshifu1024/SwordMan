@@ -24,6 +24,18 @@ pub(super) struct District {
 }
 impl District {
     #[cfg(headless)]
+    pub(super) fn forget_character(&mut self, id: u64) {
+        self.directory.forget(id);
+        self.dirty = true;
+        self.refresh = true;
+        self.owners.remove(&id);
+        self.book.reports.remove(&id);
+        self.book.nonce.remove(&id);
+        self.book.pending.remove(&id);
+        self.meter_dirty = true;
+    }
+
+    #[cfg(headless)]
     pub(super) fn timings(&self) -> Vec<(u16, [u64; 6])> {
         self.lines
             .iter()

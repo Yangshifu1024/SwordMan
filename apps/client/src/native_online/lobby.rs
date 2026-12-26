@@ -1,5 +1,10 @@
 //! The account pages use the same artwork, text metrics and button face as local login.
 use super::{Panel, Step, valid_password, valid_username};
+use crate::login::{
+    Mode,
+    roster::{self, Card, Roster},
+};
+
 use crate::login::ui::{Caption, at, button_face, diamond, header, label, unit};
 use bevy::{
     prelude::*,
@@ -16,6 +21,9 @@ const FIELD: Color = Color::srgba_u8(5, 28, 38, 216);
 const INK: Color = Color::srgb_u8(22, 47, 50);
 
 #[derive(Component)]
+pub(super) struct AuthPanel;
+
+#[derive(Component)]
 pub(super) struct Lobby(Vec2);
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -25,7 +33,6 @@ pub(super) enum Control {
     Secondary,
     Hint,
     Notice,
-    Random,
     Offline,
 }
 
@@ -39,18 +46,15 @@ pub(super) struct FieldBody(u8);
 pub(super) enum SlotPart {
     Label(u8),
     Value(u8),
-    Preedit(u8),
     Caret(u8),
     Placeholder(u8),
     Badge(u8),
-    Card(u8),
 }
 
 #[derive(Clone)]
 struct FieldView {
     label: &'static str,
     value: String,
-    preedit: String,
     placeholder: bool,
     caret: bool,
     badge: String,
@@ -79,14 +83,11 @@ impl Panel {
             .collect()
     }
 
-    pub(super) fn click(&mut self, control: Control, seed: usize) {
+    pub(super) fn click(&mut self, control: Control) {
         use Control::*;
         use KeyCode::*;
         match (&self.step, control) {
             (Step::Waiting | Step::Connected, _) => {}
-            (Step::Pick, Row(i)) => {
-                self.click_key([Digit1, Digit2, Digit3, Digit4, Digit5, Digit6][i as usize]);
-            }
             (Step::Account | Step::Password | Step::Repeat, Row(i)) => {
                 self.step = match i {
                     0 => Step::Account,
@@ -106,14 +107,6 @@ impl Panel {
             (Step::Account | Step::Password | Step::Repeat, Primary) => {
                 self.submit_auth();
             }
-            (Step::Create(_), Random) => {
-                let taken = self.taken_names();
-                let picked = crate::login::suggestion_excluding(&self.name, &taken, seed);
-                self.name = picked.to_owned();
-                self.preedit.clear();
-                self.notice.clear();
-            }
-            (Step::Create(_), Row(1)) => self.click_key(Tab),
             (_, Secondary) => self.click_key(Escape),
             (_, Primary) => self.click_key(Enter),
             _ => {}
@@ -122,8 +115,6 @@ impl Panel {
 
     fn title(&self) -> &'static str {
         match self.step {
-            Step::Pick => "江湖名册",
-            Step::Create(_) => "初入江湖",
             Step::Confirm(..) => "接管角色",
             Step::Waiting => "稍候片刻",
             _ if self.register => "注册账号",
@@ -138,7 +129,7 @@ impl Panel {
     fn active(&self, c: Control) -> bool {
         matches!(
             (&self.step, c),
-            (Step::Account | Step::Create(_), Control::Row(0))
+            (Step::Account, Control::Row(0))
                 | (Step::Password, Control::Row(1))
                 | (Step::Repeat, Control::Row(2))
         )
@@ -173,7 +164,6 @@ impl Panel {
                     Some(FieldView {
                         label: "账　　号",
                         value,
-                        preedit: String::new(),
                         placeholder,
                         caret: active,
                         badge,
@@ -211,7 +201,6 @@ impl Panel {
                     Some(FieldView {
                         label: "密　　码",
                         value,
-                        preedit: String::new(),
                         placeholder,
                         caret: active,
                         badge,
@@ -238,7 +227,6 @@ impl Panel {
                     Some(FieldView {
                         label: "确认密码",
                         value,
-                        preedit: String::new(),
                         placeholder,
                         caret: active,
                         badge,
@@ -248,92 +236,39 @@ impl Panel {
                 }
                 _ => None,
             },
-            Step::Create(_) => match index {
-                0 => {
-                    let count = self.name.trim().chars().count();
-                    let err = (!self.name.is_empty())
-                        .then(|| game_core::validate_name(&self.name).err())
-                        .flatten();
-                    let empty = self.name.is_empty() && self.preedit.is_empty();
-                    let (value, placeholder) = if empty {
-                        ("请写下你的江湖名号".into(), true)
-                    } else {
-                        (tail_chars(&self.name, 12), false)
-                    };
-                    let badge_color = if err.is_some() {
-                        ALERT
-                    } else if count > 0 {
-                        JADE
-                    } else {
-                        MUTED
-                    };
-                    Some(FieldView {
-                        label: "名　　号",
-                        value,
-                        preedit: self.preedit.clone(),
-                        placeholder,
-                        caret: true,
-                        badge: format!("{count} / 8"),
-                        badge_color,
-                        invalid: err.is_some(),
-                    })
-                }
-                1 => {
-                    let school = super::classes()[self.class_index];
-                    let weapon = school.starter(crate::character::WeaponId(0));
-                    Some(FieldView {
-                        label: "门　　派",
-                        value: format!(
-                            "◆ {} · {}「{}」",
-                            school.definition().name,
-                            weapon.kind_name(),
-                            weapon.name(),
-                        ),
-                        preedit: String::new(),
-                        placeholder: false,
-                        caret: false,
-                        badge: format!("{} / {}", self.class_index + 1, super::class_count()),
-                        badge_color: MUTED,
-                        invalid: false,
-                    })
-                }
-                2 => {
-                    let def = super::classes()[self.class_index].definition();
-                    Some(FieldView {
-                        label: "武　　学",
-                        value: format!("{} · {}", def.manual, def.scripture),
-                        preedit: String::new(),
-                        placeholder: false,
-                        caret: false,
-                        badge: String::new(),
-                        badge_color: MUTED,
-                        invalid: false,
-                    })
-                }
-                _ => None,
-            },
             _ => None,
         }
     }
 
     fn notice_line(&self) -> (String, Color) {
-        if !self.notice.is_empty() {
-            return (self.notice.clone(), ALERT);
+        (self.notice.clone(), ALERT)
+    }
+
+    fn in_roster(&self) -> bool {
+        matches!(self.step, Step::Pick | Step::Create(_) | Step::Delete)
+    }
+
+    fn card(&self, slot: u8) -> Card {
+        let Some(r) = self.role(slot) else {
+            return Card::Empty;
+        };
+        Card::Role {
+            name: r["name"].as_str().unwrap_or_default().into(),
+            level: r["level"].as_u64().unwrap_or_default() as u16,
+            school: serde_json::from_value(r["school"].clone()).ok(),
+            status: if r["hosted"] == true {
+                "托管中"
+            } else if r["online"] == true {
+                "在线"
+            } else {
+                "离线"
+            },
         }
-        if matches!(self.step, Step::Create(_))
-            && !self.name.is_empty()
-            && let Err(err) = game_core::validate_name(&self.name)
-        {
-            return (err, ALERT);
-        }
-        (String::new(), ALERT)
     }
 
     fn row_visible(&self, i: u8) -> bool {
         match self.step {
-            Step::Pick => i < 6,
             Step::Account | Step::Password | Step::Repeat => i < if self.register { 3 } else { 2 },
-            Step::Create(_) => i < 3,
             _ => false,
         }
     }
@@ -344,15 +279,13 @@ impl Panel {
             (_, Offline) => {
                 if matches!(
                     self.step,
-                    Step::Account | Step::Password | Step::Repeat | Step::Pick
+                    Step::Account | Step::Password | Step::Repeat | Step::Pick | Step::Create(_)
                 ) {
                     "‹　单机江湖".into()
                 } else {
                     String::new()
                 }
             }
-            (Step::Create(_), Random) => "◇  随机取名".into(),
-            (_, Random) => String::new(),
             (_, Notice) => self.notice_line().0,
             (Step::Account | Step::Password | Step::Repeat, Hint) if self.register => {
                 "账号 3–32 位英数/_/-  ·  密码 12–128 位".into()
@@ -372,88 +305,38 @@ impl Panel {
                 "初入江湖？   注册账号"
             }
             .into(),
-            (Step::Pick, Hint) => format!(
-                "青墨镇 · 一区　已有 {} / 6　点击或按 1–6 选择",
-                self.roles.len()
-            ),
-            (Step::Pick, Secondary) => "退出账号".into(),
-            (Step::Create(i), Hint) => format!("名册 {i:02} · 1–8 个汉字、字母或数字"),
-            (Step::Create(_), Primary) => "创 建 角 色".into(),
-            (Step::Create(_) | Step::Confirm(..), Secondary) => "取消并返回".into(),
+            (Step::Confirm(..), Secondary) => "取消并返回".into(),
             (Step::Confirm(..), Hint) => "角色已在线，接管后原连接将断开。".into(),
             (Step::Confirm(..), Primary) => "确 认 接 管".into(),
             (Step::Waiting, Hint) => "正在连接青墨镇…".into(),
-            (_, Row(i)) if self.row_visible(i) => self.card_line(i),
             _ => String::new(),
         }
-    }
-
-    fn card_line(&self, i: u8) -> String {
-        let slot = i + 1;
-        let Some(r) = self.roles.iter().find(|r| r["slot"] == slot) else {
-            return format!(" {slot:02}     ＋   创建角色");
-        };
-        let school = serde_json::from_value::<super::School>(r["school"].clone())
-            .map_or("请更新", |s| s.definition().name);
-        let status = if r["hosted"] == true {
-            "托管中"
-        } else if r["online"] == true {
-            "在线"
-        } else {
-            "入江湖"
-        };
-        format!(
-            " {slot:02}   {}\n {school}   Lv.{}    {status}",
-            r["name"].as_str().unwrap_or_default(),
-            r["level"]
-        )
     }
 
     fn control_rect(&self, control: Control) -> (f32, f32, f32, f32) {
         use Control::*;
         match control {
             Offline => (0., 0., 170., 48.),
-            Random => (270., 196., 126., 28.),
             Hint => match self.step {
-                Step::Create(_) => (0., 196., 264., 28.),
                 Step::Confirm(..) | Step::Waiting => (0., 216., 396., 40.),
                 _ => (0., 196., 396., 28.),
             },
-            Row(i) if self.step == Step::Pick => (
-                f32::from(i % 2) * 245.,
-                236. + f32::from(i / 2) * 86.,
-                232.,
-                76.,
-            ),
             Row(i) if self.auth_mode() && self.register => {
                 (0., 236. + f32::from(i) * 62., 396., 52.)
             }
-            Row(i) if self.auth_mode() => (0., 240. + f32::from(i) * 66., 396., 54.),
-            Row(i) => {
-                let h = if i == 0 { 54. } else { 52. };
-                let top = match i {
-                    0 => 236.,
-                    1 => 302.,
-                    _ => 366.,
-                };
-                (0., top, 396., h)
-            }
+            Row(i) => (0., 240. + f32::from(i) * 66., 396., 54.),
             Notice => match self.step {
-                Step::Pick => (0., 496., 396., 32.),
                 Step::Confirm(..) | Step::Waiting => (0., 286., 396., 36.),
-                Step::Create(_) => (0., 426., 396., 32.),
                 _ if self.register => (0., 422., 396., 32.),
                 _ => (0., 372., 396., 34.),
             },
             Primary => match self.step {
                 Step::Confirm(..) => (0., 340., 396., 62.),
-                Step::Create(_) => (0., 462., 396., 62.),
                 _ if self.register => (0., 462., 396., 62.),
                 _ => (0., 414., 396., 62.),
             },
             Secondary => match self.step {
                 Step::Confirm(..) => (0., 418., 396., 38.),
-                Step::Pick | Step::Create(_) => (0., 536., 396., 36.),
                 _ if self.register => (0., 536., 396., 36.),
                 _ => (0., 490., 396., 38.),
             },
@@ -490,7 +373,7 @@ pub(super) fn setup(
             full(),
             BackgroundGradient(vec![Gradient::Linear(LinearGradient::to_right(vec![
                 ColorStop::percent(Color::srgba_u8(3, 19, 31, 180), 0.),
-                ColorStop::percent(Color::srgba_u8(4, 22, 30, 144), 32.),
+                ColorStop::percent(Color::srgba_u8(4, 22, 30, 160), 39.),
                 ColorStop::percent(Color::srgba_u8(4, 22, 30, 0), 63.),
             ]))]),
         ));
@@ -515,48 +398,42 @@ pub(super) fn setup(
             Copy(Control::Offline),
             label("‹　单机江湖", &serif, 20., GOLD),
         ));
-        root.spawn(Node {
-            width: unit(396.),
-            height: unit(586.),
-            margin: UiRect::left(vw(8.)),
-            ..default()
-        })
+        roster::spawn(root, &ink, &mut images, None);
+        root.spawn((
+            AuthPanel,
+            Node {
+                width: unit(396.),
+                height: unit(586.),
+                margin: UiRect::left(vw(8.)),
+                ..default()
+            },
+        ))
         .with_children(|p| {
             header(p, &serif);
             use Control::*;
             for (control, y, h, size, tint) in [
                 (Hint, 196., 28., 14.5, MUTED),
-                (Random, 196., 28., 14.5, JADE),
                 (Row(0), 236., 54., 18., PAPER),
                 (Row(1), 302., 52., 18., PAPER),
                 (Row(2), 366., 52., 18., PAPER),
-                (Row(3), 0., 76., 18., PAPER),
-                (Row(4), 0., 76., 18., PAPER),
-                (Row(5), 0., 76., 18., PAPER),
                 (Notice, 422., 32., 14.5, ALERT),
                 (Primary, 462., 62., 22., INK),
                 (Secondary, 536., 36., 16., JADE),
             ] {
                 let field = matches!(control, Row(_));
-                let left = if control == Random { 270. } else { 0. };
-                let width = match control {
-                    Random => 126.,
-                    _ => 396.,
-                };
                 let mut row = p.spawn((
                     control,
                     RelativeCursorPosition::default(),
                     Node {
                         justify_content: match control {
                             Primary | Secondary => JustifyContent::Center,
-                            Random => JustifyContent::End,
                             _ => JustifyContent::Start,
                         },
                         border: UiRect::all(unit(if field { 1. } else { 0. })),
                         border_radius: BorderRadius::all(unit(if field { 4. } else { 0. })),
                         padding: UiRect::horizontal(unit(if field { 14. } else { 0. })),
                         overflow: Overflow::clip(),
-                        ..at(left, y, width, h)
+                        ..at(0., y, 396., h)
                     },
                     BackgroundColor(if field { FIELD } else { Color::NONE }),
                     BorderColor::all(MUTED),
@@ -615,14 +492,6 @@ pub(super) fn setup(
                                     Node::default(),
                                 ));
                                 mid.spawn((
-                                    SlotPart::Preedit(i),
-                                    label("", &font, 17., JADE),
-                                    Node {
-                                        display: Display::None,
-                                        ..default()
-                                    },
-                                ));
-                                mid.spawn((
                                     SlotPart::Caret(i),
                                     label("│", &font, 17., JADE),
                                     Node {
@@ -648,14 +517,6 @@ pub(super) fn setup(
                                 },
                             ));
                         });
-                        slot.spawn((
-                            SlotPart::Card(i),
-                            label("", &font, 16.5, PAPER),
-                            Node {
-                                display: Display::None,
-                                ..default()
-                            },
-                        ));
                     });
                 } else {
                     row.with_child((Copy(control), label("", &font, size, tint)));
@@ -731,17 +592,17 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
             Control::Row(i) => state.row_visible(i),
             Control::Primary => matches!(
                 state.step,
-                Step::Account | Step::Password | Step::Repeat | Step::Create(_) | Step::Confirm(..)
+                Step::Account | Step::Password | Step::Repeat | Step::Confirm(..)
             ),
             Control::Secondary => !matches!(state.step, Step::Waiting | Step::Connected),
-            Control::Random => matches!(state.step, Step::Create(_)),
             Control::Offline => matches!(
                 state.step,
-                Step::Account | Step::Password | Step::Repeat | Step::Pick
+                Step::Account | Step::Password | Step::Repeat | Step::Pick | Step::Create(_)
             ),
             Control::Hint => !state.line(c).is_empty(),
             Control::Notice => !state.notice_line().0.is_empty(),
         };
+        let visible = visible && (c == Control::Offline || !state.in_roster());
         node.display = if visible {
             Display::Flex
         } else {
@@ -758,23 +619,11 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
             node.height = unit(height);
         }
         if let Control::Row(i) = c {
-            let pick = state.step == Step::Pick;
-            let occupied = pick && state.roles.iter().any(|r| r["slot"] == i + 1);
-            let field = state.field_view(i);
-            let invalid = !pick && field.as_ref().is_some_and(|f| f.invalid);
-            let active = state.active(c)
-                || matches!(state.step, Step::Create(_)) && i == 1
-                || (visible && cursor.cursor_over);
-            node.padding = UiRect::horizontal(unit(if pick { 10. } else { 14. }));
-            node.border.left = unit(if (!pick && state.active(c)) || occupied {
-                4.
-            } else {
-                1.
-            });
+            let invalid = state.field_view(i).is_some_and(|f| f.invalid);
+            let active = state.active(c) || (visible && cursor.cursor_over);
+            node.border.left = unit(if state.active(c) { 4. } else { 1. });
             color.0 = if active {
                 Color::srgba_u8(14, 58, 63, 232)
-            } else if occupied {
-                Color::srgba_u8(12, 55, 62, 243)
             } else {
                 FIELD
             };
@@ -784,8 +633,6 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
                 JADE
             } else if active {
                 GOLD
-            } else if occupied {
-                JADE
             } else {
                 Color::srgb_u8(91, 132, 126)
             });
@@ -806,7 +653,7 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
     }
 
     for (body, mut node) in &mut ui.bodies {
-        node.display = if state.step != Step::Pick && state.field_view(body.0).is_some() {
+        node.display = if state.field_view(body.0).is_some() {
             Display::Flex
         } else {
             Display::None
@@ -815,16 +662,6 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
 
     for (part, mut text, mut color, mut node) in &mut ui.parts {
         match *part {
-            SlotPart::Card(i) => {
-                if state.step == Step::Pick {
-                    node.display = Display::Flex;
-                    let value = state.card_line(i);
-                    text.set_if_neq(Text::new(value));
-                    color.0 = PAPER;
-                } else {
-                    node.display = Display::None;
-                }
-            }
             SlotPart::Label(i) => {
                 if let Some(view) = state.field_view(i) {
                     node.display = Display::Flex;
@@ -845,17 +682,6 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
                     node.display = Display::Flex;
                     text.set_if_neq(Text::new(view.value));
                     color.0 = PAPER;
-                } else {
-                    node.display = Display::None;
-                }
-            }
-            SlotPart::Preedit(i) => {
-                if let Some(view) = state.field_view(i)
-                    && !view.preedit.is_empty()
-                {
-                    node.display = Display::Flex;
-                    text.set_if_neq(Text::new(view.preedit));
-                    color.0 = JADE;
                 } else {
                     node.display = Display::None;
                 }
@@ -901,14 +727,6 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
                     JADE
                 },
             ),
-            Control::Random => (
-                state.line(c.0),
-                if hovered == Some(Control::Random) {
-                    GOLD
-                } else {
-                    JADE
-                },
-            ),
             Control::Primary => (state.line(c.0), INK),
             Control::Offline => (
                 state.line(c.0),
@@ -923,6 +741,54 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
         text.set_if_neq(Text::new(value));
         color.0 = tint;
     }
+}
+
+type PageFilter = Or<(With<AuthPanel>, With<Roster>)>;
+
+pub(super) fn switch_page(
+    panel: Res<Panel>,
+    mut pages: Query<(&mut Node, Has<Roster>), PageFilter>,
+) {
+    for (mut node, roster) in &mut pages {
+        let display = if roster == panel.in_roster() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
+
+pub(super) fn draw_roster(panel: Res<Panel>, mut ui: roster::Ui) {
+    let (slot, mode) = match panel.step {
+        Step::Create(slot) => (slot, Mode::First),
+        Step::Pick => (panel.selected, Mode::Returning),
+        Step::Delete => (panel.selected, Mode::Delete),
+        _ => return,
+    };
+    let cards = [1, 2, 3, 4, 5, 6].map(|i| panel.card(i));
+    let current = &cards[usize::from(slot - 1)];
+    let (school, detail) = match current {
+        Card::Role { school, .. } => (*school, current.description()),
+        _ => (Some(super::classes()[panel.class_index]), String::new()),
+    };
+    ui.draw(roster::View {
+        cards: &cards,
+        slot,
+        mode,
+        school,
+        focus: None,
+        name: &panel.name,
+        preedit: &panel.preedit,
+        composing: !panel.preedit.is_empty(),
+        detail,
+        notice: &panel.notice,
+        online: true,
+        can_delete: panel.deletable().is_some(),
+        can_choose: true,
+    });
 }
 
 #[cfg(test)]

@@ -50,6 +50,7 @@ fn publisher() -> io::Result<mpsc::SyncSender<Batch>> {
 }
 type Event = (Command, Option<Output>, Instant);
 struct District {
+    deleted: mpsc::Sender<u64>,
     tx: mpsc::SyncSender<Event>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -63,6 +64,14 @@ pub struct Seat {
     pub rx: watch::Receiver<Option<Arc<Update>>>,
 }
 impl Host {
+    pub fn forget(&self, actor: u64) {
+        if let Ok(host) = self.0.lock()
+            && let Some(district) = host.as_ref()
+        {
+            let _ = district.deleted.send(actor);
+        }
+    }
+
     pub fn join(&self, cmd: Command, owner: u64, db: sqlx::MySqlPool) -> Result<Seat, ErrorCode> {
         let mut host = self.0.lock().map_err(|_| ErrorCode::Unavailable)?;
         let (output, rx) = watch::channel(None);
@@ -95,17 +104,19 @@ impl Host {
             }
         }
         let (tx, events) = mpsc::sync_channel(8192);
+        let (deleted, removals) = mpsc::channel();
         tx.try_send(event).map_err(|_| ErrorCode::Unavailable)?;
         let runtime = tokio::runtime::Handle::current();
         let thread = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
-                if let Err(err) = run(events, db, runtime) {
+                if let Err(err) = exchange(events, removals, &db, &runtime) {
                     eprintln!("world stopped: {err}");
                 }
             })
             .map_err(|_| ErrorCode::Unavailable)?;
         *host = Some(District {
+            deleted,
             tx: tx.clone(),
             thread,
         });
@@ -145,15 +156,9 @@ impl Seat {
     }
 }
 
-fn run(
-    events: mpsc::Receiver<Event>,
-    db: sqlx::MySqlPool,
-    runtime: tokio::runtime::Handle,
-) -> io::Result<()> {
-    exchange(events, &db, &runtime)
-}
 fn exchange(
     events: mpsc::Receiver<Event>,
+    removals: mpsc::Receiver<u64>,
     db: &sqlx::MySqlPool,
     runtime: &tokio::runtime::Handle,
 ) -> io::Result<()> {
@@ -169,9 +174,15 @@ fn exchange(
     let names: Vec<(i64, String)> = runtime
         .block_on(sqlx::query_as("SELECT id,name FROM characters WHERE shard=1").fetch_all(db))
         .map_err(io::Error::other)?;
-    directory
+    // 角色表是身份的唯一来源。服务重启也能补上删除已提交而社交清理未落盘的情况。
+    let live: BTreeMap<_, _> = names.into_iter().map(|(i, n)| (i as u64, n)).collect();
+    let stale: Vec<_> = directory
         .names
-        .extend(names.into_iter().map(|(i, n)| (i as u64, n)));
+        .keys()
+        .filter(|id| !live.contains_key(id))
+        .copied()
+        .collect();
+    directory.names = live;
     let mut writer = crate::checkpoints::Writer::default();
     let (version, ledger): (i64, String) = runtime
         .block_on(sqlx::query_as("SELECT revision,ledger FROM economy WHERE shard=1").fetch_one(db))
@@ -181,6 +192,9 @@ fn exchange(
     let mut persist = crate::checkpoints::Pipeline::new(writer, db.clone(), runtime.clone());
     let mut pending = false;
     let mut sim = swordman_simulation::SimulationHost::new(directory, ledger)?;
+    for id in stale {
+        sim.forget_character(id);
+    }
     let mut seats = BTreeMap::<u64, (u32, Output)>::new();
 
     let publish_tx = publisher()?;
@@ -249,6 +263,10 @@ fn exchange(
                 seats.insert(cmd.actor, (cmd.epoch, sink));
             }
             commands.push(cmd);
+        }
+        // 仅由模拟线程修改社交和交易快照，保持现有检查点的修订顺序。
+        for id in removals.try_iter() {
+            sim.forget_character(id);
         }
         let batch = commands.len();
         let (updates, changed, settlement) = sim.advance(commands, owners)?;

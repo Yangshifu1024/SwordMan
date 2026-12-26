@@ -53,3 +53,26 @@ fn guild_privileges_follow_membership_not_online_status() {
     d.act(2, Disband, "听雪").unwrap();
     assert!(d.members(2).is_none());
 }
+
+#[test]
+fn deleting_a_character_clears_both_sides_before_name_reuse() {
+    let mut d = book();
+    d.act(1, Found, "青墨").unwrap();
+    assert!(d.is_leader(1));
+    d.act(2, Apply, "青墨").unwrap();
+    d.act(1, Approve, "侠2").unwrap();
+    d.act(1, Promote, "侠2").unwrap();
+    d.act(2, Request, "侠3").unwrap();
+    d.act(3, Accept, "侠2").unwrap();
+    d.act(2, Request, "侠4").unwrap();
+    d.act(5, Block, "侠2").unwrap();
+    d.forget(2);
+    for id in 3..=5 {
+        assert!(d.roster(id, |_| false).empty());
+    }
+    assert_eq!(d.members(1).unwrap().len(), 1);
+    d.names.insert(6, "侠2".into());
+    d.act(3, Request, "侠2").unwrap();
+    assert_eq!(d.roster(6, |_| false).contacts.len(), 1);
+    assert!(d.members(6).is_none());
+}

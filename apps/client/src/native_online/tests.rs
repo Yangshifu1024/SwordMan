@@ -43,6 +43,7 @@ fn test_panel() -> (Panel, mpsc::Receiver<Command>, mpsc::Sender<Event>) {
             name: String::new(),
             preedit: String::new(),
             roles: vec![],
+            selected: 0,
             class_index: 0,
             notice: String::new(),
         },
@@ -402,4 +403,57 @@ fn connection_badge_uses_measured_rtt_and_expires_stale_frames() {
     assert_eq!(b.status(false, 2).unwrap().0, "连接不稳定");
     b.0.lock().unwrap().epoch = 0;
     assert!(b.status(false, 2).is_none());
+}
+
+#[test]
+fn roster_clicks_only_select_until_an_explicit_action() {
+    use RoleControl::*;
+    let (mut p, rx, _events) = test_panel();
+    p.apply_event(Event::Roster(vec![json!({
+        "slot":4,"name":"听风","id":"72","school":"Archer","level":7,
+        "online":false,"hosted":false,"revision":"105"
+    })]));
+    assert_eq!(p.selected, 4);
+    p.role_click(Slot(6), 0);
+    p.insert("初见");
+    let school = *classes().last().unwrap();
+    p.role_click(Class(school), 0);
+    assert_eq!(classes()[p.class_index], school);
+    assert_eq!(p.name, "初见");
+    p.role_click(Slot(4), 0);
+    assert_eq!(p.step, Step::Pick);
+    p.role_click(Delete, 0);
+    assert_eq!(p.step, Step::Delete);
+    p.role_click(Slot(6), 0);
+    assert_eq!(p.step, Step::Delete);
+    p.input_with_mods(KeyCode::Escape, "", false, false);
+    assert_eq!(p.step, Step::Pick);
+    p.role_click(ConfirmDelete, 0);
+    assert!(rx.try_recv().is_err());
+    p.role_click(Delete, 0);
+    p.role_click(ConfirmDelete, 0);
+    assert!(
+        matches!(rx.try_recv(), Ok(Command::Delete {id, revision}) if id=="72" && revision=="105")
+    );
+    assert_eq!(p.step, Step::Waiting);
+    p.apply_event(Event::Roster(vec![]));
+    assert!(matches!(p.step, Step::Create(_)));
+    p.role_click(Slot(4), 0);
+    p.insert("初见");
+    p.role_click(Submit, 0);
+    assert!(matches!(rx.try_recv(), Ok(Command::Create(4, name, _)) if name=="初见"));
+}
+
+#[test]
+fn online_and_hosted_characters_allow_entry_but_not_removal() {
+    for (online, hosted) in [(true, false), (false, true)] {
+        let (mut p, rx, _events) = test_panel();
+        p.apply_event(Event::Roster(vec![json!({
+            "id":"42","slot":2,"online":online,"hosted":hosted,"revision":"3"
+        })]));
+        p.role_click(RoleControl::Delete, 0);
+        assert_eq!(p.step, Step::Pick);
+        p.role_click(RoleControl::Submit, 0);
+        assert!(matches!(rx.try_recv(), Ok(Command::Select(id, None)) if id=="42"));
+    }
 }
