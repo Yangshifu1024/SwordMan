@@ -1,6 +1,6 @@
 # 青墨行（SwordMan）开发手册
 
-[源码启动与测试](development.md) · [预览与录制](development.md#测试与截图) · [性能采样](development.md#性能采样) · [发布流程](development.md#推送标签构建)
+[源码启动与测试](development.md) · [预览与录制](development.md#测试与截图) · [性能采样](development.md#性能采样) · [PR 合并与分支清理](development.md#pr-合并与分支清理) · [发布流程](development.md#推送标签构建)
 
 玩家请从[下载与安装](../README.md#安装)或[游玩指南](playing.md)开始。
 
