@@ -4,9 +4,9 @@
 
 # 青墨行 · SwordMan
 
-东方武侠动作游戏 · 离线单机与联网多人 · **v0.7.1《听雨》**
+东方武侠动作游戏 · 离线单机与联网多人 · **v0.8.0《千丝引》**
 
-[官方网站](https://swordman.io/) · [下载 v0.7.1](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.7.1) · [安装](#安装) · [游玩指南](docs/playing.md) · [联网部署](docs/online.md) · [更新说明](docs/releases/v0.7.1.md)
+[官方网站](https://swordman.io/) · [下载 v0.8.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.8.0) · [安装](#安装) · [游玩指南](docs/playing.md) · [联网部署](docs/online.md) · [更新说明](docs/releases/v0.8.0.md)
 
 </div>
 
@@ -14,30 +14,33 @@
 
 **《青墨行》**以青墨镇听雨客栈为起点，沿失踪商队线索横跨四座城镇、十七张野外地图与二十八项委托。普通等级上限 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战；单机与联网模式现均支持 **6 个角色栏位**的「江湖名册」。
 
-## 三大职业
+## 四大职业
+
+[在官网切换四幅职业立绘，查看招式与起手连招](https://swordman.io/#schools)。单机与联网默认都能创建绣娘。选一个空栏，取名后选择职业即可。
 
 | 职业 | 兵刃 | 战斗特点（J / K / L） | 试玩与演示 |
 | --- | --- | --- | --- |
 | **剑客 · 破晓** | 重剑 | 近身连斩、重劈与突进；空中三段连击接 **K** 震地 | [青岚庭连招](docs/playing.md#青岚庭连招) · [三段跳](docs/world/screens/triple-jump.mp4) |
 | **弓手 · 逐月** | 长弓 | 周身 360° 自动索敌多目标齐射（5～11 人），**K** 蓄力贯云、**L** 退燕后撤 | [逐月试玩](docs/playing.md#逐月试玩) · [外观与弓光](docs/classes/archer/gallery.mp4) · [满级演武](docs/classes/archer/peak.mp4) |
 | **伞客 · 听雨** | 机括墨伞 | **K** 掷伞聚敌切割并飞回，离手时 **J** 改为指诀、**L** 滑步改道；持伞空中按住 **J** 缓降 | [听雨试玩](docs/playing.md#听雨试玩) |
+| **绣娘 · 千丝引** | 绣针与腕绷 | **J** 分针缝住三人，**K** 侧滑让首尾两段线交叉，**L** 收线将普通敌人牵向花心。对首领可三针直收 | [千丝引试玩](docs/playing.md#千丝引试玩) · [花结示意](docs/classes/embroiderer/thread.svg) |
 
 ## 游戏特色
 
-- **双模式与六栏名册**　默认进入离线单机，登录页右上角可切换「联网江湖」，支持账号登录、组队秘境、公会、城内交易与托管（详见[联网指南](docs/online.md)）。单机与联网统一提供 **6 个角色栏位**，可自由创建或切换三大职业。
+- **双模式与六栏名册**　默认进入离线单机，登录页右上角可切换「联网江湖」，支持账号登录、组队秘境、公会、城内交易与托管（详见[联网指南](docs/online.md)）。单机与联网统一提供 **6 个角色栏位**，可在名册中切换四个职业的角色。
 - **四城十七野与实景图集**　青墨镇（出生地）、赤霞城（Lv.50）、北溟关（Lv.100）、天阙城（Lv.150）达标即可乘驿车直达，也可用临时 Lv.200 剑客进行[地图巡览](docs/playing.md#地图巡览)。图集：[听雨客栈](docs/world/screens/arrival.png) · [青墨镇全景](docs/world/screens/map.jpg) · [山河舆图](docs/world/m17/web-world.png)。
 - **顺手拾取与新版界面**　野外 18 米内符合自动拾取规则且行囊放得下的掉落物会自动磁吸飞向角色，按 **F** 可手动拉回被过滤物品；支持标准 / 紧凑 / 专注三套战斗布局、右键改键与分频道聊天，详见[界面升级说明](docs/design/ui-upgrade.md)。
 
 ## 安装
 
-> 升级前请先备份[单机角色与设置](#存档与备份)。已有角色存档可继续使用。联网服请先升级服务端再更新客户端（自 v0.6.2 起使用 MySQL 8.0，详见[部署指南](docs/online.md#自建生产环境)）。
+> 升级前请先备份[单机角色与设置](#存档与备份)。已有角色存档可继续使用。联网请升级至 **v0.8.0**。自建服请先备份数据库并升级服务端。开放绣娘或已有绣娘时，旧版客户端无法入场。可用 `SWORDMAN_EMBROIDERER=0` [暂停新建](docs/online.md#千丝引升级与建角)，已有角色仍可使用。
 
-| 平台 | 下载（v0.7.1） | 安装说明 |
+| 平台 | 下载（v0.8.0） | 安装说明 |
 | --- | --- | --- |
-| Windows x64 | [setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.1/SwordMan-v0.7.1-windows-x86_64-setup.exe) | 运行向导后从开始菜单启动；未签名可能弹出发布者提示 |
-| macOS Apple Silicon | [arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.1/SwordMan-v0.7.1-macos-arm64.dmg) | 拖入「应用程序」后推出映像；升级前先退出旧版 |
-| Linux Ubuntu 24.04 | [amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.1/SwordMan-v0.7.1-linux-amd64.deb) | `sudo apt install ./SwordMan-v0.7.1-linux-amd64.deb` |
-| Linux Fedora | [x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.1/SwordMan-v0.7.1-linux-x86_64.rpm) | `sudo dnf install ./SwordMan-v0.7.1-linux-x86_64.rpm` |
+| Windows x64 | [setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.0/SwordMan-v0.8.0-windows-x86_64-setup.exe) | 运行向导后从开始菜单启动；未签名可能弹出发布者提示 |
+| macOS Apple Silicon | [arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.0/SwordMan-v0.8.0-macos-arm64.dmg) | 拖入「应用程序」后推出映像；升级前先退出旧版 |
+| Linux Ubuntu 24.04 | [amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.0/SwordMan-v0.8.0-linux-amd64.deb) | `sudo apt install ./SwordMan-v0.8.0-linux-amd64.deb` |
+| Linux Fedora | [x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.0/SwordMan-v0.8.0-linux-x86_64.rpm) | `sudo dnf install ./SwordMan-v0.8.0-linux-x86_64.rpm` |
 
 [其他版本与历史安装包](https://github.com/Yangshifu1024/SwordMan/releases)
 
@@ -47,7 +50,7 @@
 | --- | --- |
 | `W / A / S / D` | 八方向移动 |
 | `空格` | 起跳、二段跳、空中前翻（三段逐次按下） |
-| `J / K / L` | 各职业基础连招、重击 / 掷伞、突进 / 后撤 / 滑步 |
+| `J / K / L` | 按职业出招，详见[四大职业](#四大职业) |
 | `E / F` | 交互、手动拾取（演武场门口分别为挑战 / 练习） |
 | `Q / R` | 快捷药、归燕诀回登记客栈（站定 5 秒） |
 | `M / Tab` | 区域地图与山河舆图（演武场内 `Tab` 回镇） |

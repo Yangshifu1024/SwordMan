@@ -4,7 +4,7 @@ body{margin:0;background:#071923;color:#fff4df;font:16px/1.85 system-ui,sans-ser
 a{color:inherit;text-decoration:none}
 a:hover,small a{color:var(--gold)}
 .wrap{width:min(85%,1200px);margin:auto}
-header{background:linear-gradient(#06162388,transparent 24%,transparent 71%,#071923),url(docs/ui/qingmo-dawn.png) center 43%/cover;display:flex;flex-direction:column;min-height:clamp(610px,54vw,980px)}
+header{background:linear-gradient(90deg,#051724a8,transparent 65%),linear-gradient(#06162388,transparent 24%,transparent 71%,#071923),url(docs/ui/qingmo-dawn.png) center 43%/cover;display:flex;flex-direction:column;min-height:clamp(610px,54vw,980px)}
 nav,footer,.logo,.eyebrow,h2,.cta{display:flex;align-items:center}
 nav{gap:3vw;height:84px;border-bottom:1px solid var(--line);font-size:15px;text-shadow:0 1px 5px #031523}
 nav.wrap{margin:0 auto}
@@ -18,10 +18,36 @@ h1 span{font:bold .21em/1.2 var(--serif);writing-mode:vertical-rl;background:#ac
 .hero p{font:500 clamp(16px,1.38vw,22px)/2 var(--serif);margin:0 0 36px}
 .cta{display:inline-flex;gap:30px;padding:13px 30px;letter-spacing:.14em;font-weight:bold;background:linear-gradient(110deg,#ffe4af,#eeb970);color:#102732;text-shadow:none;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
 .cta:hover{color:#071923;background:#fff1cc}
-.version{font-size:14px;margin-left:24px;white-space:nowrap}
+.choose{font-size:17px;margin-left:24px;letter-spacing:.1em}
+.version{display:block;width:fit-content;color:var(--gold);font-size:14px;margin-top:18px}
+:focus-visible{outline:2px solid #fff1cc;outline-offset:4px}
 section{padding:56px 0 74px}
 h2{white-space:nowrap;justify-content:center;font-size:32px;letter-spacing:.14em;margin:0 0 36px}
 h2:before{transform:rotate(180deg)}
+#schools{padding-top:38px}
+#schools h2{margin-bottom:10px}
+.intro{text-align:center;margin:0 0 32px;color:#b3c6c8}
+.schools{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(12px,1.6vw,24px)}
+.schools input{position:absolute;opacity:0;width:1px;height:1px}
+.schools label{cursor:pointer;border:1px solid var(--line);text-align:center;padding-bottom:16px;background:#0c2430;color:#b3c6c8;font-size:clamp(13px,1.25vw,16px)}
+.portrait{display:block;width:100%;aspect-ratio:1;object-fit:cover;mask-image:linear-gradient(black 72%,transparent)}
+.sword{background:url(docs/ui/qingmo-dawn.png) 80.6% 30%/526% auto}
+.schools b{display:block;color:#fff4df;font:600 clamp(20px,2vw,28px)/1.5 var(--serif);margin:-4px 0 6px;letter-spacing:.08em}
+.schools i{display:inline-block;font:500 .66em var(--serif);border-left:1px solid var(--line);padding-left:.65em;color:var(--gold)}
+.schools label:hover,.schools input:checked+label{border-color:var(--gold)}
+.schools input:checked+label{background:#173639;color:#fff4df;box-shadow:inset 0 -4px var(--gold)}
+.schools input:focus-visible+label{outline:2px solid #fff1cc;outline-offset:4px}
+.manual{grid-column:1/-1;background:linear-gradient(120deg,#102e37,#091f2b);border-block:1px solid var(--line)}
+.manual article{display:none;padding:28px 4%}
+#sword:checked~.manual #sword-skills,#archer:checked~.manual #archer-skills,
+#umbrella:checked~.manual #umbrella-skills,#silk:checked~.manual #silk-skills{display:block}
+.manual h3{margin:0;color:var(--gold);font-size:26px}
+.manual h3 span{margin-left:1em;color:#fff4df;font-size:.8em}
+dl{display:grid;grid-template-columns:repeat(3,1fr);margin:24px 0;gap:5%}
+dt{font:600 19px var(--serif)}
+kbd{display:inline-block;min-width:30px;text-align:center;font:600 16px/28px Georgia,serif;color:var(--gold);border:1px solid var(--line);margin-right:6px}
+dd{margin:10px 0 0;color:#c3d3d2}
+.manual p{margin:0;padding-top:16px;border-top:1px solid var(--line);color:#ffe1ac}
 .gallery,.packages{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
 figure{margin:0;color:#b3c6c8}
 figure img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border:1px solid var(--line);cursor:zoom-in}
@@ -39,21 +65,38 @@ footer{justify-content:space-between;padding:28px 0}
 .wrap{width:90%}
 .gallery,.packages{grid-template-columns:1fr;max-width:580px;margin-inline:auto}
 header{background-position:60% center}
+dl{gap:3%}
+.schools label{font-size:12px}
 .hero{background:radial-gradient(ellipse at left,#071923ab,transparent 70%)}
+}
+@media(max-width:740px){
+.schools{grid-template-columns:repeat(2,minmax(0,1fr))}
+.schools label{padding-bottom:10px;font-size:clamp(11px,3.3vw,15px)}
+.schools b{margin-bottom:2px}
+.manual article{padding:20px 6%}
+.manual h3{font-size:20px;letter-spacing:0}
+.manual h3 span{margin-left:.5em;font-size:15px}
+dl{grid-template-columns:1fr;gap:16px;margin:18px 0}
+dt{font-size:17px}
+dd,.manual p{font-size:14px}
+dd{margin-top:4px}
 }
 @media(max-width:650px){
 .guide{display:none}
-nav{height:64px;font-size:13px;gap:16px}
+nav{height:64px;font-size:13px;gap:3vw}
 .logo{font-size:18px;gap:6px}
 .logo img{width:27px;height:27px}
-header{min-height:680px;background:linear-gradient(#07192399,transparent 18%,transparent 40%,#071923 68%),url(docs/ui/qingmo-dawn.png) 78% top/auto 480px no-repeat}
+header{min-height:710px;background:linear-gradient(#07192399,transparent 18%,transparent 40%,#071923 68%),url(docs/ui/qingmo-dawn.png) 78% top/auto 480px no-repeat}
 .hero{margin:auto auto 0;padding:0 0 25px;background:none}
 h1{font-size:16vw;gap:14px;margin:12px 0}
 .hero p{font-size:clamp(13px,3.8vw,17px);margin-bottom:24px}
 .cta{padding:12px 18px;gap:12px}
-.version{font-size:12px;margin-left:10px}
+.version{font-size:13px;margin-top:12px}
+.choose{font-size:15px;margin-left:12px}
 section{padding:42px 0}
 h2{font-size:26px}
+.eyebrow{font-size:13px;letter-spacing:.12em}
+.eyebrow:after{width:42px}
 .packages a{padding:14px 10px;gap:8px}
 .packages b{font-size:16px}
 .packages span{font-size:12px}

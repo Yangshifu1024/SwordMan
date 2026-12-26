@@ -145,7 +145,7 @@ fn auth_tab_validation_and_non_destructive_error_recovery() {
 }
 
 #[test]
-fn tab_selects_an_archer_for_creation_unless_disabled() {
+fn tab_submits_the_next_enabled_school_for_creation() {
     let (mut p, rx, _etx) = test_panel();
     p.step = Step::Create(2);
     p.name = "月华".into();
@@ -159,6 +159,10 @@ fn tab_selects_an_archer_for_creation_unless_disabled() {
             std::env::var("SWORDMAN_UMBRELLA").as_deref().ok(),
         ) {
             School::Umbrella
+        } else if game_core::embroiderer_creation_enabled(
+            std::env::var("SWORDMAN_EMBROIDERER").as_deref().ok(),
+        ) {
+            School::Embroiderer
         } else {
             School::Swordsman
         };
