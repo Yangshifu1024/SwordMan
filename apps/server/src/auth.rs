@@ -11,7 +11,7 @@ use rand_core::{OsRng, RngCore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{MySql, MySqlPool, Transaction};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
@@ -55,7 +55,7 @@ fn busy() -> Fault {
 
 #[derive(Clone)]
 pub struct Accounts {
-    pub db: PgPool,
+    pub db: MySqlPool,
     workers: Arc<Semaphore>,
 }
 #[derive(Deserialize)]
@@ -75,12 +75,12 @@ pub fn secret() -> String {
 }
 
 pub async fn audit(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut Transaction<'_, MySql>,
     operator: i64,
     event: &str,
     target: i64,
 ) -> Result<()> {
-    sqlx::query("INSERT INTO audit(operator,event,target) VALUES($1,$2,$3)")
+    sqlx::query("INSERT INTO audit(operator,event,target) VALUES(?,?,?)")
         .bind(operator)
         .bind(event)
         .bind(target)
@@ -90,7 +90,7 @@ pub async fn audit(
 }
 
 impl Accounts {
-    pub fn new(db: PgPool) -> Self {
+    pub fn new(db: MySqlPool) -> Self {
         Self {
             db,
             workers: Arc::new(Semaphore::new(4)),
@@ -101,22 +101,39 @@ impl Accounts {
     // silently add administrators or reset an existing password.
     pub async fn bootstrap(&self, credentials: Credentials) -> Result<()> {
         let (name, hash) = self.prepare(credentials).await?;
-        let mut tx = self.db.begin().await?;
-        sqlx::query("LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE")
-            .execute(&mut *tx)
-            .await?;
-        let id = sqlx::query_scalar(
-            "INSERT INTO accounts(username,password_hash,is_admin)
-            SELECT $1,$2,true WHERE NOT EXISTS(SELECT FROM accounts WHERE is_admin) RETURNING id",
-        )
-        .bind(name)
-        .bind(hash)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| bad("管理员已初始化"))?;
-        audit(&mut tx, id, "初始化管理员", id).await?;
-        tx.commit().await?;
-        Ok(())
+        let mut conn = self.db.acquire().await?;
+        let locked: Option<i64> =
+            sqlx::query_scalar("SELECT GET_LOCK('swordman_bootstrap_admin', 10)")
+                .fetch_one(&mut *conn)
+                .await?;
+        if locked != Some(1) {
+            return Err(unavailable());
+        }
+        let outcome: Result<()> = async {
+            let mut tx = sqlx::Connection::begin(&mut *conn).await?;
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE is_admin=1)")
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if exists {
+                return Err(bad("管理员已初始化"));
+            }
+            let res =
+                sqlx::query("INSERT INTO accounts(username,password_hash,is_admin) VALUES(?,?,1)")
+                    .bind(name)
+                    .bind(hash)
+                    .execute(&mut *tx)
+                    .await?;
+            let id = res.last_insert_id() as i64;
+            audit(&mut tx, id, "初始化管理员", id).await?;
+            tx.commit().await?;
+            Ok(())
+        }
+        .await;
+        let _ = sqlx::query("SELECT RELEASE_LOCK('swordman_bootstrap_admin')")
+            .execute(&mut *conn)
+            .await;
+        outcome
     }
 
     async fn password(&self, password: String, stored: Option<String>) -> Result<String> {
@@ -166,7 +183,7 @@ impl Accounts {
         let token = from_cookie(headers, admin).ok_or_else(expired)?;
         sqlx::query_as(
             "SELECT a.id,a.username FROM sessions s JOIN accounts a ON a.id=s.account
-            WHERE digest=$1 AND expires>now() AND enabled AND is_admin=$2",
+            WHERE s.digest=? AND s.expires>UTC_TIMESTAMP(6) AND a.enabled=1 AND a.is_admin=?",
         )
         .bind(token)
         .bind(admin)
@@ -204,13 +221,12 @@ pub async fn register(
 ) -> Result<Response> {
     let (name, hash) = state.prepare(c).await?;
     let mut tx = state.db.begin().await?;
-    let id = sqlx::query_scalar(
-        "INSERT INTO accounts(username,password_hash) VALUES($1,$2) RETURNING id",
-    )
-    .bind(&name)
-    .bind(hash)
-    .fetch_one(&mut *tx)
-    .await?;
+    let res = sqlx::query("INSERT INTO accounts(username,password_hash) VALUES(?,?)")
+        .bind(&name)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await?;
+    let id = res.last_insert_id() as i64;
     audit(&mut tx, id, "注册账号", id).await?;
     issue::<false>(tx, id, name).await
 }
@@ -227,8 +243,8 @@ pub async fn login<const ADMIN: bool>(
         )
     };
     let found = sqlx::query_as::<_, (i64, String, bool)>(
-        "SELECT id,password_hash,coalesce(retry_after>now(),false)
-        FROM accounts WHERE username=$1 AND is_admin=$2 AND enabled",
+        "SELECT id,password_hash,COALESCE(retry_after>UTC_TIMESTAMP(6),0)
+        FROM accounts WHERE username=? AND is_admin=? AND enabled=1",
     )
     .bind(&name)
     .bind(ADMIN)
@@ -242,10 +258,12 @@ pub async fn login<const ADMIN: bool>(
         .await?;
     let (id, _, _) = found.ok_or_else(invalid)?;
     if checked.is_empty() {
+        // MySQL evaluates SET assignments left-to-right, so retry_after must inspect the prior failures value.
         sqlx::query(
-            "UPDATE accounts SET failures=(failures+1)%5,
-            retry_after=CASE WHEN failures>=4 THEN now()+interval '1 minute' ELSE retry_after END
-            WHERE id=$1",
+            "UPDATE accounts
+            SET retry_after=CASE WHEN failures>=4 THEN DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE) ELSE retry_after END,
+                failures=(failures+1)%5
+            WHERE id=?",
         )
         .bind(id)
         .execute(&state.db)
@@ -254,9 +272,9 @@ pub async fn login<const ADMIN: bool>(
     }
     let mut tx = state.db.begin().await?;
     let result = sqlx::query(
-        "UPDATE accounts SET last_login=now(), failures=0,retry_after=null
-        WHERE id=$1 AND enabled AND password_hash=$2
-        AND (retry_after IS NULL OR retry_after<=now())",
+        "UPDATE accounts SET last_login=UTC_TIMESTAMP(6), failures=0, retry_after=NULL
+        WHERE id=? AND enabled=1 AND password_hash=?
+        AND (retry_after IS NULL OR retry_after<=UTC_TIMESTAMP(6))",
     )
     .bind(id)
     .bind(checked)
@@ -269,19 +287,21 @@ pub async fn login<const ADMIN: bool>(
 }
 
 async fn issue<const ADMIN: bool>(
-    mut tx: Transaction<'_, Postgres>,
+    mut tx: Transaction<'_, MySql>,
     id: i64,
     name: String,
 ) -> Result<Response> {
     let token = secret();
-    sqlx::query("DELETE FROM sessions WHERE expires<=now()")
+    sqlx::query("DELETE FROM sessions WHERE expires<=UTC_TIMESTAMP(6)")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("INSERT INTO sessions(digest,account) VALUES($1,$2)")
-        .bind(digest(&token))
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO sessions(digest,account,expires) VALUES(?,?,DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 12 HOUR))",
+    )
+    .bind(digest(&token))
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     if ADMIN {
         audit(&mut tx, id, "管理员登录", id).await?;
     }
@@ -299,8 +319,8 @@ pub async fn logout<const ADMIN: bool>(
 ) -> Result<Response> {
     if let Some(token) = from_cookie(&headers, ADMIN) {
         sqlx::query(
-            "DELETE FROM sessions USING accounts a
-            WHERE digest=$1 AND account=a.id AND a.is_admin=$2",
+            "DELETE s FROM sessions s JOIN accounts a ON s.account=a.id
+            WHERE s.digest=? AND a.is_admin=?",
         )
         .bind(token)
         .bind(ADMIN)

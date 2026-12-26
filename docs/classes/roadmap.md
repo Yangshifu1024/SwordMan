@@ -21,7 +21,7 @@
 
 ## 2. 渐进式工程底座演进路线
 
-每个新门派只增量引入自身独有的最小模拟原语，后续门派最大限度复用前序设施，避免推倒重来。下表基于 `v0.5.3` 当前源码结构（[`crates/simulation/src/`](../../crates/simulation/src/lib.rs)、[`crates/protocol/src/`](../../crates/protocol/src/lib.rs)、[`apps/server/migrations/`](../../apps/server/migrations/0006_roster.sql)）。
+每个新门派只增量引入自身独有的最小模拟原语，后续门派最大限度复用前序设施，避免推倒重来。下表基于 `v0.5.3` 当前源码结构（[`crates/simulation/src/`](../../crates/simulation/src/lib.rs)、[`crates/protocol/src/`](../../crates/protocol/src/lib.rs)、[`apps/server/migrations/`](../../apps/server/migrations/)）。
 
 | 阶段 / 职业 | 新增共享模拟与协议原语 | 复用的前序能力 | 存档与名册变化 |
 | --- | --- | --- | --- |

@@ -15,13 +15,12 @@ pub async fn add(
     let (admin, _) = state.user(&headers, true).await?;
     let (name, hash) = state.prepare(c).await?;
     let mut tx = state.db.begin().await?;
-    let id = sqlx::query_scalar(
-        "INSERT INTO accounts(username,password_hash) VALUES($1,$2) RETURNING id",
-    )
-    .bind(name)
-    .bind(hash)
-    .fetch_one(&mut *tx)
-    .await?;
+    let res = sqlx::query("INSERT INTO accounts(username,password_hash) VALUES(?,?)")
+        .bind(name)
+        .bind(hash)
+        .execute(&mut *tx)
+        .await?;
+    let id = res.last_insert_id() as i64;
     auth::audit(&mut tx, admin, "发放账号", id).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id.to_string()})))
@@ -42,7 +41,8 @@ pub async fn change(
     let id = form.id.parse::<i64>().map_err(|_| bad("无效账号"))?;
     let mut tx = state.db.begin().await?;
     let changed =
-        sqlx::query("UPDATE accounts SET enabled=$2 WHERE id=$1 AND enabled<>$2 AND NOT is_admin")
+        sqlx::query("UPDATE accounts SET enabled=? WHERE id=? AND enabled<>? AND is_admin=0")
+            .bind(form.enabled)
             .bind(id)
             .bind(form.enabled)
             .execute(&mut *tx)
@@ -51,7 +51,7 @@ pub async fn change(
         return Err(bad("账号状态已变更，请刷新后重试"));
     }
     if !form.enabled {
-        sqlx::query("DELETE FROM sessions WHERE account=$1")
+        sqlx::query("DELETE FROM sessions WHERE account=?")
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -102,37 +102,53 @@ struct Event {
 pub async fn overview(State(state): State<Accounts>, headers: HeaderMap) -> Result<Json<Value>> {
     let (_, name) = state.user(&headers, true).await?;
     let players = sqlx::query_as::<_, Player>(
-        "SELECT a.id::text,username,enabled,
-        to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS created,
-        to_char(last_login AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS login,
-        count(c.id) roles,
-        count(c.id) FILTER(WHERE controller IS NOT NULL AND lease_until>now()) online
-        FROM accounts a LEFT JOIN characters c ON c.account=a.id
-        WHERE NOT is_admin GROUP BY a.id ORDER BY a.id DESC",
+        "SELECT CAST(a.id AS CHAR) AS id, a.username, a.enabled,
+        DATE_FORMAT(a.created_at, '%Y-%m-%d') AS created,
+        DATE_FORMAT(a.last_login, '%Y-%m-%dT%H:%i:%sZ') AS login,
+        COUNT(c.id) AS roles,
+        CAST(COALESCE(SUM(CASE WHEN c.controller IS NOT NULL AND c.lease_until > UTC_TIMESTAMP(6) THEN 1 ELSE 0 END), 0) AS SIGNED) AS online
+        FROM accounts a LEFT JOIN characters c ON c.account = a.id
+        WHERE a.is_admin = 0
+        GROUP BY a.id, a.username, a.enabled, a.created_at, a.last_login
+        ORDER BY a.id DESC",
     )
     .fetch_all(&state.db)
     .await?;
     let roles = sqlx::query_as::<_, Role>(
-        "SELECT username,name,level,slot,revision::text,
-        controller IS NOT NULL AND lease_until>now() AS online,
-        to_char(updated AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated
-        FROM characters c JOIN accounts a ON c.account=a.id ORDER BY updated DESC",
+        "SELECT a.username, c.name, c.level, c.slot, CAST(c.revision AS CHAR) AS revision,
+        (c.controller IS NOT NULL AND c.lease_until > UTC_TIMESTAMP(6)) AS online,
+        DATE_FORMAT(c.updated, '%Y-%m-%dT%H:%i:%sZ') AS updated
+        FROM characters c JOIN accounts a ON c.account = a.id
+        ORDER BY c.updated DESC",
     )
     .fetch_all(&state.db)
     .await?;
     let events = sqlx::query_as::<_, Event>(
-        "SELECT to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS at,
-        a.username operator,event,b.username target FROM audit t JOIN accounts a ON t.operator=a.id
-        JOIN accounts b ON t.target=b.id ORDER BY t.id DESC LIMIT 100",
+        "SELECT DATE_FORMAT(t.at, '%Y-%m-%dT%H:%i:%sZ') AS at,
+        a.username AS operator, t.event, b.username AS target
+        FROM audit t JOIN accounts a ON t.operator = a.id JOIN accounts b ON t.target = b.id
+        ORDER BY t.id DESC LIMIT 100",
     )
     .fetch_all(&state.db)
     .await?;
-    let ledger=sqlx::query_as::<_,(String,String)>("SELECT to_char(at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),detail FROM economy_events ORDER BY id DESC LIMIT 500").fetch_all(&state.db).await?;
+    let ledger = sqlx::query_as::<_, (String, String)>(
+        "SELECT DATE_FORMAT(at, '%Y-%m-%dT%H:%i:%sZ'), detail FROM economy_events ORDER BY id DESC LIMIT 500",
+    )
+    .fetch_all(&state.db)
+    .await?;
     let ledger: Vec<_> = ledger
         .into_iter()
         .map(|(at, event)| json!({"at":at,"event":event}))
         .collect();
-    let totals:(String,i64,i64,i64)=sqlx::query_as("SELECT COALESCE(sum(gold),0)::text, count(*) FILTER(WHERE hosted_until>now()),(SELECT count(*) FROM economy_events WHERE at>=now()-interval '24 hours' AND detail LIKE '成交%'),(SELECT count(*) FROM economy_events WHERE at>=now()-interval '24 hours' AND detail LIKE '大额%') FROM characters").fetch_one(&state.db).await?;
+    let totals: (String, i64, i64, i64) = sqlx::query_as(
+        "SELECT CAST(COALESCE(SUM(gold), 0) AS CHAR),
+        CAST(COALESCE(SUM(CASE WHEN hosted_until > UTC_TIMESTAMP(6) THEN 1 ELSE 0 END), 0) AS SIGNED),
+        (SELECT COUNT(*) FROM economy_events WHERE at >= DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 24 HOUR) AND detail LIKE '成交%'),
+        (SELECT COUNT(*) FROM economy_events WHERE at >= DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 24 HOUR) AND detail LIKE '大额%')
+        FROM characters",
+    )
+    .fetch_one(&state.db)
+    .await?;
     Ok(Json(
         json!({"username":name,"performance":crate::metrics::snapshot(),"ledger":ledger,"totals":totals,"players":players,"roles":roles,"events":events}),
     ))

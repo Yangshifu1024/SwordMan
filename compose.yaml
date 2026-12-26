@@ -1,16 +1,23 @@
 services:
   db:
-    image: postgres:17-bookworm
+    profiles: [local-db]
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
     environment:
-      POSTGRES_DB: swordman
-      POSTGRES_USER: swordman
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Provide a URL-safe POSTGRES_PASSWORD}
+      MYSQL_DATABASE: swordman
+      MYSQL_USER: swordman
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-swordman_local_dev}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_local_dev}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - mysqldata:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "swordman", "-d", "swordman"]
-      interval: 3s
-      retries: 15
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uswordman -p\"$${MYSQL_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
     logging:
       driver: json-file
       options:
@@ -22,11 +29,8 @@ services:
     build:
       context: .
       target: ${SERVER_TARGET:-source}
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://swordman:${POSTGRES_PASSWORD}@db:5432/swordman
+      DATABASE_URL: ${DATABASE_URL:?Provide a MySQL 8.0 DATABASE_URL}
       ADMIN_PATH: ${ADMIN_PATH:-/admin}
       SWORDMAN_ARCHER: "${SWORDMAN_ARCHER:-1}"
     ports:
@@ -70,4 +74,4 @@ services:
         max-file: "5"
 volumes:
   caddydata:
-  pgdata:
+  mysqldata:

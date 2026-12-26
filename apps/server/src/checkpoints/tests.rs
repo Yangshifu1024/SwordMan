@@ -4,7 +4,7 @@ impl Writer {
     /// Synchronous flush, for tests: plan, execute and apply one step.
     async fn flush<'a>(
         &mut self,
-        db: &sqlx::PgPool,
+        db: &MySqlPool,
         frames: impl IntoIterator<Item = &'a Update>,
         force: bool,
         change: &Settlement,
@@ -106,35 +106,42 @@ fn no_retry_for_ambiguous_commit_or_failed_fence() {
 }
 
 #[tokio::test]
-#[ignore = "requires SWORDMAN_CHECKPOINT_TEST_URL and PostgreSQL temporary tables"]
+#[ignore = "requires SWORDMAN_CHECKPOINT_TEST_URL and a disposable MySQL 8.0 database"]
 async fn gold_audit_and_wallet_fences_are_atomic() -> Result<(), sqlx::Error> {
-    // No persistent objects. Restrict every connection, including replacements,
-    // to its temporary schema. A lost test connection must fail closed.
-    let db = sqlx::postgres::PgPoolOptions::new()
+    let url = std::env::var("SWORDMAN_CHECKPOINT_TEST_URL").unwrap();
+    let db = sqlx::mysql::MySqlPoolOptions::new()
         .max_connections(1)
         .after_connect(|conn, _| {
             Box::pin(async move {
-                sqlx::query("SET search_path TO pg_temp")
+                sqlx::query("SET SESSION time_zone = '+00:00', SESSION transaction_isolation = 'READ-COMMITTED'")
                     .execute(conn)
                     .await?;
                 Ok(())
             })
         })
-        .connect(&std::env::var("SWORDMAN_CHECKPOINT_TEST_URL").unwrap())
+        .connect(&url)
         .await?;
-    sqlx::raw_sql("
-        CREATE TEMP TABLE accounts(id bigint, enabled boolean);
-        CREATE TEMP TABLE sessions(digest text, expires timestamptz);
-        CREATE TEMP TABLE characters(id bigint, account bigint, epoch int, controller text,
-            lease_until timestamptz, world_state text, gold bigint, level int, xp bigint,
-            revision bigint, updated timestamptz, hosted_until timestamptz);
-        CREATE TEMP TABLE economy(shard int, ledger text, revision bigint);
-        CREATE TEMP TABLE economy_events(detail text NOT NULL);
-        INSERT INTO accounts VALUES(1,true);
-        INSERT INTO sessions VALUES('test',now()+interval '1 hour');
-        INSERT INTO characters VALUES(10,1,3,'test',now()+interval '1 hour','initial',10,1,0,0,now(),NULL);
-        INSERT INTO economy VALUES(1,'initial',1);
-    ").execute(&db).await?;
+    sqlx::raw_sql(
+        "DROP TABLE IF EXISTS economy_events, economy, entries, characters, audit, sessions, accounts, district_community, _sqlx_migrations;
+         CREATE TABLE accounts (id BIGINT PRIMARY KEY, enabled TINYINT(1) NOT NULL) ENGINE=InnoDB;
+         CREATE TABLE sessions (digest VARBINARY(32) PRIMARY KEY, account BIGINT NOT NULL, expires DATETIME(6) NOT NULL) ENGINE=InnoDB;
+         CREATE TABLE characters (
+             id BIGINT PRIMARY KEY, account BIGINT NOT NULL, epoch INT NOT NULL,
+             controller VARBINARY(32) NULL, lease_until DATETIME(6) NULL,
+             world_state LONGTEXT NULL, gold BIGINT NOT NULL, level INT NOT NULL,
+             xp BIGINT NOT NULL, revision BIGINT NOT NULL, updated DATETIME(6) NOT NULL,
+             hosted_until DATETIME(6) NULL
+         ) ENGINE=InnoDB;
+         CREATE TABLE economy (shard INT PRIMARY KEY, ledger LONGTEXT NOT NULL, revision BIGINT NOT NULL) ENGINE=InnoDB;
+         CREATE TABLE economy_events (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, detail TEXT NOT NULL) ENGINE=InnoDB;
+         INSERT INTO accounts VALUES (1, 1);
+         INSERT INTO sessions VALUES (X'01', 1, DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 HOUR));
+         INSERT INTO characters VALUES (10, 1, 3, X'01', DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 HOUR), 'initial', 10, 1, 0, 0, UTC_TIMESTAMP(6), NULL);
+         INSERT INTO economy VALUES (1, 'initial', 1);",
+    )
+    .execute(&db)
+    .await?;
+
     let mut writer = Writer::default();
     let mut frame = Update {
         actor: 10,
@@ -158,10 +165,12 @@ async fn gold_audit_and_wallet_fences_are_atomic() -> Result<(), sqlx::Error> {
         .fetch_one(&db)
         .await?;
     assert_eq!(note, "手动 角色10 金币 10 → 15 (+5)");
+
     frame.saved.gold = 5;
     frame.saved.profile = "spent".into();
     frame.tick += 1;
-    sqlx::query("ALTER TABLE economy_events ADD CONSTRAINT reject_new CHECK(false) NOT VALID")
+    // Reject the new audit row without requiring SUPER privileges or triggers.
+    sqlx::query("ALTER TABLE economy_events ADD CONSTRAINT reject_new CHECK (detail NOT LIKE '%→ 5%') ENFORCED")
         .execute(&db)
         .await?;
     let failure = writer
@@ -170,12 +179,13 @@ async fn gold_audit_and_wallet_fences_are_atomic() -> Result<(), sqlx::Error> {
         .err()
         .unwrap();
     assert_eq!(
-        failure.as_database_error().unwrap().code().as_deref(),
-        Some("23514")
+        failure.as_database_error().unwrap().kind(),
+        sqlx::error::ErrorKind::CheckViolation
     );
-    sqlx::query("ALTER TABLE economy_events DROP CONSTRAINT reject_new")
+    sqlx::query("ALTER TABLE economy_events DROP CHECK reject_new")
         .execute(&db)
         .await?;
+
     change.ledger = Some("spent".into());
     // Missing wallet, then stale ledger version. Both must undo the UPDATE.
     for required in [vec![10, 11], vec![10]] {
@@ -186,12 +196,15 @@ async fn gold_audit_and_wallet_fences_are_atomic() -> Result<(), sqlx::Error> {
         ));
     }
     let row: (String, i64, i64, String, i64) = sqlx::query_as(
-        "SELECT world_state,gold,c.revision,ledger,(SELECT count(*) FROM economy_events)
+        "SELECT world_state, gold, c.revision, ledger, (SELECT COUNT(*) FROM economy_events)
          FROM characters c CROSS JOIN economy",
     )
     .fetch_one(&db)
     .await?;
     assert_eq!(row, ("earned".into(), 15, 1, "initial".into(), 1));
     assert_eq!(writer.last[&10].saved.gold, 15);
+    sqlx::raw_sql("DROP TABLE economy_events, economy, characters, sessions, accounts;")
+        .execute(&db)
+        .await?;
     Ok(())
 }

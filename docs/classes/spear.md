@@ -188,7 +188,7 @@ Lv.1～4 初始为短巾束发、素铁木杆长枪、暗青布衣与皮护臂�
 
 ### 5.4 两套存档分别演进
 
-- **联网（PostgreSQL）**：在 [`0006_roster.sql`](../../apps/server/migrations/0006_roster.sql) 与弓手 `0007` 之后，新增迁移 `0008_spearman.sql` 扩 `CHECK (school IN ...)` 加入 `'Spearman'`（仍保持 6 栏）；同步更新 [`characters.rs`](../../apps/server/src/characters.rs) 创建白名单。仅持久保存 `school / WeaponId / progress`，甜区计数与连段步数**不写库**。先上线可读 `'Spearman'` 的服务端再发客户端，关闭新建后存量枪客仍须正常加载。
+- **联网（历史迁移参照 [`0001_initial.sql`](../../apps/server/migrations/0001_initial.sql)）**：在基线之后新增迁移扩 `CHECK (school IN ...)` 加入 `'Spearman'`（仍保持 6 栏）；同步更新 [`characters.rs`](../../apps/server/src/characters.rs) 创建白名单。仅持久保存 `school / WeaponId / progress`，甜区计数与连段步数**不写库**。先上线可读 `'Spearman'` 的服务端再发客户端，关闭新建后存量枪客仍须正常加载。
 - **单机**：沿用 [`save.rs`](../../crates/simulation/src/save.rs) / [`save_desktop.rs`](../../crates/simulation/src/save_desktop.rs) 本地多槽位格式，按槽独立 `revision` 校验与原子替换，不导入联网进度。
 
 ## 6. 开发计划与验收

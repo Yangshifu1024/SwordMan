@@ -63,7 +63,7 @@ pub struct Seat {
     pub rx: watch::Receiver<Option<Arc<Update>>>,
 }
 impl Host {
-    pub fn join(&self, cmd: Command, owner: u64, db: sqlx::PgPool) -> Result<Seat, ErrorCode> {
+    pub fn join(&self, cmd: Command, owner: u64, db: sqlx::MySqlPool) -> Result<Seat, ErrorCode> {
         let mut host = self.0.lock().map_err(|_| ErrorCode::Unavailable)?;
         let (output, rx) = watch::channel(None);
         let (done, finished) = tokio::sync::oneshot::channel();
@@ -147,17 +147,17 @@ impl Seat {
 
 fn run(
     events: mpsc::Receiver<Event>,
-    db: sqlx::PgPool,
+    db: sqlx::MySqlPool,
     runtime: tokio::runtime::Handle,
 ) -> io::Result<()> {
     exchange(events, &db, &runtime)
 }
 fn exchange(
     events: mpsc::Receiver<Event>,
-    db: &sqlx::PgPool,
+    db: &sqlx::MySqlPool,
     runtime: &tokio::runtime::Handle,
 ) -> io::Result<()> {
-    // Only the host can access PostgreSQL. Never expose a changed roster
+    // Only the host can access MySQL. Never expose a changed roster
     // until the district revision has committed.
     let (revision, raw): (i64, String) = runtime
         .block_on(

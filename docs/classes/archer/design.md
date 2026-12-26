@@ -212,7 +212,7 @@ A 改头部和弓梢，B 改上身和把座，C 改箭囊和弓背，D 改衣摆
 
 **联网沿用每账号六栏。** 栏号、角色 ID、门派和武器实例相互独立。新弓手占一个空栏，已有剑客保留原栏位。首版无转职、覆盖或跨角色继承。
 
-1. [迁移 0006](../../../apps/server/migrations/0006_roster.sql)已限制 1～6 栏，school 默认且仅允许 Swordsman。新增 0007 迁移放宽职业约束并保留旧默认，不修改历史迁移。同步更新[创建接口](../../../apps/server/src/characters.rs)白名单与 INSERT，缺省仍创建剑客，显式写入已开放门派。保留账户归属、区内重名与并发占栏校验。
+1. 历史[迁移 0006](../../../apps/server/migrations/0001_initial.sql)（现已并入 MySQL 8.0 基线 `0001_initial.sql`）已限制 1～6 栏，school 默认且仅允许 Swordsman。新增 0007 迁移放宽职业约束并保留旧默认，不修改历史迁移。同步更新[创建接口](../../../apps/server/src/characters.rs)白名单与 INSERT，缺省仍创建剑客，显式写入已开放门派。保留账户归属、区内重名与并发占栏校验。
 2. 当前 Lease::acquire 返回 world_state 等字段，[内部 Save](../../../crates/protocol/src/world.rs)没有 school。首次入场若只改建角页，空档仍会按 Profile 默认剑客与固定 LIFE 初始化。需把数据库门派经准入、Join、换线和测试夹具传到 Realm::join，按门派生成 starter(WeaponId(id))、初始属性与两处气血。预览用的 WeaponId(0) 不落库。
 3. 已有 world_state 按 Record 还原，检查角色 ID、名称、门派与数据库一致、兵器合法、气功预算与生命范围。Record.life 可为零以保留败北语义，不能套用单机 LOCAL 或强制回满。仅历史剑客缺省可补剑客；未知门派、弓手缺兵器和资料冲突拒绝进入并保留原文。不能将解析失败当空档。
 4. [检查点](../../../apps/server/src/checkpoints.rs)继续按 epoch、控制租约和事务写回 world_state 与角色摘要。沿用当前[合并写入规则](../../../crates/simulation/src/authority.rs)，非致死扣血、药品冷却递减、掉落移动与倒计时可合并，死亡、复活和掉落增减要及时保存。保留修订号、冷却、掉落、房间、巅峰和奖励进度。箭、蓄力、锁定、客户端预测队列不写库。测旧连接晚写、断线重连、存盘失败、停服排空和重复奖励。关闭新建后仍要能读取已存在的弓手，含弓手数据时禁止直接回退到只认识剑客的版本。
