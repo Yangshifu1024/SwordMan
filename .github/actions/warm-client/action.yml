@@ -1,12 +1,9 @@
 name: Compile release client
 description: Use the actual client release configuration without packaging or signing.
 inputs:
-  verify:
-    description: Require an exact hit on a fresh runner and rebuild the client
-    default: 'false'
-  trial:
-    description: Isolate this validation from shared main caches
-    default: 'false'
+  mode:
+    description: Warm on miss (warm), always build (build), or require exact reuse and build (verify)
+    default: warm
 runs:
   using: composite
   steps:
@@ -16,27 +13,29 @@ runs:
       id: cache
       with:
         profile: client-release
-        trial: ${{ inputs.trial }}
-    - if: inputs.verify == 'true' && steps.cache.outputs.hit != 'true'
+    - if: inputs.mode == 'warm' && steps.cache.outputs.hit == 'true'
+      shell: bash
+      run: echo "SKIPPED_BUILD=true" >> "$GITHUB_ENV"
+    - if: inputs.mode == 'verify' && steps.cache.outputs.hit != 'true'
       shell: bash
       run: |
         echo "::error::Second build did not restore the exact key $CACHE_KEY"
         exit 1
-    - if: runner.os == 'Linux' && (inputs.verify == 'true' || steps.cache.outputs.hit != 'true')
+    - if: runner.os == 'Linux' && env.SKIPPED_BUILD != 'true'
       shell: bash
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends g++ pkg-config libasound2-dev libudev-dev \
           libx11-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
-    - if: runner.os != 'Windows' && (inputs.verify == 'true' || steps.cache.outputs.hit != 'true')
+    - if: runner.os != 'Windows' && env.SKIPPED_BUILD != 'true'
       shell: bash
       run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
-    - if: runner.os == 'Windows' && (inputs.verify == 'true' || steps.cache.outputs.hit != 'true')
+    - if: runner.os == 'Windows' && env.SKIPPED_BUILD != 'true'
       shell: pwsh
       run: |
         ./packaging/windows/build.ps1 2>&1 | Tee-Object -FilePath $env:BUILD_LOG
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    - if: inputs.verify == 'true'
+    - if: inputs.mode == 'verify'
       shell: bash
       run: |
         python - <<'PY'
@@ -48,5 +47,5 @@ runs:
         if 'client' not in packages or len(packages) > 20:
             raise SystemExit('Expected a fresh client build with reused dependencies')
         PY
-    - if: inputs.verify != 'true' && steps.cache.outputs.hit != 'true'
+    - if: inputs.mode != 'verify' && steps.cache.outputs.hit != 'true'
       uses: ./.github/actions/save-rust-cache

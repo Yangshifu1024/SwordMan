@@ -15,7 +15,8 @@ const env = {
   CACHE_KEY: "release-123", MATCHED_KEY: "release-123", RESTORE_MS: "1250",
   BUILD_LOG: join(dir, "cargo.log"),
 };
-writeFileSync(env.BUILD_LOG, "\x1b[32m   Compiling\x1b[0m bevy v1\n   Compiling client v1\r\n Checking client v1\n Fresh other\n");
+writeFileSync(env.BUILD_LOG, "\x1b[32m   Compiling\x1b[0m bevy v1\n   Compiling client v1\r\n Checking client v1\n Fresh other\n" +
+  "    Finished `release` profile [optimized] target(s) in 1m 37s\r\n");
 const step = name => ({ name, started_at: "2026-01-01T00:00:00Z", completed_at: "2026-01-01T00:01:13Z" });
 const job = { runner_name: env.RUNNER_NAME, status: "in_progress", name: "macOS",
   steps: [step("Build macOS binary"), step("Sign, notarize and verify the macOS disk image")] };
@@ -50,6 +51,13 @@ test("reports fallback on the matched key and avoids ambiguous job or cache attr
   assert.doesNotMatch(report, /MiB|73 s/);
 });
 
+test("prefers the cache saved on the current tag even when the API prefixes refs/heads/", async () => {
+  const legacy = { ...cache, ref: "refs/heads/" + env.GITHUB_REF, size_in_bytes: 3 * 2 ** 20 };
+  const report = await summarize(env, async () => response({ jobs: [job], actions_caches: [cache, legacy] }));
+  assert.match(report, /3\.0 MiB/);
+  assert.ok(report.includes(legacy.ref));
+});
+
 test("miss skips cache lookup and reports available build and package timings", async () => {
   const calls = [];
   const steps = [step("Compile release client"), step("Package and verify both installers"),
@@ -60,6 +68,9 @@ test("miss skips cache lookup and reports available build and package timings", 
   });
   assert.equal(calls.length, 1);
   assert.match(report, /miss/);
+  assert.match(report, /预热或复验总耗时 \| 73 s/);
+  assert.match(report, /Cargo 发布构建耗时 .*1m 37s/);
+  assert.doesNotMatch(report, /编译与测试/);
   assert.match(report, /打包 \| 73 s/);
   assert.equal(report.match(/73 s/g).length, 2);
 });

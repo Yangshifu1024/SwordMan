@@ -4,9 +4,6 @@ inputs:
   profile:
     description: client-release, client-check, client-test, or server
     required: true
-  trial:
-    description: Use a fresh, isolated cache namespace for a two-pass dry run
-    default: 'false'
 outputs:
   hit:
     description: Exact dependency fingerprint hit
@@ -21,7 +18,6 @@ runs:
       shell: bash
       env:
         PROFILE: ${{ inputs.profile }}
-        TRIAL: ${{ inputs.trial }}
       run: python .github/scripts/cache-key.py
     - id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

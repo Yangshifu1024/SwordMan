@@ -1,0 +1,52 @@
+name: Clean Rust caches
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Delete eligible caches when usage exceeds 8 GiB
+        type: boolean
+        default: false
+  workflow_run:
+    workflows: [Build SwordMan client, Build SwordMan server, Warm release cache]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: write
+
+concurrency:
+  group: rust-cache-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    # Never run PR code or consume artifacts from the triggering workflow.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Test eviction policy
+        run: python3 -B .github/scripts/cache_cleanup_test.py
+      - name: Check capacity and remove only obsolete Rust caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ github.event_name != 'workflow_dispatch' || inputs.apply }}
+        run: |
+          args=()
+          if [[ "$APPLY" == true ]]; then args+=(--apply); fi
+          python3 -B .github/scripts/cache_cleanup.py "${args[@]}"

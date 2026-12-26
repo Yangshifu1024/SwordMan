@@ -1,7 +1,7 @@
 name: Warm release cache
 on:
   push:
-    branches: [main, feat/ci-cache-and-pages]
+    branches: [main]
     paths:
       - Cargo.lock
       - '**/Cargo.toml'
@@ -34,7 +34,7 @@ env:
 
 jobs:
   warm:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/ci-cache-and-pages'
+    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +47,7 @@ jobs:
       - name: Compile release client
         uses: ./.github/actions/warm-client
         with:
-          trial: ${{ github.ref != 'refs/heads/main' && 'true' || 'false' }}
+          mode: ${{ inputs.verify && 'build' || 'warm' }}
       - name: Build summary
         continue-on-error: true
         if: always()
@@ -57,7 +57,7 @@ jobs:
 
   verify:
     needs: warm
-    if: inputs.verify || github.ref == 'refs/heads/feat/ci-cache-and-pages'
+    if: inputs.verify
     strategy:
       fail-fast: false
       matrix:
@@ -70,8 +70,7 @@ jobs:
       - name: Compile release client
         uses: ./.github/actions/warm-client
         with:
-          trial: ${{ github.ref != 'refs/heads/main' && 'true' || 'false' }}
-          verify: 'true'
+          mode: verify
       - name: Build summary
         continue-on-error: true
         if: always()

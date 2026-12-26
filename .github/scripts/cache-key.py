@@ -52,10 +52,10 @@ def cache_info(root, env, rustc):
     _, version, rev, *_ = rustc.split()
     prefix = f"rust-v2-{os_name}-{arch}-{profile}-{version}_{rev.lstrip('(')}-"
     legacy = re.sub(r"[^A-Za-z0-9._-]", "_", rustc.strip())
-    fallback = [prefix, f"{os_name.lower()}-{profile}-{legacy}-"]
-    if env.get("TRIAL") == "true":
-        prefix = f"trial-{env['GITHUB_RUN_ID']}-{prefix}"
-        fallback = []
+    fallback = [prefix]
+    # Legacy keys had no architecture field. They were built on exactly these runners.
+    if (os_name, arch) in {("Linux", "X64"), ("Windows", "X64"), ("macOS", "ARM64")}:
+        fallback.append(f"{os_name.lower()}-{profile}-{legacy}-")
     return prefix + fingerprint(root, env), fallback, paths
 
 

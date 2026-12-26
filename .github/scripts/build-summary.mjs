@@ -3,7 +3,9 @@ import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 const phases = [
-  ["编译与测试", /^(Build (Windows|Linux|macOS) binary|Check (Windows|macOS) binary|Compile release client|Lint and test client|Lint, test and build headless server)/],
+  ["编译与测试", /^(Build (Windows|Linux|macOS) binary|Check (Windows|macOS) binary|Lint and test client|Lint, test and build headless server)/],
+  ["预热或复验总耗时", /^Compile release client$/],
+  ["安装联机测试依赖", /^Install online test dependencies$/],
   ["联机验证", /^Test login, takeover/],
   ["打包", /^(Build Windows installer|Package and verify both installers|Build runtime image)/],
   ["DMG 制作、签名与公证", /^Sign, notarize and verify/],
@@ -15,7 +17,8 @@ const time = ms => !Number.isFinite(ms) || ms < 0 ? "—" :
 
 function cacheSource(caches, env) {
   // The API's key filter also returns prefix matches. Ignore unrelated tag caches.
-  const refs = [env.GITHUB_REF, env.GITHUB_BASE_REF && `refs/heads/${env.GITHUB_BASE_REF}`,
+  const refs = [env.GITHUB_REF, env.GITHUB_REF?.startsWith("refs/tags/") && `refs/heads/${env.GITHUB_REF}`,
+    env.GITHUB_BASE_REF && `refs/heads/${env.GITHUB_BASE_REF}`,
     `refs/heads/${env.DEFAULT_BRANCH || "main"}`];
   for (const ref of refs.filter(Boolean)) {
     const matches = caches.filter(c => c.key === env.MATCHED_KEY && c.ref === ref);
@@ -62,8 +65,10 @@ export async function summarize(env = process.env, request = fetch) {
     const log = stripVTControlCharacters(readFileSync(env.BUILD_LOG, "utf8"));
     const count = pattern => log.match(pattern)?.length ?? 0;
     rows.push(["Cargo 编译次数", count(/^\s*Compiling\s+\S+/gm)], ["Cargo 检查次数", count(/^\s*Checking\s+\S+/gm)]);
+    const durations = [...log.matchAll(/^\s*Finished `release` profile .* in (.+)$/gm)];
+    if (durations.length) rows.push(["Cargo 发布构建耗时", code(durations.at(-1)[1])]);
   } catch {
-    rows.push(["Cargo 日志", "未读取"]);
+    rows.push(["Cargo 日志", env.SKIPPED_BUILD === "true" ? "已命中，跳过编译" : "未读取"]);
   }
   for (const step of job?.steps ?? []) {
     const phase = phases.find(([, re]) => re.test(step.name));
