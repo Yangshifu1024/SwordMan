@@ -29,6 +29,11 @@ permissions:
 env:
   CARGO_INCREMENTAL: '0'
   CARGO_TERM_COLOR: always
+  # Only tag builds package installers. Keep the full tag, including any RC suffix.
+  WINDOWS_PACKAGE: SwordMan-${{ github.ref_name }}-windows-x86_64-setup.exe
+  MACOS_PACKAGE: SwordMan-${{ github.ref_name }}-macos-arm64.dmg
+  DEB_PACKAGE: SwordMan-${{ github.ref_name }}-linux-amd64.deb
+  RPM_PACKAGE: SwordMan-${{ github.ref_name }}-linux-x86_64.rpm
 
 jobs:
   version:
@@ -83,17 +88,16 @@ jobs:
         if: steps.dedup.outputs.run == 'true'
         shell: bash
         run: |
-          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
-            number=$(sed -n 's/^version = "\([0-9]\+\.[0-9]\+\.[0-9]\+\)"$/\1/p' Cargo.toml | head -n 1)
-            if [[ -z "$number" ]]; then
-              echo "::error::Failed to read numeric workspace version from Cargo.toml"
+          number=$(sed -n 's/^version = "\([0-9]\+\.[0-9]\+\.[0-9]\+\)"$/\1/p' Cargo.toml | head -n 1)
+          if [[ -z "$number" ]]; then
+            echo "::error::Failed to read numeric workspace version from Cargo.toml"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ || "${BASH_REMATCH[1]}" != "$number" ]]; then
+              echo "::error::Expected a release tag matching workspace version $number"
               exit 1
             fi
-          elif [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ ]]; then
-            number="${BASH_REMATCH[1]}"
-          else
-            echo "::error::Expected a version tag such as v0.2.0"
-            exit 1
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
       - name: Validate native server address and port
@@ -236,11 +240,11 @@ jobs:
         run: |
           choco install nsis -y --no-progress
           if ($LASTEXITCODE) { throw 'NSIS installation failed' }
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" "/DOUTPUT=$env:WINDOWS_PACKAGE" packaging/windows/installer.nsi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/SwordMan-windows-x86_64-setup.exe
+          path: target/${{ env.WINDOWS_PACKAGE }}
           archive: false
           if-no-files-found: error
 
@@ -295,18 +299,18 @@ jobs:
           PACKAGE_VERSION: ${{ needs.version.outputs.number }}
         run: |
           desktop-file-validate packaging/linux/swordman.desktop
-          bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
-          bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
+          bash packaging/linux/build.sh "target/$DEB_PACKAGE"
+          bash packaging/linux/build.sh "target/$RPM_PACKAGE"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/SwordMan-linux-amd64.deb
+          path: target/${{ env.DEB_PACKAGE }}
           archive: false
           if-no-files-found: error
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/SwordMan-linux-x86_64.rpm
+          path: target/${{ env.RPM_PACKAGE }}
           archive: false
           if-no-files-found: error
 
@@ -402,7 +406,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/SwordMan-macos-arm64.dmg
+          path: target/${{ env.MACOS_PACKAGE }}
           archive: false
           if-no-files-found: error
 
@@ -417,9 +421,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: SwordMan-*
+          pattern: SwordMan-${{ github.ref_name }}-*
           path: dist
           merge-multiple: true
           skip-decompress: true
@@ -436,10 +444,10 @@ jobs:
             exit 1
           fi
           assets=(
-            dist/SwordMan-windows-x86_64-setup.exe
-            dist/SwordMan-linux-amd64.deb
-            dist/SwordMan-linux-x86_64.rpm
-            dist/SwordMan-macos-arm64.dmg
+            "dist/$WINDOWS_PACKAGE"
+            "dist/$DEB_PACKAGE"
+            "dist/$RPM_PACKAGE"
+            "dist/$MACOS_PACKAGE"
           )
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
@@ -454,6 +462,18 @@ jobs:
               gh release edit --draft=false -- "$GITHUB_REF_NAME"
             fi
           else
-            gh release create --verify-tag --generate-notes --title "SwordMan $GITHUB_REF_NAME" \
+            title="SwordMan $GITHUB_REF_NAME"
+            notes="docs/releases/$GITHUB_REF_NAME.md"
+            flags=(--generate-notes)
+            if [[ -s "$notes" ]]; then
+              heading=$(head -n 1 "$notes")
+              if [[ "$heading" == "# "*" $GITHUB_REF_NAME" ]]; then
+                name=${heading#\# }
+                name=${name% "$GITHUB_REF_NAME"}
+                title="《${name// · /·}》$GITHUB_REF_NAME"
+              fi
+              flags=(--notes-file "$notes")
+            fi
+            gh release create --verify-tag "${flags[@]}" --title "$title" \
               -- "$GITHUB_REF_NAME" "${assets[@]}"
           fi

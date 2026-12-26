@@ -144,6 +144,26 @@ fn auth_tab_validation_and_non_destructive_error_recovery() {
 }
 
 #[test]
+fn tab_selects_an_archer_for_creation_unless_disabled() {
+    let (mut p, rx, _etx) = test_panel();
+    p.step = Step::Create(2);
+    p.name = "月华".into();
+    assert_eq!(CLASSES[p.class_index], School::Swordsman);
+    p.input_with_mods(KeyCode::Tab, "", false, false);
+    p.input_with_mods(KeyCode::Enter, "", false, false);
+    let expected =
+        if game_core::archer_creation_enabled(std::env::var("SWORDMAN_ARCHER").as_deref().ok()) {
+            School::Archer
+        } else {
+            School::Swordsman
+        };
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::Create(2, name, school)) if name == "月华" && school == expected
+    ));
+}
+
+#[test]
 fn paste_and_repeat_backspace_and_modifiers_behave_correctly() {
     let (mut p, _rx, _etx) = test_panel();
     p.step = Step::Create(1);

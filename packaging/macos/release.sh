@@ -59,7 +59,7 @@ xcrun notarytool store-credentials SwordMan --keychain "$keychain" \
 unset APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD
 umask 022
 
-image="$work/SwordMan-macos-arm64.dmg"
+image="$work/${MACOS_PACKAGE:-SwordMan-v$PACKAGE_VERSION-macos-arm64.dmg}"
 bash packaging/macos/build.sh "$image" "$identity"
 
 # Apple inspects the nested signed application when notarizing the DMG.

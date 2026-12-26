@@ -1,5 +1,5 @@
-"""Disposable loopback smoke test. Run with SWORDMAN_ARCHER=1, then restart
-with creation disabled and rerun with --closed using the same target folder."""
+"""Disposable loopback smoke test. Start the server with its default settings,
+then restart with SWORDMAN_ARCHER=0 and rerun with --closed in the same folder."""
 import asyncio
 import json
 from pathlib import Path

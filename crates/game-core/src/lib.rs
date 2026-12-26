@@ -8,6 +8,12 @@ pub const SPEED: f32 = 5.4;
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CharacterId(pub u64);
 
+/// Both the desktop chooser and the server allow new archers by default.
+/// This switch never restricts loading a character that already exists.
+pub fn archer_creation_enabled(setting: Option<&str>) -> bool {
+    matches!(setting, None | Some("1"))
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct SlotInput {
     pub pressed: bool,
@@ -80,3 +86,6 @@ pub fn validate_name(name: &str) -> Result<String, String> {
 }
 pub mod community;
 pub mod economy;
+
+#[cfg(test)]
+mod tests;

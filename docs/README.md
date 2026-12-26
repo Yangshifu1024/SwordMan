@@ -9,8 +9,8 @@
 | 接手开发、核对性能与上线条件 | [同区域 100 人性能验收](m18-6-i2-hij.md) · [I2-E～G](m18-6-i2-efg.md) · [I2-A～D](m18-6-i2.md) · [M18.4～18.6 交接](m18-6-handoff.md) |
 | 管理账号、选角、部署自建服务器 | [联网指南](online.md) |
 | 评审百人同屏带宽、同步精度与弱网优化 | [SM05 网络同步优化方案](network-sm05.md) · [历史百人验收](m18-6-i2-hij.md) |
-| 查看 v0.5.3 变化、平台支持和升级提示 | [版本说明](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [开发交接](handoff.md) |
-| 试玩与验收弓手 | [逐阶段记录与录像](archer-report.md) · [试玩方法](playing.md#逐月试玩) · [《青墨行·逐月》开发范围](archer.md#review) · [分阶段交付与验收](archer.md#milestones) · [数值模拟](archer-balance.md) |
+| 查看 v0.6.0 变化、平台支持和升级提示 | [《逐月》版本说明](releases/v0.6.0.md) · [v0.5.3](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [开发交接](handoff.md) |
+| 创建与体验弓手 | [建角与演武](playing.md#逐月试玩) · [联网升级](online.md#逐月升级与建角) · [逐阶段记录与录像](archer-report.md) · [《青墨行·逐月》开发范围](archer.md#review) · [分阶段交付与验收](archer.md#milestones) · [数值模拟](archer-balance.md) |
 | 验收战斗界面与聊天 | [布局、动作条、交互、弹框与聊天截图](ui-upgrade.md) |
 | 设计后续职业、外观成长与开发验收 | [八大门派总纲](classes-roadmap.md) · [弓手·逐月](archer.md)（[模拟](archer-balance.md)） · [枪客·惊澜](spear.md) · [刀盾·霜刃](shieldblade.md) · [伞客·听雨](umbrella.md) · [医侠·青囊](physician.md) · [拳宗·撼山](pugilist.md) · [琴客·清商](zither.md) · [八职业数值表](class-balance.csv) |
 | 构建桌面安装包 | [各平台打包](../packaging/README.md) · [macOS 签名与 Apple 公证](../packaging/macos/README.md) |

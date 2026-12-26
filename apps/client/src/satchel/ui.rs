@@ -471,7 +471,7 @@ fn description(
                 };
                 format!("鸣铁铺  +{target}    {fee} 金    需 {cost} 份    {status}")
             }
-            None => "破晓已达 +100，淬锋砂仍可收进行囊。".into(),
+            None => "武器已达 +100，淬锋砂仍可收进行囊。".into(),
         },
         Item::RareGear => "稀有护具，单件占一格。行商不收购此物。".into(),
         Item::Quest => {

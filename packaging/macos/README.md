@@ -1,6 +1,6 @@
 # macOS 发行签名与 Apple 公证
 
-《青墨行》（SwordMan）通过 GitHub Releases 分发 Apple Silicon 版。首次发布需要一张带私钥的 **Developer ID Application** 证书和 Apple 公证凭据。配置完成后，推送 `v0.5.0` 这类版本标签即可触发自动签名和公证。
+《青墨行》（SwordMan）通过 GitHub Releases 分发 Apple Silicon 版。首次发布需要一张带私钥的 **Developer ID Application** 证书和 Apple 公证凭据。配置完成后，推送 `v0.6.0` 这类版本标签即可触发自动签名和公证。
 
 ## 1. 确认 Apple 会员和团队
 
@@ -73,7 +73,7 @@ DMG 内的 `SwordMan.app` 启用强化运行时和安全时间戳，镜像另行
 下载正式版后，在含 DMG 文件的目录执行以下验证。
 
 ```sh
-image=SwordMan-macos-arm64.dmg
+image=SwordMan-v0.6.0-macos-arm64.dmg
 hdiutil verify "$image"
 codesign --verify --strict --verbose "$image"
 xcrun stapler validate "$image"
