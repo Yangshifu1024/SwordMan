@@ -2,11 +2,11 @@
 
 [下载与游玩](../README.md) · [开发手册](README.md) · [项目交接](milestones/handoff.md) · [游戏设计](design/game-design.md)
 
-[源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [构建与发布](#推送标签构建) · [官网发布](#官网发布) · [CI 缓存](#ci-缓存) · [构建空间](#管理构建空间) · [Sculta](#sculta)
+[源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [PR 合并与分支清理](#pr-合并与分支清理) · [构建与发布](#推送标签构建) · [官网发布](#官网发布) · [CI 缓存](#ci-缓存) · [构建空间](#管理构建空间) · [Sculta](#sculta)
 
 ## 桌面联网版
 
-在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](milestones/m18/perf-i2-ad.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](milestones/m18/perf-i2-ad.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
 
 ## 从源码启动
 
@@ -93,9 +93,21 @@ cargo run --release --locked -- --field-profile
 
 [双城交付报告](milestones/m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](milestones/m17-report.md)
 
+## PR 合并与分支清理
+
+从最新 `main` 创建工作分支，通过 PR 提交改动，禁止直接推送 `main`。所有 PR 统一使用 **Squash Merge（压缩合并）**，每个 PR 在目标分支上保留一个提交。
+
+1. 处理审查意见，等本次改动触发的 CI 检查全部通过后，在 GitHub 选择 **Squash and merge**。
+2. 确认 PR 状态为 **Merged**。若远端源分支仍存在，确认它仍指向该 PR 合并时的最后一次提交，再点击 **Delete branch** 删除它。
+3. 切回并更新 `main`。确认本地源分支没有未推送的提交后，删除本地源分支。后续改动从最新 `main` 另开分支。
+
+使用 GitHub CLI 时，确认本地与远端源分支均指向已通过检查的提交后，可运行 `gh pr merge <PR编号> --squash --delete-branch` 完成合并和清理。
+
+压缩合并会生成新的提交哈希。源分支若仍显示领先，请核对 PR 的 **Merged** 状态和合并提交，避免重复合并。
+
 ## 推送标签构建
 
-推送到 `main` 或提交涉及相关路径的 PR，会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查。服务端执行编译与 PostgreSQL 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
+推送到 `main` 会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。PR 则按各工作流配置的文件路径分别触发检查。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查。服务端执行编译与 PostgreSQL 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
 
 推送 `v*.*.*` 标签会启动正式发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时推送分支和标签时，分支任务会跳过，已启动且未完成的分支任务可能被标签工作流取消。删除标签不会执行构建。
 
