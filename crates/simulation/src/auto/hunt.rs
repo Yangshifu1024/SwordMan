@@ -1,3 +1,5 @@
+mod embroidery;
+
 use super::*;
 use crate::{enemy::Demon, input::SlotInput};
 impl Pilot {
@@ -94,112 +96,28 @@ impl Pilot {
                 self.switch(Phase::Hunt);
                 return action;
             }
-            if let Some(s) = &hero.combat.silk
-                && d.length() <= 5.7
+            if let Some(silk) = &hero.combat.silk
+                && let needle = embroidery::needle(hero, level)
+                && d.length() <= needle.reach
                 && m.in_archery_bounds(hero.feet(1.))
                 && (m.pos.y - hero.feet(1.).y).abs() < 1.8
                 && navigation::clear(scene, pos, target, mobs)
             {
                 self.route = None;
                 self.blocked = 0;
-                if s.action.is_some_and(|a| a.age + 1 < a.duration) {
-                    return action;
+                let plan = embroidery::Plan {
+                    hero,
+                    silk,
+                    needle,
+                    camp,
+                    pos,
+                    radius,
+                    mobs,
+                };
+                if let Some(input) = plan.choose(m, safe) {
+                    return input;
                 }
-                use crate::combat::Strike;
-                let tier = crate::progression::SKILL_LEVELS
-                    .partition_point(|&required| required <= level)
-                    .saturating_sub(1);
-                let toward = d.normalize_or_zero();
-                let pinned = s.pins.iter().any(|p| p.0 == m.id());
-                if !s.pins.is_empty()
-                    && hero.combat.cooldown[2] == 0
-                    && (s.pins.len() == 3
-                        || pinned && m.hp <= hero.stats.attack / 2
-                        || s.pins[0].1.saturating_sub(hero.combat.tick) < 38)
-                {
-                    let hand = hero.feet(1.) + Vec3::Y * 0.9;
-                    let mut line = s.points(hand, mobs);
-                    if line.len() < 2 {
-                        return action;
-                    }
-                    let weave = Strike::Weave.resolve(tier, hero.stats);
-                    let cinch = Strike::Cinch.resolve(tier, hero.stats);
-                    let score = |line: &[Vec3], width: f32| {
-                        let mut extra = 0;
-                        for other in mobs.iter().filter(|m| m.hp > 0) {
-                            let pinned = s.pins.iter().any(|p| p.0 == other.id());
-                            if pinned
-                                || crate::silk::near(
-                                    line,
-                                    other.pos + Vec3::Y * 0.9,
-                                    width,
-                                    |_, _| true,
-                                )
-                                .is_some()
-                            {
-                                if !safe(other) {
-                                    return -1;
-                                }
-                                extra += i32::from(!pinned);
-                            }
-                        }
-                        extra.min(3) + i32::from(crate::silk::knot(line).is_some()) * 2
-                    };
-                    let mut best = score(&line, cinch.reach);
-                    action.slots[2].pressed = best >= 0;
-                    if s.pins.len() == 3 && hero.combat.cooldown[1] == 0 {
-                        for dir in [
-                            Vec2::X,
-                            Vec2::Y,
-                            Vec2::NEG_X,
-                            Vec2::NEG_Y,
-                            Vec2::ONE,
-                            Vec2::NEG_ONE,
-                            vec2(1., -1.),
-                            vec2(-1., 1.),
-                        ] {
-                            let shift = dir.normalize() * weave.distance;
-                            let end = pos + shift;
-                            if end.distance(camp.pos) > radius || end.distance(target) > 5.7 {
-                                continue;
-                            }
-                            *line.last_mut().unwrap() = hand + vec3(shift.x, 0., shift.y);
-                            let rating = score(&line, weave.reach.max(cinch.reach));
-                            let retreat = d.length() < 1.6 && target.distance(end) > 2.5;
-                            if rating >= 0
-                                && rating + i32::from(retreat) > best.max(0)
-                                && navigation::clear(scene, pos, end, mobs)
-                            {
-                                best = rating + i32::from(retreat);
-                                action.direction = dir;
-                                action.slots[1].pressed = true;
-                                action.slots[2].pressed = false;
-                            }
-                        }
-                    }
-                } else {
-                    if hero.combat.face.dot(toward) < 0.81 {
-                        action.direction = toward.round();
-                    }
-                    // J prefers an unpinned enemy even when it is farther than our quarry.
-                    // Hold fire if this cone could start an unwanted fight.
-                    let face = if action.direction == Vec2::ZERO {
-                        hero.combat.face
-                    } else {
-                        action.heading()
-                    };
-                    let needle = Strike::Needle.resolve(tier, hero.stats);
-                    action.slots[0].held = !mobs.iter().any(|other| {
-                        other.hp > 0
-                            && crate::combat::in_sector(
-                                other.pos.xz() - hero.feet(1.).xz(),
-                                face,
-                                needle.reach,
-                                needle.degrees,
-                            )
-                            && !safe(other)
-                    });
-                }
+                self.notice = "等待安全出招";
             } else if let Some(r) = &hero.combat.rain
                 && d.length() <= 4.8
                 && (m.pos.y - hero.feet(1.).y).abs() < 2.7

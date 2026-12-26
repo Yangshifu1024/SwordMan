@@ -143,7 +143,7 @@ fn archer_field_comparison() {
                     let cleared = s.kills == offsets.len() as u64;
                     writeln!(rows,"{school:?},{level},{enhancement},{name},{repeat},{},{},{},{hits},{lost},{},{},{cleared}",s.ticks,s.kills,launches.len(),s.doses,s.xp).unwrap();
                     assert!(
-                        s.ticks > 0 && hits <= launches.len() && !launches.is_empty(),
+                        cleared && s.ticks > 0 && hits <= launches.len() && !launches.is_empty(),
                         "{school:?} {level} {name} {}",
                         run.pilot().status()
                     );

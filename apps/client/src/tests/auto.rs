@@ -635,7 +635,13 @@ fn patrol_at(school: crate::character::School, minutes: usize, region: Region) {
     let mut run = Hunt::from_profile(&format!("{region:?}-{school:?}-{minutes}"), profile, anchor);
     let (mut shots, mut last) = (0, 0);
     let mut damage = [0_i64; 3];
-    let (mut cuts, mut misses, mut broken, mut pinned) = (0, 0, 0, 0);
+    let (mut cuts, mut misses, mut pinned) = (0, 0, 0);
+    let mut casts = [0_usize; 3];
+    let mut lost = [0_usize; 5];
+    let mut targets = [0_usize; 4];
+    let mut missed_needles = 0;
+    let mut waiting = 0;
+    let mut last_silk_tick = None;
     let mut previous: Vec<(crate::enemy::MobId, u64)> = Vec::new();
     let (mut throws, mut empty, mut current) = (0, 0, None);
     for minute in 1..=minutes {
@@ -651,13 +657,32 @@ fn patrol_at(school: crate::character::School, minutes: usize, region: Region) {
             let c = &run.get::<Hero>().combat;
             if let Some(silk) = &c.silk {
                 let mut cut = false;
-                if let Some(a) = silk.action {
+                waiting += usize::from(run.pilot().status() == "等待安全出招");
+                // 停顿步保留动作年龄，出手和命中窗口只统计一次。
+                if let Some(a) = silk.action
+                    && last_silk_tick.replace(c.tick) != Some(c.tick)
+                {
+                    if a.age == 0 {
+                        casts[usize::from(a.slot)] += 1;
+                        if a.slot == 2 {
+                            let distinct = silk
+                                .pins
+                                .iter()
+                                .map(|p| p.0)
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .len();
+                            targets[distinct] += 1;
+                        }
+                    }
                     let loss: i64 = c
                         .damage_log
                         .iter()
                         .map(|(_, amount)| i64::from(*amount))
                         .sum();
                     damage[a.slot as usize] += loss;
+                    if a.slot == 0 && a.age == a.duration / 2 && loss == 0 {
+                        missed_needles += 1;
+                    }
                     if a.slot == 2 && a.age == 7 {
                         cut = true;
                         cuts += 1;
@@ -666,7 +691,23 @@ fn patrol_at(school: crate::character::School, minutes: usize, region: Region) {
                 }
                 pinned += silk.pins.iter().filter(|p| !previous.contains(p)).count();
                 if !cut {
-                    broken += previous.iter().filter(|p| !silk.pins.contains(p)).count();
+                    // 步末按可观测状态归因。击杀会卸针，不能全计为断线。
+                    for &(id, end) in previous.iter().filter(|p| !silk.pins.contains(p)) {
+                        let arena = run.app.world().resource::<Arenas>().get(run.scene());
+                        let mob = arena.mobs.iter().find(|m| m.id() == id && m.hp > 0);
+                        let reason = match mob {
+                            None => 0,
+                            _ if end <= c.tick => 1,
+                            Some(m)
+                                if m.pos.xz().distance(run.get::<Hero>().feet(1.).xz()) > 9. =>
+                            {
+                                2
+                            }
+                            _ if silk.pins.len() == 3 => 3,
+                            _ => 4,
+                        };
+                        lost[reason] += 1;
+                    }
                 }
                 previous.clone_from(&silk.pins);
             }
@@ -718,7 +759,8 @@ fn patrol_at(school: crate::character::School, minutes: usize, region: Region) {
         );
         if school == crate::character::School::Embroiderer {
             eprintln!(
-                "region={region:?} cuts={cuts} misses={misses} removed_before_cut={broken}/{pinned} damage_JKL={damage:?} deaths={}",
+                "region={region:?} cuts={cuts} misses={misses} removed_before_cut={}/{pinned} loss_dead_expired_range_replaced_other={lost:?} casts_JKL={casts:?} missed_J={missed_needles} L_targets={targets:?} unsafe_ticks={waiting} damage_JKL={damage:?} deaths={}",
+                lost.iter().sum::<usize>(),
                 s.deaths
             );
         }

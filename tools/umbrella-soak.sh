@@ -64,9 +64,13 @@ trial() (
     kill "$monitor" || true
     grep '100 acks' "$out/$label.run"
 )
+# 每档轮换三个场景，首领战间隔至少 15 分钟，避免连续等待刷新。
 for run in 1 2 3; do
-    for scene in raid field crowd; do
-        for count in 0 20 50 100; do trial "$scene" "$count" "$run"; done
+    for count in 0 20 50 100; do
+        for scene in raid field crowd; do
+            echo "$(date -u +%FT%TZ) $scene${count}_$run"
+            trial "$scene" "$count" "$run"
+        done
     done
 done
 python3 tools/umbrella-results.py "$out" "$school"
