@@ -8,6 +8,10 @@ fn archer_local_slots_versions_and_legacy_bytes_stay_separate() {
 fn umbrella_local_slots_versions_and_legacy_bytes_stay_separate() {
     check_school(crate::character::School::Umbrella, 90, 4);
 }
+#[test]
+fn embroiderer_local_slots_versions() {
+    check_school(crate::character::School::Embroiderer, 86, 5);
+}
 fn check_school(school: crate::character::School, life: i32, version: u8) {
     let path = std::env::temp_dir().join(format!(
         "archer-slots-{}-{}",
@@ -159,7 +163,11 @@ fn all_six_local_slots_persist_independently_and_reject_out_of_range() {
     assert!(reopened.preview_slot(CharacterId(1)).unwrap().is_none());
     for (slot, _, name) in &fixtures[1..] {
         assert_eq!(
-            reopened.preview_slot(CharacterId(*slot)).unwrap().unwrap().name,
+            reopened
+                .preview_slot(CharacterId(*slot))
+                .unwrap()
+                .unwrap()
+                .name,
             *name
         );
     }

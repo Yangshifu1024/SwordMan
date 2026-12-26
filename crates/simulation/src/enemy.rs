@@ -478,7 +478,7 @@ impl Demon {
         }
     }
 
-    pub(crate) fn rain_control(&mut self, c: Control) {
+    pub(crate) fn limited_control(&mut self, c: Control) {
         self.control(c);
         if !self.elite() {
             self.pull = self.pull.clamp_length_max(1.2);

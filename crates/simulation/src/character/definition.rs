@@ -1,6 +1,6 @@
 //! References shared by character creation, combat and UI. Wire identities
 //! remain School, Weapon and WeaponId, independent of the localized labels.
-use super::{School, Weapon, WeaponId, archer, swordsman, umbrella};
+use super::{School, Weapon, WeaponId, archer, embroiderer, swordsman, umbrella};
 use crate::{combat::Strike, progression::SKILL_LEVELS};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -8,6 +8,7 @@ pub(super) enum WeaponKind {
     Greatsword,
     Longbow,
     Umbrella,
+    NeedleSet,
 }
 
 pub(super) struct WeaponDef {
@@ -19,6 +20,7 @@ pub(super) struct WeaponDef {
 impl Weapon {
     fn definition(self) -> &'static WeaponDef {
         match self {
+            Self::NeedleSet(_) => &embroiderer::NEEDLES,
             Self::Raincaller(_) => &umbrella::PARASOL,
             Self::Moonchaser(_) => &archer::BOW,
             Self::Daybreak(_) => &swordsman::DAYBREAK,
@@ -27,7 +29,10 @@ impl Weapon {
 
     pub fn id(self) -> WeaponId {
         match self {
-            Self::Daybreak(id) | Self::Moonchaser(id) | Self::Raincaller(id) => id,
+            Self::Daybreak(id)
+            | Self::Moonchaser(id)
+            | Self::Raincaller(id)
+            | Self::NeedleSet(id) => id,
         }
     }
 
@@ -37,6 +42,7 @@ impl Weapon {
 
     pub fn kind_name(self) -> &'static str {
         match self.definition().kind {
+            WeaponKind::NeedleSet => "银针与绣绷",
             WeaponKind::Umbrella => "机括墨伞",
             WeaponKind::Longbow => "反曲长弓",
             WeaponKind::Greatsword => "双手重剑",
@@ -113,6 +119,7 @@ impl School {
     pub const fn definition(self) -> &'static SchoolDef {
         match self {
             Self::Swordsman => &swordsman::SCHOOL,
+            Self::Embroiderer => &embroiderer::SCHOOL,
             Self::Umbrella => &umbrella::SCHOOL,
             Self::Archer => &archer::SCHOOL,
         }
@@ -150,6 +157,9 @@ pub(crate) enum Technique {
     Ink,
     Vortex,
     Breeze,
+    Needle,
+    Weave,
+    Cinch,
 }
 
 pub(crate) struct TechniqueDef {
@@ -167,6 +177,9 @@ impl Technique {
             Self::Chain => &swordsman::CHAIN,
             Self::Cleave => &swordsman::HEAVY,
             Self::Rush => &swordsman::DASH,
+            Self::Needle => &embroiderer::NEEDLE,
+            Self::Weave => &embroiderer::WEAVE,
+            Self::Cinch => &embroiderer::CINCH,
             Self::Ink => &umbrella::INK,
             Self::Vortex => &umbrella::VORTEX,
             Self::Breeze => &umbrella::BREEZE,
@@ -179,6 +192,7 @@ impl Technique {
     pub fn school(self) -> School {
         match self {
             Self::Chain | Self::Cleave | Self::Rush => School::Swordsman,
+            Self::Needle | Self::Weave | Self::Cinch => School::Embroiderer,
             Self::Ink | Self::Vortex | Self::Breeze => School::Umbrella,
             Self::Volley | Self::Pierce | Self::Retreat => School::Archer,
         }

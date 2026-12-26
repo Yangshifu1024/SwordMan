@@ -1,4 +1,4 @@
-"""v0.5.3 unified eight-class steady-state balance model (Round 2 calibrated).
+"""Unified nine-class steady-state balance model, including 千丝引.
 Run with Python 3 + numpy. No game saves are read or modified.
 Cross-checks Swordsman and Archer rows (including late6) against tools/archer-balance.py.
 """
@@ -21,12 +21,13 @@ BUILDS = {
     '专修': [[13, 14, 15], [0, 1, 2, 3], [12, 8, 11], [4, 5, 9]],
 }
 
-CLASSES = ('剑客', '逐月', '惊澜', '霜刃', '听雨', '青囊', '撼山', '清商')
+CLASSES = ('剑客', '逐月', '惊澜', '霜刃', '听雨', '青囊', '撼山', '清商', '千丝引')
 
 # (atk0, atk_num, atk_den, hp0, hp_lin, hp_quad_num, hp_quad_den,
 #  arm0, arm_num, arm_den, arm_q, crit0, dcrit, mult0, dmult,
 #  dodge0, ddodge, hp_pct, speed)
 PROFILES = {
+    '千丝引': (21, 21, 10, 86, 10, 9, 40, 4, 9, 10, 2, 0.07, 0.011, 1.55, 0.046, 0.06, 0.010, 2, 5.85),
     '剑客': (20,  2,  1, 100, 12, 1,  4, 5,  1,  1, 2, 0.05, 0.010, 1.50, 0.050, 0.03, 0.010, 2, 5.40),
     '逐月': (25,  5,  2,  80, 10, 1,  5, 3,  9, 10, 2, 0.09, 0.012, 1.60, 0.042, 0.06, 0.010, 2, 5.94),
     '惊澜': (22, 11,  5,  96, 11, 9, 40, 5, 19, 20, 2, 0.07, 0.011, 1.55, 0.046, 0.04, 0.010, 2, 5.67),
@@ -128,6 +129,26 @@ def evaluate(cls, level, forge, style):
         pack3 = 3 * hit(36, center, wave, tier >= 4) * 60 / cycle
         miss10 = single * 0.90
         late6 = single * cycle / (cycle + 6)
+    elif cls == '千丝引':
+        # J splits between three bodies in packs. Only K and L hit each body.
+        period = sum(math.ceil(t / (1 + 0.01 * q[13])) for t in (12, 13, 17))
+        j = sum(hit(b) for b in (12, 13, 19 if tier else 15))
+        k = hit((16, 20, 20, 20, 23, 23, 23)[tier], skill=1 + 0.01 * q[11])
+        wave = 1 + 0.014 * q[14]
+        cut = hit(33 if tier else 24, skill=wave)
+        plain = hit(61 if tier else 48, skill=wave, weakened=tier >= 4)
+        flower = hit(61 if tier else 48, skill=1.10 * wave, weakened=tier >= 4)
+        cycle = period + 22
+        single = (j + cut) * 60 / cycle
+        sub = j * 60 / max(30, period)
+        pack3 = (j + 3 * (k + flower)) * 60 / (cycle + 16)
+        miss10 = single * 0.90
+        late6 = single * cycle / (cycle + 6)
+        ref = evaluate('剑客', level, forge, style)
+        slide = (j + k + cut) * 60 / (cycle + 16) / ref['single']
+        walk = (j + 3 * flower) * 60 / cycle / ref['pack3']
+        assert 0.95 <= slide <= 1.16 and pack3 / ref['pack3'] <= walk <= 1.30
+        assert plain <= flower
     elif cls == '逐月':
         j3 = (15, 21, 21, 21, 21, 21, 21)[tier]
         full = (39, 49, 49, 49, 49, 49, 49)[tier]
@@ -342,13 +363,14 @@ def cross_check_archer_script(rows):
 
 
 def check_invariants(rows):
-    assert len(rows) == len(LEVELS) * len(FORGE) * len(BUILDS) * len(CLASSES) == 1600
+    assert len(rows) == len(LEVELS) * len(FORGE) * len(BUILDS) * len(CLASSES) == 1800
     ref60 = evaluate('剑客', 60, 0, '进攻')
     assert ref60['attack'] == 178 and abs(ref60['single'] - 611.75675) < 0.001
     assert calc_stats('剑客', 1, 0, [0] * 16)[:3] == (20, 100, 5)
     assert calc_stats('逐月', 200, 100, [0] * 16)[:3] == (772, 9990, 182)
 
     bounds = {
+        '千丝引': {'single_ratio': (0.95, 1.16), 'pack3_ratio': (1.00, 1.30), 'ehp_ratio': (0.82, 0.90)},
         '逐月': {'single_ratio': (1.14, 1.34), 'pack3_ratio': (0.70, 1.05), 'ehp_ratio': (0.74, 0.84)},
         '惊澜': {'single_ratio': (1.08, 1.29), 'pack3_ratio': (0.99, 1.18), 'ehp_ratio': (0.85, 1.00)},
         '霜刃': {'single_ratio': (1.01, 1.27), 'pack3_ratio': (0.90, 1.16), 'ehp_ratio': (1.16, 1.40)},

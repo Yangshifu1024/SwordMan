@@ -43,7 +43,7 @@ pub struct Hero {
     pub recall: crate::recall::Recall,
     pub medicine: bool,
     pub pickup: bool,
-    stats: crate::progression::Stats,
+    pub(crate) stats: crate::progression::Stats,
     aim: Vec2,
     grace: u8,
     air_jumps: u8,
@@ -251,6 +251,7 @@ impl Hero {
         let flat = self.velocity.xz().move_towards(
             self.aim
                 * speed
+                * self.combat.silk.as_ref().map_or(1., |s| s.speed())
                 * self.combat.rain.as_ref().map_or(1., |r| r.speed())
                 * self.combat.bow.as_ref().map_or(1., |b| b.speed()),
             acceleration * dt,
@@ -520,6 +521,7 @@ fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time
     integrate_motion(h, mobs, slide, time);
     h.resolve(mobs);
     crate::rain::step(h, mobs, slide);
+    crate::silk::step(h, mobs, slide);
 }
 
 fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
@@ -542,7 +544,12 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
     };
     let mut sweep = h.velocity;
     let dash = h.combat.swing.as_ref().is_some_and(|a| a.traveling(a.t));
-    let breeze = h.combat.rain.as_ref().and_then(|r| r.slide());
+    let breeze = h
+        .combat
+        .rain
+        .as_ref()
+        .and_then(|r| r.slide())
+        .or_else(|| h.combat.silk.as_ref().and_then(|s| s.slide()));
     let retreat = h.combat.bow.as_ref().and_then(|b| b.retreat(h.combat.tick));
     if let Some(delta) = retreat {
         let pos = h.feet(1.);
@@ -702,6 +709,7 @@ impl Hero {
             integrate_motion(self, mobs, slide, time);
             self.advance_swing_visual();
             crate::rain::step(self, &mut [], slide);
+            crate::silk::predict(self, mobs, slide);
             #[cfg(not(headless))]
             if let Some(mut arrow) = crate::archery::shoot(self, character.id, mobs, slide) {
                 let step = (arrow.speed / 60.).min(arrow.remaining);

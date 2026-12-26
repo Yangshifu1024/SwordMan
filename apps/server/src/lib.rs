@@ -294,20 +294,29 @@ async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Resul
     let Request::Join { version, ticket } = decode(message)? else {
         return Err(ErrorCode::ExpectedJoin);
     };
-    // 旧客户端无法解码同屏伞客。仅在未开放且不存在存量伞客时允许旧握手。
+    // v2 无法解码同屏伞客，v2/v3 无法解码绣娘。仅在未开放且不存在存量伞客时允许旧握手。
     if version != protocol::JOIN_VERSION {
-        if version != VERSION {
+        if !matches!(version, VERSION | 3) {
             return Err(ErrorCode::Version);
         }
         if let Some(db) = &hub.db
-            && (game_core::umbrella_creation_enabled(
-                std::env::var("SWORDMAN_UMBRELLA").as_deref().ok(),
+            && (game_core::embroiderer_creation_enabled(
+                std::env::var("SWORDMAN_EMBROIDERER").as_deref().ok(),
             ) || sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM characters WHERE school='Umbrella')",
+                "SELECT EXISTS(SELECT 1 FROM characters WHERE school='Embroiderer')",
             )
             .fetch_one(db)
             .await
-            .map_err(|_| ErrorCode::Unavailable)?)
+            .map_err(|_| ErrorCode::Unavailable)?
+                || version == VERSION
+                    && (game_core::umbrella_creation_enabled(
+                        std::env::var("SWORDMAN_UMBRELLA").as_deref().ok(),
+                    ) || sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS(SELECT 1 FROM characters WHERE school='Umbrella')",
+                    )
+                    .fetch_one(db)
+                    .await
+                    .map_err(|_| ErrorCode::Unavailable)?))
         {
             return Err(ErrorCode::Version);
         }

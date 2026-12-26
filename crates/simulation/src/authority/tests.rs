@@ -86,6 +86,10 @@ impl TestAuthority {
 const FIELD: Scene = Scene::Field(Region::Chama);
 
 fn party() -> Realm {
+    party_with("Swordsman")
+}
+
+fn party_with(first: &str) -> Realm {
     let mut r = Realm::new();
     for id in 1..=2 {
         r.join(
@@ -93,7 +97,7 @@ fn party() -> Realm {
             1,
             format!("行者{id}"),
             Save {
-                school: "Swordsman".into(),
+                school: if id == 1 { first } else { "Swordsman" }.into(),
                 profile: String::new(),
                 level: 1,
                 xp: 0,
@@ -343,10 +347,21 @@ fn takeover_drops_queued_input_from_previous_controller() {
 
 #[test]
 fn four_chapters_restore_every_map_without_unlocking_a_peers_routes() {
-    let mut r = party();
+    check_routes("Swordsman");
+}
+
+#[test]
+fn embroiderer_restores_all_four_cities_and_seventeen_fields() {
+    check_routes("Embroiderer");
+}
+
+fn check_routes(school: &str) {
+    let mut r = party_with(school);
+    let mut scenes = std::collections::BTreeSet::new();
     let mut saved = next(&mut r)[0].saved.clone();
     let mut chapters = std::collections::BTreeSet::new();
     for (i, point) in crate::waypoints::Point::all().enumerate() {
+        scenes.insert(point.scene);
         chapters.insert(point.chapter);
         let mut rec: Record = serde_json::from_str(&saved.profile).unwrap();
         rec.scene = point.scene;
@@ -359,6 +374,7 @@ fn four_chapters_restore_every_map_without_unlocking_a_peers_routes() {
         let frames = next(&mut r);
         saved = frames[0].saved.clone();
         let restored: Record = serde_json::from_str(&saved.profile).unwrap();
+        assert_eq!(saved.school, school);
         assert_eq!(restored.scene, point.scene);
         assert!(restored.peace >= 217);
         assert!(r.players[&1].travel.known(point.scene));
@@ -367,6 +383,10 @@ fn four_chapters_restore_every_map_without_unlocking_a_peers_routes() {
         }
     }
     assert_eq!(chapters.len(), 4);
+    assert_eq!(
+        scenes.len(),
+        crate::scene::City::ALL.len() + crate::scene::Region::ALL.len()
+    );
 }
 
 #[test]
@@ -1165,6 +1185,133 @@ fn umbrella_two_views_share_damage_and_return() {
             std::fs::write(
                 std::path::Path::new(&folder).join(format!("umbrella-{i}.jsonl")),
                 v,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn embroiderer_same_life_two_views_and_independent_cuts() {
+    let mut realm = party();
+    for actor in [1, 2] {
+        realm
+            .join(
+                actor,
+                2,
+                format!("绣娘{actor}"),
+                Save {
+                    school: "Embroiderer".into(),
+                    profile: String::new(),
+                    level: 1,
+                    xp: 0,
+                    gold: 0,
+                },
+            )
+            .unwrap();
+        field(&mut realm, actor);
+    }
+    let origin = realm
+        .app
+        .world()
+        .get::<Hero>(realm.players[&1].entity)
+        .unwrap()
+        .feet(1.);
+    let mut arenas = realm.app.world_mut().resource_mut::<Arenas>();
+    let arena = arenas.get_mut(FIELD);
+    arena.wild = None;
+    arena.mobs = [2., 3.1, 4.2]
+        .into_iter()
+        .map(|z| Demon::new(origin.x, origin.z + z, 500, 250))
+        .collect();
+    let mut seen = [false; 3];
+    let mut history = [String::new(), String::new()];
+    let mut hits = Vec::new();
+    for t in 0..75 {
+        let mut input = Vec::new();
+        if t % 3 == 0 {
+            for actor in [1, 2] {
+                let mut event = charge(t + 1, false);
+                event.actor = actor;
+                if let Change::Keys(i) = &mut event.change {
+                    i.held = u8::from(t < 39);
+                    i.pressed = if t == 0 {
+                        1
+                    } else if t == if actor == 1 { 42 } else { 57 } {
+                        4
+                    } else {
+                        0
+                    };
+                }
+                input.push(event);
+            }
+        }
+        let frames = realm.step(input).unwrap();
+        for actor in [1, 2] {
+            let hero = realm
+                .app
+                .world()
+                .get::<Hero>(realm.players[&actor].entity)
+                .unwrap();
+            let damage = &hero.combat.damage_log;
+            if !damage.is_empty() {
+                hits.push((t, actor, damage.len()));
+            }
+        }
+        if frames.len() != 2 {
+            continue;
+        }
+        let [a, b] = [snapshot(&frames[0]), snapshot(&frames[1])];
+        assert_eq!(a[5], b[5]);
+        for (own, other) in [(&a, &b), (&b, &a)] {
+            let local = &own[2]["combat"]["silk"];
+            let peer = &other[4][0][2]["combat"]["silk"];
+            assert_eq!(local["action"], peer["action"]);
+            assert!(peer["pins"].is_null());
+        }
+        let pins = |frame: &serde_json::Value| {
+            frame[2]["combat"]["silk"]["pins"]
+                .as_array()
+                .map_or(0, Vec::len)
+        };
+        if (33..49).contains(&t) {
+            assert_eq!(
+                a[2]["combat"]["silk"]["pins"],
+                b[2]["combat"]["silk"]["pins"]
+            );
+            assert_eq!(pins(&a), 3);
+            seen[0] = true;
+        } else if (49..64).contains(&t) {
+            assert_eq!((pins(&a), pins(&b)), (0, 3));
+            seen[1] = true;
+        } else if t >= 64 {
+            assert_eq!((pins(&a), pins(&b)), (0, 0));
+            seen[2] = true;
+        }
+        for (view, f) in history.iter_mut().zip(frames) {
+            view.push_str(&f.data);
+            view.push('\n');
+        }
+    }
+    assert_eq!(seen, [true; 3]);
+    assert_eq!(
+        hits,
+        vec![
+            (6, 1, 1),
+            (6, 2, 1),
+            (18, 1, 1),
+            (18, 2, 1),
+            (33, 1, 1),
+            (33, 2, 1),
+            (49, 1, 3),
+            (64, 2, 3)
+        ]
+    );
+    if let Some(folder) = std::env::var_os("SWORDMAN_RECORD_SILK") {
+        for (i, view) in history.iter().enumerate() {
+            std::fs::write(
+                std::path::Path::new(&folder).join(format!("silk-{i}.jsonl")),
+                view,
             )
             .unwrap();
         }

@@ -61,7 +61,20 @@ fn overhead_roots_pass_input_and_keep_ordered_viewport_slots() {
 fn action_art_is_cached_once_per_form_and_quick_item() {
     let mut images = Assets::default();
     let (icons, medicines) = load_icons(&mut images);
-    assert_eq!(images.len(), 7 * (11 + 6) + 2 + Item::MEDICINES.len());
+    // Three shared slots (jump, medicine and recall) reuse the base assets.
+    let forms = icons.0[0].len() - 3;
+    assert_eq!(
+        images.len(),
+        icons.0.len() * forms + 2 + Item::MEDICINES.len()
+    );
+    let mut silk = std::collections::HashSet::new();
+    for tier in &icons.0 {
+        for icon in &tier[20..26] {
+            assert!(images.contains(icon));
+            assert!(silk.insert(icon.id()));
+        }
+    }
+    assert_eq!(silk.len(), 7 * 6);
     for item in Item::MEDICINES {
         assert!(images.contains(&medicines.0[&item]));
     }

@@ -12,6 +12,12 @@ fn roster(count: u64, mixed: bool) -> District {
     roster_with(count, if mixed { "Archer" } else { "Swordsman" })
 }
 fn roster_with(count: u64, school: &str) -> District {
+    classes(count, &[school, "Swordsman"])
+}
+fn mixed_party(count: u64) -> District {
+    classes(count, &["Embroiderer", "Swordsman", "Archer", "Umbrella"])
+}
+fn classes(count: u64, schools: &[&str]) -> District {
     let mut d = District::default();
     for actor in 1..=count {
         d.dispatch(Event {
@@ -20,7 +26,7 @@ fn roster_with(count: u64, school: &str) -> District {
             change: Change::Join {
                 name: format!("客{actor}"),
                 saved: Save {
-                    school: if actor % 2 == 1 { school } else { "Swordsman" }.into(),
+                    school: schools[(actor as usize - 1) % schools.len()].into(),
                     profile: String::new(),
                     level: 200,
                     xp: 0,
@@ -111,6 +117,10 @@ fn all_six_trials_roundtrip_the_original_ledger_and_visible_room() {
 fn umbrella_six_trials() {
     check_trials(crate::character::School::Umbrella);
 }
+#[test]
+fn embroiderer_six_trials() {
+    check_trials(crate::character::School::Embroiderer);
+}
 fn check_trials(school: crate::character::School) {
     for t in Trial::ALL {
         let mut d = roster_with(1, &format!("{school:?}"));
@@ -150,7 +160,13 @@ fn check_trials(school: crate::character::School) {
 }
 #[test]
 fn group_votes_recheck_membership_resume_only_live_rooms_and_pay_once() {
-    let mut d = roster(4, true);
+    group_payout(roster(4, true));
+}
+#[test]
+fn embroiderer_leads_a_four_school_party_through_rejoin_and_payout() {
+    group_payout(mixed_party(4));
+}
+fn group_payout(mut d: District) {
     for id in 2..=4 {
         social(&mut d, 1, Social::Invite(format!("客{id}")));
         social(&mut d, id, Social::Accept);
@@ -211,7 +227,13 @@ fn group_votes_recheck_membership_resume_only_live_rooms_and_pay_once() {
 }
 #[test]
 fn hundred_raid_participants_have_one_boss_and_individual_eligibility() {
-    let mut d = roster(100, true);
+    raid_payout(roster(100, true));
+}
+#[test]
+fn embroiderer_mixed_raid_checks_death_credit_and_line_switch() {
+    raid_payout(mixed_party(100));
+}
+fn raid_payout(mut d: District) {
     for id in 1..=100 {
         social(&mut d, id, Social::Raid);
     }
@@ -403,7 +425,7 @@ fn stock_escrow_outbid_restart_and_exactly_once_delivery() {
 }
 #[test]
 fn online_pilot_stops_on_manual_input_and_disconnect() {
-    for school in ["Archer", "Umbrella"] {
+    for school in ["Archer", "Umbrella", "Embroiderer"] {
         pilot_takeover(roster_with(2, school));
     }
 }

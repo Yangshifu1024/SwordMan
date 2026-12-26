@@ -4,8 +4,16 @@ use super::*;
 use crate::{character::School, progression::Progress, view::CameraMode};
 use bevy::{camera::ScalingMode, core_pipeline::tonemapping::Tonemapping};
 
-pub(crate) fn review() {
-    std::fs::create_dir_all("target/umbrella").expect("preview directory");
+#[derive(Resource)]
+struct Review(School, &'static str, bool);
+
+pub(crate) fn review(school: School) {
+    let folder = if school == School::Embroiderer {
+        "target/embroiderer"
+    } else {
+        "target/umbrella"
+    };
+    std::fs::create_dir_all(folder).expect("preview directory");
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -20,6 +28,11 @@ pub(crate) fn review() {
             color: Color::srgb(0.86, 0.92, 1.),
             ..default()
         })
+        .insert_resource(Review(
+            school,
+            folder,
+            school == School::Embroiderer && std::env::args().any(|arg| arg == "--poses"),
+        ))
         .add_systems(Startup, setup)
         .add_systems(Update, sheet)
         .run();
@@ -48,7 +61,7 @@ fn setup(mut cmd: Commands) {
 }
 
 fn sheet(
-    mut frame: Local<usize>,
+    (review, mut frame): (Res<Review>, Local<usize>),
     mut cmd: Commands,
     mut camera: Single<&mut Transform, With<Camera3d>>,
     (mut meshes, mut mats): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
@@ -61,9 +74,25 @@ fn sheet(
     // ready by the first capture, even with software rendering.
     let n = frame.saturating_sub(32);
     let page = n / 6;
-    if page >= 30 {
+    if page >= if review.2 { 2 } else { 30 } {
         if pending.is_empty() {
             exit.write(AppExit::Success);
+        }
+        return;
+    }
+    if review.2 {
+        if n % 6 == 4 {
+            cmd.spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!("{}/pose-{page}.png", review.1)));
+        }
+        if *frame == 1 || (n > 0 && n.is_multiple_of(6)) {
+            for entity in &old {
+                cmd.entity(entity).despawn();
+            }
+            let rotation = Quat::from_rotation_x(-0.33);
+            **camera =
+                Transform::from_translation(rotation * Vec3::Z * 30.).with_rotation(rotation);
+            closeup(&mut cmd, &mut meshes, &mut mats, rotation, page);
         }
         return;
     }
@@ -73,7 +102,8 @@ fn sheet(
     let open = page % 2 == 1;
     if n % 6 == 4 {
         let path = format!(
-            "target/umbrella/{:.0}-{level:03}-{}.png",
+            "{}/{:.0}-{level:03}-{}.png",
+            review.1,
             pitch.to_degrees(),
             if open { "open" } else { "closed" }
         );
@@ -99,7 +129,7 @@ fn sheet(
     for row in 0..5 {
         let mut parts = Vec::new();
         if row < 3 {
-            let school = School::Umbrella;
+            let school = review.0;
             let progress = Progress {
                 school,
                 level,
@@ -113,7 +143,12 @@ fn sheet(
                 input[0].held = true;
                 h.combat.read(input, true, school.definition().slots);
                 h.combat.begin_for(school, true, &progress, false);
-                assert!(h.combat.rain.as_ref().unwrap().glide());
+                if school == School::Umbrella {
+                    assert!(h.combat.rain.as_ref().unwrap().glide());
+                } else {
+                    let action = h.combat.silk.as_mut().unwrap().action.as_mut().unwrap();
+                    action.age = action.duration / 2;
+                }
             }
             parts.push((
                 meshes.add(crate::longbow::body(&h, &progress, true)),
@@ -149,6 +184,79 @@ fn sheet(
             cmd.spawn((
                 Figure,
                 Mesh3d(warning.clone()),
+                MeshMaterial3d(mat.clone()),
+                root,
+            ));
+        }
+    }
+}
+
+// Use the same geometry at a closer inspection distance. Row 1 is the three
+// separate needle strokes. Row 2 shows the glide, gather and closure.
+fn closeup(
+    cmd: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+    camera: Quat,
+    page: usize,
+) {
+    let mat = mats.add(StandardMaterial {
+        perceptual_roughness: 0.78,
+        cull_mode: None,
+        ..default()
+    });
+    for i in 0..6 {
+        let mut h = Hero::default();
+        h.grounded = true;
+        let school = School::Embroiderer;
+        let progress = Progress {
+            school,
+            level: if page == 0 { [1, 100, 200][i % 3] } else { 200 },
+            enhancement: if page == 0 { [0, 50, 100][i % 3] } else { 100 },
+            ..default()
+        };
+        let mut yaw = if i < 3 { -1.03 } else { 1.96 };
+        if page == 1 {
+            let (slot, index, age) = [
+                (0, 0, 6),
+                (0, 1, 6),
+                (0, 2, 8),
+                (1, 0, 10),
+                (2, 0, 4),
+                (2, 0, 8),
+            ][i];
+            let mut input = [crate::input::SlotInput::default(); 3];
+            input[slot].pressed = true;
+            h.combat.read(input, false, school.definition().slots);
+            if slot == 2 {
+                let id = Demon::new(0., 0., 1, 0).id();
+                h.combat.silk.as_mut().unwrap().pins.push((id, 100));
+            }
+            h.combat.begin_for(school, false, &progress, false);
+            let a = h.combat.silk.as_mut().unwrap().action.as_mut().unwrap();
+            a.index = index;
+            a.age = age;
+            if slot == 0 {
+                a.duration = [12, 13, 17][index as usize];
+            }
+            yaw = if i == 3 { -2.57 } else { -0.58 };
+        }
+        let center = camera
+            * vec3(
+                ((i % 3) as f32 - 1.) * 9.,
+                if i < 3 { 4.3 } else { -4.3 },
+                0.,
+            );
+        let root = Transform::from_translation(center - Vec3::Y * 3.1)
+            .with_scale(Vec3::splat(3.44))
+            .with_rotation(Quat::from_rotation_y(yaw));
+        let mut plate = Stonework::default();
+        plate.taper(Vec3::Y * (-0.11), Vec3::ZERO, 0.855, 0.84, 48, 0x243946);
+        plate.ring(Vec3::Y * 0.01, 0.798, 0.009, 48, 0xd5ae64);
+        for mesh in [plate.finish(), crate::longbow::body(&h, &progress, false)] {
+            cmd.spawn((
+                Figure,
+                Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(mat.clone()),
                 root,
             ));
