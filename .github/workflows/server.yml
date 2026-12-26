@@ -79,19 +79,23 @@ jobs:
           fi
 
   verify:
-    name: Build and test server with PostgreSQL
+    name: Build and test server with MySQL 8.0
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-24.04
     services:
-      postgres:
-        image: postgres:17-bookworm
+      mysql:
+        image: mysql:8.0
         env:
-          POSTGRES_PASSWORD: ci-only
-          POSTGRES_DB: swordman_ci
+          MYSQL_ROOT_PASSWORD: ci-root-only
+          MYSQL_DATABASE: swordman_ci
+          MYSQL_USER: swordman
+          MYSQL_PASSWORD: ci-only
         ports:
-          - 5432:5432
-        options: --health-cmd "pg_isready -U postgres" --health-interval 4s --health-timeout 5s --health-retries 15
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uswordman -pci-only --silent"
+          --health-interval=4s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -107,10 +111,13 @@ jobs:
 
       - name: Lint, test and build headless server
         shell: bash
+        env:
+          SWORDMAN_CHECKPOINT_TEST_URL: mysql://swordman:ci-only@127.0.0.1:3306/swordman_ci?ssl-mode=DISABLED
         run: |
           cargo +stable fmt --all -- --check
           cargo +stable clippy --locked -p server -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable test --locked -p server -p swordman-simulation -p protocol -p game-core 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p server -- --ignored gold_audit_and_wallet_fences_are_atomic 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable build --release --locked -p server 2>&1 | tee -a "$BUILD_LOG"
 
       - name: Install online test dependencies
@@ -121,7 +128,7 @@ jobs:
 
       - name: Test login, takeover, revocation and graceful stop
         env:
-          DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1/swordman_ci
+          DATABASE_URL: mysql://swordman:ci-only@127.0.0.1:3306/swordman_ci?ssl-mode=DISABLED
           TEST_ADMIN: keeper
         run: |
           export TEST_PASSWORD="$(openssl rand -hex 24)"

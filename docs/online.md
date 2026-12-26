@@ -4,7 +4,7 @@ v0.5.0 起桌面客户端同时包含单机与联网模式。联网进度保存�
 
 ## 听雨升级与建角
 
-1. 先备份，升级服务端并确认新增的 [0008 迁移](../apps/server/migrations/0008_umbrella.sql) 完成。仍为六栏，剑客、弓手与原有武器标识保持不变。新客户端以 Join v3 声明具备伞客解码能力，Welcome、Intent 仍为 v2，场景继续使用 SM04。
+1. 先备份，升级服务端并确认历史迁移 `0008_umbrella.sql` 约束已生效（现已并入 MySQL 8.0 基线迁移 [0001_initial.sql](../apps/server/migrations/0001_initial.sql)）。仍为六栏，剑客、弓手与原有武器标识保持不变。新客户端以 Join v3 声明具备伞客解码能力，Welcome、Intent 仍为 v2，场景继续使用 SM04。
 2. 服务端和客户端启动时设置 `SWORDMAN_UMBRELLA=1` 开放新建。Compose 在部署目录的 `.env` 设置该变量并重建 server。默认关闭。服务端开放或已有伞客时，旧版 Join v2 会在入场前收到 Version，需配套更新客户端。
 3. 要暂停新建，设为 `0` 后重启。已有伞客仍可登录、换线、托管和保存。不得收窄数据库白名单或回退到不识别伞客的二进制。仅在隔离数据库用 `python3 tools/check-archer.py 18095 --umbrella` 演练，关闭后用同一目录、同一库追加 `--closed` 复验。
 
@@ -15,7 +15,7 @@ v0.5.0 起桌面客户端同时包含单机与联网模式。联网进度保存�
 **v0.6.0 默认开放剑客和弓手。** 玩家可从「联网江湖」或 `swordman --online` 进入，在[角色名册](#角色与聊天)的空栏选择职业。客户端和服务端都使用 v2 登录协议，旧客户端会在 `Join` 时被拒绝。请在同一维护窗口中配套升级。
 
 1. 先备份数据库，在隔离库验证能恢复。检查旧配置。默认无需设置 `SWORDMAN_ARCHER`。若要显式开放新建，请将它设为 `1`。
-2. 启动 v0.6.0 服务端，确认[迁移 0007](../apps/server/migrations/0007_archer.sql)成功。它允许保存弓手职业，原有剑客的职业与栏位保持不变。
+2. 启动 v0.6.0 服务端，确认历史迁移 `0007_archer.sql` 成功（现已并入 MySQL 8.0 基线迁移 [0001_initial.sql](../apps/server/migrations/0001_initial.sql)）。它允许保存弓手职业，原有剑客的职业与栏位保持不变。
 3. 使用绑定到该服务器的 v0.6.0 客户端，检查旧角色登录、新建弓手、换角和重连。先确认服务端已完成升级，再开放玩家登录。
 
 **应急关闭新建**　在服务端设置 `SWORDMAN_ARCHER=0` 并重启。使用 Compose 时，修改部署目录的 `.env` 后执行 `docker compose up -d --no-deps --force-recreate server`。已有弓手仍可登录、接管、战斗和保存。恢复开放时删除该变量后重新启动或重建容器。客户端可单独设置同名变量隐藏新建弓手选项，联网创建请求由服务端校验。不要向已有弓手的数据库直接回退迁移或接入旧版服务端。
@@ -24,11 +24,13 @@ v0.5.0 起桌面客户端同时包含单机与联网模式。联网进度保存�
 
 ## 运行与管理
 
-在仓库根目录准备 Docker Compose v2。下面的 Bash 命令首次启动时生成数据库密码。后续启动复用相同密码和数据卷，可把密码保存到权限为 600 的本地 `.env` 或密钥管理器。请勿提交凭据。
+**当前服务端已切换为 MySQL 8.0（InnoDB、`utf8mb4`、`utf8mb4_0900_ai_ci`），不再强绑同机数据库容器。** 生产环境通过 `DATABASE_URL` 连接独立的云 MySQL 8.0；本地联调可启用可选的 `local-db` Profile：
 
 ```bash
-export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-docker compose up --build -d
+export MYSQL_PASSWORD="$(openssl rand -hex 24)"
+export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+export DATABASE_URL="mysql://swordman:${MYSQL_PASSWORD}@db:3306/swordman?ssl-mode=DISABLED"
+docker compose --profile local-db up --build -d
 curl --retry 8 --retry-all-errors -fsS http://127.0.0.1:8080/healthz
 read -rsp '设置管理员密码 ' ADMIN_PASSWORD
 printf '%s\n' "$ADMIN_PASSWORD" | docker compose exec -T server server bootstrap-admin keeper
@@ -39,9 +41,9 @@ unset ADMIN_PASSWORD
 - 桌面登录页点击右上角「联网江湖」，或用 `swordman --online` 直接启动。点击「注册账号」并确认密码，或用已有账号登录。点击六个角色栏位或按数字 1～6 选角或创建。接管时 Enter 确认，Esc 取消。选角后直接进图。游戏内按 Esc 打开设置，选择「返回角色选择」，可换角或退出账号。网络异常时重新选角或登录。原生客户端只连接打包时绑定的服务器，不能通过运行时环境变量、配置文件或地址参数更改服务器地址。未注入地址的构建会提示联网服务不可用。开发者本机联调时使用 `SWORDMAN_ORIGIN=http://127.0.0.1:8080 cargo build --locked --release --bin swordman` 编译，再启动 `target/release/swordman --online`。
 - 后台可筛选账号、查看角色与在线人数、查阅最近 100 条操作记录。停用会撤销全部会话、断开在线角色并保留档案，恢复后需重新登录。后台不支持改金币、改等级或导入本机存档。
 
-Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。服务端默认从源码构建，也可将同版本、同架构的 Linux 程序放到 `target/deploy/server`，用 `SERVER_TARGET=prebuilt docker compose up --build -d`。用 `docker compose down` 停止并保留卷。更换本地端口设置 `PORT`，测试用桌面包需重新编译。
+本地 `local-db` Profile 启动的 MySQL 8.0 不开放宿主机端口，数据保存在 `mysqldata`。服务端默认从源码构建，也可将同版本、同架构的 Linux 程序放到 `target/deploy/server`，用 `SERVER_TARGET=prebuilt docker compose up --build -d`。用 `docker compose --profile local-db down` 停止并保留卷。更换本地端口设置 `PORT`，测试用桌面包需重新编译。
 
-已有 PostgreSQL 时可单独设置 `DATABASE_URL`，运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动自动执行[版本化迁移](../apps/server/migrations/)。缺少数据库地址时仅允许[回环监听](milestones/m18/web-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
+已有独立云 MySQL 8.0 时直接设置 `DATABASE_URL`（同地域 VPC 内网明文示例：`mysql://swordman:<密码>@<内网地址>:3306/swordman?ssl-mode=DISABLED`；若启用 TLS 可改为 `REQUIRED` 或 `VERIFY_IDENTITY` 并附带 `ssl-ca`），运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动时自动执行[版本化迁移](../apps/server/migrations/)（新基线为 `0001_initial.sql`，包含全部表结构、弓手职业与六栏位）。服务端连接池会自动设置会话为 UTC 时区（`+00:00`）与 `READ-COMMITTED` 隔离级别。缺少数据库地址时仅允许[回环监听](milestones/m18/web-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
 
 ## C1 账号与 C2 角色
 
@@ -136,16 +138,23 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 ## 自建生产环境
 
-[swordman.io](https://swordman.io/) 继续由 GitHub Pages 提供介绍和下载。游戏服务使用独立域名 `game.swordman.io`，将其 `A` 记录直接指向自建主机公网 IP（仅 DNS 解析，勿开启七层 CDN 代理），开放 TCP 80 和 443。后台路径支持通过环境变量 `ADMIN_PATH` 配置（默认 `/admin`，支持 `a-zA-Z0-9_-` 与 `/` 分段，接口同步挂载至 `/api<ADMIN_PATH>/*`）：未配置 `ADMIN_PATH` 时，Caddy 默认仅对本机回环及 `ADMIN_ALLOW`（可选 CIDR）放行 `/admin` 与 `/api/admin/*`（其余来源返回 `404`，可通过 `ssh -L 8080:127.0.0.1:8080` 访问 `http://127.0.0.1:8080/admin`）；配置了自定义 `ADMIN_PATH` 时，原 `/admin` 与 `/api/admin/*` 返回 `404`，并允许公网直接通过 `https://game.swordman.io<ADMIN_PATH>` 登录（仍受管理员密码保护；若同时设置了 `ADMIN_ALLOW`，则 Caddy 仍仅放行回环与该白名单 IP）。
+[swordman.io](https://swordman.io/) 继续由 GitHub Pages 提供介绍和下载。游戏服务使用独立域名 `game.swordman.io`，将其 `A` 记录直接指向新服务器公网 IP（仅 DNS 解析，勿开启七层 CDN 代理），开放 TCP 80 和 443。后台路径支持通过环境变量 `ADMIN_PATH` 配置（默认 `/admin`，支持 `a-zA-Z0-9_-` 与 `/` 分段，接口同步挂载至 `/api<ADMIN_PATH>/*`）：未配置 `ADMIN_PATH` 时，Caddy 默认仅对本机回环及 `ADMIN_ALLOW`（可选 CIDR）放行 `/admin` 与 `/api/admin/*`（其余来源返回 `404`，可通过 `ssh -L 8080:127.0.0.1:8080` 访问 `http://127.0.0.1:8080/admin`）；配置了自定义 `ADMIN_PATH` 时，原 `/admin` 与 `/api/admin/*` 返回 `404`，并允许公网直接通过 `https://game.swordman.io<ADMIN_PATH>` 登录（仍受管理员密码保护；若同时设置了 `ADMIN_ALLOW`，则 Caddy 仍仅放行回环与该白名单 IP）。
 
-1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。推送版本标签后，[客户端工作流](../.github/workflows/client.yml)发布桌面安装包，最新正式版通过校验后自动更新 [swordman.io](https://swordman.io/)。[官网检查与手动重发](development.md#官网发布)独立于游戏服务器部署。[服务端工作流](../.github/workflows/server.yml)依次执行 `verify`（PostgreSQL 联机回归与优雅停机校验）→ `release`（推送 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`）→ `deploy`（通过 SSH 同步编排文件并调用 [rollout.sh](../deploy/rollout.sh)）。
-2. 生产主机准备专用部署用户（如 `swordman`，加入 `docker` 组）与目录 `/opt/swordman`，在权限 `600` 的 `/opt/swordman/.env` 中写入 `POSTGRES_PASSWORD`（首次生成并持续复用）和 `GAME_HOST=game.swordman.io`（如需按 IP 限制后台可追加 `ADMIN_ALLOW=<管理IP>/32`）。在 GitHub 仓库新建 `production` 环境并限制部署标签为 `v*.*.*`，配置 Secrets `DEPLOY_SSH_KEY`（部署私钥）、`DEPLOY_KNOWN_HOSTS`（主机指纹）以及可选 Variables：`DEPLOY_HOST`（默认取 `SWORDMAN_SERVER_HOST`）、`DEPLOY_PORT`（默认 `22`）、`DEPLOY_USER`（默认 `swordman`）、`DEPLOY_PATH`（默认 `/opt/swordman`）、`ADMIN_PATH`（可选，自定义后台路径，如 `/ops-panel`，也可改存为同名 Secret）、`ADMIN_ALLOW`（可选，后台访问 IP/CIDR 白名单）。私有镜像需提前在主机登录 `ghcr.io`。
-3. 每次推送标签部署时，[rollout.sh](../deploy/rollout.sh) 会先在旧服务保持在线期间预拉镜像，再发送 `SIGTERM` 优雅停服落盘与释放租约；若库已初始化，自动执行 `pg_dump -U swordman -Fc swordman` 备份至 `/opt/swordman/backups/` 并校验非空，随后原子更新 `.env` 的 `SERVER_IMAGE`、拉起新容器、热重载 Caddy 并等待 `/usr/local/bin/server healthcheck` 通过。首次部署完成后按上文执行一次 `bootstrap-admin` 创建管理员，建议定期将 `backups/` 异机保存并在隔离库演练恢复。迁移 0005 新增经济账本和托管期限，0006 将角色槽位扩至六个并补齐旧角色职业，0007 允许创建弓手。单区只启动一个 server，模拟程序必须与其同版本。
+1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。推送版本标签后，[客户端工作流](../.github/workflows/client.yml)发布桌面安装包，最新正式版通过校验后自动更新 [swordman.io](https://swordman.io/)。[官网检查与手动重发](development.md#官网发布)独立于游戏服务器部署。[服务端工作流](../.github/workflows/server.yml)依次执行 `verify`（MySQL 8.0 原子存档校验、联机回归与优雅停机校验）→ `release`（推送 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`）→ `deploy`（通过 SSH 同步编排文件并调用 [rollout.sh](../deploy/rollout.sh)）。
+2. 新生产主机（Ubuntu/Debian Linux）安装 Docker 与 Compose v2，准备专用部署用户（如 `swordman`，加入 `docker` 组）与目录 `/opt/swordman`；将已有部署公钥 `swordman.pub` 写入 `/home/swordman/.ssh/authorized_keys`（权限 `600`），并在权限 `600` 的 `/opt/swordman/.env` 中写入：
+   - `GAME_HOST=game.swordman.io`
+   - `DATABASE_URL=mysql://<账号>:<URL编码密码>@<云MySQL内网地址>:3306/<库名>?ssl-mode=DISABLED`（若启用云数据库 TLS，请改为 `ssl-mode=REQUIRED` 或 `VERIFY_IDENTITY`）
+   - 如需按 IP 限制后台可追加 `ADMIN_ALLOW=<管理IP>/32`。
+   在 GitHub 仓库 `production` 环境中限制部署标签为 `v*.*.*`，保留原有私钥 Secret `DEPLOY_SSH_KEY`，**更新新主机的 `DEPLOY_KNOWN_HOSTS`**（由 `ssh-keyscan` 生成），以及可选 Variables：`DEPLOY_HOST`（默认取 `SWORDMAN_SERVER_HOST`）、`DEPLOY_PORT`（默认 `22`）、`DEPLOY_USER`（默认 `swordman`）、`DEPLOY_PATH`（默认 `/opt/swordman`）、`ADMIN_PATH`（可选，自定义后台路径，如 `/ops-panel`，也可改存为同名 Secret）、`ADMIN_ALLOW`（可选，后台访问 IP/CIDR 白名单）。私有镜像需提前在主机登录 `ghcr.io`。
+3. 每次推送标签部署时，[rollout.sh](../deploy/rollout.sh) 会先在旧服务保持在线期间预拉镜像，再发送 `SIGTERM` 优雅停服落盘与释放租约，随后原子更新 `.env` 的 `SERVER_IMAGE`（完整保留 `DATABASE_URL`、`GAME_HOST`）、拉起 `server` 与 `proxy`（不启动本地数据库容器）、热重载 Caddy 并等待 `/usr/local/bin/server healthcheck` 通过。首次部署完成后按上文执行一次 `bootstrap-admin` 创建管理员；**数据备份与时间点恢复依赖云 MySQL 8.0 自动备份策略**，重大升级前建议先创建手动快照。单区只启动一个 `server`。
 
 ```bash
 # 手动复查或首次创建管理员（在 /opt/swordman 下执行）
 docker compose --profile production ps
 curl -fsS https://game.swordman.io/healthz
+read -rsp '设置管理员密码 ' ADMIN_PASSWORD
+printf '%s\n' "$ADMIN_PASSWORD" | docker compose --profile production exec -T server server bootstrap-admin keeper
+unset ADMIN_PASSWORD
 ```
 
-4. 回退前停止写入，保留失败现场。旧版无法识别新数据时，将备份恢复到独立数据卷并配套回退客户端与镜像，确认角色和冻结款一致后恢复访问。恢复备份会舍弃备份后的写入，需先核对差额。不要使用 `docker compose down -v`。
+4. 回退前停止写入并保留失败现场。旧版无法识别新数据时，利用云 MySQL 8.0 快照恢复到新实例或临时库，修改 `.env` 的 `DATABASE_URL` 与镜像标签后重启校验，确认角色和冻结款一致后再切回流量。恢复快照会舍弃快照后的写入，需先核对差额。

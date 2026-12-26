@@ -1,5 +1,5 @@
 use super::*;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::mysql::MySqlPoolOptions;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -46,8 +46,8 @@ async fn raw_http(addr: std::net::SocketAddr, request: &str) -> String {
 
 #[tokio::test]
 async fn custom_admin_path_hides_default_routes_and_keeps_csrf_guard() {
-    let pool = PgPoolOptions::new()
-        .connect_lazy("postgres://postgres@127.0.0.1:1/unused")
+    let pool = MySqlPoolOptions::new()
+        .connect_lazy("mysql://swordman@127.0.0.1:1/unused")
         .unwrap();
     let (app, _shutdown) = crate::service_with_admin_path(Some(pool), "/ops-secret");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

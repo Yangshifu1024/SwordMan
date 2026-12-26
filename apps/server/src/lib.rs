@@ -8,7 +8,7 @@ mod metrics;
 mod routes;
 mod world;
 use characters::Lease;
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{MySqlPool, mysql::MySqlPoolOptions};
 
 use axum::{
     Router,
@@ -42,7 +42,7 @@ struct Hub {
     world: world::Host,
     encoders: encoding::Pool,
     renewals: Option<characters::Renewals>,
-    db: Option<PgPool>,
+    db: Option<MySqlPool>,
     closing: watch::Receiver<bool>,
     slots: Arc<Semaphore>,
 }
@@ -50,7 +50,7 @@ struct Hub {
 pub struct Shutdown {
     stop: Arc<watch::Sender<bool>>,
     hub: Arc<Hub>,
-    accounts: Option<PgPool>,
+    accounts: Option<MySqlPool>,
 }
 
 impl Shutdown {
@@ -83,17 +83,30 @@ impl Shutdown {
     }
 }
 
-pub async fn connect(url: &str) -> Result<PgPool, Box<dyn std::error::Error>> {
-    let db = PgPoolOptions::new()
-        .max_connections(12)
-        .acquire_timeout(Duration::from_secs(4))
-        .connect(url)
-        .await?;
+fn configure_pool(options: MySqlPoolOptions) -> MySqlPoolOptions {
+    options.after_connect(|conn, _| {
+        Box::pin(async move {
+            sqlx::query("SET SESSION time_zone = '+00:00', SESSION transaction_isolation = 'READ-COMMITTED'")
+                .execute(conn)
+                .await?;
+            Ok(())
+        })
+    })
+}
+
+pub async fn connect(url: &str) -> Result<MySqlPool, Box<dyn std::error::Error>> {
+    let db = configure_pool(
+        MySqlPoolOptions::new()
+            .max_connections(12)
+            .acquire_timeout(Duration::from_secs(4)),
+    )
+    .connect(url)
+    .await?;
     sqlx::migrate!().run(&db).await?;
     Ok(db)
 }
 
-pub async fn bootstrap(db: &PgPool, username: String, password: String) -> Result<(), String> {
+pub async fn bootstrap(db: &MySqlPool, username: String, password: String) -> Result<(), String> {
     auth::Accounts::new(db.clone())
         .bootstrap(auth::Credentials { username, password })
         .await
@@ -104,17 +117,17 @@ pub fn router() -> Router {
     application(None)
 }
 
-pub fn application(db: Option<PgPool>) -> Router {
+pub fn application(db: Option<MySqlPool>) -> Router {
     service(db).0
 }
 
 pub use routes::{admin_path_from_env, parse_admin_path};
 
-pub fn service(db: Option<PgPool>) -> (Router, Shutdown) {
+pub fn service(db: Option<MySqlPool>) -> (Router, Shutdown) {
     service_with_admin_path(db, "/admin")
 }
 
-pub fn service_with_admin_path(db: Option<PgPool>, admin_path: &str) -> (Router, Shutdown) {
+pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Router, Shutdown) {
     let persistent = db.is_some();
     let probe = db.clone();
     let (stop, closing) = watch::channel(false);
@@ -122,21 +135,23 @@ pub fn service_with_admin_path(db: Option<PgPool>, admin_path: &str) -> (Router,
     let health_closing = closing.clone();
     // Bound game connections independently of account and admin traffic.
     let game = db.as_ref().map(|pool| {
-        PgPoolOptions::new()
-            .max_connections(8)
-            // The pool tests on release. Avoid a second round trip on
-            // immediate reuse, but still check idle sockets before checkout.
-            .test_before_acquire(false)
-            .before_acquire(|conn, meta| {
-                Box::pin(async move {
-                    if meta.idle_for >= Duration::from_secs(1) {
-                        sqlx::Connection::ping(conn).await?;
-                    }
-                    Ok(true)
+        configure_pool(
+            MySqlPoolOptions::new()
+                .max_connections(8)
+                // The pool tests on release. Avoid a second round trip on
+                // immediate reuse, but still check idle sockets before checkout.
+                .test_before_acquire(false)
+                .before_acquire(|conn, meta| {
+                    Box::pin(async move {
+                        if meta.idle_for >= Duration::from_secs(1) {
+                            sqlx::Connection::ping(conn).await?;
+                        }
+                        Ok(true)
+                    })
                 })
-            })
-            .acquire_timeout(Duration::from_secs(2))
-            .connect_lazy_with(pool.connect_options().as_ref().clone())
+                .acquire_timeout(Duration::from_secs(2)),
+        )
+        .connect_lazy_with(pool.connect_options().as_ref().clone())
     });
     let hub = Arc::new(Hub {
         world: Default::default(),

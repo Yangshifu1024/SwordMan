@@ -59,7 +59,7 @@ async fn main() -> io::Result<()> {
         Ok(url) => Some(
             server::connect(&url)
                 .await
-                .map_err(|_| io::Error::other("PostgreSQL connection or migration failed"))?,
+                .map_err(|_| io::Error::other("MySQL connection or migration failed"))?,
         ),
         Err(env::VarError::NotPresent) if command.is_none() && addr.ip().is_loopback() => None,
         _ => {

@@ -3,7 +3,7 @@
 //! Round trips run off the simulation thread, one ordered job at a time.
 use crate::metrics::elapsed;
 use protocol::world::{Save, Settlement, Update};
-use sqlx::Connection;
+use sqlx::{Connection, MySql, MySqlPool, QueryBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
@@ -46,9 +46,10 @@ struct HotRow {
 fn retryable(error: &sqlx::Error) -> bool {
     // Only retry when the transaction was definitely rolled back or
     // no connection was acquired. A lost commit response is ambiguous.
+    // MySQL InnoDB deadlock (1213) rolls back the entire transaction with SQLSTATE 40001.
     match error {
         sqlx::Error::PoolTimedOut => true,
-        sqlx::Error::Database(e) => matches!(e.code().as_deref(), Some("40001" | "40P01")),
+        sqlx::Error::Database(e) => matches!(e.code().as_deref(), Some("40001")),
         _ => false,
     }
 }
@@ -273,7 +274,7 @@ impl Writer {
 /// outlives the controllers it writes for.
 const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(15);
 
-async fn execute(db: &sqlx::PgPool, plan: &Plan) -> Result<Done, sqlx::Error> {
+async fn execute(db: &MySqlPool, plan: &Plan) -> Result<Done, sqlx::Error> {
     let start = Instant::now();
     let mut attempt = 0u32;
     let (committed, revision) = loop {
@@ -292,18 +293,20 @@ async fn execute(db: &sqlx::PgPool, plan: &Plan) -> Result<Done, sqlx::Error> {
     // Never expose a changed roster until the district revision has committed.
     let directory = match &plan.directory {
         Some((directory, revision)) => Some(loop {
-            match sqlx::query_scalar::<_, i64>(
-                "UPDATE district_community SET directory=$1,revision=revision+1 \
-                 WHERE shard=1 AND revision=$2 RETURNING revision",
+            match sqlx::query(
+                "UPDATE district_community SET directory=?, revision=revision+1 \
+                 WHERE shard=1 AND revision=?",
             )
             .bind(directory)
             .bind(revision)
-            .fetch_one(db)
+            .execute(db)
             .await
             {
                 // No connection was acquired, so nothing was executed.
                 Err(sqlx::Error::PoolTimedOut) if start.elapsed() < RETRY_FOR => {}
-                result => break result?,
+                Ok(res) if res.rows_affected() == 1 => break revision + 1,
+                Ok(_) => return Err(sqlx::Error::RowNotFound),
+                Err(e) => return Err(e),
             }
         }),
         None => None,
@@ -315,7 +318,7 @@ async fn execute(db: &sqlx::PgPool, plan: &Plan) -> Result<Done, sqlx::Error> {
     })
 }
 
-async fn commit(db: &sqlx::PgPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sqlx::Error> {
+async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sqlx::Error> {
     let batch = &plan.batch;
     if batch.is_empty() && !plan.guarded {
         return Ok((BTreeSet::new(), plan.revision));
@@ -324,65 +327,173 @@ async fn commit(db: &sqlx::PgPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), 
     let mut conn = db.acquire().await?;
     elapsed("存档连接获取", start);
     let start = Instant::now();
+    let mut tx = conn.begin().await?;
     if plan.simple {
-        let written = sqlx::query_scalar::<_,i64>(
-            "WITH active AS MATERIALIZED (
-             SELECT c.id, b.profile FROM unnest($1::bigint[],$2::int[],$3::text[]) b(actor,epoch,profile)
-             JOIN characters c ON c.id=b.actor AND c.epoch=b.epoch
-             JOIN accounts a ON a.id=c.account AND a.enabled
+        let mut by_id = BTreeMap::<i64, &Update>::new();
+        for f in batch {
+            by_id.insert(f.actor as i64, f.as_ref());
+        }
+        let mut select = QueryBuilder::<MySql>::new(
+            "SELECT c.id, c.epoch FROM characters c
+             JOIN accounts a ON a.id=c.account AND a.enabled=1
              JOIN sessions s ON s.digest=c.controller AND s.account=c.account
-             WHERE c.lease_until>now() AND s.expires>now() AND c.hosted_until IS NULL
-             ORDER BY c.id FOR UPDATE OF c)
-             UPDATE characters c SET world_state=active.profile, revision=c.revision+1, updated=now()
-             FROM active WHERE c.id=active.id RETURNING c.id")
-            .bind(batch.iter().map(|p|p.actor as i64).collect::<Vec<_>>())
-            .bind(batch.iter().map(|p|p.epoch as i32).collect::<Vec<_>>())
-            .bind(batch.iter().map(|p|p.saved.profile.as_str()).collect::<Vec<_>>())
-            .fetch_all(&mut *conn).await?.into_iter().map(|id| id as u64).collect();
+             WHERE c.id IN (",
+        );
+        {
+            let mut sep = select.separated(", ");
+            for id in by_id.keys() {
+                sep.push_bind(*id);
+            }
+        }
+        select.push(
+            ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6) AND c.hosted_until IS NULL
+             ORDER BY c.id FOR UPDATE OF c",
+        );
+        let active: Vec<(i64, i32)> = select.build_query_as().fetch_all(&mut *tx).await?;
+        let matched: Vec<&Update> = active
+            .into_iter()
+            .filter_map(|(id, epoch)| {
+                let f = by_id.get(&id)?;
+                (f.epoch as i32 == epoch).then_some(*f)
+            })
+            .collect();
+        let mut written = BTreeSet::new();
+        if !matched.is_empty() {
+            let mut update =
+                QueryBuilder::<MySql>::new("UPDATE characters SET world_state = CASE id");
+            for f in &matched {
+                update
+                    .push(" WHEN ")
+                    .push_bind(f.actor as i64)
+                    .push(" THEN ")
+                    .push_bind(f.saved.profile.as_str());
+            }
+            update.push(" END, revision=revision+1, updated=UTC_TIMESTAMP(6) WHERE id IN (");
+            {
+                let mut sep = update.separated(", ");
+                for f in &matched {
+                    sep.push_bind(f.actor as i64);
+                }
+            }
+            update.push(")");
+            update.build().execute(&mut *tx).await?;
+            written.extend(matched.iter().map(|f| f.actor));
+        }
+        tx.commit().await?;
         elapsed("单语句存档含锁与提交", start);
         return Ok((written, plan.revision));
     }
-    // Ordinary loot, combat and pilot checkpoints have no independent
-    // ledger fence. Their gold audit can commit in the UPDATE statement.
-    // A market mutation still needs explicit rollback on either fence.
-    let (mut transaction, direct) = if plan.guarded {
-        let tx = conn.begin().await?;
+    if plan.guarded {
         elapsed("结算开启事务", start);
-        (Some(tx), None)
-    } else {
-        (None, Some(&mut *conn))
-    };
+    }
     let mut committed = BTreeSet::new();
     if !batch.is_empty() {
         let start = Instant::now();
-        let executor = match &mut transaction {
-            Some(tx) => &mut **tx,
-            None => direct.unwrap(),
-        };
-        let ids = sqlx::query_scalar::<_,i64>(
-    "WITH before AS MATERIALIZED (SELECT id,gold FROM characters WHERE id=ANY($1) ORDER BY id FOR UPDATE), changed AS (
-    UPDATE characters c SET world_state=b.profile,level=b.lvl,xp=b.xp,gold=b.gold,
-    revision=c.revision+1,updated=now(), hosted_until=CASE WHEN b.host THEN now()+interval '5 seconds' END
-    FROM unnest($1::bigint[],$2::int[],$3::text[],$4::int[],$5::bigint[],$6::bigint[],$7::bool[])
-    AS b(actor,epoch,profile,lvl,xp,gold,host), accounts a,before old
-    WHERE c.id=b.actor AND c.id=old.id AND c.epoch=b.epoch AND c.account=a.id AND a.enabled
-    AND c.lease_until>now() AND EXISTS
-    (SELECT 1 FROM sessions s WHERE c.controller=s.digest AND s.expires>now())
-    RETURNING c.id,old.gold AS prior,c.gold,b.host),
-    audit AS (INSERT INTO economy_events(detail)
-      SELECT concat(CASE WHEN abs(gold-prior)>=100000 THEN '大额' ELSE '' END,
-        CASE WHEN host THEN '托管' ELSE '手动' END,' 角色',id,' 金币 ',prior,' → ',gold,
-        ' (',CASE WHEN gold>prior THEN '+' ELSE '' END,gold-prior,')')
-      FROM changed WHERE prior<>gold)
-    SELECT id FROM changed")
-    .bind(batch.iter().map(|p|p.actor as i64).collect::<Vec<_>>())
-    .bind(batch.iter().map(|p|p.epoch as i32).collect::<Vec<_>>())
-    .bind(batch.iter().map(|p|p.saved.profile.as_str()).collect::<Vec<_>>())
-    .bind(batch.iter().map(|p|p.saved.level).collect::<Vec<_>>())
-    .bind(batch.iter().map(|p|p.saved.xp).collect::<Vec<_>>())
-    .bind(batch.iter().map(|p|p.saved.gold).collect::<Vec<_>>())
-    .bind(batch.iter().map(|p|plan.hosted.contains(&p.actor)).collect::<Vec<_>>())
-    .fetch_all(executor).await?;
+        let mut by_id = BTreeMap::<i64, (&Update, bool)>::new();
+        for f in batch {
+            by_id.insert(f.actor as i64, (f.as_ref(), plan.hosted.contains(&f.actor)));
+        }
+        let mut select = QueryBuilder::<MySql>::new(
+            "SELECT c.id, c.epoch, c.gold FROM characters c
+             JOIN accounts a ON a.id=c.account AND a.enabled=1
+             JOIN sessions s ON s.digest=c.controller AND s.account=c.account
+             WHERE c.id IN (",
+        );
+        {
+            let mut sep = select.separated(", ");
+            for id in by_id.keys() {
+                sep.push_bind(*id);
+            }
+        }
+        select.push(
+            ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6)
+             ORDER BY c.id FOR UPDATE OF c",
+        );
+        let active: Vec<(i64, i32, i64)> = select.build_query_as().fetch_all(&mut *tx).await?;
+        let matched: Vec<(&Update, i64, bool)> = active
+            .into_iter()
+            .filter_map(|(id, epoch, prior)| {
+                let &(f, host) = by_id.get(&id)?;
+                (f.epoch as i32 == epoch).then_some((f, prior, host))
+            })
+            .collect();
+        if !matched.is_empty() {
+            let mut update =
+                QueryBuilder::<MySql>::new("UPDATE characters SET world_state = CASE id");
+            for &(f, _, _) in &matched {
+                update
+                    .push(" WHEN ")
+                    .push_bind(f.actor as i64)
+                    .push(" THEN ")
+                    .push_bind(f.saved.profile.as_str());
+            }
+            update.push(" END, level = CASE id");
+            for &(f, _, _) in &matched {
+                update
+                    .push(" WHEN ")
+                    .push_bind(f.actor as i64)
+                    .push(" THEN ")
+                    .push_bind(f.saved.level);
+            }
+            update.push(" END, xp = CASE id");
+            for &(f, _, _) in &matched {
+                update
+                    .push(" WHEN ")
+                    .push_bind(f.actor as i64)
+                    .push(" THEN ")
+                    .push_bind(f.saved.xp);
+            }
+            update.push(" END, gold = CASE id");
+            for &(f, _, _) in &matched {
+                update
+                    .push(" WHEN ")
+                    .push_bind(f.actor as i64)
+                    .push(" THEN ")
+                    .push_bind(f.saved.gold);
+            }
+            update.push(" END, hosted_until = CASE id");
+            for &(f, _, host) in &matched {
+                update
+                    .push(" WHEN ")
+                    .push_bind(f.actor as i64)
+                    .push(" THEN ");
+                if host {
+                    update.push("DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 5 SECOND)");
+                } else {
+                    update.push("NULL");
+                }
+            }
+            update.push(" END, revision=revision+1, updated=UTC_TIMESTAMP(6) WHERE id IN (");
+            {
+                let mut sep = update.separated(", ");
+                for &(f, _, _) in &matched {
+                    sep.push_bind(f.actor as i64);
+                }
+            }
+            update.push(")");
+            update.build().execute(&mut *tx).await?;
+            let gold_notes: Vec<String> = matched
+                .iter()
+                .filter_map(|&(f, prior, host)| {
+                    if prior == f.saved.gold {
+                        return None;
+                    }
+                    let delta = f.saved.gold - prior;
+                    Some(format!(
+                        "{}{} 角色{} 金币 {} → {} ({}{})",
+                        if delta.abs() >= 100_000 { "大额" } else { "" },
+                        if host { "托管" } else { "手动" },
+                        f.actor,
+                        prior,
+                        f.saved.gold,
+                        if delta > 0 { "+" } else { "" },
+                        delta
+                    ))
+                })
+                .collect();
+            insert(&mut tx, &gold_notes).await?;
+            committed.extend(matched.iter().map(|&(f, _, _)| f.actor));
+        }
         elapsed(
             if plan.guarded {
                 "结算锁定与更新角色"
@@ -391,37 +502,34 @@ async fn commit(db: &sqlx::PgPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), 
             },
             start,
         );
-        committed.extend(ids.into_iter().map(|id| id as u64));
     }
     let mut revision = plan.revision;
-    if let Some(mut tx) = transaction {
+    if plan.guarded {
         if plan.required.iter().any(|id| !committed.contains(id)) {
             return Err(sqlx::Error::RowNotFound);
         }
         let start = Instant::now();
-        // A single round trip for escrow and audit. A failed revision fence
-        // returns no row, causing the entire wallet transaction to roll back.
+        // A failed revision fence returns zero updated rows, rolling back the whole transaction.
         if let Some(book) = &plan.ledger {
-            revision = sqlx::query_scalar::<_, i64>(
-                "WITH updated AS (
-                UPDATE economy SET ledger=$1,revision=revision+1
-                WHERE shard=1 AND revision=$2 RETURNING revision
-             ), audit AS (
-                INSERT INTO economy_events(detail) SELECT unnest($3::text[]) FROM updated
-             ) SELECT revision FROM updated",
+            let res = sqlx::query(
+                "UPDATE economy SET ledger=?, revision=revision+1 WHERE shard=1 AND revision=?",
             )
             .bind(book)
             .bind(plan.revision)
-            .bind(&plan.journal)
-            .fetch_one(&mut *tx)
+            .execute(&mut *tx)
             .await?;
-        } else {
-            insert(&mut tx, &plan.journal).await?;
+            if res.rows_affected() != 1 {
+                return Err(sqlx::Error::RowNotFound);
+            }
+            revision = plan.revision + 1;
         }
+        insert(&mut tx, &plan.journal).await?;
         elapsed("结算账本与流水", start);
-        let start = Instant::now();
-        tx.commit().await?;
-        elapsed("结算提交", start);
+    }
+    let commit_start = Instant::now();
+    tx.commit().await?;
+    if plan.guarded {
+        elapsed("结算提交", commit_start);
     }
     Ok((committed, revision))
 }
@@ -514,7 +622,7 @@ impl<D> Completion<D> {
 /// an ambiguous or fenced failure stops the district as before.
 pub struct Pipeline<D> {
     pub writer: Writer,
-    db: sqlx::PgPool,
+    db: MySqlPool,
     runtime: tokio::runtime::Handle,
     staged: Staged<D>,
     inflight: Option<Inflight<D>>,
@@ -522,7 +630,7 @@ pub struct Pipeline<D> {
     rx: std::sync::mpsc::Receiver<Finished>,
 }
 impl<D> Pipeline<D> {
-    pub fn new(writer: Writer, db: sqlx::PgPool, runtime: tokio::runtime::Handle) -> Self {
+    pub fn new(writer: Writer, db: MySqlPool, runtime: tokio::runtime::Handle) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         Self {
             writer,
@@ -740,34 +848,74 @@ impl<D> Pipeline<D> {
     }
 }
 async fn insert(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tx: &mut sqlx::Transaction<'_, MySql>,
     notes: &[String],
 ) -> Result<(), sqlx::Error> {
     if !notes.is_empty() {
-        sqlx::query("INSERT INTO economy_events(detail) SELECT unnest($1::text[])")
-            .bind(notes)
-            .execute(&mut **tx)
-            .await?;
+        let mut qb = QueryBuilder::<MySql>::new("INSERT INTO economy_events(detail) ");
+        qb.push_values(notes, |mut b, note| {
+            b.push_bind(note.as_str());
+        });
+        qb.build().execute(&mut **tx).await?;
     }
     Ok(())
 }
 
-async fn write_hot(db: sqlx::PgPool, mut rows: Vec<HotRow>) -> Result<Vec<HotRow>, sqlx::Error> {
-    let written:BTreeSet<i64>=sqlx::query_scalar(
-        "WITH active AS MATERIALIZED (
-         SELECT c.id,b.profile FROM unnest($1::bigint[],$2::int[],$3::text[],$4::text[]) b(actor,epoch,profile,prior)
-         JOIN characters c ON c.id=b.actor AND c.epoch=b.epoch AND c.world_state=b.prior
-         JOIN accounts a ON a.id=c.account AND a.enabled
+async fn write_hot(db: MySqlPool, mut rows: Vec<HotRow>) -> Result<Vec<HotRow>, sqlx::Error> {
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let mut tx = db.begin().await?;
+    let mut by_id = BTreeMap::<i64, &HotRow>::new();
+    for r in &rows {
+        by_id.insert(r.id, r);
+    }
+    let mut select = QueryBuilder::<MySql>::new(
+        "SELECT c.id, c.epoch, c.world_state FROM characters c
+         JOIN accounts a ON a.id=c.account AND a.enabled=1
          JOIN sessions s ON s.digest=c.controller AND s.account=c.account
-         WHERE c.lease_until>now() AND s.expires>now()
-         ORDER BY c.id FOR UPDATE OF c)
-         UPDATE characters c SET world_state=active.profile,revision=c.revision+1,updated=now()
-         FROM active WHERE c.id=active.id RETURNING c.id")
-        .bind(rows.iter().map(|r|r.id).collect::<Vec<_>>())
-        .bind(rows.iter().map(|r|r.epoch).collect::<Vec<_>>())
-        .bind(rows.iter().map(|r|r.profile.as_str()).collect::<Vec<_>>())
-        .bind(rows.iter().map(|r|r.prior.as_str()).collect::<Vec<_>>())
-        .fetch_all(&db).await?.into_iter().collect();
+         WHERE c.id IN (",
+    );
+    {
+        let mut sep = select.separated(", ");
+        for id in by_id.keys() {
+            sep.push_bind(*id);
+        }
+    }
+    select.push(
+        ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6)
+         ORDER BY c.id FOR UPDATE OF c",
+    );
+    let active: Vec<(i64, i32, Option<String>)> =
+        select.build_query_as().fetch_all(&mut *tx).await?;
+    let written: BTreeSet<i64> = active
+        .into_iter()
+        .filter_map(|(id, epoch, world_state)| {
+            let r = by_id.get(&id)?;
+            (epoch == r.epoch && world_state.as_deref() == Some(r.prior.as_str())).then_some(id)
+        })
+        .collect();
+    if !written.is_empty() {
+        let mut update = QueryBuilder::<MySql>::new("UPDATE characters SET world_state = CASE id");
+        for &id in &written {
+            let r = by_id[&id];
+            update
+                .push(" WHEN ")
+                .push_bind(id)
+                .push(" THEN ")
+                .push_bind(r.profile.as_str());
+        }
+        update.push(" END, revision=revision+1, updated=UTC_TIMESTAMP(6) WHERE id IN (");
+        {
+            let mut sep = update.separated(", ");
+            for &id in &written {
+                sep.push_bind(id);
+            }
+        }
+        update.push(")");
+        update.build().execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
     rows.retain(|r| written.contains(&r.id));
     crate::metrics::written(rows.len(), rows.iter().filter(|r| r.hosted).count());
     Ok(rows)

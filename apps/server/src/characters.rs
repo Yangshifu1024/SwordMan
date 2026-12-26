@@ -8,7 +8,7 @@ use protocol::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{MySql, MySqlPool, QueryBuilder};
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct Character {
@@ -32,9 +32,12 @@ pub async fn list(
 ) -> Result<Json<Vec<Character>>> {
     let (user, _) = state.user(&headers, false).await?;
     let rows = sqlx::query_as(
-        "SELECT id::text,slot,name,level,xp::text,gold::text,x,z,revision::text,
-        controller IS NOT NULL AND lease_until>now() AS online,COALESCE(hosted_until>now(),false) hosted,school
-        FROM characters WHERE account=$1 AND shard=1 ORDER BY slot",
+        "SELECT CAST(id AS CHAR) AS id, slot, name, level, CAST(xp AS CHAR) AS xp, CAST(gold AS CHAR) AS gold,
+        x, z, CAST(revision AS CHAR) AS revision,
+        (controller IS NOT NULL AND lease_until > UTC_TIMESTAMP(6)) AS online,
+        COALESCE(hosted_until > UTC_TIMESTAMP(6), 0) AS hosted,
+        school
+        FROM characters WHERE account=? AND shard=1 ORDER BY slot",
     )
     .bind(user)
     .fetch_all(&state.db)
@@ -69,20 +72,26 @@ pub async fn create(
     }
     let name = game_core::validate_name(&form.name).map_err(bad)?;
     let mut tx = state.db.begin().await?;
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO characters(account,slot,name,school)
-        SELECT a.id,$2,$3,$5 FROM accounts a JOIN sessions s ON s.account=a.id
-        WHERE a.id=$1 AND a.enabled AND s.digest=$4 AND s.expires>now()
-        FOR SHARE OF a,s RETURNING id",
+    let valid: Option<i64> = sqlx::query_scalar(
+        "SELECT a.id FROM accounts a JOIN sessions s ON s.account=a.id
+        WHERE a.id=? AND a.enabled=1 AND s.digest=? AND s.expires>UTC_TIMESTAMP(6)
+        FOR SHARE",
     )
     .bind(user)
-    .bind(form.slot)
-    .bind(name)
     .bind(from_cookie(&headers, false))
-    .bind(school)
     .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(expired)?;
+    .await?;
+    if valid.is_none() {
+        return Err(expired());
+    }
+    let res = sqlx::query("INSERT INTO characters(account,slot,name,school) VALUES(?,?,?,?)")
+        .bind(user)
+        .bind(form.slot)
+        .bind(name)
+        .bind(school)
+        .execute(&mut *tx)
+        .await?;
+    let id = res.last_insert_id() as i64;
     auth::audit(&mut tx, user, "创建角色", user).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id.to_string()})))
@@ -103,37 +112,46 @@ pub async fn play(
     let (user, _) = state.user(&headers, false).await?;
     let id = form.id.parse::<i64>().map_err(|_| bad("角色无效"))?;
     let (epoch, active): (i32, bool) = sqlx::query_as(
-        "SELECT epoch, controller IS NOT NULL AND lease_until>now()
-        FROM characters WHERE id=$1 AND account=$2",
+        "SELECT epoch, (controller IS NOT NULL AND lease_until>UTC_TIMESTAMP(6))
+        FROM characters WHERE id=? AND account=?",
     )
     .bind(id)
     .bind(user)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| bad("未找到该角色"))?;
-    if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM characters WHERE account=$1 AND id<>$2 AND hosted_until>now())")
-        .bind(user).bind(id).fetch_one(&state.db).await? {
+    let other_hosted: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM characters WHERE account=? AND id<>? AND hosted_until>UTC_TIMESTAMP(6))",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_one(&state.db)
+    .await?;
+    if other_hosted {
         return Err(bad("请先接管正在托管的角色"));
     }
     if active && form.confirm != Some(epoch) {
         return Ok(Json(json!({"confirm":epoch})));
     }
     let ticket = auth::secret();
-    sqlx::query("DELETE FROM entries WHERE expires<=now()")
+    sqlx::query("DELETE FROM entries WHERE expires<=UTC_TIMESTAMP(6)")
         .execute(&state.db)
         .await?;
-    sqlx::query("INSERT INTO entries(ticket,session,actor,expected_epoch) VALUES($1,$2,$3,$4)")
-        .bind(auth::digest(&ticket))
-        .bind(from_cookie(&headers, false))
-        .bind(id)
-        .bind(epoch)
-        .execute(&state.db)
-        .await?;
+    sqlx::query(
+        "INSERT INTO entries(ticket,session,actor,expected_epoch,expires)
+        VALUES(?,?,?,?,DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 30 SECOND))",
+    )
+    .bind(auth::digest(&ticket))
+    .bind(from_cookie(&headers, false))
+    .bind(id)
+    .bind(epoch)
+    .execute(&state.db)
+    .await?;
     Ok(Json(json!({"ticket":ticket})))
 }
 
 pub struct Lease {
-    db: PgPool,
+    db: MySqlPool,
     pub actor: i64,
     pub account: i64,
     pub epoch: i32,
@@ -142,34 +160,92 @@ pub struct Lease {
 }
 impl Lease {
     pub async fn acquire(
-        db: &PgPool,
+        db: &MySqlPool,
         ticket: &str,
         token: Option<Vec<u8>>,
     ) -> std::result::Result<Self, ErrorCode> {
         let token = token.ok_or(ErrorCode::Expired)?;
-        // A single statement consumes the ticket and conditionally transfers
-        // control. A second simultaneous join based on the old epoch fails.
-        let (actor,epoch,name,profile,level,xp,gold,account,school):(i64,i32,String,String,i32,i64,i64,i64,String) = sqlx::query_as(
-            "WITH admission AS (
-            DELETE FROM entries WHERE ticket=$1 AND session=$2 AND expires>now() RETURNING *
-        ) UPDATE characters c SET epoch=c.epoch+1, controller=s.digest, hosted_until=NULL,
-            lease_until=now()+interval '20 seconds'
-        FROM admission t JOIN sessions s ON t.session=s.digest JOIN accounts a ON s.account=a.id
-        WHERE t.actor=c.id AND c.account=a.id AND c.epoch=t.expected_epoch
-          AND NOT EXISTS(SELECT 1 FROM characters x WHERE x.account=c.account AND x.id<>c.id AND x.hosted_until>now())
-          AND s.expires>now() AND a.enabled AND NOT a.is_admin RETURNING c.id,c.epoch,c.name,COALESCE(c.world_state,''),c.level,c.xp,c.gold,c.account,c.school",
+        let ticket_hash = auth::digest(ticket);
+        let mut tx = db.begin().await.map_err(|_| ErrorCode::Unavailable)?;
+        // 1. Look up and lock only a ticket bound to this exact session (do not consume another session's ticket).
+        let entry: Option<(i64, i32, i64)> = sqlx::query_as(
+            "SELECT e.actor, e.expected_epoch, c.account
+            FROM entries e JOIN characters c ON c.id=e.actor
+            WHERE e.ticket=? AND e.session=? AND e.expires>UTC_TIMESTAMP(6)
+            FOR UPDATE OF e",
         )
-        .bind(auth::digest(ticket))
-        .bind(token)
-        .fetch_optional(db)
+        .bind(&ticket_hash)
+        .bind(&token)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| ErrorCode::Unavailable)?
-        .ok_or(ErrorCode::Expired)?;
+        .map_err(|_| ErrorCode::Unavailable)?;
+        let Some((actor, expected_epoch, account)) = entry else {
+            return Err(ErrorCode::Expired);
+        };
+        // 2. Consume the matched ticket even if a subsequent admission check rejects entry.
+        sqlx::query("DELETE FROM entries WHERE ticket=?")
+            .bind(&ticket_hash)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| ErrorCode::Unavailable)?;
+        // 3. Validate the session and account state.
+        let active_session: Option<i64> = sqlx::query_scalar(
+            "SELECT a.id FROM sessions s JOIN accounts a ON s.account=a.id
+            WHERE s.digest=? AND s.account=? AND s.expires>UTC_TIMESTAMP(6) AND a.enabled=1 AND a.is_admin=0
+            FOR SHARE",
+        )
+        .bind(&token)
+        .bind(account)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| ErrorCode::Unavailable)?;
+        if active_session.is_none() {
+            let _ = tx.commit().await;
+            return Err(ErrorCode::Expired);
+        }
+        // 4. Lock the account's characters in ascending id order (matches renewals & checkpoints).
+        #[allow(clippy::type_complexity)]
+        let roles: Vec<(i64, i32, String, String, i32, i64, i64, String, bool)> = sqlx::query_as(
+            "SELECT id, epoch, name, COALESCE(world_state,''), level, xp, gold, school,
+            COALESCE(hosted_until>UTC_TIMESTAMP(6), 0)
+            FROM characters WHERE account=? ORDER BY id FOR UPDATE",
+        )
+        .bind(account)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| ErrorCode::Unavailable)?;
+        let other_hosted = roles.iter().any(|r| r.0 != actor && r.8);
+        let target = roles.into_iter().find(|r| r.0 == actor);
+        let Some((_, epoch, name, profile, level, xp, gold, school, _)) = target else {
+            let _ = tx.commit().await;
+            return Err(ErrorCode::Expired);
+        };
+        if other_hosted || epoch != expected_epoch {
+            let _ = tx.commit().await;
+            return Err(ErrorCode::Expired);
+        }
+        // 5. Advance epoch and grant the 20 s controller lease.
+        let updated = sqlx::query(
+            "UPDATE characters
+            SET epoch=epoch+1, controller=?, hosted_until=NULL,
+                lease_until=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 20 SECOND)
+            WHERE id=? AND epoch=?",
+        )
+        .bind(&token)
+        .bind(actor)
+        .bind(expected_epoch)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ErrorCode::Unavailable)?;
+        if updated.rows_affected() != 1 {
+            return Err(ErrorCode::Expired);
+        }
+        tx.commit().await.map_err(|_| ErrorCode::Unavailable)?;
         Ok(Self {
             db: db.clone(),
             actor,
             account,
-            epoch,
+            epoch: expected_epoch + 1,
             name,
             saved: Save {
                 school,
@@ -199,7 +275,7 @@ impl Lease {
     }
     pub async fn release(self) {
         let _ = sqlx::query(
-            "UPDATE characters SET controller=NULL,lease_until=NULL,hosted_until=NULL WHERE id=$1 AND epoch=$2",
+            "UPDATE characters SET controller=NULL,lease_until=NULL,hosted_until=NULL WHERE id=? AND epoch=?",
         )
         .bind(self.actor)
         .bind(self.epoch)
@@ -223,7 +299,7 @@ type Renew = (
 /// verifying each controller independently, without revising game progress.
 pub struct Renewals(tokio::sync::mpsc::Sender<Renew>);
 impl Renewals {
-    pub fn new(db: PgPool) -> Self {
+    pub fn new(db: MySqlPool) -> Self {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Renew>(2048);
         tokio::spawn(async move {
             let mut group = Vec::new();
@@ -235,26 +311,7 @@ impl Renewals {
                 {
                     group.push(next);
                 }
-                // Lock in the same order as the checkpoint writer.
-                let rows = sqlx::query_as::<_, (i64, i32)>(
-                    "WITH active AS MATERIALIZED (
-                        SELECT c.id,c.epoch FROM characters c
-                        JOIN unnest($1::bigint[],$2::int[]) b(actor,epoch)
-                            ON c.id=b.actor AND c.epoch=b.epoch
-                        JOIN sessions s ON c.controller=s.digest
-                        JOIN accounts a ON a.id=s.account
-                        WHERE c.lease_until>now() AND s.expires>now() AND a.enabled
-                        ORDER BY c.id FOR UPDATE OF c
-                    )
-                    UPDATE characters c SET lease_until=now()+interval '20 seconds'
-                    FROM active WHERE active.id=c.id AND active.epoch=c.epoch
-                    RETURNING c.id,c.epoch",
-                )
-                .bind(group.iter().map(|r| r.0).collect::<Vec<_>>())
-                .bind(group.iter().map(|r| r.1).collect::<Vec<_>>())
-                .fetch_all(&db)
-                .await
-                .map(|v| v.into_iter().collect::<std::collections::BTreeSet<_>>());
+                let rows = renew_batch(&db, &group).await;
                 for (id, epoch, reply) in group.drain(..) {
                     let _ = reply.send(match &rows {
                         Ok(set) if set.contains(&(id, epoch)) => Ok(()),
@@ -273,4 +330,53 @@ impl Renewals {
             .map_err(|_| ErrorCode::Unavailable)?;
         rx.await.map_err(|_| ErrorCode::Unavailable)?
     }
+}
+
+async fn renew_batch(
+    db: &MySqlPool,
+    group: &[Renew],
+) -> std::result::Result<std::collections::BTreeSet<(i64, i32)>, sqlx::Error> {
+    let mut ids: Vec<i64> = group.iter().map(|r| r.0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let requested: std::collections::BTreeSet<(i64, i32)> =
+        group.iter().map(|r| (r.0, r.1)).collect();
+    let mut tx = db.begin().await?;
+    // Lock in the same ascending id order as the checkpoint writer.
+    let mut select = QueryBuilder::<MySql>::new(
+        "SELECT c.id, c.epoch FROM characters c
+        JOIN sessions s ON c.controller=s.digest
+        JOIN accounts a ON a.id=s.account
+        WHERE c.id IN (",
+    );
+    {
+        let mut sep = select.separated(", ");
+        for id in &ids {
+            sep.push_bind(*id);
+        }
+    }
+    select.push(
+        ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6) AND a.enabled=1
+        ORDER BY c.id FOR UPDATE OF c",
+    );
+    let active: Vec<(i64, i32)> = select.build_query_as().fetch_all(&mut *tx).await?;
+    let matched: std::collections::BTreeSet<(i64, i32)> = active
+        .into_iter()
+        .filter(|pair| requested.contains(pair))
+        .collect();
+    if !matched.is_empty() {
+        let mut update = QueryBuilder::<MySql>::new(
+            "UPDATE characters SET lease_until=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 20 SECOND) WHERE id IN (",
+        );
+        {
+            let mut sep = update.separated(", ");
+            for &(id, _) in &matched {
+                sep.push_bind(id);
+            }
+        }
+        update.push(")");
+        update.build().execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(matched)
 }

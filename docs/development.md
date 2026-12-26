@@ -108,12 +108,12 @@ cargo run --release --locked -- --field-profile
 
 ## 推送标签构建
 
-推送到 `main` 会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。PR 则按各工作流配置的文件路径分别触发检查。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查。服务端执行编译与 PostgreSQL 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
+推送到 `main` 会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。PR 则按各工作流配置的文件路径分别触发检查。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查。服务端执行编译、原子存档测试与 MySQL 8.0 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
 
 推送 `v*.*.*` 标签会启动正式发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时推送分支和标签时，分支任务会跳过，已启动且未完成的分支任务可能被标签工作流取消。删除标签不会执行构建。
 
 - **客户端**并行构建 Windows x86_64、Linux x86_64 和 macOS arm64 安装包。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 验证失败会阻止客户端 Release 发布。
-- **服务端**完成联机回归后，推送同标签 GHCR 镜像并自动部署至生产服务器。从 v0.5.3 升级到 v0.6.0 时请核对[协议 v2 和数据库迁移 0007](online.md#逐月升级与建角)。
+- **服务端**完成联机回归后，推送同标签 GHCR 镜像并自动部署至生产服务器（连接独立云 MySQL 8.0）。从旧 PostgreSQL 版本升级或迁至新服务器时请核对[独立云 MySQL 8.0 部署说明](online.md#自建生产环境)。
 
 四个安装包的文件名都包含完整标签。以 [v0.6.0](releases/v0.6.0.md) 为例，发布后在 **Releases → Assets** 下应看到以下文件。
 

@@ -176,7 +176,7 @@ Lv.1～4 初始为束发短巾、麻布缠手、粗皮肩带与素铁护拳。�
 
 ### 5.4 两套存档分别演进（名册 6→8 栏扩容）
 
-- **联网（PostgreSQL）**：在 `0011_physician.sql` 之后新增迁移 **`0012_pugilist_roster8.sql`**（参照 [`0006_roster.sql`](../../apps/server/migrations/0006_roster.sql) 写法）：
+- **联网**：在 `0011_physician.sql` 之后新增迁移 **`0012_pugilist_roster8.sql`**（参照现行基线 [`0001_initial.sql`](../../apps/server/migrations/0001_initial.sql) 写法）：
   - `ALTER TABLE characters DROP CONSTRAINT characters_slot_check, ADD CONSTRAINT characters_slot_check CHECK (slot BETWEEN 1 AND 8);`
   - 放宽 `school` 约束加入 `'Pugilist'`，同步更新 [`characters.rs`](../../apps/server/src/characters.rs) 创建白名单。
   - **选角大厅**：[`apps/client/src/native_online/lobby.rs`](../../apps/client/src/native_online/lobby.rs) 将 `2×3` 六栏网格升级为 `2×4` 八栏自适应网格，快捷键从 `Digit1..Digit6` 扩至 `Digit1..Digit8`；旧 `1～6` 栏角色序号与位置字节级无变更。
