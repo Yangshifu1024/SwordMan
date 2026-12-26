@@ -98,7 +98,7 @@ struct Shade(usize);
 #[derive(Component)]
 struct Symbol(usize);
 #[derive(Resource)]
-pub(crate) struct Emblems(pub [[Handle<Image>; 14]; 7]);
+pub(crate) struct Emblems(pub [[Handle<Image>; 20]; 7]);
 #[derive(Resource)]
 struct MedicineIcons(BTreeMap<Item, Handle<Image>>);
 #[derive(Resource)]
@@ -302,7 +302,7 @@ fn load_icons(images: &mut Assets<Image>) -> (Emblems, MedicineIcons) {
             .collect(),
     );
     // Jump, quick item and recall share one texture each across all tiers.
-    let base: [_; 14] = std::array::from_fn(|i| match i {
+    let base: [_; 20] = std::array::from_fn(|i| match i {
         4 => medicines.0[&Item::default()].clone(),
         _ => images.add(icons::emblem(i, 0)),
     });
@@ -395,9 +395,23 @@ fn update(
     let key = |i: usize| settings.key_label(i);
     let cooldown = |i: usize| match i {
         0 if chain => 0,
+        1 if let Some(r) = &c.rain => u16::from(c.cooldown[1].max(r.recast)),
         0..=2 => u16::from(c.cooldown[i]),
         4 => bag.medicine_cd,
         _ => 0,
+    };
+    let recovery = |i: usize| {
+        if i == 1
+            && let Some(r) = &c.rain
+        {
+            if r.flight.as_ref().is_some_and(|f| f.extended) || r.recast > 98 {
+                124.
+            } else {
+                106.
+            }
+        } else {
+            f32::from(techniques[i].cooldown().max(1))
+        }
     };
     let can_pickup = bar::can_pickup_or_practice(v, h);
     let practice = v.in_town() && can_pickup;
@@ -426,9 +440,7 @@ fn update(
             Meter::Life => c.life as f32 / max as f32,
             Meter::Recall => cast,
             Meter::Skill(1) if charge.is_some() => charge.unwrap_or_default(),
-            Meter::Skill(i) => {
-                1. - (cooldown(*i) as f32 / f32::from(techniques[*i].cooldown().max(1))).min(1.)
-            }
+            Meter::Skill(i) => 1. - (cooldown(*i) as f32 / recovery(*i)).min(1.),
         };
         if node.width != percent(100. * f) {
             node.width = percent(100. * f);
@@ -476,7 +488,7 @@ fn update(
         let f = match *i {
             bar::RECALL => cast,
             4 => cooldown(*i) as f32 / MEDICINE_TICKS as f32,
-            0..=2 => cooldown(*i) as f32 / techniques[*i].cooldown() as f32,
+            0..=2 => cooldown(*i) as f32 / recovery(*i),
             _ => 0.,
         };
         shade.set_if_neq(mask(f));
@@ -490,6 +502,9 @@ fn update(
                     0..=2 => {
                         let skill = techniques[i].skill(p);
                         let input = match (actor.school, i) {
+                            (crate::character::School::Umbrella, 0) => "按住三弄，持伞缓降",
+                            (crate::character::School::Umbrella, 1) => "掷伞后走位引伞",
+                            (crate::character::School::Umbrella, _) => "定向滑步",
                             (crate::character::School::Archer, 1) => "按住蓄力，松开发射",
                             (crate::character::School::Archer, 0) => "按住连射",
                             (crate::character::School::Archer, _) => "后撤射击",
@@ -709,6 +724,19 @@ fn update(
                         "满弦".into()
                     }
                     1 if let Some(f) = charge => format!("蓄力 {:.0}%", (f * 100.).floor()),
+                    0 if c.rain.as_ref().is_some_and(|r| r.flight.is_some()) => "指墨三弄".into(),
+                    1 if let Some(f) = c.rain.as_ref().and_then(|r| r.flight.as_ref()) => {
+                        if f.age < 22 {
+                            "掷伞".into()
+                        } else if f.age >= f.returning() {
+                            "归伞中".into()
+                        } else {
+                            format!("留云 · {}", (f.returning() - 1 - f.age) / 18)
+                        }
+                    }
+                    0..=2 if air && actor.school == crate::character::School::Umbrella => {
+                        ["浮云三弄", "落花聚", "轻鸿借风"][i].into()
+                    }
                     0..=2 if air && actor.school == crate::character::School::Archer => {
                         ["凌空连珠", "俯月", "回燕"][i].into()
                     }

@@ -180,6 +180,23 @@ fn partial_ack_replays_movement_without_repeating_jump_at_120_hz() {
 
 #[test]
 fn archer_prediction_matrix_one_authoritative_release() {
+    projectile_matrix(false);
+}
+#[test]
+fn umbrella_prediction_matrix_one_authoritative_release() {
+    projectile_matrix(true);
+}
+fn projectile_matrix(umbrella: bool) {
+    let launched = |c: &crate::combat::Combat| {
+        if umbrella {
+            c.rain
+                .as_ref()
+                .and_then(|r| r.flight.as_ref())
+                .map_or(0, |f| f.start)
+        } else {
+            c.bow.as_ref().map_or(0, |b| b.last_shot)
+        }
+    };
     use protocol::world::{Change, Command as WireCmd, Save};
     use std::collections::{BTreeSet, VecDeque};
     let mut rows = String::from(
@@ -201,7 +218,7 @@ fn archer_prediction_matrix_one_authoritative_release() {
                         change: Change::Join {
                             name: "逐月".into(),
                             saved: Save {
-                                school: "Archer".into(),
+                                school: if umbrella { "Umbrella" } else { "Archer" }.into(),
                                 profile: String::new(),
                                 level: 1,
                                 xp: 0,
@@ -238,9 +255,7 @@ fn archer_prediction_matrix_one_authoritative_release() {
                                 latest = outgoing.pop_front();
                             }
                             if let Some((_, tick, seq, snap)) = latest {
-                                if ack == 0
-                                    && snap.2.combat.bow.as_ref().is_some_and(|b| b.last_shot != 0)
-                                {
+                                if ack == 0 && launched(&snap.2.combat) != 0 {
                                     ack = t / 2 + 1;
                                 }
                                 app.world().resource::<Bridge>().inject(1, tick, seq, snap);
@@ -254,14 +269,7 @@ fn archer_prediction_matrix_one_authoritative_release() {
                             submit_actions(&mut app, t + 1, input);
                             app.update();
                             if local == 0
-                                && app
-                                    .world()
-                                    .get::<Hero>(entity)
-                                    .unwrap()
-                                    .combat
-                                    .bow
-                                    .as_ref()
-                                    .is_some_and(|b| b.last_shot != 0)
+                                && launched(&app.world().get::<Hero>(entity).unwrap().combat) != 0
                             {
                                 local = t / 2 + 1;
                             }
@@ -295,7 +303,7 @@ fn archer_prediction_matrix_one_authoritative_release() {
                             }
                             for frame in server.step(events) {
                                 let snap: Snapshot = serde_json::from_str(&frame.data).unwrap();
-                                let shot = snap.2.combat.bow.as_ref().unwrap().last_shot;
+                                let shot = launched(&snap.2.combat);
                                 if shot != 0 {
                                     launches.insert(shot - start);
                                 }
@@ -308,6 +316,7 @@ fn archer_prediction_matrix_one_authoritative_release() {
                             }
                         }
                     }
+                    let release = if umbrella { press + 8 } else { release };
                     assert!(press > 0 && release > press && ack >= release && local > 0);
                     assert_eq!(launches, BTreeSet::from([release]));
                     rows.push_str(&format!("{hz},{rtt},{jitter},{prediction},{press},{release},{release},{ack},{local}\n"));
@@ -315,7 +324,11 @@ fn archer_prediction_matrix_one_authoritative_release() {
             }
         }
     }
-    if let Ok(dir) = std::env::var("SWORDMAN_RECORD_ARCHER") {
+    if let Ok(dir) = std::env::var(if umbrella {
+        "SWORDMAN_RECORD_UMBRELLA"
+    } else {
+        "SWORDMAN_RECORD_ARCHER"
+    }) {
         std::fs::write(std::path::Path::new(&dir).join("latency.csv"), rows).unwrap();
     }
 }

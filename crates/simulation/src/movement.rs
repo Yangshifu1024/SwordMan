@@ -221,7 +221,10 @@ impl Hero {
             None => self.stats.speed,
         };
         let flat = self.velocity.xz().move_towards(
-            self.aim * speed * self.combat.bow.as_ref().map_or(1., |b| b.speed()),
+            self.aim
+                * speed
+                * self.combat.rain.as_ref().map_or(1., |r| r.speed())
+                * self.combat.bow.as_ref().map_or(1., |b| b.speed()),
             acceleration * dt,
         );
         self.velocity.x = flat.x;
@@ -411,9 +414,7 @@ pub(crate) fn step(
             *t = t.saturating_sub(1);
             *t > 0
                 && group.iter().any(|p| {
-                    p.id == f.anchor.0
-                        && p.hero.placement == f.anchor.1
-                        && p.hero.combat.life > 0
+                    p.id == f.anchor.0 && p.hero.placement == f.anchor.1 && p.hero.combat.life > 0
                 })
         });
         arena.arrows.retain(|a| {
@@ -490,6 +491,7 @@ pub(crate) fn step(
 fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
     integrate_motion(h, mobs, slide, time);
     h.resolve(mobs);
+    crate::rain::step(h, mobs, slide);
 }
 
 fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
@@ -502,10 +504,17 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
             h.combat.hang -= 1;
             0.
         }
+        _ if !h.grounded
+            && h.velocity.y <= 0.
+            && h.combat.rain.as_ref().is_some_and(|r| r.glide()) =>
+        {
+            (h.velocity.y - 15. * dt).max(-6.)
+        }
         _ => (h.velocity.y - 30. * dt).max(-22.),
     };
     let mut sweep = h.velocity;
     let dash = h.combat.swing.as_ref().is_some_and(|a| a.traveling(a.t));
+    let breeze = h.combat.rain.as_ref().and_then(|r| r.slide());
     let retreat = h.combat.bow.as_ref().and_then(|b| b.retreat(h.combat.tick));
     if let Some(delta) = retreat {
         let pos = h.feet(1.);
@@ -528,6 +537,11 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
         sweep.z = speed.y;
         h.velocity.x = 0.;
         h.velocity.z = 0.;
+    } else if let Some(v) = breeze {
+        sweep.x = v.x / dt;
+        sweep.z = v.y / dt;
+        h.velocity.x = 0.;
+        h.velocity.z = 0.;
     } else if dash {
         let speed = h.combat.swing.as_ref().unwrap().dash_speed();
         sweep.x = h.combat.face.x * speed;
@@ -544,7 +558,7 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
     sweep += vec3(shove.x, 0., shove.y) / dt;
     // A grazing capsule-floor contact can consume an entire fast sweep.
     // Start just clear and include that clearance in the downward travel.
-    let lift = if (dash || retreat.is_some()) && h.grounded && sweep.y <= 0. {
+    let lift = if (dash || retreat.is_some() || breeze.is_some()) && h.grounded && sweep.y <= 0. {
         SKIN * 2.
     } else {
         0.
@@ -568,7 +582,8 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
         },
     );
     h.center = out.position;
-    let burst = retreat.is_some() || dash || h.flip.is_some() || shove != Vec2::ZERO;
+    let burst =
+        retreat.is_some() || breeze.is_some() || dash || h.flip.is_some() || shove != Vec2::ZERO;
     if supported {
         if !h.grounded && h.velocity.y < -2. {
             h.landing = 7;
@@ -597,7 +612,13 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
     h.velocity.y = if supported {
         0.
     } else {
-        h.velocity.y.min((h.center.y - h.previous.y) / dt)
+        let projected = h.velocity.y.min((h.center.y - h.previous.y) / dt);
+        // 大坐标下位置差分有舍入误差，投影后仍须保持缓降限速。
+        if h.combat.rain.as_ref().is_some_and(|r| r.glide()) {
+            projected.max(-6.)
+        } else {
+            projected
+        }
     };
 }
 // Presentation only. The server keeps exclusive ownership of collision,
@@ -644,6 +665,7 @@ impl Hero {
             self.buffered = self.buffered.saturating_sub(1);
             integrate_motion(self, mobs, slide, time);
             self.advance_swing_visual();
+            crate::rain::step(self, &mut [], slide);
             #[cfg(not(headless))]
             if let Some(mut arrow) = crate::archery::shoot(self, character.id, mobs, slide) {
                 let step = (arrow.speed / 60.).min(arrow.remaining);

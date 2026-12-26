@@ -6,6 +6,8 @@ pub mod stream;
 pub mod world;
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
 pub const VERSION: u16 = 2;
+/// Join v3 表明客户端能反序列化伞客。Intent 和 Welcome 沿用 v2。
+pub const JOIN_VERSION: u16 = 3;
 pub const MAX_BYTES: usize = 4096;
 
 #[derive(Serialize, Deserialize, Debug)]

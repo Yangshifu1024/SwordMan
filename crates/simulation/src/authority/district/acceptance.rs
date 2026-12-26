@@ -9,6 +9,9 @@ fn setup(count: u64) -> District {
     roster(count, false)
 }
 fn roster(count: u64, mixed: bool) -> District {
+    roster_with(count, if mixed { "Archer" } else { "Swordsman" })
+}
+fn roster_with(count: u64, school: &str) -> District {
     let mut d = District::default();
     for actor in 1..=count {
         d.dispatch(Event {
@@ -17,12 +20,7 @@ fn roster(count: u64, mixed: bool) -> District {
             change: Change::Join {
                 name: format!("客{actor}"),
                 saved: Save {
-                    school: if mixed && actor % 2 == 1 {
-                        "Archer"
-                    } else {
-                        "Swordsman"
-                    }
-                    .into(),
+                    school: if actor % 2 == 1 { school } else { "Swordsman" }.into(),
                     profile: String::new(),
                     level: 200,
                     xp: 0,
@@ -105,12 +103,17 @@ fn finish(d: &mut District, s: Scene) {
 }
 #[test]
 fn all_six_trials_roundtrip_the_original_ledger_and_visible_room() {
-    check_trials(false);
-    check_trials(true);
+    use crate::character::School;
+    check_trials(School::Swordsman);
+    check_trials(School::Archer);
 }
-fn check_trials(mixed: bool) {
+#[test]
+fn umbrella_six_trials() {
+    check_trials(crate::character::School::Umbrella);
+}
+fn check_trials(school: crate::character::School) {
     for t in Trial::ALL {
-        let mut d = roster(1, mixed);
+        let mut d = roster_with(1, &format!("{school:?}"));
         send(&mut d, 1, Operation::Challenge(Challenge::Enter(t, true)));
         let room = d.scene(1);
         assert!(matches!(room,Scene::Trial(_,kind) if kind==t));
@@ -128,14 +131,7 @@ fn check_trials(mixed: bool) {
             }
         }
         finish(&mut d, room);
-        let mut original = Profile::fresh(
-            crate::character::CharacterId(1),
-            if mixed {
-                crate::character::School::Archer
-            } else {
-                crate::character::School::Swordsman
-            },
-        );
+        let mut original = Profile::fresh(crate::character::CharacterId(1), school);
         original.progress.level = 200;
         crate::endgame::rewards::award(&mut original, t, 1, 0).unwrap();
         let paid = frames(&mut d);

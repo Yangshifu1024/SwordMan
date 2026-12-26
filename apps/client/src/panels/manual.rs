@@ -55,7 +55,9 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
         |lv| format!("下一阶    Lv.{lv}"),
     );
     ui.title(
-        if c.school == crate::character::School::Archer {
+        if c.school == crate::character::School::Umbrella {
+            "听 雨 伞 诀"
+        } else if c.school == crate::character::School::Archer {
             "逐 月 弓 诀"
         } else {
             "重 剑 武 诀"
@@ -156,6 +158,18 @@ fn ranges(kind: Strike, progress: &Progress) -> (String, String) {
     use Strike::*;
     let skill = kind.skill(progress);
     let (primary, secondary) = match kind {
+        Ink | SkyInk => (
+            format!("气刃 {:.2} 米", skill.reach),
+            "持伞空中按住缓降".into(),
+        ),
+        Vortex | SkyVortex => (
+            format!("半径 {:.2} 米", skill.reach),
+            "投出 4.8 米，归手后可再投".into(),
+        ),
+        Breeze | SkyBreeze => (
+            format!("推退 {:.2} 米", skill.reach),
+            format!("滑步 {:.2} 米", skill.distance),
+        ),
         Volley | SkyVolley => (
             format!("射程   {:.2} 米", skill.reach),
             format!(
@@ -257,26 +271,40 @@ fn detail(ui: &mut Canvas, kind: Strike, p: &Progress, focus: Selection) {
         }
     } else {
         ui.text(580., 292., 16., GOLD, "起手要领");
-        for (row, line) in [
+        let hints = if p.school == crate::character::School::Umbrella {
             [
-                "连按或按住出招，第三斩命中",
-                "挑飞目标后可继续追击。",
-                "空中可接重劈震地。",
-            ],
+                ["按住连发三段气刃。", "伞离手时改用指诀，", "此时无法缓降。"],
+                [
+                    "掷伞后可接两轮三弄。",
+                    "侧移调整归伞路线，",
+                    "空中施放落在脚下。",
+                ],
+                [
+                    "沿移动方向滑步推敌。",
+                    "九十级后朝悬停伞滑步",
+                    "可延长一次切割。",
+                ],
+            ]
+        } else {
             [
-                "地面重劈命中前方的目标。",
-                "在空中施放，落地时震退",
-                "周围的敌人。",
-            ],
-            [
-                "配合方向键突进至目标身前，",
-                "收招时向前劈斩。",
-                "遇到墙壁会提前停下。",
-            ],
-        ][slot]
-            .iter()
-            .enumerate()
-        {
+                [
+                    "连按或按住出招，第三斩命中",
+                    "挑飞目标后可继续追击。",
+                    "空中可接重劈震地。",
+                ],
+                [
+                    "地面重劈命中前方的目标。",
+                    "在空中施放，落地时震退",
+                    "周围的敌人。",
+                ],
+                [
+                    "配合方向键突进至目标身前，",
+                    "收招时向前劈斩。",
+                    "遇到墙壁会提前停下。",
+                ],
+            ]
+        };
+        for (row, line) in hints[slot].iter().enumerate() {
             ui.text(563., 322. + row as f32 * 27., 15., MUTED, *line);
         }
     }

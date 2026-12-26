@@ -24,7 +24,7 @@ impl Link {
 
     pub fn join(&self, ticket: String) -> String {
         encode(Request::Join {
-            version: VERSION,
+            version: protocol::JOIN_VERSION,
             ticket,
         })
     }

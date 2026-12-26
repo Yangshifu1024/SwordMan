@@ -63,9 +63,11 @@ pub(super) static SCHOOL: SchoolDef = SchoolDef {
     growth: Growth {
         life: LIFE,
         life_per_level: 12,
+        life_quadratic: 1,
         life_divisor: 4,
         attack_divisor: 1,
-        defense_per_ten: 10,
+        defense_divisor: 10,
+        defense_growth: 10,
         attack: 20,
         attack_per_level: 2,
         attack_per_enhancement: 2,

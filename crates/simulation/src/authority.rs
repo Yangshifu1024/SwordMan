@@ -179,6 +179,7 @@ impl Realm {
         }
         let school = match saved.school.as_str() {
             "Swordsman" => crate::character::School::Swordsman,
+            "Umbrella" => crate::character::School::Umbrella,
             "Archer" => crate::character::School::Archer,
             _ => return Err(io::Error::other("unknown school")),
         };
@@ -581,6 +582,7 @@ impl Realm {
             let saved = Save {
                 school: match record.profile.school {
                     crate::character::School::Archer => "Archer",
+                    crate::character::School::Umbrella => "Umbrella",
                     crate::character::School::Swordsman => "Swordsman",
                 }
                 .into(),
@@ -666,10 +668,11 @@ impl Realm {
                 let index = player.social.flights.len() as u16;
                 player.social.flights.push(pic.anchor);
                 if !pic.extras.is_empty() {
-                    player
-                        .social
-                        .salvos
-                        .push(crate::archery::Salvo(index, pic.dist_cm, pic.extras));
+                    player.social.salvos.push(crate::archery::Salvo(
+                        index,
+                        pic.dist_cm,
+                        pic.extras,
+                    ));
                 }
             }
             player.social.ack_tick = player.accepted_at;

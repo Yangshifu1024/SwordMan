@@ -241,7 +241,7 @@ fn interact(
         return;
     }
     if !composing && state.quit_from.is_none() && state.mode != Mode::Rename {
-        use crate::character::{CharacterId, School};
+        use crate::character::CharacterId;
         if input.keys.just_pressed(KeyCode::F2) {
             let slot = CharacterId(3 - session.slot().0);
             session.select_slot(slot);
@@ -251,12 +251,14 @@ fn interact(
             state.error = None;
         } else if state.mode == Mode::First
             && input.keys.just_pressed(KeyCode::F3)
-            && crate::character::archer_creation()
+            && crate::character::creation_schools().len() > 1
         {
-            let school = match session.slot().1 {
-                School::Archer => School::Swordsman,
-                School::Swordsman => School::Archer,
-            };
+            let choices = crate::character::creation_schools();
+            let i = choices
+                .iter()
+                .position(|s| *s == session.slot().1)
+                .unwrap_or(0);
+            let school = choices[(i + 1) % choices.len()];
             session.select_school(school);
         }
     }

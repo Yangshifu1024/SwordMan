@@ -420,6 +420,10 @@ fn archer_every_gate_matches_and_drops_in_flight_arrows() {
     compare_gates(crate::character::School::Archer);
 }
 
+#[test]
+fn umbrella_gate_cleanup() {
+    compare_gates(crate::character::School::Umbrella);
+}
 fn compare_gates(school: crate::character::School) {
     use crate::input::{Actions, PlayerCommand, Travel};
     let mut local = crate::tests::simulation();
@@ -479,6 +483,9 @@ fn compare_gates(school: crate::character::School) {
                 ..default()
             };
             let mut a = a;
+            if school == crate::character::School::Umbrella {
+                a.slots[1].pressed = tick == 12;
+            }
             if school == crate::character::School::Archer {
                 a.slots[0].pressed = tick == 17;
                 a.slots[0].held = tick == 17;
@@ -510,6 +517,7 @@ fn compare_gates(school: crate::character::School) {
                 assert_eq!(v.scene, expected);
                 assert_eq!(profile.school, school);
                 if tick >= 27 {
+                    assert!(h.combat.rain.as_ref().is_none_or(|r| r.flight.is_none()));
                     assert!(
                         local
                             .world()
@@ -1040,5 +1048,93 @@ fn archer_mixed_party_receives_one_kill_even_after_reentry() {
     let restored = next_all(&mut r);
     for (a, b) in frames.iter().zip(restored) {
         assert_eq!((a.saved.xp, a.saved.gold), (b.saved.xp, b.saved.gold));
+    }
+}
+
+#[test]
+fn umbrella_two_views_share_damage_and_return() {
+    let mut realm = party();
+    realm
+        .join(
+            1,
+            2,
+            "听雨".into(),
+            Save {
+                school: "Umbrella".into(),
+                profile: String::new(),
+                level: 1,
+                xp: 0,
+                gold: 0,
+            },
+        )
+        .unwrap();
+    for id in [1, 2] {
+        field(&mut realm, id);
+    }
+    let entity = realm.players[&1].entity;
+    let world = realm.app.world_mut();
+    let mut h = world.get_mut::<Hero>(entity).unwrap();
+    h.combat.face = Vec2::X;
+    let origin = h.feet(1.);
+    {
+        let mut arenas = world.resource_mut::<Arenas>();
+        let a = arenas.get_mut(FIELD);
+        a.wild = None;
+        a.mobs = [3.9, 4.6, 5.3]
+            .into_iter()
+            .map(|x| Demon::new(origin.x + x, origin.z, 500, 250))
+            .collect();
+    }
+    let mut views = [String::new(), String::new()];
+    let mut phases = [false; 3];
+    let mut hits = Vec::new();
+    for t in 0..120 {
+        let frames = realm
+            .step(if t == 0 {
+                vec![charge(1, false)]
+            } else {
+                vec![]
+            })
+            .unwrap();
+        let h = realm.app.world().get::<Hero>(entity).unwrap();
+        if !h.combat.damage_log.is_empty() {
+            hits.push((t, h.combat.damage_log.len()));
+        }
+        if frames.len() != 2 {
+            continue;
+        }
+        let a = snapshot(&frames[0]);
+        let b = snapshot(&frames[1]);
+        assert_eq!(a[5], b[5]);
+        let local = &a[2]["combat"]["rain"]["flight"];
+        assert_eq!(local, &b[4][0][2]["combat"]["rain"]["flight"]);
+        if let Some(age) = local["age"].as_u64() {
+            phases[if age < 22 {
+                0
+            } else if age < 94 {
+                1
+            } else {
+                2
+            }] = true;
+        }
+        if t > 106 {
+            assert!(local.is_null());
+        }
+        for (v, f) in views.iter_mut().zip(frames) {
+            v.push_str(&f.data);
+            v.push('\n');
+        }
+    }
+    assert_eq!(phases, [true; 3]);
+    assert_eq!(&hits[..4], &[(22, 3), (40, 3), (58, 3), (76, 3)]);
+    assert_eq!(hits.iter().map(|h| h.1).sum::<usize>(), 15);
+    if let Some(folder) = std::env::var_os("SWORDMAN_RECORD_UMBRELLA") {
+        for (i, v) in views.iter().enumerate() {
+            std::fs::write(
+                std::path::Path::new(&folder).join(format!("umbrella-{i}.jsonl")),
+                v,
+            )
+            .unwrap();
+        }
     }
 }

@@ -1,14 +1,10 @@
 //! Native account controls overlay the original game until the first server frame.
 use crate::character::School;
+use crate::character::creation_schools as classes;
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
 use online::Link;
-const CLASSES: &[School] = &[School::Swordsman, School::Archer];
 fn class_count() -> usize {
-    if crate::character::archer_creation() {
-        CLASSES.len()
-    } else {
-        1
-    }
+    classes().len()
 }
 mod lobby;
 use serde_json::{Value, json};
@@ -774,7 +770,7 @@ impl Panel {
                         Step::Password | Step::Repeat => self.submit_auth(),
                         Step::Create(slot) => match game_core::validate_name(&self.name) {
                             Ok(name) => {
-                                self.send(Command::Create(slot, name, CLASSES[self.class_index]))
+                                self.send(Command::Create(slot, name, classes()[self.class_index]))
                             }
                             Err(why) => self.notice = why,
                         },

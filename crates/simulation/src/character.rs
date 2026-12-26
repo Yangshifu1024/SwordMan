@@ -4,6 +4,7 @@ mod definition;
 mod swordsman;
 #[cfg(test)]
 mod tests;
+mod umbrella;
 use crate::{combat::Strike, input::InputCursor, movement::Hero, town::Visit};
 use bevy::prelude::*;
 pub(crate) use definition::{Range, Technique};
@@ -34,12 +35,14 @@ pub enum School {
     #[default]
     Swordsman,
     Archer,
+    Umbrella,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Weapon {
     Daybreak(WeaponId),
     Moonchaser(WeaponId),
+    Raincaller(WeaponId),
 }
 
 #[derive(Component, Debug, PartialEq, Eq)]
@@ -112,4 +115,18 @@ impl Character {
 #[cfg(not(headless))]
 pub fn archer_creation() -> bool {
     game_core::archer_creation_enabled(std::env::var("SWORDMAN_ARCHER").as_deref().ok())
+}
+
+#[cfg(not(headless))]
+pub fn creation_schools() -> &'static [School] {
+    use School::*;
+    match (
+        archer_creation(),
+        game_core::umbrella_creation_enabled(std::env::var("SWORDMAN_UMBRELLA").as_deref().ok()),
+    ) {
+        (true, true) => &[Swordsman, Archer, Umbrella],
+        (false, true) => &[Swordsman, Umbrella],
+        (true, false) => &[Swordsman, Archer],
+        _ => &[Swordsman],
+    }
 }

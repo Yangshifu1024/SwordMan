@@ -58,7 +58,10 @@ impl Store for FileStore {
         };
         let file: Envelope<serde_json::Value> =
             serde_json::from_slice(&bytes).map_err(|_| "角色存档格式损坏")?;
-        if file.version > VERSION && !(file.version == 3 && file.data["school"] == "Archer") {
+        if file.version > VERSION
+            && !(file.version == 4 && file.data["school"] == "Umbrella")
+            && !(file.version == 3 && file.data["school"] == "Archer")
+        {
             return Err("角色存档版本较新，请更新游戏".into());
         }
         // The v0 profile may omit the name and school. Only Profile supplies
@@ -66,7 +69,9 @@ impl Store for FileStore {
         if file.revision == 0 || file.data.get("id").is_none() {
             return Err("角色存档缺少有效的版本或身份".into());
         }
-        if file.version < 3 && file.data["school"] == "Archer" {
+        if file.version < 4 && file.data["school"] == "Umbrella"
+            || file.version < 3 && file.data["school"] == "Archer"
+        {
             return Err("存档版本与职业不符".into());
         }
         let missing_inn = file.data.get("inn").is_none();
@@ -98,7 +103,9 @@ impl Store for FileStore {
         }
         let revision = current.checked_add(1).ok_or("角色存档修订号已达上限")?;
         let bytes = serde_json::to_vec_pretty(&Envelope {
-            version: if data.school == crate::character::School::Archer {
+            version: if data.school == crate::character::School::Umbrella {
+                4
+            } else if data.school == crate::character::School::Archer {
                 3
             } else {
                 VERSION

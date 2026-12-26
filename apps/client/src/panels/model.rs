@@ -231,12 +231,12 @@ fn bow_preview(
     parts: Query<(Has<Plinth>, Has<BowPreview>, Has<HiddenForBow>)>,
     mut assets: ResMut<Assets<Mesh>>,
     mut paints: ResMut<Assets<StandardMaterial>>,
-    mut cache: Local<Option<(u16, u8, bool)>>,
+    mut cache: Local<Option<(u16, u8, bool, crate::character::School)>>,
 ) {
     let (p, bag) = *local;
-    let bow = p.school == crate::character::School::Archer;
+    let bow = p.school != crate::character::School::Swordsman;
     let tassel = bag.unlocked.contains(&crate::inventory::Product::Tassel);
-    let key = (p.look(), p.glow(), tassel);
+    let key = (p.look(), p.glow(), tassel, p.school);
     let (id, children) = *root;
     let mut ready = false;
     for child in children.iter() {
