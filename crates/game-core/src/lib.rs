@@ -29,6 +29,8 @@ pub struct Actions {
     pub jump: bool,
     pub medicine: bool,
     pub slots: [SlotInput; 3],
+    pub released: u8,
+    pub cancel: bool,
     pub travel: Option<Travel>,
 }
 

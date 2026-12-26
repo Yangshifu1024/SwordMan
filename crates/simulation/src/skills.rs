@@ -42,6 +42,9 @@ impl Strike {
             Light | Return | Rising | Air1 | Air2 | Air3 => Technique::Chain,
             Heavy | Plunge => Technique::Cleave,
             Dash => Technique::Rush,
+            Volley | SkyVolley => Technique::Volley,
+            Pierce | SkyPierce => Technique::Pierce,
+            Retreat | SkyRetreat => Technique::Retreat,
         }
     }
 
@@ -77,6 +80,15 @@ impl Strike {
     pub(crate) fn resolve(self, tier: usize, stats: Stats) -> Skill {
         let grade = self.technique().definition().grades[tier];
         let (degrees, reach, distance) = match grade.range {
+            Range::Arrow { reach, retreat } => (
+                grade.degrees,
+                if retreat > 0. {
+                    reach
+                } else {
+                    reach * stats.reach
+                },
+                retreat * stats.dash,
+            ),
             Range::Combo { multiplier } => (
                 grade.degrees,
                 self.data().reach * multiplier * stats.reach,
@@ -187,8 +199,19 @@ impl Stats {
             Strike::Plunge => self.wave,
             _ => 1.,
         };
+        self.scaled_damage(kind.data().damage as f32, armor, chain, skill, bonus, crit)
+    }
+    pub(crate) fn scaled_damage(
+        self,
+        base: f32,
+        armor: i32,
+        chain: u16,
+        skill: f32,
+        bonus: f32,
+        crit: bool,
+    ) -> i32 {
         let defense = armor.max(0) as f32 * (1. - self.penetration);
-        let raw = kind.data().damage as f32 * self.attack as f32 / 20.;
+        let raw = base * self.attack as f32 / 20.;
         let scale =
             self.chain_multiplier(chain) * skill * bonus * if crit { self.crit_damage } else { 1. };
         (raw * scale * 100. / (100. + defense)).round().max(1.) as i32

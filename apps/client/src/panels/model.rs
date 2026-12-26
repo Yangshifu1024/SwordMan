@@ -31,7 +31,7 @@ pub(crate) struct PreviewPart;
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(PostStartup, setup)
-        .add_systems(Update, display);
+        .add_systems(Update, (display, bow_preview));
 }
 
 pub(super) fn target() -> Image {
@@ -99,7 +99,12 @@ fn setup(
         Transform::default(),
     ))
     .observe(bind)
-    .with_child((STAGE, Mesh3d(meshes.add(plinth())), MeshMaterial3d(matte)));
+    .with_child((
+        Plinth,
+        STAGE,
+        Mesh3d(meshes.add(plinth())),
+        MeshMaterial3d(matte),
+    ));
 }
 
 // A shallow pool of turquoise light behind the silhouette. Vertex colour
@@ -210,5 +215,59 @@ fn display(
         && let Projection::Orthographic(lens) = &mut *projection
     {
         lens.scale = height;
+    }
+}
+
+#[derive(Component)]
+struct Plinth;
+#[derive(Component)]
+struct BowPreview;
+#[derive(Component)]
+struct HiddenForBow;
+fn bow_preview(
+    mut cmd: Commands,
+    root: Single<(Entity, &Children), With<DisplayModel>>,
+    local: Single<(&Progress, &crate::inventory::Bag), With<LocalPlayer>>,
+    parts: Query<(Has<Plinth>, Has<BowPreview>, Has<HiddenForBow>)>,
+    mut assets: ResMut<Assets<Mesh>>,
+    mut paints: ResMut<Assets<StandardMaterial>>,
+    mut cache: Local<Option<(u16, u8, bool)>>,
+) {
+    let (p, bag) = *local;
+    let bow = p.school == crate::character::School::Archer;
+    let tassel = bag.unlocked.contains(&crate::inventory::Product::Tassel);
+    let key = (p.look(), p.glow(), tassel);
+    let (id, children) = *root;
+    let mut ready = false;
+    for child in children.iter() {
+        let Ok((stand, model, hidden)) = parts.get(child) else {
+            continue;
+        };
+        if model {
+            if !bow || *cache != Some(key) {
+                cmd.entity(child).despawn();
+            } else {
+                ready = true;
+            }
+        } else if !stand && bow && !hidden {
+            cmd.entity(child).insert((HiddenForBow, Visibility::Hidden));
+        } else if !bow && hidden {
+            cmd.entity(child)
+                .remove::<HiddenForBow>()
+                .insert(Visibility::Inherited);
+        }
+    }
+    if bow && !ready {
+        *cache = Some(key);
+        cmd.spawn((
+            BowPreview,
+            STAGE,
+            ChildOf(id),
+            Mesh3d(assets.add(crate::longbow::body(&default(), p, tassel))),
+            MeshMaterial3d(paints.add(StandardMaterial {
+                cull_mode: None,
+                ..default()
+            })),
+        ));
     }
 }

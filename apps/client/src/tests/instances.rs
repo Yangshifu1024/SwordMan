@@ -173,3 +173,286 @@ fn a_new_player_can_restart_an_empty_court_after_its_last_visitor_left() {
     assert!(!app.world().get::<town::Visit>(other).unwrap().in_town());
     assert!(arena_for(&app, other).mobs.is_empty());
 }
+
+fn bow_world() -> App {
+    use crate::{character::School, progression::Progress};
+    let mut app = world();
+    let e = local_entity(&app);
+    let school = School::Archer;
+    app.world_mut().entity_mut(e).insert((
+        Character::new(school, CharacterId(1), "逐月", WeaponId(1)),
+        Progress {
+            school,
+            ..default()
+        },
+        Hero::default(),
+    ));
+    arena_mut(&mut app).mobs = vec![Demon::new(5., 0., 100, 240)];
+    app
+}
+
+#[test]
+fn archer_local_travel_agrees_with_realm_and_walls_block() {
+    use avian3d::prelude::{Collider, RigidBody};
+    for blocked in [false, true] {
+        let mut app = bow_world();
+        if blocked {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.1, 3., 4.),
+                Transform::from_xyz(2., 1., 0.),
+            ));
+        }
+        let mut hit = None;
+        for t in 0..24 {
+            advance(&mut app, 1, if t == 0 { &[KeyJ] } else { &[] });
+            if t == 5 {
+                assert_eq!(arena_mut(&mut app).arrows.len(), 1);
+            }
+            if mobs(&app)[0].hp < 100 {
+                hit.get_or_insert((t, mobs(&app)[0].hp));
+            }
+        }
+        assert_eq!(hit, if blocked { None } else { Some((15, 85)) });
+        assert!(arena_mut(&mut app).arrows.is_empty());
+    }
+}
+
+#[test]
+fn archer_overlap_priority_and_vacating_clear_old_flights() {
+    let mut app = bow_world();
+    let arena = arena_mut(&mut app);
+    arena.mobs.push(Demon::new(5., 0., 100, 240));
+    arena.mobs.reverse();
+    advance(&mut app, 6, &[KeyJ]);
+    let target = hero(&app).combat.bow.as_ref().unwrap().target;
+    assert_eq!(target, Some(mobs(&app)[1].id()));
+    advance(&mut app, 1, &[Tab]);
+    assert!(visit(&app).in_town());
+    advance(&mut app, 1, &[KeyE]);
+    assert!(arena_mut(&mut app).arrows.is_empty());
+}
+
+#[test]
+fn archer_release_curve_and_automatic_shot() {
+    for (t, base) in [
+        (0, 14.),
+        (8, 14.),
+        (22, 26.5),
+        (35, 38.10714),
+        (36, 39.),
+        (60, 39.),
+    ] {
+        let mut app = bow_world();
+        arena_mut(&mut app).mobs.clear();
+        if t == 0 {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyK);
+            keys.release(KeyK);
+            app.update();
+            advance(&mut app, 7, &[]);
+        } else {
+            advance(&mut app, t, &[KeyK]);
+        }
+        assert!(arena_mut(&mut app).arrows.is_empty());
+        advance(&mut app, 1, if t == 60 { &[KeyK] } else { &[] });
+        let a = &arena_mut(&mut app).arrows[0];
+        assert!((a.base - base).abs() < 0.001, "release {t}");
+        assert_eq!(a.draw.full, t >= 36);
+        if t == 60 {
+            let shot = a.start;
+            advance(&mut app, 75, &[KeyK]);
+            assert_eq!(hero(&app).combat.bow.as_ref().unwrap().last_shot, shot);
+        }
+    }
+}
+#[test]
+fn archer_pierce_uses_contact_order_and_wall_priority() {
+    use avian3d::prelude::{Collider, RigidBody};
+    for wall in [false, true] {
+        let mut app = bow_world();
+        arena_mut(&mut app).mobs = (3..=6)
+            .rev()
+            .map(|x| Demon::new(x as f32, 0., 100, 240))
+            .collect();
+        if wall {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.1, 4., 3.),
+                Transform::from_xyz(3.35, 1., 0.),
+            ));
+        }
+        advance(&mut app, 36, &[KeyK]);
+        advance(&mut app, 21, &[]);
+        let lives = mobs(&app).iter().map(|m| m.hp).collect::<Vec<_>>();
+        assert_eq!(
+            lives,
+            if wall {
+                [100, 100, 100, 51]
+            } else {
+                [100, 71, 61, 51]
+            }
+        );
+    }
+}
+
+#[test]
+fn archer_volley_timing_and_air_limits() {
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs.clear();
+    let mut shots = vec![];
+    for t in 0..50 {
+        advance(&mut app, 1, &[KeyJ]);
+        let c = &hero(&app).combat;
+        if c.bow.as_ref().unwrap().last_shot == c.tick {
+            shots.push(t);
+        }
+    }
+    assert_eq!(shots, [5, 17, 29, 49]);
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs.clear();
+    let mut shots = 0;
+    for t in 0..54 {
+        advance(
+            &mut app,
+            1,
+            if t == 0 || t == 23 {
+                &[Space, KeyJ]
+            } else {
+                &[KeyJ]
+            },
+        );
+        let c = &hero(&app).combat;
+        if c.bow.as_ref().unwrap().last_shot == c.tick {
+            shots += 1;
+        }
+    }
+    assert_eq!(shots, 3);
+}
+#[test]
+fn archer_retreat_cancels_draw_stops_at_walls_and_mobs() {
+    use avian3d::prelude::{Collider, RigidBody};
+    for mode in 0..3 {
+        let mut app = bow_world();
+        if mode == 1 {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.1, 4., 4.),
+                Transform::from_xyz(-1.6, 1., 0.),
+            ));
+        }
+        if mode == 2 {
+            arena_mut(&mut app)
+                .mobs
+                .push(Demon::new(-1.6, 0., 100, 240));
+        }
+        advance(&mut app, 20, &[KeyK]);
+        advance(&mut app, 1, &[KeyL]);
+        advance(&mut app, 3, &[]);
+        assert_eq!(arena_mut(&mut app).arrows.len(), 1);
+        assert_eq!(arena_mut(&mut app).arrows[0].draw.kind.slot(), 2);
+        advance(&mut app, 16, &[]);
+        let x = hero(&app).feet(1.).x;
+        if mode == 0 {
+            assert!((x + 2.4).abs() < 0.02, "{x}");
+        } else {
+            assert!((-1.55..-0.5).contains(&x), "{mode} {x}");
+        }
+        assert_eq!(mobs(&app)[0].hp, 87);
+    }
+}
+
+#[test]
+fn archer_midair_retreat_and_flip_do_not_refresh_the_bow() {
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs.clear();
+    advance(&mut app, 1, &[Space, KeyL]);
+    advance(&mut app, 20, &[]);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 11, &[]);
+    assert!(!hero(&app).grounded);
+    let last = hero(&app).combat.bow.as_ref().unwrap().last_shot;
+    assert!(last > 0);
+    advance(&mut app, 1, &[KeyL]);
+    advance(&mut app, 5, &[]);
+    assert_eq!(hero(&app).combat.bow.as_ref().unwrap().last_shot, last);
+    advance(&mut app, 4, &[KeyK]);
+    assert!(hero(&app).combat.busy());
+    advance(&mut app, 1, &[KeyK, Space]);
+    advance(&mut app, 12, &[]);
+    assert!(!hero(&app).combat.busy());
+    assert_eq!(hero(&app).combat.bow.as_ref().unwrap().last_shot, last);
+}
+
+#[test]
+fn archer_stays_locked_while_strafing_and_never_retargets_a_lost_draw() {
+    let mut app = bow_world();
+    advance(&mut app, 3, &[KeyK]);
+    let id = mobs(&app)[0].id();
+    advance(&mut app, 10, &[KeyK, KeyS]);
+    let bow = hero(&app).combat.bow.as_ref().unwrap();
+    assert_eq!(bow.target, Some(id));
+    let dir = bow.direction;
+    arena_mut(&mut app).mobs = vec![Demon::new(4., 1., 100, 240)];
+    advance(&mut app, 4, &[KeyK, KeyS]);
+    let b = hero(&app).combat.bow.as_ref().unwrap();
+    assert_eq!(b.target, None);
+    assert_eq!(b.direction, dir);
+}
+#[test]
+fn archer_sweep_handles_93_mobs_and_never_credits_overkill() {
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs = (0..93).map(|_| Demon::new(5., 0., 2, 240)).collect();
+    advance(&mut app, 36, &[KeyK]);
+    advance(&mut app, 8, &[]);
+    assert_eq!(mobs(&app).iter().filter(|m| m.hp == 0).count(), 3);
+    assert_eq!(hero(&app).combat.chain, 3);
+    assert_eq!(hero(&app).combat.stop, 0);
+    assert_eq!(hero(&app).combat.hang, 0);
+}
+
+#[test]
+fn archer_peak_all_three_forms_have_distinct_finite_release_meshes() {
+    use crate::progression::Progress;
+    use bevy::mesh::VertexAttributeValues;
+    let mut counts = std::collections::HashSet::new();
+    for (key, windup) in [(KeyJ, 5), (KeyK, 38), (KeyL, 3)] {
+        let mut app = bow_world();
+        arena_mut(&mut app).mobs.clear();
+        let actor = local_entity(&app);
+        let p = Progress {
+            school: crate::character::School::Archer,
+            level: 200,
+            enhancement: 100,
+            ..default()
+        };
+        app.world_mut().entity_mut(actor).insert(p.clone());
+        advance(&mut app, windup, &[key]);
+        let draw = hero(&app).combat.bow.as_ref().unwrap().draw.unwrap();
+        assert_eq!(draw.tier, 6);
+        assert!(!draw.fired);
+        assert_eq!(draw.full, key == KeyK);
+        for frame in 0..=7 {
+            if frame > 0 {
+                advance(&mut app, 1, &[]);
+            }
+            let actor = hero(&app);
+            let mesh = crate::longbow::body(actor, &p, true);
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!()
+            };
+            assert!(
+                points
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() < 3.5)
+            );
+            if frame == 2 {
+                assert!(counts.insert(points.len()));
+            }
+        }
+        assert_eq!(arena_mut(&mut app).arrows.len(), 1);
+    }
+}

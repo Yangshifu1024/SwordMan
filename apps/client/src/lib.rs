@@ -14,7 +14,7 @@ pub struct Link {
 }
 
 fn encode(request: Request) -> String {
-    serde_json::to_string(&request).expect("v1 requests contain only JSON primitives")
+    serde_json::to_string(&request).expect("v2 requests contain only JSON primitives")
 }
 
 impl Link {
@@ -87,6 +87,9 @@ impl Link {
             Reply::Error {
                 code: protocol::ErrorCode::Unavailable,
             } => return Err("角色服务暂不可用，请稍后重试。".into()),
+            Reply::Error {
+                code: protocol::ErrorCode::Version,
+            } => return Err("客户端与江湖版本不匹配，请更新游戏后重试。".into()),
             Reply::Error { code } => return Err(format!("服务器拒绝请求（{code:?}）")),
             _ => return Err("会话或协议版本不匹配".into()),
         }
@@ -97,7 +100,7 @@ impl Link {
 #[test]
 fn only_one_character_can_bind_to_a_connection() {
     let mut link = Link::new();
-    let welcome = r#"{"kind":"Welcome","version":1,"epoch":8,"actor":"12"}"#;
+    let welcome = r#"{"kind":"Welcome","version":2,"epoch":8,"actor":"12"}"#;
     assert!(link.receive(r#"{"kind":"Pong","nonce":1}"#).is_err());
     link.receive(welcome).unwrap();
     assert_eq!(link.actor(), "12");
@@ -109,7 +112,7 @@ fn only_one_character_can_bind_to_a_connection() {
 #[test]
 fn json_and_binary_frames_propagate_tick_and_ack_and_ignore_stale_ticks() {
     let mut link = Link::new();
-    link.receive(r#"{"kind":"Welcome","version":1,"epoch":4,"actor":"9"}"#)
+    link.receive(r#"{"kind":"Welcome","version":2,"epoch":4,"actor":"9"}"#)
         .unwrap();
     let frame = |tick: u64, ack: u32, data: &str| {
         serde_json::to_string(&Reply::Frame {
@@ -135,6 +138,7 @@ fn json_and_binary_frames_propagate_tick_and_ack_and_ignore_stale_ticks() {
         tick: 12,
         ack: 17,
         saved: protocol::world::Save {
+            school: "Swordsman".into(),
             profile: String::new(),
             level: 1,
             xp: 0,

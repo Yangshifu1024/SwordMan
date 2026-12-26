@@ -240,7 +240,8 @@ fn bind(
             continue;
         };
         crate::outfit::bind(&mut cmd, id, name.as_str());
-        if other.is_none() && name.as_str() == crate::character::School::Swordsman.definition().grip
+        if other.is_none()
+            && name.as_str() == crate::character::School::Swordsman.definition().mount.grip
         {
             cmd.entity(id).insert(crate::feedback::Grip);
         }
@@ -317,7 +318,11 @@ fn pose(
         let mut next = *model;
         next.translation = hero.display_feet(alpha);
         // A slight side-on guard keeps the blade visible when running along the view axis.
-        let guard_angle = 0.36 * hero.yaw.sin().powi(6);
+        let guard_angle = if progress.school == crate::character::School::Archer {
+            0.
+        } else {
+            0.36 * hero.yaw.sin().powi(6)
+        };
         let flip = hero.flip_at(alpha);
         let attack = hero.visible_swing();
         let dir = hero.combat.face;

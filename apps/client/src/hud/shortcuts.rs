@@ -63,6 +63,8 @@ impl Shortcut {
 #[derive(Component)]
 pub(super) struct Row;
 #[derive(Component)]
+pub(super) struct Prompt;
+#[derive(Component)]
 pub(super) struct Caption(Shortcut);
 #[derive(Component)]
 pub(super) struct Binding(Shortcut);
@@ -77,7 +79,7 @@ pub(super) fn spawn(ui: &mut ChildSpawnerCommands, ink: &Ink, images: &mut Asset
             FocusPolicy::Pass,
         )
     };
-    ui.spawn((Row, bar::framed_row())).with_children(|ui| {
+    ui.spawn((Row, bar::nav_frame())).with_children(|ui| {
         for action in BUTTONS {
             ui.spawn((
                 action,
@@ -86,15 +88,12 @@ pub(super) fn spawn(ui: &mut ChildSpawnerCommands, ink: &Ink, images: &mut Asset
             ))
             .with_children(|ui| {
                 ui.spawn((
-                    bar::slot_icon(images.add(icons::shortcut(action))),
+                    bar::slot_icon(images.add(icons::shortcut(action)), 24),
                     FocusPolicy::Pass,
                 ))
                 .with_child((bar::icon_frame(), FocusPolicy::Pass));
-                ui.spawn((bar::slot_labels(), FocusPolicy::Pass))
-                    .with_children(|ui| {
-                        ui.spawn((Binding(action), text(13., GOLD)));
-                        ui.spawn((Caption(action), text(14., PAPER)));
-                    });
+                ui.spawn((Caption(action), text(14., PAPER)));
+                ui.spawn((Binding(action), text(12., GOLD)));
             });
         }
     });
@@ -111,12 +110,13 @@ pub(super) fn sync(
 ) {
     let (v, h, bag) = *local;
     // Collapse the entire frame on the atlas, including its padding.
-    let display = if v.map { Display::None } else { Display::Flex };
+    let hidden = v.map || settings.hud == crate::settings::HudMode::Focus;
+    let display = if hidden { Display::None } else { Display::Flex };
     if row.display != display {
         row.display = display;
     }
     for (&action, mut node) in &mut buttons {
-        let visible = !v.map && action.title(v, h, travel.is_tour()).is_some();
+        let visible = !hidden && action.title(v, h, travel.is_tour()).is_some();
         let display = if visible {
             Display::Flex
         } else {
@@ -152,7 +152,7 @@ pub(super) fn sync(
             label.0 = action
                 .binding()
                 .map_or_else(|| "Esc".into(), |i| settings.key_label(i));
-            // Keep long modifier names inside the two-line caption.
+            // Fit long modifier names beside the caption.
             let units: f32 = label
                 .chars()
                 .map(|c| if c.is_ascii() { 0.65 } else { 1. })
@@ -171,24 +171,68 @@ type ButtonHit<'a> = (
     &'a mut BorderColor,
 );
 
+type Prompts<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Text,
+        &'static RelativeCursorPosition,
+        &'static mut BorderColor,
+    ),
+    (With<Prompt>, Without<Shortcut>),
+>;
+
 pub(super) fn pointer(
     (window, mouse): (Single<&Window>, Res<ButtonInput<MouseButton>>),
-    settings: Res<crate::settings::Settings>,
-    mut controls: ResMut<Controls>,
+    (settings, mut controls): (Res<crate::settings::Settings>, ResMut<Controls>),
     mut buttons: Query<ButtonHit>,
+    mut prompts: Prompts,
     actions: Query<(&super::Slot, &RelativeCursorPosition)>,
     local: Single<(&Visit, &Hero), With<LocalPlayer>>,
-    (panels, menu): (Res<crate::panels::Panels>, Res<crate::settings::Menu>),
+    (panels, menu, hall): (
+        Res<crate::panels::Panels>,
+        Res<crate::settings::Menu>,
+        Option<Res<crate::multiplayer::hall::Hall>>,
+    ),
 ) {
-    let enabled = window.focused && !menu.blocks_game() && !panels.blocks();
+    let enabled = window.focused
+        && !menu.blocks_game()
+        && !panels.blocks()
+        && !hall.is_some_and(|h| h.captures_input());
     let (visit, hero) = *local;
+    controls.edit_binding = None;
+    if enabled && !visit.map && mouse.just_pressed(MouseButton::Right) {
+        controls.edit_binding = actions
+            .iter()
+            .find_map(|(slot, cursor)| cursor.cursor_over.then(|| bar::BINDINGS[slot.0]));
+    }
+    if !enabled || visit.map || !mouse.pressed(MouseButton::Left) {
+        controls.held_slot = None;
+    }
     if enabled && !visit.map && mouse.just_pressed(MouseButton::Left) {
         for (slot, cursor) in &actions {
             if cursor.cursor_over
                 && (slot.0 != bar::PICKUP || bar::can_pickup_or_practice(visit, hero))
             {
-                controls.shortcut = settings.bindings().nth(bar::BINDINGS[slot.0]);
+                if slot.0 < 3 {
+                    controls.held_slot = Some(slot.0);
+                } else {
+                    controls.shortcut = settings.bindings().nth(bar::BINDINGS[slot.0]);
+                }
             }
+        }
+    }
+    for (text, cursor, mut edge) in &mut prompts {
+        // Only the leading, displayed binding is actionable. Do not make
+        // encounter warnings, combat results or general notes clickable.
+        let binding = 10;
+        let over = enabled
+            && cursor.cursor_over
+            && !visit.map
+            && text.starts_with(&format!("{} ", settings.key_label(binding)));
+        edge.set_if_neq(BorderColor::all(if over { JADE } else { GOLD }));
+        if over && mouse.just_pressed(MouseButton::Left) {
+            controls.shortcut = settings.bindings().nth(binding);
         }
     }
     for (&action, node, cursor, mut edge) in &mut buttons {
@@ -200,6 +244,9 @@ pub(super) fn pointer(
                     .and_then(|i| settings.bindings().nth(i))
                     .unwrap_or(KeyCode::Escape),
             );
+        }
+        if over && mouse.just_pressed(MouseButton::Right) {
+            controls.edit_binding = action.binding();
         }
         let held = over && mouse.pressed(MouseButton::Left);
         edge.set_if_neq(BorderColor::all(if held {
@@ -356,6 +403,26 @@ fn pickup_and_recall_clicks_follow_their_action_bar_bindings() {
         app.update();
         app.world_mut().resource_mut::<Controls>().shortcut.take()
     };
+    assert_eq!(click(&mut app, 1), None);
+    assert_eq!(app.world().resource::<Controls>().held_slot, Some(1));
+    app.world_mut()
+        .get_mut::<RelativeCursorPosition>(button)
+        .unwrap()
+        .cursor_over = false;
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    app.update();
+    assert_eq!(app.world().resource::<Controls>().held_slot, Some(1));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Left);
+    app.update();
+    assert_eq!(app.world().resource::<Controls>().held_slot, None);
+    app.world_mut()
+        .get_mut::<RelativeCursorPosition>(button)
+        .unwrap()
+        .cursor_over = true;
     assert_eq!(click(&mut app, bar::PICKUP), None);
     app.world_mut()
         .entity_mut(actor)

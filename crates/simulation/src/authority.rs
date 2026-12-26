@@ -1,7 +1,7 @@
 //! Server-only entry into the original Bevy schedules. No window, renderer,
 //! player profile store or keyboard. The authenticated host owns the clock.
 use crate::{
-    character::{Character, CharacterId, WeaponId},
+    character::{Character, CharacterId},
     input::InputQueue,
     inventory::Bag,
     loot::Journal,
@@ -85,6 +85,17 @@ impl LineWorld {
     }
 }
 type Cell = (Scene, i32, i32);
+fn peer_view(hero: &Hero) -> std::borrow::Cow<'_, Hero> {
+    if let Some(b) = hero.combat.bow.as_ref() {
+        let mut peer = hero.clone();
+        peer.combat.bow = Some(Box::new(b.pose()));
+        peer.combat.cooldown = [0; 3];
+        std::borrow::Cow::Owned(peer)
+    } else {
+        std::borrow::Cow::Borrowed(hero)
+    }
+}
+
 fn cell(h: &Hero) -> (i32, i32) {
     let pos = h.feet(1.);
     ((pos.x / 48.).floor() as i32, (pos.z / 48.).floor() as i32)
@@ -166,16 +177,22 @@ impl Realm {
         {
             return Ok(());
         }
+        let school = match saved.school.as_str() {
+            "Swordsman" => crate::character::School::Swordsman,
+            "Archer" => crate::character::School::Archer,
+            _ => return Err(io::Error::other("unknown school")),
+        };
         let mut record = if saved.profile.is_empty() {
             let mut profile = Profile {
                 name: name.clone(),
-                id: CharacterId(id),
-                ..default()
+                ..Profile::fresh(CharacterId(id), school)
             };
-            profile.progress.level = saved.level as u16;
+            profile.progress.level = saved.level.try_into().map_err(io::Error::other)?;
             profile.progress.xp = saved.xp as u64;
             profile.bag.gold = saved.gold as u64;
-            profile.weapon = profile.school.starter(WeaponId(id));
+            profile.progress.validate().map_err(io::Error::other)?;
+            let life = profile.progress.stats().max_life;
+            profile.life = life;
             Record {
                 last_raid: 0,
                 profile,
@@ -183,7 +200,7 @@ impl Realm {
                 point: crate::town::SPAWN,
                 peace: 0,
                 line: 1,
-                life: crate::combat::LIFE,
+                life,
                 cooldown: default(),
                 height: None,
                 drops: vec![],
@@ -192,13 +209,26 @@ impl Realm {
             serde_json::from_str::<Record>(&saved.profile)?
         };
         let p = record.profile;
-        if p.id != CharacterId(id) || p.name != name || !record.point.is_finite() {
+        p.progress.validate().map_err(io::Error::other)?;
+        if p.school != school
+            || p.progress.school != school
+            || !school.accepts(p.weapon)
+            || !(0..=p.progress.stats().max_life).contains(&record.life)
+            || p.id != CharacterId(id)
+            || p.name != name
+            || !record.point.is_finite()
+        {
             return Err(io::Error::other("invalid saved character"));
         }
         let world = self.app.world_mut();
         if let Some(old) = self.players.remove(&id) {
             let scene = world.get::<Visit>(old.entity).unwrap().scene;
             self.reservations.insert(id, (scene, self.tick + 3600));
+            world
+                .resource_mut::<Arenas>()
+                .get_mut(scene)
+                .arrows
+                .retain(|a| a.owner.0 != id);
             world.despawn(old.entity);
         }
         let resume = self.reservations.remove(&id).is_some_and(|(room, until)| {
@@ -298,7 +328,7 @@ impl Realm {
                     | u64::from(intent.jump) << 24
                     | u64::from(intent.medicine) << 25
                     | u64::from(intent.travel.is_some()) << 26;
-                let pressed = intent.pressed != 0;
+                let pressed = intent.pressed != 0 || intent.released != 0 || intent.cancel;
                 if let Some(command) = player.binding.accept(intent) {
                     player.accepted_at = self.tick;
                     player.last = self.tick;
@@ -320,6 +350,11 @@ impl Realm {
                 if world.resource::<Arenas>().active_group(room) {
                     self.reservations.insert(actor, (room, self.tick + 3600));
                 }
+                world
+                    .resource_mut::<Arenas>()
+                    .get_mut(room)
+                    .arrows
+                    .retain(|a| a.owner.0 != actor);
                 world.despawn(player.entity);
                 self.players.remove(&actor);
             }
@@ -339,7 +374,13 @@ impl Realm {
         // retransmits (750 ms at 60 Hz) while still braking stalled clients.
         const STALE_INPUT_TICKS: u64 = 45;
         for p in self.players.values() {
-            if self.tick - p.last >= STALE_INPUT_TICKS {
+            if self.tick - p.last >= STALE_INPUT_TICKS
+                && self
+                    .app
+                    .world()
+                    .get::<crate::auto::Pilot>(p.entity)
+                    .is_none_or(|pilot| !pilot.enabled())
+            {
                 self.app
                     .world_mut()
                     .get_mut::<Hero>(p.entity)
@@ -427,7 +468,7 @@ impl Realm {
                 .push((
                     c.id,
                     &c.name,
-                    e.get::<Hero>().unwrap(),
+                    peer_view(e.get::<Hero>().unwrap()),
                     e.get::<Progress>().unwrap(),
                     e.get::<Bag>()
                         .unwrap()
@@ -452,15 +493,27 @@ impl Realm {
             }
             let mut audiences = BTreeMap::new();
             for player in group {
-                let (x, z) = cell(player.2);
+                let (x, z) = cell(&player.2);
                 let key = (scene, x, z);
                 if self.blocks.contains_key(&key) || !cadence && !due(&player.0.0) {
+                    continue;
+                }
+                // Only remote bodies are interpolated at 10 Hz in large
+                // crowds. Keep local corrections, projectiles and mobs at
+                // 20 Hz. A newly visible cell still needs an immediate base.
+                if group.len() >= 48
+                    && cadence
+                    && !self.force_frame
+                    && !tick.is_multiple_of(6)
+                    && let Some(block) = previous.get(&key)
+                {
+                    self.blocks.insert(key, block.clone());
                     continue;
                 }
                 let peers: Vec<_> = group
                     .iter()
                     .filter(|p| {
-                        let (i, j) = cell(p.2);
+                        let (i, j) = cell(&p.2);
                         x.abs_diff(i) <= 1 && z.abs_diff(j) <= 1
                     })
                     .collect();
@@ -526,6 +579,11 @@ impl Realm {
                 drops: log.drops.clone(),
             };
             let saved = Save {
+                school: match record.profile.school {
+                    crate::character::School::Archer => "Archer",
+                    crate::character::School::Swordsman => "Swordsman",
+                }
+                .into(),
                 profile: serde_json::to_string(&record)?,
                 level: p.level.into(),
                 xp: p.xp as i64,
@@ -593,6 +651,14 @@ impl Realm {
                 data.extend_from_slice(raw.as_bytes());
             }
             data.extend_from_slice(b"],");
+            let arena = world.resource::<Arenas>().get(scene);
+            player.social.flights = arena
+                .arrows
+                .iter()
+                .map(|a| a.picture())
+                .chain(arena.flashes.iter().map(|(a, _)| *a))
+                .filter(|f| f.near(feet))
+                .collect();
             player.social.ack_tick = player.accepted_at;
             serde_json::to_writer(&mut data, &player.social)?;
             data.push(b']');
@@ -793,6 +859,7 @@ impl TestAuthority {
                 epoch,
                 name.into(),
                 Save {
+                    school: "Swordsman".into(),
                     profile: String::new(),
                     level: 1,
                     xp: 0,
@@ -816,13 +883,7 @@ impl TestAuthority {
             .push(mob);
     }
     pub(crate) fn mob_hp(&self, scene: Scene, idx: usize) -> i32 {
-        self.0
-            .app
-            .world()
-            .resource::<Arenas>()
-            .get(scene)
-            .mobs[idx]
-            .hp
+        self.0.app.world().resource::<Arenas>().get(scene).mobs[idx].hp
     }
     pub(crate) fn hero_feet(&self, id: u64) -> Vec3 {
         let entity = self.0.players[&id].entity;

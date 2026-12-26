@@ -16,6 +16,7 @@ mod hud;
 mod isolation;
 mod loading;
 mod login;
+mod longbow;
 #[cfg(target_os = "macos")]
 mod metal_present;
 mod nameplates;
@@ -143,6 +144,7 @@ fn main() {
     let service = flag("--service-preview") || flag("--city-preview");
     let wardrobe = flag("--wardrobe-preview");
     let character = flag("--character-preview");
+    let ui_preview = cfg!(debug_assertions) && flag("--ui-preview") && !connected;
     let king = flag("--king-preview");
     let bestiary = flag("--bestiary-preview");
     let benchmark = flag("--field-profile");
@@ -161,7 +163,8 @@ fn main() {
         || profile
         || benchmark
         || wardrobe
-        || character;
+        || character
+        || ui_preview;
     let scripted = warm || demo || battle_demo || flag("--town-preview") || flag("--preview");
     let loading_preview = flag("--loading-preview");
     let login_preview = flag("--login-preview");
@@ -197,6 +200,39 @@ fn main() {
             login::install(&mut app);
         }
     }
+    longbow::install(&mut app);
+    if !connected && (practice || battle || battle_demo || character) && flag("--archer") {
+        use character::{Character, LocalPlayer, School, WeaponId};
+        let e = app.world().resource_entity::<LocalPlayer>().unwrap();
+        let peak = (battle_demo || battle || practice) && flag("--archer-peak");
+        if battle_demo {
+            let hp = if peak { 200 } else { 1 };
+            app.world_mut()
+                .resource_mut::<scene::Arenas>()
+                .get_mut(default())
+                .mobs = vec![
+                enemy::Demon::new(5., 0., 180 * hp, 240),
+                enemy::Demon::new(6., 0., 200 * hp, 240),
+                enemy::Demon::new(7., 0., 240 * hp, 240),
+            ];
+        }
+        let school = School::Archer;
+        let p = progression::Progress {
+            school,
+            level: if peak { 200 } else { 1 },
+            enhancement: if peak { 100 } else { 0 },
+            ..default()
+        };
+        let id = app.world().get::<Character>(e).unwrap().id;
+        app.world_mut()
+            .get_mut::<movement::Hero>(e)
+            .unwrap()
+            .combat
+            .life = p.stats().max_life;
+        app.world_mut()
+            .entity_mut(e)
+            .insert((Character::new(school, id, "逐月", WeaponId(id.0)), p));
+    }
     terrain::install(&mut app);
     residents::install(&mut app);
     satchel::install(&mut app);
@@ -222,6 +258,9 @@ fn main() {
             bestiary::install(&mut app);
         } else if benchmark {
             field_profile::install(&mut app);
+        } else if ui_preview {
+            #[cfg(debug_assertions)]
+            demo::ui_preview(&mut app);
         } else if character {
             panels::model_preview::install(&mut app);
         } else if wardrobe {
@@ -236,7 +275,9 @@ fn main() {
             demo::journey(&mut app);
         } else if profile {
             profile::install(&mut app, launched);
-        } else if demo || battle_demo {
+        } else if (demo || battle_demo)
+            && !(cfg!(debug_assertions) && connected && flag("--archer-replay"))
+        {
             let mode = if battle_demo {
                 demo::Recording::Battle
             } else if flip_demo {

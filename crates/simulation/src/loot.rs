@@ -243,7 +243,7 @@ pub fn settle(
             }
         }
         crate::recall::finish(&mut h, &mut v, c.inn);
-        let stats = p.stats();
+        let stats = c.school.stats(&p);
         let manual = std::mem::take(&mut h.medicine);
         let gained = bag.tick_medicine(manual, &mut h.combat.life, stats.max_life, stats.healing);
         if gained > 0 {

@@ -3,8 +3,12 @@ use super::*;
 use crate::hud::layout::{Bottom, DEFAULT_CHAT};
 use bevy::ui::RelativeCursorPosition;
 use bevy::{input::keyboard::KeyboardInput, window::Ime};
+#[path = "chat.rs"]
+mod chat;
 #[derive(Resource, Default)]
 pub(crate) struct Hall {
+    inbox: chat::Inbox,
+    folded: bool,
     team: bool,
     context: Option<(String, Vec2)>,
     idle: f32,
@@ -31,6 +35,7 @@ enum Part {
     Root,
     Feed(usize),
     Title,
+    Fold,
     Grip,
     Log,
 
@@ -69,7 +74,7 @@ pub(super) fn install(app: &mut App) {
             .before(crate::native_online::OnlineInput)
             .before(crate::settings::MenuInput),
     )
-    .add_systems(Update, (draw, hub::draw));
+    .add_systems(Update, (draw, hub::draw, chat::badges));
 }
 fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
     let gold = Color::srgb_u8(255, 212, 143);
@@ -87,6 +92,7 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
             padding: UiRect::all(px(8)),
             border: UiRect::all(px(1)),
             row_gap: px(5),
+            border_radius: BorderRadius::all(px(6)),
             ..default()
         },
         BorderColor::all(Color::srgb_u8(158, 129, 84)),
@@ -103,6 +109,11 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
                     overflow: Overflow::clip(),
                     ..default()
                 },
+                BackgroundColor(if matches!(part, Part::Entry | Part::Target) {
+                    Color::srgb_u8(5, 25, 34)
+                } else {
+                    Color::NONE
+                }),
             ))
             .with_child((
                 Text::default(),
@@ -115,6 +126,28 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
                 }),
             ));
         }
+        b.spawn((
+            Part::Fold,
+            RelativeCursorPosition::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(39),
+                top: px(5),
+                width: px(29),
+                height: px(28),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(px(3)),
+                ..default()
+            },
+            BackgroundColor::default(),
+        ))
+        .with_child((
+            Text::new("−"),
+            font.clone(),
+            TextColor(gold),
+            bevy::ui::FocusPolicy::Pass,
+        ));
         b.spawn((
             Part::Grip,
             RelativeCursorPosition::default(),
@@ -153,7 +186,27 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
                 },
                 BackgroundColor::default(),
             ))
-            .with_child((Text::new(*label), font.clone(), TextColor(gold)));
+            .with_child((
+                Text::new(*label),
+                font.clone(),
+                TextColor(gold),
+                bevy::ui::FocusPolicy::Pass,
+            ))
+            .with_child((
+                chat::Dot(i),
+                Visibility::Hidden,
+                bevy::ui::FocusPolicy::Pass,
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(0),
+                    top: px(0),
+                    width: px(6),
+                    height: px(6),
+                    border_radius: BorderRadius::all(px(4)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb_u8(255, 111, 83)),
+            ));
         }
         for (i, label) in [(14, "发送"), (15, "关闭")] {
             b.spawn((
@@ -177,6 +230,10 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
     });
 }
 impl Hall {
+    pub(crate) fn captures_input(&self) -> bool {
+        self.open || self.team || self.context.is_some()
+    }
+
     pub(crate) fn preferred_width(&self) -> f32 {
         self.width.unwrap_or(DEFAULT_CHAT)
     }
@@ -219,6 +276,10 @@ impl Hall {
                     return;
                 }
                 if self.channel == 5 {
+                    return;
+                }
+                if self.channel == 3 && target.is_empty() {
+                    self.editing_target = true;
                     return;
                 }
                 let channel = match self.channel {
@@ -283,7 +344,9 @@ fn input(
         keyboard.ime.clear();
         return;
     }
-    if menu.blocks_game() || panels.blocks() || v.map || v.reading {
+    let hidden = menu.blocks_game() || panels.blocks() || v.map || v.reading;
+    hall.track(&net, !hidden);
+    if hidden {
         hall.open = false;
         hall.preedit.clear();
         hall.composing = false;
@@ -312,12 +375,13 @@ fn input(
             continue;
         }
         match *p {
-            Part::Feed(channel) => {
-                hall.channel = channel;
-                hall.history = 0;
-                hall.select(0);
-                hall.preedit.clear();
+            Part::Feed(channel) if !hall.composing => hall.switch_feed(channel),
+            Part::Fold => {
+                hall.folded = !hall.folded;
+                hall.open = false;
             }
+            Part::Title if hall.folded => hall.folded = false,
+            Part::Title if hall.history > 0 => hall.history = 0,
             Part::Title => {
                 hall.open = !hall.open;
                 if hall.open {
@@ -332,7 +396,8 @@ fn input(
                 hall.editing_target = true;
                 hall.preedit.clear();
             }
-            Part::Action(i) if was => {
+            Part::Action(14) if was && hall.channel == 5 => hall.history = 0,
+            Part::Action(i) if was && !hall.composing => {
                 hall.act(i, &mut net);
                 if i == 14 && hall.chat() && hall.text.is_empty() {
                     hall.open = false;
@@ -362,7 +427,9 @@ fn input(
             match msg {
                 Ime::Commit { value, .. } => {
                     let clean = crate::login::strip_controls(value);
-                    hall.field().push_str(&clean);
+                    if !hall.chat() || hall.channel != 5 {
+                        hall.field().push_str(&clean);
+                    }
                     hall.preedit.clear();
                     hall.composing = false;
                     ime_busy = true;
@@ -388,6 +455,25 @@ fn input(
         for ev in keyboard.events.read().filter(|e| e.state.is_pressed()) {
             if ime_busy {
                 continue;
+            }
+            if hall.chat() {
+                if ev.key_code == KeyCode::Tab && mods.command() && !ev.repeat {
+                    let next = (hall.channel + if mods.shift { 5 } else { 1 }) % 6;
+                    hall.switch_feed(next);
+                    continue;
+                }
+                if ev.key_code == KeyCode::End {
+                    hall.history = 0;
+                    continue;
+                }
+                if hall.channel == 5
+                    && !matches!(
+                        ev.key_code,
+                        KeyCode::Escape | KeyCode::Enter | KeyCode::PageDown | KeyCode::PageUp
+                    )
+                {
+                    continue;
+                }
             }
             if mods.is_paste(ev) {
                 if !ev.repeat
@@ -472,7 +558,11 @@ fn input(
     if was || hall.open {
         keys.reset_all();
     }
-    window.ime_enabled = hall.open && (hall.chat() || hall.hub.focus.is_some());
+    if hall.open && hall.chat() {
+        hall.folded = false;
+    }
+    window.ime_enabled =
+        hall.open && ((hall.chat() && hall.channel != 5) || hall.hub.focus.is_some());
     if panel && hall.hub.focus.is_some() {
         if mouse.pressed(MouseButton::Left)
             && let Some(pos) = window.cursor_position()
@@ -541,15 +631,17 @@ fn draw(
             node.bottom = px(anchor.y * k - height * 0.5 * (1. - k));
             if let Some(mut bg) = bg {
                 let alpha = if hall.idle > 5. && !hall.open {
-                    78
+                    126
                 } else {
-                    [204, 146, 238][hall.opacity]
+                    [225, 162, 246][hall.opacity]
                 };
                 bg.0 = Color::srgba_u8(6, 29, 37, alpha);
             }
             continue;
         }
         let visible = match *part {
+            Part::Title | Part::Fold | Part::Grip => true,
+            _ if hall.folded => false,
             Part::Target => hall.open && hall.channel == 3,
             Part::Entry | Part::Action(_) => hall.open,
             _ => true,
@@ -563,7 +655,7 @@ fn draw(
             continue;
         }
         match *part {
-            Part::Title => node.width = px(inner - 32.),
+            Part::Title => node.width = px(inner - 64.),
             Part::Log | Part::Target | Part::Entry => node.width = px(inner),
             Part::Feed(i) => {
                 let stride = (inner + 4.) / 6.;
@@ -579,18 +671,38 @@ fn draw(
         }
         if *part == Part::Log {
             node.margin.top = px(29);
+            node.align_items = AlignItems::End;
             node.height = px(rows * 21);
         }
         let label = match *part {
             Part::Feed(channel) => {
                 if let Some(mut bg) = bg {
                     bg.0 = if channel == hall.channel {
-                        Color::srgb_u8(23, 100, 94)
+                        Color::srgb_u8(32, 126, 115)
+                    } else if interaction.is_some_and(|r| r.cursor_over) {
+                        Color::srgb_u8(44, 84, 93)
                     } else {
-                        Color::srgb_u8(28, 59, 67)
+                        Color::srgb_u8(18, 48, 59)
                     }
                 }
+                if let Ok((_, mut tint)) = texts.get_mut(kids[0]) {
+                    tint.set_if_neq(TextColor(if channel == hall.channel {
+                        Color::WHITE
+                    } else {
+                        Color::srgb_u8(211, 218, 204)
+                    }));
+                }
                 continue;
+            }
+            Part::Fold => {
+                if let Some(mut bg) = bg {
+                    bg.0 = if interaction.is_some_and(|r| r.cursor_over) {
+                        Color::srgb_u8(24, 115, 106)
+                    } else {
+                        Color::srgb_u8(25, 63, 70)
+                    };
+                }
+                if hall.folded { "+" } else { "−" }.to_owned()
             }
             Part::Grip => {
                 if let Some(mut bg) = bg {
@@ -604,12 +716,7 @@ fn draw(
                 continue;
             }
             Part::Log => feed(&net, hall.channel, hall.history, rows, columns(width)),
-            Part::Title => format!(
-                "{} 线   ·   {}     {}",
-                s.line,
-                CHANNELS[hall.channel],
-                if hall.open { "收起" } else { "Enter 聊天" }
-            ),
+            Part::Title => hall.header(s.line),
             Part::Target => {
                 let shown = if hall.editing_target && !hall.preedit.is_empty() {
                     format!("{}{}", hall.target, hall.preedit)
@@ -650,7 +757,14 @@ fn draw(
                         Color::srgb_u8(28, 59, 67)
                     }
                 }
-                if i == 14 { "发送" } else { "关闭" }.to_string()
+                if i == 15 {
+                    "收起  Esc"
+                } else if hall.channel == 5 {
+                    "回到最新"
+                } else {
+                    "发送  Enter"
+                }
+                .to_string()
             }
             _ => continue,
         };
@@ -689,6 +803,9 @@ fn visible_rows(h: &Hall, layout: &Bottom, members: usize) -> usize {
     line_count(h).min(((free / 21.).floor() as usize).max(2))
 }
 fn chat_height(h: &Hall, rows: usize) -> f32 {
+    if h.folded {
+        return 42.;
+    }
     (76 + rows * 21
         + if h.open {
             60 + if h.channel == 3 { 29 } else { 0 }
@@ -732,6 +849,7 @@ fn logged_lines(
 ) -> Vec<(String, &str)> {
     let mut lines = vec![];
     for message in messages.iter().rev().skip(offset) {
+        let start = lines.len();
         let mut width = 0;
         let mut line = String::new();
         for c in message.chars() {
@@ -744,11 +862,15 @@ fn logged_lines(
             width += size;
         }
         lines.push((line, message.as_str()));
-        if lines.len() >= limit {
+        // Collect newest messages first, keeping each wrapped message
+        // in reading order after the final bottom-up placement.
+        lines.truncate(limit);
+        lines[start..].reverse();
+        if lines.len() == limit {
             break;
         }
     }
-    lines.truncate(limit);
+    lines.reverse();
     lines
 }
 fn feed(net: &Network, channel: usize, offset: usize, n: usize, columns: usize) -> String {
@@ -769,6 +891,12 @@ fn feed(net: &Network, channel: usize, offset: usize, n: usize, columns: usize) 
 
 #[cfg(debug_assertions)]
 pub(super) fn preview_panel(app: &mut App) {
+    if std::env::args().any(|a| a == "--chat-preview") {
+        let mut hall = app.world_mut().resource_mut::<Hall>();
+        hall.open = true;
+        hall.text = "稍等，我从客栈过来。".into();
+        return;
+    }
     let Some(i) = std::env::args()
         .find_map(|a| a.strip_prefix("--panel=")?.parse::<usize>().ok())
         .filter(|i| *i < 6)
@@ -795,6 +923,13 @@ pub(super) fn preview_panel(app: &mut App) {
     ];
     if i == 4 {
         h.click(hub::Click::Lot(12, 20), &mut n);
+        if std::env::args().any(|a| a == "--confirm-preview") {
+            let op = Social::Market(n.social.nonce, game_core::economy::Action::Buy(12));
+            h.click(
+                hub::Click::Ask("支付 50 金买下 淬锋砂×3？".into(), op),
+                &mut n,
+            );
+        }
     }
     app.insert_resource(h);
 }
@@ -844,7 +979,8 @@ mod tests {
         );
         s.messages.push_back("旧消息".into());
         s.messages.push_back(long.clone());
-        assert!(history(&s, 0).replace('\n', "").starts_with(&long));
+        // The full private message belongs next to the input field.
+        assert_eq!(history(&s, 0).replace('\n', ""), format!("旧消息{long}"));
         assert_eq!(history(&s, 1), "旧消息");
         assert_eq!(tail("甲乙丙", 2), "乙丙");
         let mut hall = Hall {

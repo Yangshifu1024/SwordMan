@@ -220,10 +220,10 @@ impl Hero {
             Some(_) => 4.,
             None => self.stats.speed,
         };
-        let flat = self
-            .velocity
-            .xz()
-            .move_towards(self.aim * speed, acceleration * dt);
+        let flat = self.velocity.xz().move_towards(
+            self.aim * speed * self.combat.bow.as_ref().map_or(1., |b| b.speed()),
+            acceleration * dt,
+        );
         self.velocity.x = flat.x;
         self.velocity.z = flat.y;
         if self.aim != Vec2::ZERO && self.flip.is_none() {
@@ -266,6 +266,10 @@ impl Hero {
         {
             self.flip = None;
         } else if self.buffered > 0 && self.can_flip() {
+            if let Some(b) = &mut self.combat.bow {
+                b.cancel();
+                b.draw = None;
+            }
             self.jump(FLIP_LIFT);
             self.velocity.x = 0.;
             self.velocity.z = 0.;
@@ -290,6 +294,10 @@ impl Hero {
     }
 
     pub fn apply_input(&mut self, actions: &Actions, slots: [Strike; 3]) {
+        if actions.cancel {
+            self.release_input();
+            return;
+        }
         self.aim = actions.heading();
         if self.aim != Vec2::ZERO {
             self.combat.face = self.aim;
@@ -298,6 +306,17 @@ impl Hero {
             }
         }
         self.combat.read(actions.slots, !self.grounded, slots);
+        if actions.direction != Vec2::ZERO
+            && actions.slots[1].pressed
+            && let Some(b) = &mut self.combat.bow
+        {
+            b.target = None;
+        }
+        if actions.released & 2 != 0
+            && let Some(b) = &mut self.combat.bow
+        {
+            b.release_k();
+        }
         if actions.jump && !self.combat.diving() {
             self.buffered = BUFFER;
             // A release or turn can arrive before the next non-frozen step.
@@ -388,6 +407,18 @@ pub(crate) fn step(
     for group in players.chunk_by_mut(|a, b| a.scene == b.scene) {
         let scene = group[0].scene;
         let arena = arenas.get_mut(scene);
+        arena.flashes.retain_mut(|(f, t)| {
+            *t = t.saturating_sub(1);
+            *t > 0
+                && group
+                    .iter()
+                    .any(|p| p.id == f.0 && p.hero.placement == f.1 && p.hero.combat.life > 0)
+        });
+        arena.arrows.retain(|a| {
+            group.iter().any(|p| {
+                p.id == a.owner && p.hero.placement == a.placement && p.hero.combat.life > 0
+            })
+        });
         if !group.iter().any(|p| p.advancing) {
             for m in &mut arena.mobs {
                 m.previous = m.pos;
@@ -408,12 +439,15 @@ pub(crate) fn step(
             arena.advance(&mut targets, &slide, time.delta());
             ai += t.elapsed().as_micros() as u64;
         }
-        for player in group {
+        for player in group.iter_mut() {
             let h = &mut *player.hero;
             if !player.advancing || h.combat.life == 0 {
                 continue;
             }
             integrate(h, &mut arena.mobs, &slide, &time);
+            if let Some(arrow) = crate::archery::shoot(h, player.id, &arena.mobs, &slide) {
+                arena.arrows.push(arrow);
+            }
             if h.center.y < -5. {
                 h.relocate(if let Scene::Field(r) = scene {
                     Hero::field(r, r.entry())
@@ -426,6 +460,22 @@ pub(crate) fn step(
                 });
             }
         }
+        arena.arrows.sort_by_key(|a| (a.owner, a.start));
+        arena.arrows.retain_mut(|arrow| {
+            let Ok(i) = group.binary_search_by_key(&arrow.owner, |p| p.id) else {
+                return false;
+            };
+            let h = &mut group[i].hero;
+            let alive = arrow.step(h, &mut arena.mobs, &slide);
+            if !alive
+                && h.combat.life > 0
+                && h.placement == arrow.placement
+                && h.combat.tick.saturating_sub(arrow.start) < 3
+            {
+                arena.flashes.push((arrow.picture(), 3));
+            }
+            alive
+        });
     }
     if let Some(ref mut c) = costs {
         c.0[2] = ai;
@@ -453,7 +503,29 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
     };
     let mut sweep = h.velocity;
     let dash = h.combat.swing.as_ref().is_some_and(|a| a.traveling(a.t));
-    if dash {
+    let retreat = h.combat.bow.as_ref().and_then(|b| b.retreat(h.combat.tick));
+    if let Some(delta) = retreat {
+        let pos = h.feet(1.);
+        let dir = delta.normalize_or_zero();
+        let mut length = delta.length();
+        for m in mobs
+            .iter()
+            .filter(|m| m.hp > 0 && (m.pos.y - pos.y).abs() < 1.35)
+        {
+            let v = (m.pos - pos).xz();
+            let along = v.dot(dir);
+            let radius = 0.32 + 0.33 * m.scale();
+            let disc = radius * radius - v.perp_dot(dir).powi(2);
+            if along > 0. && disc > 0. {
+                length = length.min((along - disc.sqrt()).max(0.));
+            }
+        }
+        let speed = dir * length / dt;
+        sweep.x = speed.x;
+        sweep.z = speed.y;
+        h.velocity.x = 0.;
+        h.velocity.z = 0.;
+    } else if dash {
         let speed = h.combat.swing.as_ref().unwrap().dash_speed();
         sweep.x = h.combat.face.x * speed;
         sweep.z = h.combat.face.y * speed;
@@ -469,7 +541,7 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
     sweep += vec3(shove.x, 0., shove.y) / dt;
     // A grazing capsule-floor contact can consume an entire fast sweep.
     // Start just clear and include that clearance in the downward travel.
-    let lift = if dash && h.grounded && sweep.y <= 0. {
+    let lift = if (dash || retreat.is_some()) && h.grounded && sweep.y <= 0. {
         SKIN * 2.
     } else {
         0.
@@ -493,7 +565,7 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
         },
     );
     h.center = out.position;
-    let burst = dash || h.flip.is_some() || shove != Vec2::ZERO;
+    let burst = retreat.is_some() || dash || h.flip.is_some() || shove != Vec2::ZERO;
     if supported {
         if !h.grounded && h.velocity.y < -2. {
             h.landing = 7;
@@ -569,12 +641,19 @@ impl Hero {
             self.buffered = self.buffered.saturating_sub(1);
             integrate_motion(self, mobs, slide, time);
             self.advance_swing_visual();
+            #[cfg(not(headless))]
+            if let Some(mut arrow) = crate::archery::shoot(self, character.id, mobs, slide) {
+                let step = arrow.speed / 60.;
+                let b = self.combat.bow.as_mut().unwrap();
+                arrow.pos += arrow.direction * step.min(arrow.remaining);
+                b.ghost = Some(arrow.picture());
+            }
         } else if alive {
             self.combat.stop -= 1;
         }
         self.recall.landing = self.recall.landing.saturating_sub(1);
         if self.recall.ticks > 0 {
-            if !self.grounded || self.combat.stop > 0 || self.combat.swing.is_some() {
+            if !self.grounded || self.combat.stop > 0 || self.combat.busy() {
                 self.recall.ticks = 0;
             } else if self.recall.ticks < crate::recall::TICKS - 1 {
                 self.recall.ticks += 1;

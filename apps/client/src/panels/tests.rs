@@ -417,3 +417,26 @@ fn a_full_bag_is_reported_in_the_journal_without_claiming_the_reward() {
     assert_eq!(ui.get::<Quests>().ready(Npc::Inn), Some(Quest::Wolves));
     assert_eq!((ui.get::<Progress>().level, ui.bag().gold), (1, 0));
 }
+
+#[test]
+fn sheet_tabs_navigate_without_replaying_actions_or_leaking_into_dialogues() {
+    let mut ui = Ui::new();
+    ui.key(KeyC);
+    for p in [
+        Page::Training,
+        Page::Tasks,
+        Page::Skills,
+        Page::Character,
+        Page::Bag,
+    ] {
+        ui.click(Action::Navigate(p));
+        assert_eq!(ui.panels().page, Some(p));
+        assert!(ui.panels().blocks());
+        assert_eq!(ui.panels().inspect, None);
+    }
+    ui.key(Escape);
+    ui.frame();
+    ui.key(KeyE);
+    assert_eq!(ui.panels().page, Some(Page::Talk));
+    assert!(ui.hover(Action::Navigate(Page::Tasks)).is_none());
+}

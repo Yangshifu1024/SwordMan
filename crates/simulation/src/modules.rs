@@ -1,4 +1,5 @@
 // Both targets compile the same ECS rules. Presentation systems are desktop only.
+mod archery;
 #[cfg(any(headless, test))]
 mod authority;
 mod auto;

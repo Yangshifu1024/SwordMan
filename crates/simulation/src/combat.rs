@@ -33,6 +33,12 @@ pub enum Strike {
     Heavy,
     Plunge,
     Dash,
+    Volley,
+    SkyVolley,
+    Pierce,
+    SkyPierce,
+    Retreat,
+    SkyRetreat,
 }
 use Strike::*;
 
@@ -60,6 +66,9 @@ impl Strike {
             Air3 => ("AirSlash3", 6, 10, 23, 16, 2.35, 0.05, 1.95),
             Heavy => ("Heavy", 15, 20, 42, 26, 2.37, 0.1, 1.85),
             Plunge => ("Plunge", PLUNGE_HIT, 15, 36, 36, RADIUS, 0., 0.),
+            Volley | SkyVolley => ("Volley", 5, 6, 20, 12, 8., 0., 0.),
+            Pierce | SkyPierce => ("Pierce", 8, 9, 74, 14, 8., 0., 0.),
+            Retreat | SkyRetreat => ("Retreat", 3, 4, 24, 10, 7., 0., 0.),
             Dash => ("Lunge", 8, 15, 36, 18, 2.42, 0.65, 1.2),
         };
         Move {
@@ -78,8 +87,11 @@ impl Strike {
             .school()
             .definition()
             .combo
-            .air
-            .contains(&self)
+            .as_ref()
+            .map_or_else(
+                || matches!(self, SkyVolley | SkyPierce | SkyRetreat),
+                |c| c.air.contains(&self),
+            )
     }
     pub fn strong(self) -> bool {
         matches!(self, Heavy | Plunge | Rising | Air3)
@@ -227,6 +239,8 @@ impl Swing {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Combat {
     pub face: Vec2,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bow: Option<Box<crate::archery::Bow>>,
     pub swing: Option<Swing>,
     pub air_count: usize,
     pub stop: u8,
@@ -255,6 +269,7 @@ impl Default for Combat {
     fn default() -> Self {
         Self {
             face: Vec2::X,
+            bow: None,
             swing: None,
             air_count: 0,
             stop: 0,
@@ -280,8 +295,23 @@ impl Default for Combat {
 }
 
 impl Combat {
+    pub fn busy(&self) -> bool {
+        self.swing.is_some() || self.bow.as_ref().is_some_and(|b| b.draw.is_some())
+    }
     pub fn diving(&self) -> bool {
         self.swing.as_ref().is_some_and(Swing::diving)
+    }
+    pub(crate) fn credit(&mut self, m: &Demon, before: i32, stats: Stats) {
+        if m.hp >= before {
+            return;
+        }
+        self.damage_log.push((m.id(), before - m.hp));
+        self.chain = self.chain.saturating_add(1);
+        self.chain_time = 66;
+        if m.hp == 0 && self.field {
+            self.kills.push(m.id());
+            self.life = (self.life + stats.regen).min(stats.max_life);
+        }
     }
     pub fn lifted(&self) -> bool {
         self.swing
@@ -289,7 +319,7 @@ impl Combat {
             .is_some_and(|a| a.kind == Rising && a.has_hit())
     }
     // Per-combat simulation stream. Drawing extra frames consumes no rolls.
-    fn roll(&mut self, probability: f32) -> bool {
+    pub(crate) fn roll(&mut self, probability: f32) -> bool {
         self.rolls ^= self.rolls << 13;
         self.rolls ^= self.rolls >> 17;
         self.rolls ^= self.rolls << 5;
@@ -307,16 +337,26 @@ impl Combat {
         let damage = (damage as f32 * 105. / (100. + self.stats.defense as f32)).round() as i32;
         self.life = (self.life - damage.max(1)).max(0);
         self.invulnerable = 48;
+        if let Some(b) = &mut self.bow {
+            b.cancel();
+        }
         if self.life == 0 {
             self.swing = None;
             self.queue.clear();
         }
     }
     pub fn release(&mut self) {
+        if let Some(b) = &mut self.bow {
+            b.cancel();
+        }
         self.held = None;
         self.queue.clear();
     }
     pub fn read(&mut self, inputs: [SlotInput; 3], airborne: bool, slots: [Strike; 3]) {
+        if slots[0] == Volley {
+            self.bow.get_or_insert_with(default).read(inputs);
+            return;
+        }
         let buttons = slots.into_iter().zip(inputs);
         self.held = buttons.clone().find_map(|(kind, key)| {
             (key.held && kind.technique().definition().hold).then_some(kind)
@@ -339,7 +379,9 @@ impl Combat {
                 continue;
             }
             if art == Technique::Chain {
-                let combo = &art.school().definition().combo;
+                let Some(combo) = &art.school().definition().combo else {
+                    continue;
+                };
                 let spent = if airborne {
                     combo.ground.len() + self.air_count
                 } else {
@@ -388,7 +430,7 @@ impl Combat {
 
     fn allowed(&self, key: Strike, air: bool) -> Option<Strike> {
         let art = key.technique();
-        let combo = &art.school().definition().combo;
+        let combo = art.school().definition().combo.as_ref()?;
         if self.diving()
             || self.cooldown[key.slot()] != 0 && !(art == Technique::Chain && self.continuing(air))
         {
@@ -462,6 +504,12 @@ impl Combat {
         self.wave = self
             .wave
             .and_then(|(impact, t)| (t < 27).then_some((impact, t + 1)));
+        if school == School::Archer {
+            let mut b = self.bow.take().unwrap_or_default();
+            b.advance(self, progress, air);
+            self.bow = Some(b);
+            return;
+        }
         let request = self.queue.front().copied().or(self.held);
         let next = request.and_then(|key| self.allowed(key, air));
         if let Some(kind) = next {
@@ -632,15 +680,7 @@ impl Hero {
             amount,
             contact == Contact::Path,
         );
-        if m.hp < before {
-            self.combat.damage_log.push((m.id(), before - m.hp));
-        }
-        self.combat.chain = self.combat.chain.saturating_add(1);
-        self.combat.chain_time = 66;
-        if m.hp == 0 && self.combat.field {
-            self.combat.kills.push(m.id());
-            self.combat.life = (self.combat.life + a.stats.regen).min(a.stats.max_life);
-        }
+        self.combat.credit(m, before, a.stats);
     }
 
     pub(crate) fn advance_swing_visual(&mut self) {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::character::WeaponId;
 use crate::{enemy::Demon, scene::Region, wild::Kind};
 use protocol::{Intent, VERSION};
 const FIELD: Scene = Scene::Field(Region::Chama);
@@ -11,6 +12,7 @@ fn party() -> Realm {
             1,
             format!("行者{id}"),
             Save {
+                school: "Swordsman".into(),
                 profile: String::new(),
                 level: 1,
                 xp: 0,
@@ -31,6 +33,8 @@ pub(super) fn keys(actor: u64, sequence: u32, pressed: u8) -> Event {
             epoch: 1,
             sequence,
             axis: [0, 0],
+            released: 0,
+            cancel: false,
             pressed,
             held: 0,
             jump: false,
@@ -61,8 +65,10 @@ fn snapshot(frame: &Report) -> serde_json::Value {
 }
 fn field(r: &mut Realm, id: u64) {
     let mut e = r.app.world_mut().entity_mut(r.players[&id].entity);
+    let mut h = Hero::field(Region::Chama, vec2(0., 5.));
+    h.combat.life = e.get::<Hero>().unwrap().combat.life;
     e.insert((
-        Hero::field(Region::Chama, vec2(0., 5.)),
+        h,
         Visit {
             scene: FIELD,
             ..default()
@@ -357,6 +363,15 @@ fn damage_outweighs_last_hit_and_dead_or_distant_players_are_excluded() {
 // decoded client snapshot, not just the server's ECS state.
 #[test]
 fn every_gate_matches_the_local_simulation_on_both_sides() {
+    compare_gates(crate::character::School::Swordsman);
+}
+
+#[test]
+fn archer_every_gate_matches_and_drops_in_flight_arrows() {
+    compare_gates(crate::character::School::Archer);
+}
+
+fn compare_gates(school: crate::character::School) {
     use crate::input::{Actions, PlayerCommand, Travel};
     let mut local = crate::tests::simulation();
     local.add_systems(
@@ -370,7 +385,7 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
     }
     let solo = local
         .world_mut()
-        .spawn(Character::swordsman(CharacterId(1), "行者1", WeaponId(1)))
+        .spawn(Character::new(school, CharacterId(1), "行者1", WeaponId(1)))
         .id();
     let mut online = Realm::new();
     online
@@ -379,6 +394,7 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
             1,
             "行者1".into(),
             Save {
+                school: format!("{school:?}"),
                 profile: String::new(),
                 level: 1,
                 xp: 0,
@@ -395,7 +411,11 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
             world.entity_mut(id).insert((
                 Hero::in_city(city, r.gate()),
                 Visit::in_city(city.home()),
-                Progress { level, ..default() },
+                Progress {
+                    school,
+                    level,
+                    ..default()
+                },
                 crate::tests::regions::access(r, level),
             ));
         }
@@ -409,6 +429,11 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
                 },
                 ..default()
             };
+            let mut a = a;
+            if school == crate::character::School::Archer {
+                a.slots[0].pressed = tick == 17;
+                a.slots[0].held = tick == 17;
+            }
             sequence += 1;
             local
                 .world_mut()
@@ -434,6 +459,26 @@ fn every_gate_matches_the_local_simulation_on_both_sides() {
                 let (profile, v, h, _, _, _, _) =
                     serde_json::from_str::<crate::multiplayer::Snapshot>(&decoded).unwrap();
                 assert_eq!(v.scene, expected);
+                assert_eq!(profile.school, school);
+                if tick >= 27 {
+                    assert!(
+                        local
+                            .world()
+                            .resource::<Arenas>()
+                            .get(Scene::Field(r))
+                            .arrows
+                            .is_empty()
+                    );
+                    assert!(
+                        online
+                            .app
+                            .world()
+                            .resource::<Arenas>()
+                            .get(Scene::Field(r))
+                            .arrows
+                            .is_empty()
+                    );
+                }
                 let baseline = e.get::<Hero>().unwrap();
                 assert!(
                     baseline.feet(1.).distance(h.feet(1.)) < 0.001,
@@ -639,18 +684,19 @@ fn drop_ttl_and_nonlethal_hp_are_coalesced_in_durable() {
 
     // Spawning a ground drop is immediately durable, but its per-tick ttl
     // countdown must not flip durable on subsequent snapshots.
-    let drop_pos = r
-        .app
-        .world()
-        .get::<Hero>(entity)
+    let drop_pos = r.app.world().get::<Hero>(entity).unwrap().feet(1.) + vec3(10., 0., 0.);
+    r.app
+        .world_mut()
+        .get_mut::<Journal>(entity)
         .unwrap()
-        .feet(1.)
-        + vec3(10., 0., 0.);
-    r.app.world_mut().get_mut::<Journal>(entity).unwrap().scatter(
-        FIELD,
-        drop_pos,
-        vec![crate::inventory::Stack::new(crate::inventory::Item::Sand, 1)],
-    );
+        .scatter(
+            FIELD,
+            drop_pos,
+            vec![crate::inventory::Stack::new(
+                crate::inventory::Item::Sand,
+                1,
+            )],
+        );
     let dropped = next(&mut r).remove(0);
     assert_ne!(dropped.durable, med_later.durable);
     let ticked = next(&mut r).remove(0);
@@ -666,4 +712,278 @@ fn drop_ttl_and_nonlethal_hp_are_coalesced_in_durable() {
         .life = 0;
     let dead = next(&mut r).remove(0);
     assert_ne!(dead.durable, ticked.durable);
+}
+
+#[test]
+fn archer_arrow_travels_once_in_shared_court() {
+    use crate::character::School;
+    let mut r = party();
+    let e = r.players[&1].entity;
+    let world = r.app.world_mut();
+    let school = School::Archer;
+    world.entity_mut(e).insert((
+        Character::new(school, CharacterId(1), "行者1", WeaponId(1)),
+        Progress {
+            school,
+            ..default()
+        },
+        Hero::default(),
+        Visit::default(),
+    ));
+    world
+        .entity_mut(r.players[&2].entity)
+        .insert((Hero::default(), Visit::default()));
+    let scene = Scene::default();
+    world.resource_mut::<Arenas>().get_mut(scene).mobs = vec![Demon::new(5., 0., 100, 240)];
+    let mut hit = None;
+    for t in 0..24 {
+        r.step(if t == 0 { vec![keys(1, 1, 1)] } else { vec![] })
+            .unwrap();
+        let arena = r.app.world().resource::<Arenas>().get(scene);
+        if t == 5 {
+            assert_eq!(arena.arrows.len(), 1);
+            assert!((arena.arrows[0].distance - 0.4).abs() < 0.001);
+        }
+        if arena.mobs[0].hp < 100 {
+            hit.get_or_insert((t, arena.mobs[0].hp));
+        }
+    }
+    assert_eq!(hit, Some((15, 85)));
+}
+
+#[test]
+fn archer_first_join_reconnect_and_bad_school_are_distinct() {
+    let mut r = Realm::new();
+    let saved = Save {
+        school: "Archer".into(),
+        profile: String::new(),
+        level: 1,
+        xp: 0,
+        gold: 0,
+    };
+    r.join(7, 1, "弓".into(), saved).unwrap();
+    let entity = r.players[&7].entity;
+    let c = r.app.world().get::<Character>(entity).unwrap();
+    assert_eq!(c.weapon, crate::character::Weapon::Moonchaser(WeaponId(7)));
+    let mut hero = r.app.world_mut().get_mut::<Hero>(entity).unwrap();
+    assert_eq!(hero.combat.life, 80);
+    hero.combat.life = 0;
+    let mut saved = next(&mut r).remove(0).saved;
+    assert_eq!(saved.school, "Archer");
+    r.join(7, 2, "弓".into(), saved.clone()).unwrap();
+    assert_eq!(
+        r.app
+            .world()
+            .get::<Hero>(r.players[&7].entity)
+            .unwrap()
+            .combat
+            .life,
+        0
+    );
+    saved.school = "Swordsman".into();
+    assert!(r.join(7, 3, "弓".into(), saved).is_err());
+    assert_eq!(r.players[&7].binding.epoch, 2);
+}
+
+fn archer_party() -> Realm {
+    let mut r = party();
+    r.join(
+        1,
+        2,
+        "逐月".into(),
+        Save {
+            school: "Archer".into(),
+            profile: String::new(),
+            level: 1,
+            xp: 0,
+            gold: 0,
+        },
+    )
+    .unwrap();
+    r
+}
+fn charge(sequence: u32, cancel: bool) -> Event {
+    let mut event = keys(1, sequence, if sequence == 1 { 2 } else { 0 });
+    event.epoch = 2;
+    let Change::Keys(ref mut intent) = event.change else {
+        unreachable!()
+    };
+    intent.epoch = 2;
+    intent.cancel = cancel;
+    intent.held = if cancel { 0 } else { 2 };
+    event
+}
+#[test]
+fn archer_timeout_at_45_and_cancel_before_auto_release() {
+    for mode in 0..3 {
+        let mut r = archer_party();
+        for t in 0..=65 {
+            let events = if t == 0 || mode > 0 && t % 4 == 0 {
+                vec![charge(1 + t, mode == 2 && t == 60)]
+            } else {
+                vec![]
+            };
+            let frames = r.step(events).unwrap();
+            let bow = r
+                .app
+                .world()
+                .get::<Hero>(r.players[&1].entity)
+                .unwrap()
+                .combat
+                .bow
+                .as_ref()
+                .unwrap();
+            if t == 44 {
+                assert!(bow.draw.is_some());
+            }
+            if mode == 0 && t >= 45 {
+                assert!(bow.draw.is_none());
+            }
+            assert_eq!(bow.last_shot > 0, mode == 1 && t >= 60, "mode {mode} t={t}");
+            if mode != 1 && t > 60 {
+                for frame in frames {
+                    assert!(!frame.data.contains("\"flights\""));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn archer_chama_two_view_recording() {
+    let mut r = archer_party();
+    for id in [1, 2] {
+        field(&mut r, id);
+    }
+    let world = r.app.world_mut();
+    world
+        .entity_mut(r.players[&2].entity)
+        .insert(Hero::field(Region::Chama, vec2(1.2, 6.6)));
+    {
+        let mut arenas = world.resource_mut::<Arenas>();
+        let arena = arenas.get_mut(FIELD);
+        arena.wild = None;
+        arena.mobs = [4., 5.5, 7.]
+            .into_iter()
+            .map(|x| {
+                let mut m = Demon::new(x, 101., 120, 250);
+                m.kind = Kind::Fox;
+                m
+            })
+            .collect();
+    }
+    let mut shooter = world.get_mut::<Hero>(r.players[&1].entity).unwrap();
+    shooter.combat.face = Vec2::X;
+    shooter.yaw = 0.;
+    shooter.combat.life = 80;
+    let mut views = [vec![], vec![]];
+    let mut seen = std::collections::BTreeSet::new();
+    for t in 0..108 {
+        let mut inputs = vec![];
+        if t == 5 || t == 28 || (32..=64).contains(&t) && t % 4 == 0 {
+            let mut e = charge(t + 1, false);
+            let Change::Keys(ref mut i) = e.change else {
+                unreachable!()
+            };
+            i.pressed = if t == 5 {
+                1
+            } else if t == 28 {
+                2
+            } else {
+                0
+            };
+            i.held = if (28..64).contains(&t) { 2 } else { 0 };
+            i.released = if t == 64 { 2 } else { 0 };
+            inputs.push(e);
+        }
+        let frames = r.step(inputs).unwrap();
+        if frames.len() == 2 {
+            let a = snapshot(&frames[0]);
+            let b = snapshot(&frames[1]);
+            assert_eq!(a[5], b[5]);
+            assert_eq!(a[6]["flights"], b[6]["flights"]);
+            let local = &a[2]["combat"]["bow"];
+            let peer = &b[4][0][2]["combat"]["bow"];
+            assert_eq!(local["last_shot"], peer["last_shot"]);
+            assert_eq!(local["direction"], peer["direction"]);
+            for key in ["start", "segment", "tier", "full", "fired", "kind"] {
+                assert_eq!(local["draw"][key], peer["draw"][key]);
+            }
+            assert!(peer["draw"].get("stats").is_none());
+            serde_json::from_value::<Hero>(b[4][0][2].clone()).unwrap();
+            if let Some(arrows) = a[6]["flights"].as_array() {
+                for arrow in arrows {
+                    seen.insert(arrow[2].as_u64().unwrap());
+                }
+            }
+        }
+        for frame in frames {
+            views[frame.actor as usize - 1].push((frame.tick, frame.ack, frame.data));
+        }
+    }
+    assert_eq!(seen.len(), 2);
+    let hp = r
+        .app
+        .world()
+        .resource::<Arenas>()
+        .get(FIELD)
+        .mobs
+        .iter()
+        .map(|m| m.hp)
+        .collect::<Vec<_>>();
+    assert_eq!(hp, [56, 81, 91]);
+    if let Ok(dir) = std::env::var("SWORDMAN_RECORD_ARCHER") {
+        for (i, frames) in views.iter().enumerate() {
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("archer-{i}.json")),
+                serde_json::to_vec(frames).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn archer_mixed_party_receives_one_kill_even_after_reentry() {
+    let mut r = archer_party();
+    for p in r.players.values_mut() {
+        p.social.party = vec![(1, "逐月".into()), (2, "行者2".into())];
+    }
+    field(&mut r, 1);
+    field(&mut r, 2);
+    {
+        let mut arenas = r.app.world_mut().resource_mut::<Arenas>();
+        let arena = arenas.get_mut(FIELD);
+        arena.wild = None;
+        let mut mob = Demon::new(0., 102.2, 20, 240);
+        mob.kind = Kind::Fox;
+        arena.mobs = vec![mob];
+    }
+    let mut j = charge(1, false);
+    let Change::Keys(ref mut i) = j.change else {
+        unreachable!()
+    };
+    i.pressed = 1;
+    i.held = 0;
+    r.command(j).unwrap();
+    for _ in 0..10 {
+        r.step(vec![]).unwrap();
+    }
+    assert_eq!(r.app.world().resource::<Arenas>().get(FIELD).mobs[0].hp, 5);
+    for _ in 0..2 {
+        r.command(keys(2, 1, 1)).unwrap();
+    }
+    for _ in 0..12 {
+        r.step(vec![]).unwrap();
+    }
+    let frames = next_all(&mut r);
+    for report in &frames {
+        assert!(report.saved.xp > 0 && report.saved.gold > 0);
+    }
+    r.join(1, 3, "逐月".into(), frames[0].saved.clone())
+        .unwrap();
+    let restored = next_all(&mut r);
+    for (a, b) in frames.iter().zip(restored) {
+        assert_eq!((a.saved.xp, a.saved.gold), (b.saved.xp, b.saved.gold));
+    }
 }

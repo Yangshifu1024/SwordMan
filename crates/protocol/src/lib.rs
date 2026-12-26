@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 pub mod stream;
 pub mod world;
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const MAX_BYTES: usize = 4096;
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -56,6 +56,10 @@ pub struct Intent {
     pub axis: [i8; 2],
     pub pressed: u8,
     pub held: u8,
+    #[serde(default)]
+    pub released: u8,
+    #[serde(default)]
+    pub cancel: bool,
     pub jump: bool,
     pub medicine: bool,
     pub travel: Option<Travel>,
@@ -75,6 +79,8 @@ impl Intent {
             sequence,
             axis: actions.direction.to_array().map(|v| v.round() as i8),
             held: bits(false),
+            released: actions.released,
+            cancel: actions.cancel,
             pressed: bits(true),
             jump: actions.jump,
             medicine: actions.medicine,
@@ -86,7 +92,7 @@ impl Intent {
             && self.epoch == epoch
             && self.sequence > accepted
             && self.axis.iter().all(|v| (-1..=1).contains(v))
-            && (self.held | self.pressed) <= 7
+            && (self.held | self.pressed | self.released) <= 7
     }
 }
 
@@ -108,6 +114,8 @@ impl Binding {
             actions: Actions {
                 direction: [i.axis[0] as f32, i.axis[1] as f32].into(),
                 jump: i.jump,
+                released: i.released,
+                cancel: i.cancel,
                 medicine: i.medicine,
                 travel: i.travel,
                 slots: std::array::from_fn(|n| SlotInput {
@@ -151,7 +159,7 @@ mod tests {
     use super::*;
     #[test]
     fn desktop_web_wire_rejects_stale_and_untrusted_fields() {
-        let json = r#"{"version":1,"epoch":3,"sequence":1,"axis":[-1,0],"pressed":4,"held":1,"jump":true,"medicine":false}"#;
+        let json = r#"{"version":2,"epoch":3,"sequence":1,"axis":[-1,0],"pressed":4,"held":1,"jump":true,"medicine":false}"#;
         let mut b = Binding {
             actor: CharacterId(57),
             epoch: 3,

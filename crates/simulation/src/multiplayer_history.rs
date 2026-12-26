@@ -307,10 +307,12 @@ impl Network {
 impl Network {
     fn ingest(&mut self, s: &Community, j: &Journal) {
         if self.social.party.first() != s.party.first() {
-            self.logs[2].clear()
+            self.logs[2].clear();
+            self.arrivals[2] = 0;
         }
         if self.social.roster.guild != s.roster.guild {
-            self.logs[4].clear()
+            self.logs[4].clear();
+            self.arrivals[4] = 0;
         }
         let count = if s.serial < self.social.serial {
             s.serial
@@ -328,13 +330,16 @@ impl Network {
                 continue;
             }
             self.logs[channel].push_back(line.clone());
+            self.arrivals[channel] += 1;
         }
         let count = if j.serial < self.seen_info {
             j.serial
         } else {
             j.serial - self.seen_info
         };
-        self.logs[5].extend(j.lines.iter().rev().take(count as usize).rev().cloned());
+        let newest = j.lines.iter().rev().take(count as usize);
+        self.arrivals[5] += newest.len() as u64;
+        self.logs[5].extend(newest.rev().cloned());
         self.seen_info = j.serial;
         for log in &mut self.logs {
             while log.len() > 100 {
@@ -362,6 +367,7 @@ fn channel_buffers_never_duplicate_repeated_snapshots() {
     j.note("金币 +5".into());
     n.ingest(&s, &j);
     assert_eq!(n.logs[5].len(), 2);
+    assert_eq!(n.arrivals, [0, 1, 0, 0, 0, 2]);
 }
 
 #[test]
@@ -390,7 +396,10 @@ fn hundred_swords_share_meshes_but_keep_independent_sockets() {
         crate::outfit::bind(
             &mut cmd,
             sword,
-            crate::character::School::Swordsman.definition().sword,
+            crate::character::School::Swordsman
+                .definition()
+                .mount
+                .weapon,
         );
         app.world_mut().flush();
         root
@@ -598,6 +607,154 @@ mod prediction_tests {
         assert_eq!(hero.jumps(), 2, "confirmed jump consumed twice");
         assert!(hero.velocity.x > 0., "unconfirmed movement was lost");
         assert_eq!(hero.combat.tick, confirmed_tick + 1, "extra replay step");
+    }
+
+    #[test]
+    fn archer_prediction_matrix_one_authoritative_release() {
+        use protocol::world::{Change, Command as WireCmd, Save};
+        use std::collections::{BTreeSet, VecDeque};
+        let mut rows = String::from(
+            "hz,rtt_ms,jitter_ms,prediction,press_step,release_step,launch_step,confirmation_step,local_first_step\n",
+        );
+        for hz in [30, 60, 120] {
+            for rtt in [0, 80, 160] {
+                for jitter in [0, 30] {
+                    for prediction in [false, true] {
+                        let (mut app, entity) = client_app();
+                        app.insert_resource(TimeUpdateStrategy::ManualDuration(
+                            Duration::from_secs_f64(1. / hz as f64),
+                        ));
+                        app.world_mut().resource_mut::<Network>().predict = prediction;
+                        let mut server = crate::authority::TestAuthority::new();
+                        let cmd = WireCmd {
+                            actor: 1,
+                            epoch: 1,
+                            change: Change::Join {
+                                name: "逐月".into(),
+                                saved: Save {
+                                    school: "Archer".into(),
+                                    profile: String::new(),
+                                    level: 1,
+                                    xp: 0,
+                                    gold: 0,
+                                },
+                            },
+                        };
+                        let mut batch = server.step(vec![cmd]);
+                        while batch.is_empty() {
+                            batch = server.step(vec![]);
+                        }
+                        let init = &batch[0];
+                        app.world().resource::<Bridge>().inject(
+                            1,
+                            init.tick,
+                            init.ack,
+                            serde_json::from_str(&init.data).unwrap(),
+                        );
+                        app.update();
+                        let start = serde_json::from_str::<Snapshot>(&init.data)
+                            .unwrap()
+                            .2
+                            .combat
+                            .tick;
+                        let mut incoming: VecDeque<(u64, WireCmd)> = default();
+                        let mut outgoing: VecDeque<(u64, u64, u32, Snapshot)> = default();
+                        let mut launches = BTreeSet::new();
+                        let (mut press, mut release, mut ack, mut local) = (0, 0, 0, 0);
+                        let delay = |i: u64| (rtt * 60 + jitter * 120 * (i % 2) + 500) / 1000;
+                        for t in 0u64..=184 {
+                            if t % (120 / hz) == 0 {
+                                let mut latest = None;
+                                while outgoing.front().is_some_and(|f| f.0 <= t) {
+                                    latest = outgoing.pop_front();
+                                }
+                                if let Some((_, tick, seq, snap)) = latest {
+                                    if ack == 0
+                                        && snap
+                                            .2
+                                            .combat
+                                            .bow
+                                            .as_ref()
+                                            .is_some_and(|b| b.last_shot != 0)
+                                    {
+                                        ack = t / 2 + 1;
+                                    }
+                                    app.world().resource::<Bridge>().inject(1, tick, seq, snap);
+                                }
+                                let mut input = Actions::default();
+                                input.slots[1] = crate::input::SlotInput {
+                                    pressed: t == 0,
+                                    held: t < 80,
+                                };
+                                input.released = if t == 80 { 2 } else { 0 };
+                                submit_actions(&mut app, t + 1, input);
+                                app.update();
+                                if local == 0
+                                    && app
+                                        .world()
+                                        .get::<Hero>(entity)
+                                        .unwrap()
+                                        .combat
+                                        .bow
+                                        .as_ref()
+                                        .is_some_and(|b| b.last_shot != 0)
+                                {
+                                    local = t / 2 + 1;
+                                }
+                                for raw in app.world().resource::<Bridge>().take_pending() {
+                                    if let Request::Intent(intent) =
+                                        serde_json::from_str(&raw).unwrap()
+                                    {
+                                        incoming.push_back((
+                                            t + delay(u64::from(intent.sequence)),
+                                            WireCmd {
+                                                actor: 1,
+                                                epoch: 1,
+                                                change: Change::Keys(intent),
+                                            },
+                                        ));
+                                    }
+                                }
+                            }
+                            if t % 2 == 0 {
+                                let mut events = vec![];
+                                while incoming.front().is_some_and(|f| f.0 <= t) {
+                                    let (_, ev) = incoming.pop_front().unwrap();
+                                    if let Change::Keys(ref k) = ev.change {
+                                        if k.pressed == 2 {
+                                            press = t / 2 + 1;
+                                        }
+                                        if k.released == 2 {
+                                            release = t / 2 + 1;
+                                        }
+                                    }
+                                    events.push(ev);
+                                }
+                                for frame in server.step(events) {
+                                    let snap: Snapshot = serde_json::from_str(&frame.data).unwrap();
+                                    let shot = snap.2.combat.bow.as_ref().unwrap().last_shot;
+                                    if shot != 0 {
+                                        launches.insert(shot - start);
+                                    }
+                                    outgoing.push_back((
+                                        t + delay(frame.tick),
+                                        frame.tick,
+                                        frame.ack,
+                                        snap,
+                                    ));
+                                }
+                            }
+                        }
+                        assert!(press > 0 && release > press && ack >= release && local > 0);
+                        assert_eq!(launches, BTreeSet::from([release]));
+                        rows.push_str(&format!("{hz},{rtt},{jitter},{prediction},{press},{release},{release},{ack},{local}\n"));
+                    }
+                }
+            }
+        }
+        if let Ok(dir) = std::env::var("SWORDMAN_RECORD_ARCHER") {
+            std::fs::write(std::path::Path::new(&dir).join("latency.csv"), rows).unwrap();
+        }
     }
 
     fn run_rtt_scenario(up_delay: usize, down_delay: usize, jitter: bool) {
@@ -869,7 +1026,8 @@ mod prediction_tests {
 
             app.update();
             if (10..=78).contains(&t) {
-                max_steady_error = max_steady_error.max(app.world().resource::<Network>().last_error);
+                max_steady_error =
+                    max_steady_error.max(app.world().resource::<Network>().last_error);
             }
 
             for raw in app.world().resource::<Bridge>().take_pending() {
@@ -1285,7 +1443,13 @@ mod prediction_tests {
         app.update();
         assert!(!app.world().resource::<InputQueue>().paused);
         let pilot = app.world().get::<crate::auto::Pilot>(entity).unwrap();
-        assert!(pilot.enabled(), "autopilot should stay active while settings open");
-        assert!(pilot.stats.ticks > 0, "autopilot should keep ticking while settings open");
+        assert!(
+            pilot.enabled(),
+            "autopilot should stay active while settings open"
+        );
+        assert!(
+            pilot.stats.ticks > 0,
+            "autopilot should keep ticking while settings open"
+        );
     }
 }

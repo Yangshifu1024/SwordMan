@@ -27,6 +27,10 @@ pub(crate) struct Controls {
     toggle: bool,
     // One HUD edge, visible to the menu and panels before read_keys consumes it.
     pub shortcut: Option<KeyCode>,
+    /// Capture by slot until button-up, even if the pointer leaves the icon.
+    pub held_slot: Option<usize>,
+    /// Right-click opens the existing remap editor for this binding.
+    pub edit_binding: Option<usize>,
 }
 impl Controls {
     pub(crate) fn toggle(&mut self) {

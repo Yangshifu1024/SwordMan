@@ -139,10 +139,7 @@ impl Hall {
             Page(i) => self.hub.page = i,
             Edit(f) => self.hub.focus = Some(f),
             Chat(channel, name) => {
-                self.channel = channel;
-                self.target = name;
-                self.history = 0;
-                self.select(0);
+                self.address(channel, name);
             }
             Answer(id, accept) => {
                 if net.social.invite.as_ref().is_some_and(|i| i.0 == id) {
@@ -189,6 +186,8 @@ impl Hall {
 #[derive(Component)]
 pub(super) struct Frame;
 #[derive(Component)]
+pub(super) struct Backplate;
+#[derive(Component)]
 pub(super) struct TabIcon;
 #[derive(Component)]
 pub(super) struct Cell {
@@ -214,6 +213,19 @@ pub(super) fn setup(
     ink: Res<crate::hud::Ink>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    cmd.spawn((
+        Backplate,
+        GlobalZIndex(29),
+        Visibility::Hidden,
+        FocusPolicy::Pass,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        BackgroundColor(Color::srgba_u8(1, 13, 22, 155)),
+    ));
     cmd.spawn((
         Frame,
         RelativeCursorPosition::default(),
@@ -443,6 +455,7 @@ type Element<'a> = (
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn draw(
     mut icons: Query<&mut Visibility, With<TabIcon>>,
+    mut backdrop: Single<&mut Visibility, (With<Backplate>, Without<TabIcon>)>,
     h: Res<Hall>,
     net: Res<Network>,
     window: Single<&Window>,
@@ -455,19 +468,32 @@ pub(super) fn draw(
 ) {
     let (root, transform) = frame.into_inner();
     let (mut root, mut transform) = (root, transform);
-    if !h.open || h.chat() || net.epoch == 0 || net.social.line == 0 {
+    let show = h.open && !h.chat() && net.epoch != 0 && net.social.line != 0;
+    backdrop.set_if_neq(if show {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    if !show {
         root.display = Display::None;
         return;
     }
     let size = window.resolution.size();
+    let (width, height) = if h.hub.confirm.is_some() {
+        (580., 286.)
+    } else {
+        (W, H)
+    };
+    root.width = px(width);
+    root.height = px(height);
     transform.scale = Vec2::splat(
-        ((size.x - 16.) / W)
-            .min((size.y - 16.) / H)
+        ((size.x - 16.) / width)
+            .min((size.y - 16.) / height)
             .clamp(0.001, crate::hud::scale(size).max(1.)),
     );
     root.display = Display::Flex;
-    root.left = px((size.x - W) * 0.5);
-    root.top = px((size.y - H) * 0.5);
+    root.left = px((size.x - width) * 0.5);
+    root.top = px((size.y - height) * 0.5);
     let (bag, v, hero, p) = *player;
     let s = &net.social;
     let mut view = PageView::default();
@@ -479,12 +505,13 @@ pub(super) fn draw(
         });
     }
     if let Some((message, _)) = &h.hub.confirm {
-        view.title(66, 105, 580, "确认操作");
+        view.title(30, 22, 514, format!("{}   ·   确认操作", TABS[h.tab]));
         for (i, line) in message.lines().take(4).enumerate() {
-            view.line(66, 162 + 36 * i as i32, 574, line, PAPER);
+            view.line(30, 68 + 34 * i as i32, 520, line, PAPER);
         }
-        view.button(110, 348, 218, "取消", Back);
-        view.button(368, 348, 218, "确认", Confirm);
+        view.button(30, 222, 244, "返回修改   Esc", Back);
+        view.accent(ACTIVE);
+        view.button(302, 222, 244, "确认执行", Confirm);
         view.accent(RED);
     } else {
         view.header(&h, s);
@@ -546,7 +573,7 @@ pub(super) fn draw(
             JustifyContent::Start
         };
         bg.0 = if c.action.is_some() && rel.cursor_over {
-            color(0x297c77)
+            color(if c.bg == RED { 0xae4a39 } else { 0x297c77 })
         } else if c.bg == 0 {
             Color::NONE
         } else {

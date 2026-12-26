@@ -27,8 +27,8 @@ use crate::{
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
     Character,
     Skills,
     Bag,
@@ -123,11 +123,15 @@ fn pointer(
         panels.clicked = Some(paper::Action::Key(KeyCode::KeyV));
     }
     for (&action, position, mut edge) in &mut regions {
-        edge.set_if_neq(BorderColor::all(if position.cursor_over {
-            paper::GOLD
-        } else {
-            Color::NONE
-        }));
+        edge.set_if_neq(BorderColor::all(
+            if position.cursor_over && mouse.pressed(MouseButton::Left) {
+                paper::JADE
+            } else if position.cursor_over {
+                paper::GOLD
+            } else {
+                Color::NONE
+            },
+        ));
         if position.cursor_over && mouse.just_pressed(MouseButton::Left) {
             panels.clicked = Some(action);
         }
@@ -169,6 +173,26 @@ pub fn input(
     let mut pointer_keys = ButtonInput::default();
     let keys = if let Some(action) = panels.clicked.take() {
         match action {
+            Action::Navigate(page) => {
+                if matches!(
+                    active,
+                    Some(Page::Character | Page::Skills | Page::Tasks | Page::Training | Page::Bag)
+                ) && matches!(
+                    page,
+                    Page::Character | Page::Skills | Page::Tasks | Page::Training | Page::Bag
+                ) && (page != Page::Training || h.combat.life > 0)
+                {
+                    panels.page = Some(page);
+                    panels.status.clear();
+                    panels.failed = false;
+                    panels.inspect = None;
+                    if page == Page::Skills {
+                        panels.show_skills(&p);
+                    }
+                }
+                return;
+            }
+            Action::Dismiss => pointer_keys.press(Escape),
             Action::Key(k) => pointer_keys.press(k),
             Action::Form(form) => {
                 panels.form = form;
@@ -722,7 +746,11 @@ fn draw(
     };
     let (c, p, h, b, q, v) = *local;
     let size = window.resolution.size();
-    let scale = crate::hud::panel_scale(size, vec2(900., 545.));
+    let tabs = matches!(
+        page,
+        Page::Character | Page::Skills | Page::Training | Page::Tasks
+    );
+    let scale = crate::hud::panel_scale(size, vec2(900., if tabs { 578. } else { 545. }));
     if scale <= 0. {
         return;
     }
@@ -750,6 +778,7 @@ fn draw(
     node.display = Display::Flex;
     cmd.entity(entity).despawn_children().with_children(|root| {
         root.spawn(Node {
+            top: px(if tabs { 20. * scale } else { 0. }),
             width: px(864. * scale),
             height: px(500. * scale),
             ..default()
@@ -757,6 +786,9 @@ fn draw(
         .with_children(|children| {
             let mut ui = assets.canvas(children, scale);
             ui.base();
+            if tabs {
+                ui.navigation(page, &settings, sheet.profile.life > 0);
+            }
             match page {
                 Page::Character => sheets::character(&mut ui, &sheet.profile),
                 Page::Training => sheets::training(

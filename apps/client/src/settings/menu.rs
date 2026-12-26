@@ -25,6 +25,7 @@ pub(super) enum Action {
     Bind(usize),
     Rate(u16),
     Show(bool),
+    Layout(HudMode),
     Sync(bool),
     Fullscreen(bool),
     Preset(Quality),
@@ -116,6 +117,7 @@ impl Menu {
             Bind(i) => self.capture == Some(i),
             Rate(n) => v.fps_limit == n,
             Show(b) => v.show_fps == b,
+            Layout(layout) => v.hud == layout,
             Sync(b) => v.vsync == b,
             Fullscreen(b) => v.fullscreen == b,
             Preset(q) => v.quality == q,
@@ -275,10 +277,11 @@ pub(super) fn input(
         }
         return;
     }
+    let edit = controls.as_deref().and_then(|c| c.edit_binding);
     let esc = keys.just_pressed(Escape) || controls.is_some_and(|c| c.shortcut == Some(Escape));
     let shortcut = quit_shortcut(&keys);
     if !menu.open {
-        if shortcut || (esc && !visit.map) {
+        if shortcut || ((esc || edit.is_some()) && !visit.map) {
             menu.open = true;
             menu.online = net.is_some();
             menu.in_court = matches!(visit.scene, Scene::Court(_));
@@ -287,6 +290,11 @@ pub(super) fn input(
             menu.notice = Notice::Hint;
             menu.focus = Action::Resume;
             menu.quit_from = shortcut.then_some(QuitOrigin::Game);
+            if !shortcut && let Some(i) = edit {
+                menu.page = Page::Keys;
+                menu.focus = Bind(i);
+                menu.capture = Some(i);
+            }
             if net.is_none() {
                 clock.pause();
             }
@@ -455,6 +463,7 @@ pub(super) fn input(
         }
         Rate(n) => menu.draft.fps_limit = n,
         Show(b) => menu.draft.show_fps = b,
+        Layout(layout) => menu.draft.hud = layout,
         Sync(b) => menu.draft.vsync = b,
         Fullscreen(b) => menu.draft.fullscreen = b,
         Preset(q) => menu.draft.quality = q,
@@ -543,9 +552,9 @@ const KEY_NAMES: [(&str, &str); 20] = [
     ("向下", "Move down"),
     ("向右", "Move right"),
     ("跳跃", "Jump"),
-    ("连斩", "Chain"),
-    ("重劈", "Heavy"),
-    ("突进", "Dash"),
+    ("普攻连招", "Combo"),
+    ("重击蓄力", "Heavy"),
+    ("位移技", "Mobility"),
     ("服药", "Medicine"),
     ("归燕诀", "Recall"),
     ("交互", "Interact"),
@@ -560,7 +569,7 @@ const KEY_NAMES: [(&str, &str); 20] = [
     ("自动挂机", "Auto hunt"),
 ];
 type VideoRow = (&'static str, &'static str, &'static [Choice]);
-fn video_rows() -> [VideoRow; 7] {
+fn video_rows() -> [VideoRow; 8] {
     [
         (
             "帧率上限",
@@ -607,6 +616,15 @@ fn video_rows() -> [VideoRow; 7] {
                 (Shadow(Shadows::Low), "低", "Low"),
                 (Shadow(Shadows::Medium), "中", "Medium"),
                 (Shadow(Shadows::High), "高", "High"),
+            ],
+        ),
+        (
+            "战斗界面",
+            "HUD layout",
+            &[
+                (Layout(HudMode::Standard), "标准", "Standard"),
+                (Layout(HudMode::Compact), "紧凑", "Compact"),
+                (Layout(HudMode::Focus), "专注", "Focus"),
             ],
         ),
         (
@@ -999,16 +1017,16 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     body.spawn((Pane::Video, column(564., 272.)))
                         .with_children(|ui| {
                             for (index, (zh, en, items)) in video_rows().into_iter().enumerate() {
-                                ui.spawn(row(564., 36.)).with_children(|r| {
+                                ui.spawn(row(564., 33.)).with_children(|r| {
                                     if index == 3 {
                                         s.caption(r, Caption::Quality, 16., GOLD);
                                     } else {
                                         r.spawn(s.text(zh, en, 16., PAPER));
                                     }
-                                    r.spawn(row(380., 36.)).with_children(|buttons| {
+                                    r.spawn(row(380., 33.)).with_children(|buttons| {
                                         let width = 388. / items.len() as f32 - 8.;
                                         for &it in items {
-                                            s.button(buttons, it, width, 34.);
+                                            s.button(buttons, it, width, 30.);
                                         }
                                     });
                                 });
@@ -1202,6 +1220,10 @@ pub(super) fn draw(
                         "按下新键。已占用的按键会互换，Esc 取消。",
                         "Press a new key. Conflicts swap bindings. Esc cancels.",
                     ),
+                    Notice::Hint if menu.page == Page::Video => tr(
+                        "紧凑缩小动作条，专注收起导航。按 Esc 可切换回来。",
+                        "Compact shrinks actions. Focus hides navigation. Esc opens settings.",
+                    ),
                     Notice::Hint
                         if matches!(
                             menu.focus,
@@ -1222,8 +1244,8 @@ pub(super) fn draw(
                         "Each channel is saved separately. Select Apply to hear changes.",
                     ),
                     Notice::Hint => tr(
-                        "预设会调整抗锯齿与阴影。实际帧率受屏幕刷新率和性能影响。",
-                        "Presets adjust AA and shadows. Actual FPS depends on hardware.",
+                        "选择键位后按下新键。按 Esc 取消。",
+                        "Press a new key or Esc to cancel.",
                     ),
                 }
                 .to_owned()
@@ -1254,6 +1276,26 @@ mod tests {
             input.press(key);
         }
         app.update();
+    }
+
+    #[test]
+    fn right_click_binding_edits_only_the_draft_and_escape_always_backs_out() {
+        let (mut app, _) = menu_app();
+        app.init_resource::<crate::input::Controls>();
+        app.world_mut()
+            .resource_mut::<crate::input::Controls>()
+            .edit_binding = Some(6);
+        app.update();
+        assert_eq!(app.world().resource::<Menu>().capture, Some(6));
+        app.world_mut()
+            .resource_mut::<crate::input::Controls>()
+            .edit_binding = None;
+        press(&mut app, KeyU);
+        assert_eq!(app.world().resource::<Menu>().draft.keys[6], KeyU);
+        assert_eq!(app.world().resource::<Settings>().keys[6], KeyCode::KeyK);
+        press(&mut app, Escape);
+        assert!(!app.world().resource::<Menu>().open);
+        assert_eq!(app.world().resource::<Settings>().keys[6], KeyCode::KeyK);
     }
 
     #[test]

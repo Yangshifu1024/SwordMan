@@ -800,6 +800,7 @@ async fn insert(
 fn only_hot_state_is_deferred_and_takeover_checks_the_committed_save() {
     let mut writer = Writer::default();
     let saved = Save {
+        school: "Swordsman".into(),
         profile: "start".into(),
         gold: 10,
         xp: 1,
@@ -912,6 +913,7 @@ async fn gold_audit_and_wallet_fences_are_atomic() -> Result<(), sqlx::Error> {
         tick: 1,
         ack: 1,
         saved: Save {
+            school: "Swordsman".into(),
             profile: "earned".into(),
             gold: 15,
             level: 1,

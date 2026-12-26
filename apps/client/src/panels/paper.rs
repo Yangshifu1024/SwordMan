@@ -26,6 +26,8 @@ const BRASS: Color = Color::srgb_u8(151, 124, 79);
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Navigate(super::Page),
+    Dismiss,
     Key(KeyCode),
     Option(usize),
     Adjust(usize),
@@ -261,7 +263,66 @@ impl Canvas<'_, '_> {
             self.rect(x + f - 1., y, 1., h, PAPER);
         }
     }
+    pub(super) fn navigation(
+        &mut self,
+        active: super::Page,
+        settings: &crate::settings::Settings,
+        alive: bool,
+    ) {
+        use super::Page::*;
+        for (i, (page, label, binding)) in [
+            (Character, "侠客录", 14),
+            (Skills, "武功", 18),
+            (Training, "气功", 15),
+            (Tasks, "任务", 16),
+            (Bag, "行囊", 13),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = i as f32 * 144.;
+            let selected = page == active;
+            let enabled = alive || page != Training;
+            let ink = if selected {
+                DARK
+            } else if enabled {
+                PAPER
+            } else {
+                MUTED
+            };
+            self.gradient(
+                [x, -40., 141., 38.],
+                if selected { GOLD } else { PANEL },
+                if selected { PAPER } else { DARK },
+                true,
+            );
+            self.center(
+                [x, -40., 141., 38.],
+                15.,
+                ink,
+                format!("{label}   {}", settings.key_label(binding)),
+            );
+            if selected {
+                self.rect(x, -4., 141., 2., JADE);
+            } else if enabled {
+                self.hit(x, -40., 141., 38., Action::Navigate(page));
+            }
+        }
+        self.rect(720., -40., 144., 38., DARK);
+        self.center([720., -40., 144., 38.], 15., GOLD, "×    关闭");
+        self.hit(720., -40., 144., 38., Action::Dismiss);
+    }
     pub fn base(&mut self) {
+        for i in 1..=4 {
+            let r = i as f32 * 2.;
+            self.frame(
+                -r,
+                -r + 3.,
+                864. + r * 2.,
+                500. + r * 2.,
+                Color::srgba_u8(1, 10, 15, 72),
+            );
+        }
         self.gradient(
             [0., 0., 864., 500.],
             Color::srgb_u8(16, 46, 54),
@@ -296,9 +357,12 @@ impl Canvas<'_, '_> {
         self.rect(28., 68., 808., 1., LINE);
         self.rect(28., 68., 151., 1., GOLD);
         self.diamond(179., 68., 4., GOLD);
+        self.gradient([7., 440., 850., 53.], DARK, INK, false);
         self.rect(28., 439., 808., 1., LINE);
     }
     pub fn close(&mut self) {
+        self.rect(731., 448., 106., 38., PANEL);
+        self.frame(731., 448., 106., 38., LINE);
         self.key(741., 456., 39., "Esc");
         self.text(792., 458., 15., MUTED, "返回");
         self.hit(731., 448., 106., 38., Action::Key(KeyCode::Escape));

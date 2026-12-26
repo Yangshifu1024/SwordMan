@@ -16,7 +16,7 @@ use protocol::{Intent, Request};
 
 #[derive(Component)]
 pub(crate) struct Other {
-    id: CharacterId,
+    pub(crate) id: CharacterId,
     pub hero: Hero,
     pub progress: Progress,
     pub tassel: bool,
@@ -60,6 +60,7 @@ pub(crate) struct Network {
     social: Community,
     show_host: bool,
     logs: [std::collections::VecDeque<String>; 6],
+    arrivals: [u64; 6],
     seen_info: u64,
     refill: Option<(Order, u64)>,
     waiting: Option<(u32, u64)>,
@@ -95,6 +96,7 @@ impl Default for Network {
             social: default(),
             show_host: false,
             logs: default(),
+            arrivals: default(),
             seen_info: 0,
             refill: None,
             waiting: None,
@@ -373,6 +375,7 @@ fn receive(
             same_line && same_actor_scene,
         );
         arena.mobs = mobs;
+        arena.pictures = std::mem::take(&mut net.social.flights);
         arena.trial = net.social.run.take();
     }
     arenas.retain_occupied(|s| s == scene);
@@ -672,6 +675,8 @@ impl Network {
         let sample = (intent.axis, intent.held);
         let changed = self.previous != sample
             || intent.pressed != 0
+            || intent.released != 0
+            || intent.cancel
             || a.jump
             || a.medicine
             || a.travel.is_some();
@@ -698,6 +703,8 @@ impl Network {
             sequence: self.sequence,
             axis,
             pressed: 0,
+            released: 0,
+            cancel: false,
             held,
             jump: false,
             medicine: false,
@@ -833,6 +840,9 @@ pub(crate) fn preview(app: &mut App) {
         .contacts
         .push(("归云客".into(), "待确认".into()));
     net.logs[1].push_back("〔世界〕归云客  青竹林有人一起练剑吗？".into());
+    net.logs[1].push_back("〔世界〕山月  在渡口等你。".into());
+    net.logs[3].push_back("〔私聊〕长亭  组队吗？".into());
+    net.arrivals = [0, 2, 0, 1, 0, 0];
     app.insert_resource(net);
     hall::install(app);
     hall::preview_panel(app);

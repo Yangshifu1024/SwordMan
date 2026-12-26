@@ -240,6 +240,26 @@ fn interact(
         }
         return;
     }
+    if !composing && state.quit_from.is_none() && state.mode != Mode::Rename {
+        use crate::character::{CharacterId, School};
+        if input.keys.just_pressed(KeyCode::F2) {
+            let slot = CharacterId(3 - session.slot().0);
+            session.select_slot(slot);
+            text.clear();
+            state.sync(&session);
+            state.draft.clear();
+            state.error = None;
+        } else if state.mode == Mode::First
+            && input.keys.just_pressed(KeyCode::F3)
+            && crate::character::archer_creation()
+        {
+            let school = match session.slot().1 {
+                School::Archer => School::Swordsman,
+                School::Swordsman => School::Archer,
+            };
+            session.select_school(school);
+        }
+    }
     if state.mode.editing() && state.quit_from.is_none() {
         let value = text.value().to_string();
         let clean = strip_controls(&value);

@@ -15,9 +15,11 @@ pub(super) static SCHOOL: SchoolDef = SchoolDef {
     manual: "重剑武诀",
     scripture: "太玄剑经",
     model: "embedded://swordman/kestrel.glb",
-    grip: "Grip",
-    sword: "Sword",
-    blade: "Blade",
+    mount: Mount {
+        grip: "Grip",
+        weapon: "Sword",
+        tip: "Blade",
+    },
     weapons: &[WeaponKind::Greatsword],
     starter: &DAYBREAK,
     slots: [CHAIN.ground, HEAVY.ground, DASH.ground],
@@ -61,6 +63,9 @@ pub(super) static SCHOOL: SchoolDef = SchoolDef {
     growth: Growth {
         life: LIFE,
         life_per_level: 12,
+        life_divisor: 4,
+        attack_divisor: 1,
+        defense_per_ten: 10,
         attack: 20,
         attack_per_level: 2,
         attack_per_enhancement: 2,
@@ -90,13 +95,13 @@ pub(super) static SCHOOL: SchoolDef = SchoolDef {
         wave: 0.01,
         chain_bonus: 0.001,
     },
-    combo: Combo {
+    combo: Some(Combo {
         ground: [Light, Return, Rising],
         air: [Air1, Air2, Air3],
         windows: [(12, 19), (14, 21)],
         launch_follow: 13,
         air_follow: 10,
-    },
+    }),
 };
 
 const fn chain(name: &'static str, effect: &'static str, degrees: f32, multiplier: f32) -> Grade {
