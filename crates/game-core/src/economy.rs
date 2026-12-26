@@ -1,6 +1,6 @@
 //! Escrow ledger. Only the world worker supplies identities, balances and time.
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Action {
@@ -45,6 +45,9 @@ pub struct Book {
     pub nonce: BTreeMap<u64, u64>,
     #[serde(skip)]
     pub journal: Vec<String>,
+    /// 本批交易改变的钱包、挂单和待领权益的所有参与者。与流水一起取走，不写入账本。
+    #[serde(skip)]
+    pub market_wait: BTreeSet<u64>,
 }
 pub trait Wallet {
     fn debit(&mut self, gold: u64, item: &str, quantity: u32) -> Result<(), String>;
@@ -55,6 +58,7 @@ impl Book {
         self.nonce.get(&id).copied().unwrap_or(0) + 1
     }
     fn pay(&mut self, id: u64, gold: u64) {
+        self.market_wait.insert(id);
         self.pending.entry(id).or_default().push_back(Parcel {
             gold,
             ..Default::default()
@@ -62,6 +66,9 @@ impl Book {
     }
     fn close(&mut self, key: u64, reason: &str) {
         let lot = self.lots.remove(&key).unwrap();
+        self.market_wait.insert(lot.seller);
+        self.market_wait.extend(lot.recipient);
+        self.market_wait.extend(lot.bidder);
         if let Some(b) = lot.bidder {
             self.pay(lot.seller, lot.price);
             self.journal.push(format!(
@@ -133,6 +140,7 @@ impl Book {
                     return Err("检查数量、价格或上架上限".into());
                 }
                 wallet.debit(0, item, *quantity)?;
+                self.market_wait.extend(recipient);
                 self.serial += 1;
                 self.lots.insert(
                     self.serial,
@@ -196,6 +204,7 @@ impl Book {
                 let old = lot.bidder;
                 let price = lot.price;
                 wallet.debit(if old == Some(id) { bid - price } else { bid }, "", 0)?;
+                self.market_wait.insert(lot.seller);
                 lot.price = bid;
                 lot.bidder = Some(id);
                 let sold = lot.buyout == bid;
@@ -213,6 +222,7 @@ impl Book {
                 }
             }
         };
+        self.market_wait.insert(id);
         self.nonce.insert(id, nonce);
         Ok(msg)
     }
@@ -222,6 +232,14 @@ impl Book {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Quota(VecDeque<(u64, u64)>);
 impl Quota {
+    /// 清理滚动窗口之外的区间，返回是否仍有需要计量的托管时间。
+    pub fn retain_recent(&mut self, now: u64) -> bool {
+        let floor = now.saturating_sub(86400);
+        while self.0.front().is_some_and(|&(_, end)| end <= floor) {
+            self.0.pop_front();
+        }
+        !self.0.is_empty()
+    }
     pub fn remaining(&self, now: u64) -> u64 {
         let floor = now.saturating_sub(86400);
         43200u64.saturating_sub(
@@ -235,13 +253,7 @@ impl Quota {
         if self.remaining(now) == 0 {
             return false;
         }
-        while self
-            .0
-            .front()
-            .is_some_and(|&(_, e)| e <= now.saturating_sub(86400))
-        {
-            self.0.pop_front();
-        }
+        self.retain_recent(now);
         if let Some((_, end)) = self.0.back_mut() {
             if *end > now {
                 return false;

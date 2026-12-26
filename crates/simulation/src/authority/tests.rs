@@ -594,6 +594,17 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
         scene::City,
         services::Order,
     };
+    // 每个角色可独立提前确认。另一名队员的快照不能当作本人的任务存档。
+    fn checkpoint(r: &mut Realm, epoch: u32) -> Save {
+        let accepted = r.players[&1].binding.accepted;
+        for _ in 0..4 {
+            if let Some(frame) = r.step(vec![]).unwrap().into_iter().find(|f| f.actor == 1) {
+                assert_eq!((frame.epoch, frame.ack), (epoch, accepted));
+                return frame.saved;
+            }
+        }
+        panic!("四步内未收到角色 1 的任务快照");
+    }
     fn submit(r: &mut Realm, epoch: u32, npc: Npc, order: Order) -> Record {
         let id = r.players[&1].entity;
         let scene = r.app.world().get::<Visit>(id).unwrap().scene;
@@ -610,7 +621,7 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
             },
         })
         .unwrap();
-        serde_json::from_str(&next(r)[0].saved.profile).unwrap()
+        serde_json::from_str(&checkpoint(r, epoch).profile).unwrap()
     }
     let mut r = party();
     let mut xp = include_str!("../../../../docs/world/m17/routes.csv")
@@ -711,7 +722,7 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
             assert_eq!(got.progress, p);
             assert_eq!(got.bag, b);
         }
-        let saved = next(&mut r)[0].saved.clone();
+        let saved = checkpoint(&mut r, epoch);
         assert_eq!(saved.level, epoch as i32 * 50);
         r.join(1, epoch + 1, "行者1".into(), saved).unwrap();
     }

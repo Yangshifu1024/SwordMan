@@ -46,8 +46,11 @@ pub struct Directory {
     pub names: BTreeMap<Id, String>,
     contacts: BTreeMap<Id, Contacts>,
     guilds: BTreeMap<String, Guild>,
+    // 仅作反查，旧目录读入后按需重建，不改变存档格式。
+    #[serde(skip)]
+    membership: std::sync::OnceLock<BTreeMap<Id, String>>,
 }
-#[derive(Default, Serialize, Deserialize, Clone)]
+#[derive(Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Roster {
     pub contacts: Vec<(String, String)>,
     pub guild: String,
@@ -61,7 +64,16 @@ impl Roster {
 }
 impl Directory {
     fn guild(&self, id: Id) -> Option<(&String, &Guild)> {
-        self.guilds.iter().find(|(_, g)| g.members.contains(&id))
+        let index = self.membership.get_or_init(|| {
+            let mut by_actor = BTreeMap::new();
+            for (name, guild) in &self.guilds {
+                for &member in &guild.members {
+                    by_actor.entry(member).or_insert_with(|| name.clone());
+                }
+            }
+            by_actor
+        });
+        self.guilds.get_key_value(index.get(&id)?)
     }
     pub fn is_leader(&self, id: Id) -> bool {
         self.guilds.values().any(|g| g.leader == id)
@@ -71,6 +83,9 @@ impl Directory {
     pub fn forget(&mut self, id: Id) {
         self.names.remove(&id);
         self.contacts.remove(&id);
+        if let Some(index) = self.membership.get_mut() {
+            index.remove(&id);
+        }
         for c in self.contacts.values_mut() {
             c.incoming.remove(&id);
             c.friends.remove(&id);
@@ -162,6 +177,9 @@ impl Directory {
                 for g in self.guilds.values_mut() {
                     g.applicants.remove(&id);
                 }
+                if let Some(index) = self.membership.get_mut() {
+                    index.insert(id, name.clone());
+                }
                 self.guilds.insert(
                     name,
                     Guild {
@@ -190,7 +208,13 @@ impl Directory {
                 if id != g.leader || text != name {
                     return Err("请会长输入完整会名确认解散");
                 }
-                self.guilds.remove(&name);
+                if let Some(guild) = self.guilds.remove(&name)
+                    && let Some(index) = self.membership.get_mut()
+                {
+                    for member in guild.members {
+                        index.remove(&member);
+                    }
+                }
                 return Ok("公会已解散");
             }
             let g = self.guilds.get_mut(&name).unwrap();
@@ -200,6 +224,9 @@ impl Directory {
                 }
                 g.officers.remove(&id);
                 g.members.remove(&id);
+                if let Some(index) = self.membership.get_mut() {
+                    index.remove(&id);
+                }
                 return Ok("已退出公会");
             }
             if !g.manages(id) || text.chars().count() > 20 || text.chars().any(char::is_control) {
@@ -290,6 +317,9 @@ impl Directory {
                                 return Err("对方已入会或公会已满");
                             }
                             g.members.insert(other);
+                            if let Some(index) = self.membership.get_mut() {
+                                index.insert(other, name);
+                            }
                         }
                         g.applicants.remove(&other);
                         Ok("已处理入会申请")
@@ -312,6 +342,9 @@ impl Directory {
                     {
                         g.officers.remove(&other);
                         g.members.remove(&other);
+                        if let Some(index) = self.membership.get_mut() {
+                            index.remove(&other);
+                        }
                         Ok("已移除该成员")
                     }
                     _ => Err("请检查成员身份、申请和操作权限"),

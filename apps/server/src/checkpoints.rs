@@ -1,7 +1,7 @@
 //! One database writer per district. Commit the bag, escrow and audit entries
 //! together before sending acknowledgements. A failed CAS discards the worker.
 //! Round trips run off the simulation thread, one ordered job at a time.
-use crate::metrics::elapsed;
+use crate::{ack_trace::Store, metrics::elapsed};
 use protocol::world::{Save, Settlement, Update};
 use sqlx::{Connection, MySql, MySqlPool, QueryBuilder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,7 +75,7 @@ struct Plan {
     guarded: bool,
     ledger: Option<String>,
     journal: Vec<String>,
-    required: Vec<u64>,
+    required: BTreeSet<(u64, u32)>,
     hosted: BTreeSet<u64>,
     revision: i64,
     directory: Option<(String, i64)>,
@@ -95,31 +95,56 @@ impl Writer {
             saved.profile.clone_from(&frame.saved.profile);
         }
     }
-    /// Actors whose frames must wait for this step's writes to commit, or
-    /// `None` when every frame must wait. Mirrors the decisions in `plan`:
-    /// coalesced position checkpoints never block publication, and economic
-    /// or hosting barriers conservatively hold the whole step.
-    pub fn barrier(&self, frames: &[&Update], change: &Settlement) -> Option<BTreeSet<u64>> {
-        let hosted: BTreeSet<_> = change.hosted.iter().copied().collect();
-        if change.ledger.is_some()
-            || !change.journal.is_empty()
-            || !change.required.is_empty()
-            || self.hosted != hosted
-        {
+    /// 仅缩小发布等待范围。必写钱包、流水和账本仍共用原事务及版本校验。
+    /// 无法确认影响范围时返回 None，让全区等到提交完成。
+    fn ledger_barrier(
+        change: &Settlement,
+        previous: &BTreeSet<u64>,
+        hosted: &BTreeSet<u64>,
+    ) -> Option<BTreeSet<u64>> {
+        let mut held = BTreeSet::new();
+        if !change.journal.is_empty() || !change.required.is_empty() {
+            if change.ledger.is_none()
+                || change.journal.is_empty()
+                || change.market_wait.is_empty()
+                || !change
+                    .required
+                    .iter()
+                    .all(|(id, _)| change.market_wait.contains(id))
+            {
+                return None;
+            }
+            held.extend(&change.market_wait);
+        }
+        if let Some(scope) = &change.meter_wait {
+            if change.ledger.is_none()
+                || scope.is_empty()
+                || !previous.is_subset(scope)
+                || !hosted.is_subset(scope)
+            {
+                return None;
+            }
+            held.extend(scope);
+        } else if previous != hosted {
             return None;
         }
-        Some(
-            frames
-                .iter()
-                .filter(|f| {
-                    self.last
-                        .get(&f.actor)
-                        .is_none_or(|last| !last.same_gameplay(f) && last.due(f, false))
-                })
-                .map(|f| f.actor)
-                .collect(),
-        )
+        if change.ledger.is_some() {
+            if held.is_empty() {
+                return None;
+            }
+            // 纯交易随批刷新托管租约时，未变的托管状态无需等待别人的交易。
+            // 启停和续扣由 meter_wait 保护，个人进度由 needs_commit 保护。
+            held.extend(&change.market_readers);
+        }
+        Some(held)
     }
+
+    fn needs_commit(&self, frame: &Update) -> bool {
+        self.last
+            .get(&frame.actor)
+            .is_none_or(|last| !last.same_gameplay(frame) && last.due(frame, false))
+    }
+
     /// Only coalescible position state changed since the committed save.
     fn hot<'a>(
         &self,
@@ -168,14 +193,14 @@ impl Writer {
         force: &BTreeSet<u64>,
         ledger: Option<String>,
         journal: Vec<String>,
-        required: Vec<u64>,
+        required: BTreeSet<(u64, u32)>,
         hosted: BTreeSet<u64>,
         directory: Option<String>,
     ) -> Option<Plan> {
         let batch = frames
             .into_iter()
             .filter(|f| {
-                required.contains(&f.actor)
+                required.contains(&(f.actor, f.epoch))
                     || self.hosted.contains(&f.actor) != hosted.contains(&f.actor)
                     || (ledger.is_some() && hosted.contains(&f.actor))
                     || self
@@ -274,18 +299,20 @@ impl Writer {
 /// outlives the controllers it writes for.
 const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(15);
 
-async fn execute(db: &MySqlPool, plan: &Plan) -> Result<Done, sqlx::Error> {
+async fn execute(db: &MySqlPool, plan: &Plan, trace: &mut Store) -> Result<Done, sqlx::Error> {
     let start = Instant::now();
     let mut attempt = 0u32;
     let (committed, revision) = loop {
-        match commit(db, plan).await {
+        match commit(db, plan, trace).await {
             Err(e) if retryable(&e) && start.elapsed() < RETRY_FOR => {
+                trace.mark("retry");
                 if attempt < 3 || attempt.is_power_of_two() {
                     eprintln!("checkpoint retry {}: {e}", attempt + 1);
                 }
                 let backoff = 5u64 << attempt.min(8);
                 tokio::time::sleep(std::time::Duration::from_millis(backoff.min(1000))).await;
                 attempt += 1;
+                trace.mark("backoff");
             }
             result => break result?,
         }
@@ -303,7 +330,9 @@ async fn execute(db: &MySqlPool, plan: &Plan) -> Result<Done, sqlx::Error> {
             .await
             {
                 // No connection was acquired, so nothing was executed.
-                Err(sqlx::Error::PoolTimedOut) if start.elapsed() < RETRY_FOR => {}
+                Err(sqlx::Error::PoolTimedOut) if start.elapsed() < RETRY_FOR => {
+                    trace.mark("retry")
+                }
                 Ok(res) if res.rows_affected() == 1 => break revision + 1,
                 Ok(_) => return Err(sqlx::Error::RowNotFound),
                 Err(e) => return Err(e),
@@ -311,6 +340,9 @@ async fn execute(db: &MySqlPool, plan: &Plan) -> Result<Done, sqlx::Error> {
         }),
         None => None,
     };
+    if directory.is_some() {
+        trace.mark("directory");
+    }
     Ok(Done {
         committed,
         revision,
@@ -318,16 +350,22 @@ async fn execute(db: &MySqlPool, plan: &Plan) -> Result<Done, sqlx::Error> {
     })
 }
 
-async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sqlx::Error> {
+async fn commit(
+    db: &MySqlPool,
+    plan: &Plan,
+    trace: &mut Store,
+) -> Result<(BTreeSet<u64>, i64), sqlx::Error> {
     let batch = &plan.batch;
     if batch.is_empty() && !plan.guarded {
         return Ok((BTreeSet::new(), plan.revision));
     }
     let start = Instant::now();
     let mut conn = db.acquire().await?;
+    trace.mark("acquire");
     elapsed("存档连接获取", start);
     let start = Instant::now();
     let mut tx = conn.begin().await?;
+    trace.mark("begin");
     if plan.simple {
         let mut by_id = BTreeMap::<i64, &Update>::new();
         for f in batch {
@@ -349,7 +387,9 @@ async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sql
             ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6) AND c.hosted_until IS NULL
              ORDER BY c.id FOR UPDATE OF c",
         );
+        trace.mark("build_select");
         let active: Vec<(i64, i32)> = select.build_query_as().fetch_all(&mut *tx).await?;
+        trace.mark("select");
         let matched: Vec<&Update> = active
             .into_iter()
             .filter_map(|(id, epoch)| {
@@ -376,16 +416,21 @@ async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sql
                 }
             }
             update.push(")");
+            trace.mark("build_update");
             update.build().execute(&mut *tx).await?;
+            trace.mark("update");
             written.extend(matched.iter().map(|f| f.actor));
         }
         tx.commit().await?;
+        trace.mark("commit");
         elapsed("单语句存档含锁与提交", start);
         return Ok((written, plan.revision));
     }
     if plan.guarded {
         elapsed("结算开启事务", start);
     }
+    // 同一角色可在等待前一笔慢提交时被接管。只认实际通过 SQL 租约校验的原代次。
+    let mut missing = plan.required.clone();
     let mut committed = BTreeSet::new();
     if !batch.is_empty() {
         let start = Instant::now();
@@ -409,7 +454,9 @@ async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sql
             ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6)
              ORDER BY c.id FOR UPDATE OF c",
         );
+        trace.mark("build_select");
         let active: Vec<(i64, i32, i64)> = select.build_query_as().fetch_all(&mut *tx).await?;
+        trace.mark("select");
         let matched: Vec<(&Update, i64, bool)> = active
             .into_iter()
             .filter_map(|(id, epoch, prior)| {
@@ -471,7 +518,9 @@ async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sql
                 }
             }
             update.push(")");
+            trace.mark("build_update");
             update.build().execute(&mut *tx).await?;
+            trace.mark("update");
             let gold_notes: Vec<String> = matched
                 .iter()
                 .filter_map(|&(f, prior, host)| {
@@ -492,7 +541,11 @@ async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sql
                 })
                 .collect();
             insert(&mut tx, &gold_notes).await?;
-            committed.extend(matched.iter().map(|&(f, _, _)| f.actor));
+            trace.mark("audit");
+            for (f, _, _) in matched {
+                missing.remove(&(f.actor, f.epoch));
+                committed.insert(f.actor);
+            }
         }
         elapsed(
             if plan.guarded {
@@ -505,7 +558,7 @@ async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sql
     }
     let mut revision = plan.revision;
     if plan.guarded {
-        if plan.required.iter().any(|id| !committed.contains(id)) {
+        if !missing.is_empty() {
             return Err(sqlx::Error::RowNotFound);
         }
         let start = Instant::now();
@@ -521,13 +574,16 @@ async fn commit(db: &MySqlPool, plan: &Plan) -> Result<(BTreeSet<u64>, i64), sql
             if res.rows_affected() != 1 {
                 return Err(sqlx::Error::RowNotFound);
             }
+            trace.mark("ledger");
             revision = plan.revision + 1;
         }
         insert(&mut tx, &plan.journal).await?;
+        trace.mark("journal");
         elapsed("结算账本与流水", start);
     }
     let commit_start = Instant::now();
     tx.commit().await?;
+    trace.mark("commit");
     if plan.guarded {
         elapsed("结算提交", commit_start);
     }
@@ -542,11 +598,13 @@ struct Staged<D> {
     force: BTreeSet<u64>,
     ledger: Option<String>,
     journal: Vec<String>,
-    required: BTreeSet<u64>,
+    required: BTreeSet<(u64, u32)>,
     hosted: Option<BTreeSet<u64>>,
     directory: Option<String>,
-    /// Actors whose frames wait for these writes.
+    /// 目录、账本和读取依赖，跨步合并时只增不减。
     dirty: BTreeSet<u64>,
+    /// 排队时按旧基线判断的个人存档变更，启动前按最新提交结果重新核实。
+    gameplay: BTreeSet<u64>,
     /// Every frame waits (economy, hosting or roster barrier).
     global: bool,
     departures: Vec<(u64, u32, D)>,
@@ -559,6 +617,7 @@ impl<D> Default for Staged<D> {
             ledger: None,
             journal: Vec::new(),
             required: BTreeSet::new(),
+            gameplay: BTreeSet::new(),
             hosted: None,
             directory: None,
             dirty: BTreeSet::new(),
@@ -579,6 +638,8 @@ impl<D> Staged<D> {
 }
 
 struct Inflight<D> {
+    /// 在途账本的目标托管集合。只用于判断本步依赖，绝不提前更新 Writer。
+    ledger_hosted: Option<BTreeSet<u64>>,
     frames: Vec<Arc<Update>>,
     dirty: BTreeSet<u64>,
     global: bool,
@@ -679,6 +740,18 @@ impl<D> Pipeline<D> {
         if let Ok(finished) = self.rx.try_recv() {
             done.extend(self.finish(finished)?);
         }
+        // 交易行可以在挂单提交前被其他玩家刷新。即便本步没有生成该玩家的帧，
+        // 也要记住这次读取，直至所有被读到的账本写入提交。
+        if !change.market_readers.is_empty() {
+            if let Some(job) = &mut self.inflight
+                && job.ledger_hosted.is_some()
+            {
+                job.dirty.extend(&change.market_readers);
+            }
+            if self.staged.ledger.is_some() {
+                self.staged.dirty.extend(&change.market_readers);
+            }
+        }
         let hosted: BTreeSet<u64> = change.hosted.iter().copied().collect();
         let economic =
             change.ledger.is_some() || !change.journal.is_empty() || !change.required.is_empty();
@@ -687,16 +760,32 @@ impl<D> Pipeline<D> {
             && directory.is_none()
             && self.writer.hot(frames.iter().map(AsRef::as_ref), &hosted);
         if !hot {
-            let refs: Vec<&Update> = frames.iter().map(AsRef::as_ref).collect();
-            match directory
-                .is_none()
-                .then(|| self.writer.barrier(&refs, change))
-                .flatten()
-            {
+            if directory.is_some() {
+                match &change.directory_wait {
+                    Some(affected) => self.staged.dirty.extend(affected),
+                    None => self.staged.global = true,
+                }
+            }
+            // 存档串行，跨步比较要从最近一次已排队的目标状态开始。
+            let previous = self
+                .staged
+                .hosted
+                .as_ref()
+                .or_else(|| self.inflight.as_ref()?.ledger_hosted.as_ref())
+                .unwrap_or(&self.writer.hosted);
+            match Writer::ledger_barrier(change, previous, &hosted) {
                 Some(held) => self.staged.dirty.extend(held),
                 None => self.staged.global = true,
             }
             let staged = &mut self.staged;
+            if self.inflight.is_some() {
+                staged.gameplay.extend(
+                    frames
+                        .iter()
+                        .filter(|f| self.writer.needs_commit(f))
+                        .map(|f| f.actor),
+                );
+            }
             staged
                 .frames
                 .extend(frames.iter().map(|f| (f.actor, f.clone())));
@@ -719,15 +808,21 @@ impl<D> Pipeline<D> {
                     .hot_rows(frames.iter().map(AsRef::as_ref), &hosted);
                 if !rows.is_empty() {
                     let (db, tx) = (self.db.clone(), self.tx.clone());
+                    let started = Instant::now();
                     self.runtime.spawn(async move {
-                        let _ = tx.send(Finished::Hot(write_hot(db, rows).await));
+                        let mut trace = Store::start();
+                        let count = rows.len();
+                        let result = write_hot(db, rows, &mut trace).await;
+                        trace.finish(started, "hot", count, result.is_ok());
+                        let _ = tx.send(Finished::Hot(result));
                     });
                     self.inflight = Some(Inflight {
+                        ledger_hosted: None,
                         frames: Vec::new(),
                         dirty: BTreeSet::new(),
                         global: false,
                         departures: Vec::new(),
-                        started: Instant::now(),
+                        started,
                     });
                 }
             }
@@ -740,6 +835,7 @@ impl<D> Pipeline<D> {
                 .iter()
                 .filter(|f| {
                     !self.staged.dirty.contains(&f.actor)
+                        && !self.staged.gameplay.contains(&f.actor)
                         && !self
                             .inflight
                             .as_ref()
@@ -780,13 +876,28 @@ impl<D> Pipeline<D> {
             &staged.force,
             staged.ledger,
             staged.journal,
-            staged.required.into_iter().collect(),
+            staged.required,
             hosted,
             staged.directory,
         );
+        // 前一笔已提交的变更不能让同一批玩家再等一次。反过来，如果最新帧
+        // 撤销了前一笔的变更，必须等这次写回，不能沿用排队时的旧判断。
+        let mut dirty = staged.dirty;
+        if let Some(plan) = &plan {
+            dirty.extend(
+                plan.batch
+                    .iter()
+                    .filter(|f| self.writer.needs_commit(f))
+                    .map(|f| f.actor),
+            );
+        }
         let job = Inflight {
+            ledger_hosted: plan
+                .as_ref()
+                .filter(|p| p.ledger.is_some())
+                .map(|p| p.hosted.clone()),
             frames: staged.frames.into_values().collect(),
-            dirty: staged.dirty,
+            dirty,
             global: staged.global,
             departures: staged.departures,
             started: Instant::now(),
@@ -795,8 +906,20 @@ impl<D> Pipeline<D> {
             None => self.complete(job, Vec::new()),
             Some(plan) => {
                 let (db, tx) = (self.db.clone(), self.tx.clone());
+                let started = job.started;
                 self.runtime.spawn(async move {
-                    let result = execute(&db, &plan).await;
+                    let mut trace = Store::start();
+                    let result = execute(&db, &plan, &mut trace).await;
+                    let kind = if plan.guarded {
+                        "guarded"
+                    } else if plan.simple {
+                        "simple"
+                    } else if plan.batch.is_empty() {
+                        "directory"
+                    } else {
+                        "full"
+                    };
+                    trace.finish(started, kind, plan.batch.len(), result.is_ok());
                     let _ = tx.send(Finished::Full(Box::new(plan), result));
                 });
                 self.inflight = Some(job);
@@ -833,6 +956,15 @@ impl<D> Pipeline<D> {
             .take()
             .ok_or_else(|| std::io::Error::other("no checkpoint job in flight"))?;
         elapsed("存档往返", job.started);
+        if crate::ack_trace::enabled() {
+            eprintln!(
+                "ack_store {} {} {} {}",
+                crate::ack_trace::us(job.started),
+                crate::ack_trace::us(Instant::now()),
+                u8::from(job.global),
+                job.dirty.len()
+            );
+        }
         match finished {
             Finished::Hot(Ok(rows)) => self.writer.apply_hot(rows),
             Finished::Hot(Err(e)) => {
@@ -861,11 +993,19 @@ async fn insert(
     Ok(())
 }
 
-async fn write_hot(db: MySqlPool, mut rows: Vec<HotRow>) -> Result<Vec<HotRow>, sqlx::Error> {
+async fn write_hot(
+    db: MySqlPool,
+    mut rows: Vec<HotRow>,
+    trace: &mut Store,
+) -> Result<Vec<HotRow>, sqlx::Error> {
     if rows.is_empty() {
         return Ok(rows);
     }
-    let mut tx = db.begin().await?;
+    // 与 Pool::begin 一样将池连接移交事务，同时独立记录连接获取耗时。
+    let conn = db.acquire().await?;
+    trace.mark("acquire");
+    let mut tx = sqlx::Transaction::<MySql>::begin(conn, None).await?;
+    trace.mark("begin");
     let mut by_id = BTreeMap::<i64, &HotRow>::new();
     for r in &rows {
         by_id.insert(r.id, r);
@@ -886,8 +1026,10 @@ async fn write_hot(db: MySqlPool, mut rows: Vec<HotRow>) -> Result<Vec<HotRow>, 
         ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6)
          ORDER BY c.id FOR UPDATE OF c",
     );
+    trace.mark("build_select");
     let active: Vec<(i64, i32, Option<String>)> =
         select.build_query_as().fetch_all(&mut *tx).await?;
+    trace.mark("select");
     let written: BTreeSet<i64> = active
         .into_iter()
         .filter_map(|(id, epoch, world_state)| {
@@ -913,9 +1055,12 @@ async fn write_hot(db: MySqlPool, mut rows: Vec<HotRow>) -> Result<Vec<HotRow>, 
             }
         }
         update.push(")");
+        trace.mark("build_update");
         update.build().execute(&mut *tx).await?;
+        trace.mark("update");
     }
     tx.commit().await?;
+    trace.mark("commit");
     rows.retain(|r| written.contains(&r.id));
     crate::metrics::written(rows.len(), rows.iter().filter(|r| r.hosted).count());
     Ok(rows)

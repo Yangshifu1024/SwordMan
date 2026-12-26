@@ -23,7 +23,8 @@ pub use profile::Profile;
 #[derive(Resource, Default)]
 pub struct Session {
     // Tours have the same validated transactions but no backing file.
-    store: Option<Box<dyn Store + Send + Sync>>,
+    store: Option<std::sync::Arc<dyn Store + Send + Sync>>,
+    pending: Option<std::thread::JoinHandle<Result<(u64, Profile), String>>>,
     revision: u64,
     data: Profile,
     pub name: Option<String>,
@@ -35,7 +36,7 @@ pub struct Session {
 impl Session {
     pub(crate) fn open(folder: PathBuf) -> Self {
         let mut s = Self {
-            store: Some(Box::new(FileStore::new(folder))),
+            store: Some(std::sync::Arc::new(FileStore::new(folder))),
             ..default()
         };
         s.reload();
@@ -95,6 +96,8 @@ impl Session {
     }
 
     pub fn reload(&mut self) {
+        // 重新读取以磁盘为准，先让上一笔写入结束。
+        let _ = self.finish_checkpoint();
         if self.store.is_none() {
             return;
         }
@@ -134,7 +137,16 @@ impl Session {
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
+    pub(crate) fn finish_checkpoint(&mut self) -> Result<(), String> {
+        if let Some(job) = self.pending.take() {
+            let (revision, profile) = job.join().map_err(|_| "存档线程已退出")??;
+            self.revision = revision;
+            self.data = profile;
+        }
+        Ok(())
+    }
     pub fn write(&mut self, next: Profile) -> Result<(), String> {
+        self.finish_checkpoint()?;
         if next.id != self.data.id || (self.revision != 0 && self.data.school != next.school) {
             return Err("角色栏或门派不符".into());
         }

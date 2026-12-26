@@ -7,17 +7,24 @@ const LIMIT: usize = 100;
 #[derive(Default)]
 pub(super) struct District {
     pub(super) book: game_core::economy::Book,
-    pub(super) wallets: std::collections::BTreeSet<u64>,
+    pub(super) wallets: std::collections::BTreeSet<(u64, u32)>,
     pub(super) owners: BTreeMap<u64, u64>,
     pub(super) hosts: BTreeMap<u64, hosting::Run>,
+    pub(super) market_readers: std::collections::BTreeSet<u64>,
     pub(super) meter_dirty: bool,
+    meter_changes: std::collections::BTreeSet<u64>,
+    pub(super) meter_wait: Option<std::collections::BTreeSet<u64>>,
     second: u64,
+    next_prune: u64,
     pub(super) directory: game_core::community::Directory,
     pub(super) dirty: bool,
+    pub(super) directory_wait: Option<std::collections::BTreeSet<u64>>,
     refresh: bool,
     serial: u64,
     votes: BTreeMap<u64, parties::Vote>,
     lines: BTreeMap<u16, Realm>,
+    #[cfg(headless)]
+    pub(super) reserve: Option<std::sync::Arc<LineReserve>>,
     routes: BTreeMap<u64, u16>,
     remote_mates: PartyPositions,
     party_dirty: bool,
@@ -28,6 +35,7 @@ impl District {
     #[cfg(headless)]
     pub(super) fn forget_character(&mut self, id: u64) {
         self.directory.forget(id);
+        self.directory_wait = None;
         self.dirty = true;
         self.refresh = true;
         self.owners.remove(&id);
@@ -45,10 +53,14 @@ impl District {
             .collect()
     }
     fn ensure(&mut self, line: u16) {
-        self.lines.entry(line).or_insert_with(|| Realm {
-            line,
-            tick: self.tick,
-            ..Realm::new()
+        self.lines.entry(line).or_insert_with(|| {
+            #[cfg(headless)]
+            let mut realm = self.reserve.as_ref().map_or_else(Realm::new, |r| r.take());
+            #[cfg(not(headless))]
+            let mut realm = Realm::new();
+            realm.line = line;
+            realm.tick = self.tick;
+            realm
         });
     }
     fn available(&self, n: u16) -> bool {
@@ -243,9 +255,14 @@ impl District {
         let now = commerce::now();
         if now != self.second {
             self.second = now;
+            // 离线账号不会再调用 reserve。每小时清一次过期额度，随下一次正常结算落盘。
+            if now >= self.next_prune {
+                self.book.usage.retain(|_, q| q.retain_recent(now));
+                self.next_prune = now.saturating_add(3600);
+            }
             self.book.expire(now, None);
         }
-        self.maintain(now);
+        let renewed = self.maintain(now);
         for (id, to) in std::mem::take(&mut self.pending) {
             if self.hosts.contains_key(&id) {
                 continue;
@@ -260,17 +277,45 @@ impl District {
         if std::mem::take(&mut self.refresh) {
             for r in self.lines.values_mut() {
                 for (&id, p) in &mut r.players {
-                    p.social.roster = self.directory.roster(id, |i| self.routes.contains_key(&i));
+                    let roster = self.directory.roster(id, |i| self.routes.contains_key(&i));
+                    // 包括本步无需发帧的成员，以及创会时被撤回申请的原公会管理者。
+                    if let Some(wait) = self.directory_wait.as_mut()
+                        && p.social.roster != roster
+                    {
+                        wait.insert(id);
+                    }
+                    p.social.roster = roster;
                 }
             }
         }
-        for id in &self.wallets {
+        // 启停可能发生在同一步，或在断线后已不在 hosts/routes 中。保留原角色与同账号角色。
+        // 删角等无法完整枚举的变更仍由目录的全区屏障保护。
+        self.meter_dirty |= renewed;
+        self.meter_wait = (renewed || !self.meter_changes.is_empty()).then(|| {
+            let mut affected = std::mem::take(&mut self.meter_changes);
+            affected.extend(self.hosts.keys());
+            let owners: std::collections::BTreeSet<_> =
+                affected.iter().map(|&id| self.owner(id)).collect();
+            affected.extend(
+                self.routes
+                    .keys()
+                    .copied()
+                    .filter(|&id| owners.contains(&self.owner(id))),
+            );
+            affected
+        });
+        for id in self
+            .wallets
+            .iter()
+            .map(|(id, _)| id)
+            .chain(self.meter_wait.iter().flatten())
+        {
             if let Some(r) = self.routes.get(id).and_then(|l| self.lines.get_mut(l)) {
                 r.force.insert(*id);
             }
         }
         for r in self.lines.values_mut() {
-            r.force_frame = self.meter_dirty;
+            r.force_frame = self.meter_dirty && self.meter_wait.is_none();
             for (&id, p) in &mut r.players {
                 p.social.nonce = self.book.next(id);
                 p.social.hosting = self.hosts.contains_key(&id);
@@ -394,8 +439,20 @@ impl District {
         }
         let until = self.tick + 15;
         self.edit(id).social.next_change = until;
+        use game_core::community::Action;
+        let scoped = matches!(op, Action::Found | Action::Notice);
         let message = match self.directory.act(id, op, text) {
             Ok(msg) => {
+                // 这两种操作只改变发起人的回执与名册。其他操作可能影响聊天、
+                // 邀请或屏蔽，混合批次保留全区等待，不能被后续操作重新缩小。
+                if !scoped {
+                    self.directory_wait = None;
+                } else if !self.dirty {
+                    self.directory_wait = Some(default());
+                }
+                if let Some(wait) = self.directory_wait.as_mut() {
+                    wait.insert(id);
+                }
                 self.refresh = true;
                 self.dirty = true;
                 msg

@@ -74,10 +74,8 @@ struct Player {
     /// Server tick at which the latest accepted Intent arrived.
     accepted_at: u64,
     last: u64,
-    /// Held keys of the last accepted intent, excluding one-shot presses.
-    keys: u64,
-    /// Changed keys await an early snapshot (prompt acknowledgement).
-    pending: bool,
+    /// 已写入上一张快照的确认序号，覆盖普通输入、托管心跳与社交操作。
+    sent_ack: u32,
     /// Tick of the last snapshot.
     sent: u64,
     safe: Vec2,
@@ -317,8 +315,7 @@ impl Realm {
                 },
                 accepted_at: 0,
                 last: self.tick,
-                keys: 0,
-                pending: false,
+                sent_ack: 0,
                 sent: 0,
                 safe: p.safe.into(),
                 travel,
@@ -346,20 +343,9 @@ impl Realm {
         let world = self.app.world_mut();
         match change {
             Change::Keys(intent) => {
-                let keys = u64::from(intent.axis[0] as u8)
-                    | u64::from(intent.axis[1] as u8) << 8
-                    | u64::from(intent.held) << 16
-                    | u64::from(intent.jump) << 24
-                    | u64::from(intent.medicine) << 25
-                    | u64::from(intent.travel.is_some()) << 26;
-                let pressed = intent.pressed != 0 || intent.released != 0 || intent.cancel;
                 if let Some(command) = player.binding.accept(intent) {
                     player.accepted_at = self.tick;
                     player.last = self.tick;
-                    if pressed || keys != player.keys {
-                        player.keys = keys;
-                        player.pending = true;
-                    }
                     world.resource_mut::<InputQueue>().submit(command);
                 }
             }
@@ -461,9 +447,8 @@ impl Realm {
         }
         let snapshot = std::time::Instant::now();
         self.app.world_mut().resource_mut::<Costs>().0[0] = start.elapsed().as_micros() as u64;
-        // Snapshot on the 20 Hz cadence, at most every other step. Changed
-        // keys pull the next snapshot forward; settlement and autopilot
-        // hand-back force one now. Blocks are rebuilt on the cadence only.
+        // 常规快照 20 Hz。新确认可提前到间隔两步的首个时机，即使按键未变。
+        // 结算或托管交接仍可立即出帧。共享块继续按原节奏刷新。
         let force = std::mem::take(&mut self.force);
         let cadence = self.force_frame || self.tick.is_multiple_of(3);
         let tick = self.tick;
@@ -475,7 +460,7 @@ impl Realm {
                 self.force_frame
                     || force.contains(id)
                     || gap >= 4
-                    || gap >= 2 && (p.pending || cadence)
+                    || gap >= 2 && (p.sent_ack != p.binding.accepted || cadence)
             })
             .map(|(&id, _)| id)
             .collect();
@@ -746,7 +731,7 @@ impl Realm {
                 data,
             });
             player.sent = self.tick;
-            player.pending = false;
+            player.sent_ack = player.binding.accepted;
         }
         for (actor, player) in &self.players {
             if !due(actor) {
@@ -869,6 +854,33 @@ fn operate(world: &mut World, player: &mut Player, op: Operation, tick: u64) {
         }
     });
 }
+/// 每个服务只预建一条空线。绝不把用过的世界交给下一批玩家。
+#[cfg(headless)]
+#[derive(Default)]
+pub struct LineReserve(std::sync::Mutex<Option<std::thread::JoinHandle<Realm>>>);
+
+#[cfg(headless)]
+impl LineReserve {
+    pub fn prepare(&self) {
+        let mut slot = self.0.lock().unwrap();
+        if slot.is_none() {
+            *slot = std::thread::Builder::new()
+                .name("line-warmup".into())
+                .spawn(Realm::new)
+                .ok();
+        }
+    }
+
+    fn take(&self) -> Realm {
+        let ready = self.0.lock().unwrap().take();
+        let line = ready
+            .and_then(|task| task.join().ok())
+            .unwrap_or_else(Realm::new);
+        self.prepare();
+        line
+    }
+}
+
 #[cfg(headless)]
 pub struct SimulationHost(district::District);
 #[cfg(headless)]
@@ -892,6 +904,9 @@ impl SimulationHost {
         }
         Ok(Self(realm))
     }
+    pub fn use_reserve(&mut self, reserve: std::sync::Arc<LineReserve>) {
+        self.0.reserve = Some(reserve);
+    }
     pub fn forget_character(&mut self, id: u64) {
         self.0.forget_character(id);
     }
@@ -910,11 +925,15 @@ impl SimulationHost {
         let dirty = std::mem::take(&mut realm.meter_dirty) || !realm.book.journal.is_empty();
         let change = protocol::world::Settlement {
             timings: realm.timings(),
+            directory_wait: realm.directory_wait.take(),
+            meter_wait: realm.meter_wait.take(),
+            market_wait: std::mem::take(&mut realm.book.market_wait),
+            market_readers: std::mem::take(&mut realm.market_readers),
             ledger: dirty
                 .then(|| serde_json::to_string(&realm.book))
                 .transpose()?,
             journal: std::mem::take(&mut realm.book.journal),
-            required: std::mem::take(&mut realm.wallets).into_iter().collect(),
+            required: std::mem::take(&mut realm.wallets),
             hosted: realm.hosts.keys().copied().collect(),
             pending: !realm.book.lots.is_empty(),
         };

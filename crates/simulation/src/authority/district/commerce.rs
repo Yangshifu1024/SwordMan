@@ -89,13 +89,15 @@ impl District {
         self.book
             .journal
             .push(format!("角色{id} 请求{nonce} 金币{before}→{}", bag.gold));
-        self.wallets.insert(id);
+        self.wallets.insert((id, self.player(id).binding.epoch));
         if let Some(p) = peer {
             self.edit(p).social.note("交易有更新，请刷新交易行")
         }
         Ok(text)
     }
     pub(super) fn browse(&mut self, id: u64, page: usize) {
+        // 即使本步没有写入，也可能读到正在提交或尚未启动的交易。
+        self.market_readers.insert(id);
         let now = now();
         let mut lines = vec![];
         for (&n, l) in self
