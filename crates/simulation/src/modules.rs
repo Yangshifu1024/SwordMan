@@ -16,6 +16,7 @@ mod movement;
 mod multiplayer;
 mod progression;
 mod quests;
+mod rain;
 mod recall;
 mod residents;
 mod save;

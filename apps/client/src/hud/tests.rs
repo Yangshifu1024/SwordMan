@@ -61,7 +61,7 @@ fn overhead_roots_pass_input_and_keep_ordered_viewport_slots() {
 fn action_art_is_cached_once_per_form_and_quick_item() {
     let mut images = Assets::default();
     let (icons, medicines) = load_icons(&mut images);
-    assert_eq!(images.len(), 7 * 11 + 2 + Item::MEDICINES.len());
+    assert_eq!(images.len(), 7 * (11 + 6) + 2 + Item::MEDICINES.len());
     for item in Item::MEDICINES {
         assert!(images.contains(&medicines.0[&item]));
     }

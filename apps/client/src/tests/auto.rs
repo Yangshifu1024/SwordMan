@@ -668,6 +668,15 @@ fn patrol(school: crate::character::School, minutes: usize) {
     assert!(run.get::<Hero>().combat.life > 0);
 }
 #[test]
+fn umbrella_hunts_at_the_pine_camp() {
+    patrol(crate::character::School::Umbrella, 1);
+}
+#[test]
+#[ignore = "三十分钟自动巡猎"]
+fn umbrella_half_hour_patrol() {
+    patrol(crate::character::School::Umbrella, 30);
+}
+#[test]
 fn archer_hunts_at_the_pine_camp() {
     patrol(crate::character::School::Archer, 1);
 }

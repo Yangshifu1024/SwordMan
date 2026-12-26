@@ -253,7 +253,8 @@ impl School {
             wave,
             chain,
         ] = progress.qigong;
-        let life = base.life + base.life_per_level * n + n * n / base.life_divisor;
+        let life =
+            base.life + base.life_per_level * n + n * n * base.life_quadratic / base.life_divisor;
         Stats {
             max_life: life * (100 + training.life_percent * i32::from(vitality)) / 100,
             attack: base.attack
@@ -262,7 +263,7 @@ impl School {
                     + base.attack_per_enhancement * i32::from(progress.enhancement))
                     / base.attack_divisor,
             defense: base.defense
-                + n * base.defense_per_ten / 10
+                + n * base.defense_growth / base.defense_divisor
                 + training.defense * i32::from(armor),
             crit: base.crit + training.crit * f32::from(focus),
             crit_damage: base.crit_damage + training.crit_damage * f32::from(critical),

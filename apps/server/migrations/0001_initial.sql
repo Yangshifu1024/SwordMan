@@ -67,7 +67,7 @@ CREATE TABLE characters (
     CONSTRAINT characters_gold_check CHECK (gold >= 0),
     CONSTRAINT characters_x_check CHECK (ABS(x) <= 10000),
     CONSTRAINT characters_z_check CHECK (ABS(z) <= 10000),
-    CONSTRAINT characters_school_check CHECK (school IN ('Swordsman', 'Archer'))
+    CONSTRAINT characters_school_check CHECK (school IN ('Swordsman', 'Archer', 'Umbrella'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE entries (

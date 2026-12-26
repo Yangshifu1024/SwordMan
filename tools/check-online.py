@@ -52,7 +52,7 @@ def join(page, ticket):
     return page.evaluate("""ticket => new Promise((resolve, reject) => {
         const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
         const timeout = setTimeout(() => reject(Error('join timed out')), 6000);
-        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:2, ticket}));
+        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:3, ticket}));
         ws.onmessage = ({data}) => {
             clearTimeout(timeout);
             const reply = JSON.parse(data);
@@ -77,7 +77,7 @@ def world(page, ticket):
         window.state = null;
         window.closedWorld = false;
         window.seq = 0;
-        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:2, ticket}));
+        ws.onopen = () => ws.send(JSON.stringify({kind:'Join', version:3, ticket}));
         ws.onclose = () => window.closedWorld = true;
         ws.onmessage = ({data}) => {
             const msg = JSON.parse(data);

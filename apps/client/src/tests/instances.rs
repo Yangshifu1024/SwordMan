@@ -529,3 +529,177 @@ fn archer_peak_all_three_forms_have_distinct_finite_release_meshes() {
         assert_eq!(arena_mut(&mut app).arrows.len(), 1);
     }
 }
+
+fn rain_world(level: u16) -> App {
+    use crate::{character::School, progression::Progress};
+    let mut app = world();
+    let e = local_entity(&app);
+    let school = School::Umbrella;
+    app.world_mut().entity_mut(e).insert((
+        Character::new(school, CharacterId(1), "听雨", WeaponId(1)),
+        Progress {
+            school,
+            level,
+            ..default()
+        },
+        Hero::default(),
+    ));
+    arena_mut(&mut app).mobs.clear();
+    app
+}
+#[test]
+fn umbrella_flight_pulses_once_and_returns() {
+    let mut app = rain_world(1);
+    arena_mut(&mut app).mobs = vec![Demon::new(4.8, 0., 500, 240)];
+    let mut hits = vec![];
+    for t in 0..=106 {
+        advance(&mut app, 1, if t % 2 == 0 { &[KeyK] } else { &[] });
+        let c = &hero(&app).combat;
+        let r = c.rain.as_ref().unwrap();
+        if !c.damage_log.is_empty() {
+            assert_eq!(c.damage_log.len(), 1);
+            hits.push(t);
+        }
+        if (8..=104).contains(&t) {
+            assert_eq!(r.flight.as_ref().unwrap().age, t);
+        }
+        if t == 30 {
+            assert_eq!(c.cooldown[1], 0);
+        }
+        if t == 106 {
+            assert!(r.flight.is_none());
+            assert_eq!(c.cooldown[1], 30);
+        }
+    }
+    assert_eq!(&hits[..4], &[22, 40, 58, 76]);
+    assert_eq!(hits.len(), 5);
+    assert!(hits[4] >= 94);
+}
+#[test]
+fn umbrella_wall_blocks_pulses_and_recast_waits() {
+    use avian3d::prelude::{Collider, RigidBody};
+    let mut app = rain_world(1);
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::cuboid(0.1, 4., 3.),
+        Transform::from_xyz(2., 1., 0.),
+    ));
+    arena_mut(&mut app).mobs = vec![Demon::new(3., 0., 200, 240)];
+    advance(&mut app, 23, &[KeyK]);
+    let f = hero(&app)
+        .combat
+        .rain
+        .as_ref()
+        .unwrap()
+        .flight
+        .as_ref()
+        .unwrap();
+    assert!(f.pos.x < 1.71 && f.pos.x > 1.4);
+    advance(&mut app, 78, &[]);
+    let r = hero(&app).combat.rain.as_ref().unwrap();
+    assert!(r.flight.is_none() && r.recast > 0);
+    assert_eq!(mobs(&app)[0].hp, 200);
+}
+#[test]
+fn umbrella_early_tap_is_not_buffered() {
+    let mut app = rain_world(1);
+    advance(&mut app, 13, &[KeyK]);
+    advance(&mut app, 1, &[KeyJ]);
+    advance(&mut app, 9, &[]);
+    let r = hero(&app).combat.rain.as_ref().unwrap();
+    assert_eq!((r.action.unwrap().slot, r.action.unwrap().age), (1, 22));
+}
+#[test]
+fn umbrella_buffer_extension_and_cleanup() {
+    let mut app = rain_world(90);
+    advance(&mut app, 14, &[KeyK]);
+    advance(&mut app, 1, &[KeyJ]);
+    advance(&mut app, 8, &[]);
+    let r = hero(&app).combat.rain.as_ref().unwrap();
+    assert_eq!((r.action.unwrap().slot, r.action.unwrap().age), (0, 0));
+    assert!(!r.glide());
+    advance(&mut app, 9, &[]);
+    advance(&mut app, 4, &[KeyL]);
+    let r = hero(&app).combat.rain.as_ref().unwrap();
+    assert_eq!(r.flight.as_ref().unwrap().returning(), 112);
+    restart(&mut app);
+    assert!(
+        hero(&app)
+            .combat
+            .rain
+            .as_ref()
+            .is_none_or(|r| r.flight.is_none())
+    );
+}
+#[test]
+fn umbrella_glide_requires_held_canopy() {
+    let mut app = rain_world(1);
+    advance(&mut app, 2, &[]);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 23, &[]);
+    advance(&mut app, 15, &[KeyJ]);
+    let h = hero(&app);
+    assert!(h.combat.rain.as_ref().unwrap().glide());
+    assert!(h.velocity.y >= -6.);
+    advance(&mut app, 1, &[]);
+    assert!(!hero(&app).combat.rain.as_ref().unwrap().glide());
+}
+#[test]
+fn umbrella_slide_stops_without_carry_and_respects_wall() {
+    use avian3d::prelude::{Collider, RigidBody};
+    for wall in [false, true] {
+        let mut app = rain_world(1);
+        if wall {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.1, 4., 3.),
+                Transform::from_xyz(1.5, 1., 0.),
+            ));
+        }
+        advance(&mut app, 2, &[]);
+        advance(&mut app, 24, &[KeyL]);
+        let x = feet(&app).x;
+        if wall {
+            assert!((1.0..1.2).contains(&x), "{x}");
+        } else {
+            assert!((x - 2.5).abs() < 0.02, "{x}");
+        }
+    }
+}
+#[test]
+fn umbrella_air_throw_removes_glide_and_death_removes_flight() {
+    let mut app = rain_world(1);
+    advance(&mut app, 3, &[]);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 9, &[KeyK]);
+    let r = hero(&app).combat.rain.as_ref().unwrap();
+    assert!(r.flight.is_some());
+    advance(&mut app, 15, &[KeyJ]);
+    assert!(!hero(&app).combat.rain.as_ref().unwrap().glide());
+    let e = local_entity(&app);
+    let mut h = app.world_mut().get_mut::<Hero>(e).unwrap();
+    for _ in 0..10 {
+        h.combat.hurt(10000);
+    }
+    assert_eq!(h.combat.life, 0);
+    assert!(h.combat.rain.is_none());
+}
+
+#[test]
+fn umbrella_return_follows_the_new_position_once() {
+    for moving in [false, true] {
+        let mut app = rain_world(1);
+        advance(&mut app, 1, &[KeyK]);
+        advance(&mut app, 48, &[]);
+        advance(&mut app, 45, if moving { &[KeyS] } else { &[] });
+        // At t=93 all pulses have finished. Only the diagonal return can hit this guard.
+        arena_mut(&mut app).mobs = vec![Demon::new(2.4, 2., 500, 240)];
+        let mut hits = 0;
+        for _ in 0..24 {
+            advance(&mut app, 1, &[]);
+            hits += hero(&app).combat.damage_log.len();
+        }
+        assert_eq!(hits, usize::from(moving));
+        assert!(hero(&app).combat.rain.as_ref().unwrap().flight.is_none());
+    }
+}

@@ -25,12 +25,19 @@ pub fn install(app: &mut App) {
 }
 
 #[derive(Component)]
-struct ArcherBody {
-    pose: (u16, u8, bool, u32, u64),
+struct ArticulatedBody {
+    pose: (School, u16, u8, bool, u32, u64, bool),
 }
-fn pose(h: &Hero, p: &Progress, tassel: bool) -> (u16, u8, bool, u32, u64) {
-    let moving = h.combat.bow.as_ref().is_some_and(|b| b.draw.is_some()) || p.glow() >= 14;
+fn pose(h: &Hero, p: &Progress, tassel: bool) -> (School, u16, u8, bool, u32, u64, bool) {
+    let moving = h
+        .combat
+        .rain
+        .as_ref()
+        .is_some_and(|r| r.action.is_some() || r.flight.is_some())
+        || h.combat.bow.as_ref().is_some_and(|b| b.draw.is_some())
+        || p.glow() >= 14;
     (
+        p.school,
         p.look(),
         p.glow(),
         tassel,
@@ -40,6 +47,7 @@ fn pose(h: &Hero, p: &Progress, tassel: bool) -> (u16, u8, bool, u32, u64) {
         } else {
             u64::from(h.grounded)
         },
+        h.combat.rain.as_ref().is_some_and(|r| r.flight.is_some()),
     )
 }
 #[derive(Component)]
@@ -71,6 +79,7 @@ fn shaft(s: &mut Stonework, tip: Vec3, d: Vec3, color: u32) {
 
 mod effects;
 mod livery;
+mod parasol;
 use livery::Livery;
 
 const ARMOR: [&str; 41] = [
@@ -143,6 +152,9 @@ pub(crate) fn stage_names(p: &Progress) -> (&'static str, &'static str) {
     (ARMOR[usize::from(p.look())], AURA[usize::from(p.glow())])
 }
 pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
+    if p.school == School::Umbrella {
+        return parasol::body(h, p, tassel);
+    }
     let look = Livery::new(p);
     let tick = h.combat.tick;
     let bow = h.combat.bow.as_deref();
@@ -351,7 +363,7 @@ fn dress(
     mut cmd: Commands,
     local: Single<(&Hero, &Progress, &crate::inventory::Bag), With<LocalPlayer>>,
     roots: Query<(Entity, &Children, Option<&Other>), With<Kestrel>>,
-    mut parts: Query<(&Mesh3d, &mut ArcherBody)>,
+    mut parts: Query<(&Mesh3d, &mut ArticulatedBody)>,
     hidden: Query<(), With<Replaced>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -370,12 +382,12 @@ fn dress(
             },
             |o| (&o.hero, &o.progress, o.tassel),
         );
-        let archer = p.school == School::Archer;
+        let articulated = matches!(p.school, School::Archer | School::Umbrella);
         let mut found = false;
         for e in children.iter() {
             if let Ok((mesh, mut current)) = parts.get_mut(e) {
                 found = true;
-                if !archer {
+                if !articulated {
                     cmd.entity(e).despawn();
                 } else if current.pose != pose(h, p, tassel)
                     && let Some(mut asset) = meshes.get_mut(&mesh.0)
@@ -383,17 +395,17 @@ fn dress(
                     current.pose = pose(h, p, tassel);
                     *asset = body(h, p, tassel);
                 }
-            } else if archer && !hidden.contains(e) {
+            } else if articulated && !hidden.contains(e) {
                 cmd.entity(e).insert((Replaced, Visibility::Hidden));
-            } else if !archer && hidden.contains(e) {
+            } else if !articulated && hidden.contains(e) {
                 cmd.entity(e)
                     .remove::<Replaced>()
                     .insert(Visibility::Inherited);
             }
         }
-        if archer && !found {
+        if articulated && !found {
             cmd.spawn((
-                ArcherBody {
+                ArticulatedBody {
                     pose: pose(h, p, tassel),
                 },
                 ChildOf(entity),
@@ -410,14 +422,23 @@ fn dress(
 
 fn flights(
     mut cmd: Commands,
-    local: Single<(&Visit, &Hero, &crate::character::Character, &Progress), With<LocalPlayer>>,
+    local: Single<
+        (
+            &Visit,
+            &Hero,
+            &crate::character::Character,
+            &Progress,
+            &crate::inventory::Bag,
+        ),
+        With<LocalPlayer>,
+    >,
     others: Query<&Other>,
     (settings, arenas): (Res<crate::settings::Settings>, Res<Arenas>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     current: Query<(Entity, &Mesh3d), With<FlightMesh>>,
 ) {
-    let (v, h, actor, progress) = *local;
+    let (v, h, actor, progress, bag) = *local;
     let arena = arenas.get(v.scene);
     let detail = !matches!(
         settings.quality.shadows,
@@ -434,7 +455,16 @@ fn flights(
         }
     };
     let mut s = Stonework::default();
-    let mut active = false;
+    let mut active = parasol::effects(
+        &mut s,
+        h,
+        progress,
+        bag.unlocked.contains(&crate::inventory::Product::Tassel),
+        detail,
+    );
+    for o in &others {
+        active |= parasol::effects(&mut s, &o.hero, &o.progress, o.tassel, detail);
+    }
     // A short local tracer covers the uplink only. Authority takes over as
     // soon as it has a matching flight. It never changes an enemy component.
     if let Some(b) = h.combat.bow.as_deref()

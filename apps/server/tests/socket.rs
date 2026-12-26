@@ -46,7 +46,8 @@ async fn no_anonymous_fallback_or_unverified_character() {
         .unwrap();
     rejected(&mut socket, ErrorCode::Malformed).await;
     for (version, code) in [
-        (VERSION + 1, ErrorCode::Version),
+        (protocol::JOIN_VERSION + 1, ErrorCode::Version),
+        (protocol::JOIN_VERSION, ErrorCode::Unavailable),
         (VERSION, ErrorCode::Unavailable),
     ] {
         let mut socket = connect_async(&url).await.unwrap().0;

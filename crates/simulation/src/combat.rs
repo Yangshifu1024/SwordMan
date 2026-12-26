@@ -39,6 +39,12 @@ pub enum Strike {
     SkyPierce,
     Retreat,
     SkyRetreat,
+    Ink,
+    SkyInk,
+    Vortex,
+    SkyVortex,
+    Breeze,
+    SkyBreeze,
 }
 use Strike::*;
 
@@ -69,6 +75,9 @@ impl Strike {
             Volley | SkyVolley => ("Volley", 5, 6, 20, 12, 8., 0., 0.),
             Pierce | SkyPierce => ("Pierce", 8, 9, 74, 14, 8., 0., 0.),
             Retreat | SkyRetreat => ("Retreat", 3, 4, 24, 10, 7., 0., 0.),
+            Ink | SkyInk => ("Ink", 5, 6, 13, 10, 4.8, 0., 0.),
+            Vortex | SkyVortex => ("Vortex", 8, 9, 24, 8, 2.6, 0., 0.),
+            Breeze | SkyBreeze => ("Breeze", 3, 4, 22, 11, 2., 0., 0.),
             Dash => ("Lunge", 8, 15, 36, 18, 2.42, 0.65, 1.2),
         };
         Move {
@@ -88,8 +97,11 @@ impl Strike {
             .definition()
             .combo
             .as_ref()
-            .map_or_else(
-                || matches!(self, SkyVolley | SkyPierce | SkyRetreat),
+            .map_or(
+                matches!(
+                    self,
+                    SkyVolley | SkyPierce | SkyRetreat | SkyInk | SkyVortex | SkyBreeze
+                ),
                 |c| c.air.contains(&self),
             )
     }
@@ -240,6 +252,8 @@ impl Swing {
 pub struct Combat {
     pub face: Vec2,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rain: Option<Box<crate::rain::Rain>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bow: Option<Box<crate::archery::Bow>>,
     pub swing: Option<Swing>,
     pub air_count: usize,
@@ -270,6 +284,7 @@ impl Default for Combat {
         Self {
             face: Vec2::X,
             bow: None,
+            rain: None,
             swing: None,
             air_count: 0,
             stop: 0,
@@ -296,7 +311,11 @@ impl Default for Combat {
 
 impl Combat {
     pub fn busy(&self) -> bool {
-        self.swing.is_some() || self.bow.as_ref().is_some_and(|b| b.draw.is_some())
+        self.rain
+            .as_ref()
+            .is_some_and(|r| r.action.is_some() || r.flight.is_some())
+            || self.swing.is_some()
+            || self.bow.as_ref().is_some_and(|b| b.draw.is_some())
     }
     pub fn diving(&self) -> bool {
         self.swing.as_ref().is_some_and(Swing::diving)
@@ -335,8 +354,20 @@ impl Combat {
         }
         // Guard damage already includes a level-one swordsman's 5 defense.
         let damage = (damage as f32 * 105. / (100. + self.stats.defense as f32)).round() as i32;
+        let damage = if self.rain.as_ref().is_some_and(|r| r.guard > 0) {
+            damage * 4 / 5
+        } else {
+            damage
+        };
         self.life = (self.life - damage.max(1)).max(0);
         self.invulnerable = 48;
+        if let Some(r) = &mut self.rain {
+            r.cancel();
+            r.action = None;
+        }
+        if self.life == 0 {
+            self.rain = None;
+        }
         if let Some(b) = &mut self.bow {
             b.cancel();
         }
@@ -346,6 +377,9 @@ impl Combat {
         }
     }
     pub fn release(&mut self) {
+        if let Some(r) = &mut self.rain {
+            r.cancel();
+        }
         if let Some(b) = &mut self.bow {
             b.cancel();
         }
@@ -353,6 +387,10 @@ impl Combat {
         self.queue.clear();
     }
     pub fn read(&mut self, inputs: [SlotInput; 3], airborne: bool, slots: [Strike; 3]) {
+        if slots[0] == Ink {
+            self.rain.get_or_insert_with(default).read(inputs);
+            return;
+        }
         if slots[0] == Volley {
             self.bow.get_or_insert_with(default).read(inputs);
             return;
@@ -499,6 +537,12 @@ impl Combat {
         self.wave = self
             .wave
             .and_then(|(impact, t)| (t < 27).then_some((impact, t + 1)));
+        if school == School::Umbrella {
+            let mut r = self.rain.take().unwrap_or_default();
+            r.begin(self, air, progress);
+            self.rain = Some(r);
+            return;
+        }
         if school == School::Archer {
             let mut b = self.bow.take().unwrap_or_default();
             b.advance(self, progress, air);

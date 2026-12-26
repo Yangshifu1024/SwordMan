@@ -59,7 +59,9 @@ pub async fn create(
 ) -> Result<Json<Value>> {
     let (user, _) = state.user(&headers, false).await?;
     let school = form.school.as_deref().unwrap_or("Swordsman");
-    if !(school == "Swordsman"
+    if !(school == "Umbrella"
+        && game_core::umbrella_creation_enabled(std::env::var("SWORDMAN_UMBRELLA").as_deref().ok())
+        || school == "Swordsman"
         || school == "Archer"
             && game_core::archer_creation_enabled(std::env::var("SWORDMAN_ARCHER").as_deref().ok()))
     {

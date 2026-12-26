@@ -291,8 +291,23 @@ async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Resul
     let Request::Join { version, ticket } = decode(message)? else {
         return Err(ErrorCode::ExpectedJoin);
     };
-    if version != VERSION {
-        return Err(ErrorCode::Version);
+    // 旧客户端无法解码同屏伞客。仅在未开放且不存在存量伞客时允许旧握手。
+    if version != protocol::JOIN_VERSION {
+        if version != VERSION {
+            return Err(ErrorCode::Version);
+        }
+        if let Some(db) = &hub.db
+            && (game_core::umbrella_creation_enabled(
+                std::env::var("SWORDMAN_UMBRELLA").as_deref().ok(),
+            ) || sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM characters WHERE school='Umbrella')",
+            )
+            .fetch_one(db)
+            .await
+            .map_err(|_| ErrorCode::Unavailable)?)
+        {
+            return Err(ErrorCode::Version);
+        }
     }
     let mut lease = Lease::acquire(
         hub.db.as_ref().ok_or(ErrorCode::Unavailable)?,

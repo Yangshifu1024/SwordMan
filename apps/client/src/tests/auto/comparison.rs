@@ -9,14 +9,14 @@ use crate::{
 use std::{collections::BTreeSet, fmt::Write};
 
 #[test]
-#[ignore = "360 live field encounters at 60 Hz"]
+#[ignore = "540 live field encounters at 60 Hz"]
 fn archer_field_comparison() {
     let region = Region::Chama;
     let spawn = vec2(0., 14.);
     let mut rows = String::from(
         "school,level,forge,layout,repeat,ticks,kills,strikes,hits,net_hp_lost,doses,xp,cleared\n",
     );
-    for school in [School::Swordsman, School::Archer] {
+    for school in [School::Swordsman, School::Archer, School::Umbrella] {
         let (mut profile, _, _) = super::super::auto_long::setup(region, 10);
         profile.school = school;
         profile.progress.school = school;
@@ -93,6 +93,20 @@ fn archer_field_comparison() {
                             && b.last_shot > 0
                         {
                             launches.insert(b.last_shot);
+                        }
+                        if let Some(r) = &c.rain {
+                            if let Some(a) = r.action {
+                                let start = c.tick - u64::from(a.age);
+                                launches.insert(start);
+                                if a.slot != 1 && !c.damage_log.is_empty() {
+                                    landed.insert(start);
+                                }
+                            }
+                            if let Some(f) = &r.flight
+                                && !c.damage_log.is_empty()
+                            {
+                                landed.insert(f.start - 8);
+                            }
                         }
                         if let Some(s) = &c.swing {
                             launches.insert(s.started_at);

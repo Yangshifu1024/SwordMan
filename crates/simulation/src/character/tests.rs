@@ -193,3 +193,60 @@ fn milestone_notice_lists_all_three_evolved_skills_and_the_awarded_points() {
         assert!(notice.contains(part));
     }
 }
+
+#[test]
+fn umbrella_all_forms_and_growth() {
+    let school = School::Umbrella;
+    let slots = school.definition().slots;
+    let mut names = HashSet::new();
+    for (tier, level) in SKILL_LEVELS.into_iter().enumerate() {
+        let mut p = Progress {
+            school,
+            level,
+            ..default()
+        };
+        for (i, k) in slots.iter().enumerate() {
+            let skill = k.skill(&p);
+            assert_eq!(skill.tier, tier);
+            assert_eq!(k.slot(), i);
+            assert!(names.insert(skill.name));
+            for air in [false, true] {
+                let mut combat = Combat::default();
+                let mut input = [SlotInput::default(); 3];
+                input[i].pressed = true;
+                combat.read(input, air, slots);
+                combat.begin_for(school, air, &p, true);
+                let action = combat.rain.as_ref().unwrap().action.unwrap();
+                assert_eq!((action.air, action.slot), (air, i as u8));
+                assert_eq!(combat.cooldown[i], 30);
+            }
+        }
+        for idx in 0..16 {
+            let baseline = p.stats();
+            for rank in [1, 20] {
+                p.qigong[idx] = rank;
+                assert_ne!(baseline, p.stats());
+            }
+            p.qigong[idx] = 0;
+        }
+    }
+    assert_eq!(names.len(), 21);
+    for level in 1..=200 {
+        let p = Progress {
+            school,
+            level,
+            enhancement: 50,
+            ..default()
+        };
+        let n = i32::from(level - 1);
+        let s = p.stats();
+        assert_eq!(
+            (s.attack, s.max_life, s.defense),
+            (
+                21 + 21 * (n + 50) / 10,
+                90 + 11 * n + 9 * n * n / 40,
+                4 + 19 * n / 20
+            )
+        );
+    }
+}

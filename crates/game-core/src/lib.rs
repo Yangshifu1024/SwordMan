@@ -89,3 +89,7 @@ pub mod economy;
 
 #[cfg(test)]
 mod tests;
+
+pub fn umbrella_creation_enabled(setting: Option<&str>) -> bool {
+    matches!(setting, Some("1"))
+}

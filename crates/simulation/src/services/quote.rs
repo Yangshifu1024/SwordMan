@@ -507,7 +507,13 @@ pub(super) fn forge(p: &Profile, preview: bool) -> Quote {
         ),
     };
     let light = GLOW[usize::from(tier)];
-    let appearance = if p.school == crate::character::School::Archer {
+    let appearance = if p.school == crate::character::School::Umbrella {
+        if goal == milestone {
+            "点亮伞光"
+        } else {
+            "下档伞光"
+        }
+    } else if p.school == crate::character::School::Archer {
         if goal == milestone {
             "点亮弓光"
         } else {
