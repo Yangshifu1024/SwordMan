@@ -8,6 +8,7 @@
 | --- | --- |
 | 接手开发、核对性能与上线条件 | [同区域 100 人性能验收](m18-6-i2-hij.md) · [I2-E～G](m18-6-i2-efg.md) · [I2-A～D](m18-6-i2.md) · [M18.4～18.6 交接](m18-6-handoff.md) |
 | 管理账号、选角、部署自建服务器 | [联网指南](online.md) |
+| 评审百人同屏带宽、同步精度与弱网优化 | [SM05 网络同步优化方案](network-sm05.md) · [历史百人验收](m18-6-i2-hij.md) |
 | 查看 v0.5.3 变化、平台支持和升级提示 | [版本说明](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [开发交接](handoff.md) |
 | 试玩与验收弓手 | [逐阶段记录与录像](archer-report.md) · [试玩方法](playing.md#逐月试玩) · [《青墨行·逐月》开发范围](archer.md#review) · [分阶段交付与验收](archer.md#milestones) · [数值模拟](archer-balance.md) |
 | 验收战斗界面与聊天 | [布局、动作条、交互、弹框与聊天截图](ui-upgrade.md) |
