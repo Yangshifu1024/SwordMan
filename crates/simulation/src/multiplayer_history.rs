@@ -153,7 +153,7 @@ impl PeerTimeline {
             self.samples.pop_front();
         }
         if was_extrapolating
-            && let Some((_, raw_feet, ..)) = self.evaluate(render_tick)
+            && let Some((_, raw_feet, ..)) = self.evaluate(render_tick, Vec3::ZERO)
             && current_visible.distance_squared(raw_feet) < 2.25
         {
             self.catchup_offset = current_visible - raw_feet;
@@ -161,15 +161,21 @@ impl PeerTimeline {
         true
     }
 
-    fn evaluate(&self, render_tick: f64) -> Option<(Hero, Vec3, f32, f32, Option<Vec2>)> {
+    fn evaluate(
+        &self,
+        render_tick: f64,
+        catchup_offset: Vec3,
+    ) -> Option<(Hero, Vec3, f32, f32, Option<Vec2>, crate::movement::CombatPose)> {
         let first = self.samples.front()?;
         if render_tick <= first.tick as f64 {
+            let combat = crate::movement::CombatPose::from_hero(&first.hero);
             return Some((
                 first.hero.clone(),
                 first.feet,
                 first.yaw,
                 first.stride,
                 None,
+                combat,
             ));
         }
         for pair in self.samples.iter().zip(self.samples.iter().skip(1)) {
@@ -184,6 +190,19 @@ impl PeerTimeline {
                 let flat_delta = (b.feet - a.feet).xz();
                 let moving_dir =
                     (flat_delta.length_squared() > 4e-6).then(|| flat_delta.normalize());
+                let hand_offset = Vec3::Y * crate::movement::HALF_HEIGHT;
+                let combat = crate::movement::CombatPose::interpolate(
+                    crate::movement::CombatPose::from_hero(&a.hero),
+                    crate::movement::CombatPose::from_hero(&b.hero),
+                    crate::movement::PoseSpan {
+                        a_tick: a.tick,
+                        b_tick: b.tick,
+                        a_hand: a.feet + hand_offset,
+                        b_hand: b.feet + hand_offset,
+                        hand: raw_feet + catchup_offset + hand_offset,
+                        t,
+                    },
+                );
                 let mut pose_hero = if t < 1. {
                     a.hero.clone()
                 } else {
@@ -200,7 +219,7 @@ impl PeerTimeline {
                         f32::from(sa.frame()) + (f32::from(sb.frame()) - f32::from(sa.frame())) * t;
                     out_s.set_frame(f.round() as u8);
                 }
-                return Some((pose_hero, raw_feet, yaw, stride, moving_dir));
+                return Some((pose_hero, raw_feet, yaw, stride, moving_dir, combat));
             }
         }
         let last = self.samples.back()?;
@@ -232,7 +251,8 @@ impl PeerTimeline {
             && over_secs < PEER_EXTRAPOLATE_MAX
             && last.velocity.xz().length_squared() > 0.02)
             .then(|| last.velocity.xz().normalize());
-        Some((last.hero.clone(), raw_feet, last.yaw, stride, moving_dir))
+        let combat = crate::movement::CombatPose::from_hero(&last.hero);
+        Some((last.hero.clone(), raw_feet, last.yaw, stride, moving_dir, combat))
     }
 
     fn sample_into(&mut self, out: &mut Hero, render_tick: f64, dt: f32) {
@@ -240,7 +260,8 @@ impl PeerTimeline {
         if self.catchup_offset.length_squared() < 1e-6 {
             self.catchup_offset = Vec3::ZERO;
         }
-        let Some((mut pose_hero, raw_feet, yaw, stride, moving_dir)) = self.evaluate(render_tick)
+        let Some((mut pose_hero, raw_feet, yaw, stride, moving_dir, combat)) =
+            self.evaluate(render_tick, self.catchup_offset)
         else {
             return;
         };
@@ -251,7 +272,7 @@ impl PeerTimeline {
         }
         pose_hero.yaw = yaw;
         pose_hero.stride = stride;
-        pose_hero.set_remote_feet(raw_feet + self.catchup_offset, moving_dir);
+        pose_hero.set_remote_feet(raw_feet + self.catchup_offset, moving_dir, Some(combat));
         *out = pose_hero;
     }
 }

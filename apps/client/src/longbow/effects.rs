@@ -7,12 +7,13 @@ const ICE: u32 = 0x60f8ed;
 const PALE: u32 = 0xfaf5ca;
 
 pub(super) fn flourish(s: &mut Stonework, h: &Hero, p: &Progress, grip: Vec3, forward: Vec3) {
-    let Some(bow) = h.combat.bow.as_ref() else {
+    let combat = h.display_combat();
+    let Some(bow) = combat.bow else {
         return;
     };
     let Some(d) = bow.draw else { return };
-    let age = d.age(h.combat.tick);
-    let flash = h.combat.tick.saturating_sub(bow.last_shot) as f32;
+    let age = d.age(combat.tick);
+    let flash = (combat.tick - bow.last_shot as f64).max(0.) as f32;
     let up = vec3(-forward.y, forward.x, 0.);
     let side = Vec3::Z;
     let peak = p.level == 200;
@@ -95,9 +96,9 @@ pub(super) fn flourish(s: &mut Stonework, h: &Hero, p: &Progress, grip: Vec3, fo
                 }
             }
         }
-        2 if last_form && (3..=16).contains(&age) => {
+        2 if last_form && (3. ..=16.).contains(&age) => {
             // Swallow-tail streamers turn outwards on the recoil.
-            let t = (age as f32 - 3.) / 14.;
+            let t = (age - 3.) / 14.;
             let spread = (t * std::f32::consts::PI).sin();
             let back = grip - forward * 0.59;
             for sign in [-1., 1.] {

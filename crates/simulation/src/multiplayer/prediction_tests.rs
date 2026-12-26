@@ -1238,3 +1238,72 @@ fn online_hunt_moves_and_hits_with_delayed_batched_snapshots() {
     // the actual simulation, allowing at most the 15% catch-up rate.
     assert!(peak.cmple(server_peak * 1.15 + Vec2::splat(0.001)).all());
 }
+
+#[test]
+fn peer_umbrella_return_interpolates_smoothly_on_timeline() {
+    let hand_y = crate::movement::HALF_HEIGHT;
+    let peer_with_flight = |tick: u64, x: f32, flight: Option<(Vec3, u8)>| {
+        let mut h = Hero::in_town(vec2(x, 0.));
+        h.combat.tick = tick;
+        let rain: crate::rain::Rain = serde_json::from_value(serde_json::json!({
+            "action": null,
+            "flight": flight.map(|(pos, age)| serde_json::json!({
+                "start": 10,
+                "pos": [pos.x, pos.y, pos.z],
+                "age": age,
+                "extended": false,
+                "radius": 2.6,
+                "target": [pos.x, pos.y, pos.z],
+                "tier": 0,
+                "air": false
+            })),
+            "guard": 0,
+            "recast": 0,
+            "haste": 0,
+            "held": false,
+            "request": null,
+            "air_hits": 0,
+            "mist": null
+        }))
+        .unwrap();
+        h.combat.rain = Some(Box::new(rain));
+        h
+    };
+    let origin = Hero::in_town(Vec2::ZERO).feet(1.);
+    let mut tl = PeerTimeline::default();
+    let h0 = peer_with_flight(100, 0., Some((origin + vec3(1.8, hand_y, 0.), 94)));
+    let h1 = peer_with_flight(103, 0., Some((origin + vec3(0.6, hand_y, 0.), 97)));
+    let h2 = peer_with_flight(106, 0., None);
+    assert!(tl.push(300, h0.clone(), true, h0.feet(1.), 298.));
+    assert!(tl.push(303, h1, true, h0.feet(1.), 299.));
+    assert!(tl.push(306, h2, true, h0.feet(1.), 300.));
+
+    let mut out = Hero::default();
+    let mut prev_pos: Option<Vec3> = None;
+    let mut distinct_positions = 0usize;
+    for step in 0..=12 {
+        let rt = 300. + step as f64 * 0.5;
+        tl.sample_into(&mut out, rt, 1. / 120.);
+        let hand = out.display_feet(1.) + Vec3::Y * hand_y;
+        match out.display_rain().and_then(|r| r.flight) {
+            Some(f) => {
+                if let Some(prev) = prev_pos {
+                    let delta = f.pos.distance(prev);
+                    assert!(delta <= 0.25, "rt={rt} jump={delta:.4}");
+                    if delta > 0.01 {
+                        distinct_positions += 1;
+                    }
+                }
+                prev_pos = Some(f.pos);
+            }
+            None => {
+                if let Some(prev) = prev_pos.take() {
+                    let remain = prev.distance(hand);
+                    assert!(remain <= 0.25, "rt={rt} vanish_gap={remain:.4}");
+                }
+            }
+        }
+    }
+    assert!(distinct_positions >= 6, "expected smooth 120 Hz steps, got {distinct_positions}");
+    assert!(out.display_rain().unwrap().flight.is_none());
+}

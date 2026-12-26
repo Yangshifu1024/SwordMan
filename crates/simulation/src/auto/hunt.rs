@@ -11,6 +11,7 @@ impl Pilot {
         reach: f32,
         mobs: &[Demon],
     ) -> Option<Vec2> {
+        self.replan_cooldown = self.replan_cooldown.saturating_sub(1);
         if self.checkpoint.distance_squared(pos) > 0.35 * 0.35 {
             self.checkpoint = pos;
             self.blocked = 0;
@@ -19,18 +20,34 @@ impl Pilot {
         if self.blocked >= 180 {
             return None;
         }
-        if self.goal.distance_squared(goal) > 0.6 * 0.6 || self.blocked.is_multiple_of(60) {
+        let had_route = self.route.is_some();
+        if self.blocked.is_multiple_of(60) {
             self.route = None;
+            self.replan_cooldown = 0;
+        } else if self.goal.distance_squared(goal) > 0.6 * 0.6 {
+            if self
+                .route
+                .as_mut()
+                .is_some_and(|route| route.retarget(goal, mobs))
+            {
+                self.goal = goal;
+            } else if self.replan_cooldown == 0 {
+                self.route = None;
+            }
         }
         if let Some(route) = &mut self.route {
-            if let Some(dir) = route.direction(pos, mobs) {
-                return Some(dir);
+            match route.direction(pos, mobs) {
+                Some(Vec2::ZERO) if self.goal.distance_squared(goal) > 0.6 * 0.6 => {
+                    self.route = None;
+                }
+                Some(dir) => return Some(dir),
+                None => self.route = None,
             }
-            self.route = None;
-        } else if self.blocked > 1 && !self.blocked.is_multiple_of(12) {
+        } else if !had_route && self.blocked > 1 && !self.blocked.is_multiple_of(12) {
             return None;
         }
         self.goal = goal;
+        self.replan_cooldown = 12;
         self.route = navigation::plan(scene, pos, goal, reach, mobs);
         self.route.as_mut()?.direction(pos, mobs)
     }

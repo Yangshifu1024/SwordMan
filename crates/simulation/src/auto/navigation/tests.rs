@@ -263,3 +263,32 @@ fn avian_walks_every_approach_and_returns_on_eight_way_commands() {
         }
     }
 }
+
+#[test]
+fn scratch_reuse_and_retarget_preserve_routes_and_reject_bad_goals() {
+    let dunes = Scene::Field(Region::Dunes);
+    let mobs = Arena::wild(Region::Dunes).mobs;
+    let first = check(dunes, OASIS_SHED, Region::Dunes.entry(), &mobs);
+    let second = check(dunes, OASIS_SHED, Region::Dunes.entry(), &mobs);
+    assert_eq!(first.path, second.path);
+
+    let chama = Scene::Field(Region::Chama);
+    let chama_mobs = Arena::wild(Region::Chama).mobs;
+    let camp = ordinary(Region::Chama)[0];
+    let goal = camp + vec2(10., 0.);
+    let mut route = check(chama, camp, goal, &chama_mobs);
+    let nudged = goal + vec2(0.8, 0.2);
+    assert!(route.retarget(nudged, &chama_mobs));
+    assert_eq!(route.goal, nudged);
+    assert_eq!(route.path[0], nudged);
+
+    assert!(!route.retarget(Vec2::splat(f32::NAN), &chama_mobs));
+    assert!(!route.retarget(vec2(110., 12.), &chama_mobs));
+    let elite = chama_mobs
+        .iter()
+        .find(|m| m.protected_pack())
+        .map(|m| m.pos.xz() - Region::Chama.origin().xz())
+        .unwrap();
+    assert!(!route.retarget(elite, &chama_mobs));
+    assert_eq!(route.goal, nudged);
+}

@@ -229,6 +229,22 @@ impl Route {
         let step = std::f32::consts::FRAC_PI_4;
         Some(Vec2::from_angle((delta.to_angle() / step).round() * step).round())
     }
+
+    /// 修补移动目标的最后一段路点，避免追怪时频繁重跑整张 A*。
+    pub(super) fn retarget(&mut self, goal: Vec2, mobs: &[Demon]) -> bool {
+        if !goal.is_finite() || !open(self.scene, goal) || protected(self.scene, goal, mobs) {
+            return false;
+        }
+        if self.path.len() >= 2
+            && self.path[1].distance(goal) <= 2.0
+            && clear(self.scene, self.path[1], goal, mobs)
+        {
+            self.goal = goal;
+            self.path[0] = goal;
+            return true;
+        }
+        false
+    }
 }
 
 fn estimate(a: IVec2, b: IVec2) -> u32 {
@@ -312,79 +328,125 @@ pub(super) fn plan(
         })
     };
     let target = goal.round().as_ivec2();
-    let mut best = vec![u32::MAX; LEN];
-    let mut parent = vec![u16::MAX; LEN];
-    let mut pending = BinaryHeap::new();
-    for y in -1..=1 {
-        for x in -1..=1 {
-            let seed = from.round().as_ivec2() + ivec2(x, y);
-            let p = seed.as_vec2();
-            if !safe(seed) || !permitted(from, p) || !passable(scene, from, p) {
-                continue;
-            }
-            let i = address(seed)?;
-            best[i] = (10. * p.distance(from)).round() as u32;
-            let h = estimate(seed, target);
-            pending.push(Reverse((best[i] + h, h, i)));
-        }
-    }
-    while let Some(Reverse((score, h, i))) = pending.pop() {
-        if score != best[i] + h {
-            continue;
-        }
-        let cell = point(i);
-        let p = cell.as_vec2();
-        if p.distance(goal) <= 1.6 && permitted(p, goal) && passable(scene, p, goal) {
-            let mut at = i;
-            loop {
-                let q = point(at).as_vec2();
-                if q != goal {
-                    route.path.push(q);
-                }
-                if parent[at] == u16::MAX {
-                    break;
-                }
-                at = usize::from(parent[at]);
-            }
-            return Some(route);
-        }
+    SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        let stamp = scratch.reset();
+        let Scratch {
+            seen,
+            best,
+            parent,
+            pending,
+            ..
+        } = &mut *scratch;
         for y in -1..=1 {
             for x in -1..=1 {
-                if x == 0 && y == 0 {
+                let seed = from.round().as_ivec2() + ivec2(x, y);
+                let p = seed.as_vec2();
+                if !safe(seed) || !permitted(from, p) || !passable(scene, from, p) {
                     continue;
                 }
-                let next = cell + ivec2(x, y);
-                let Some(j) = address(next) else { continue };
-                let diagonal = x != 0 && y != 0;
-                let cost = best[i] + if diagonal { 14 } else { 10 };
-                if cost >= best[j]
-                    || !safe(next)
-                    || diagonal && (!safe(cell + ivec2(x, 0)) || !safe(cell + ivec2(0, y)))
-                {
-                    continue;
-                }
-                let q = next.as_vec2();
-                // Low ramp sides may differ by less than the one-metre slope
-                // threshold but are vertical steps. Check the interior as well.
-                if elevation(scene, p) != elevation(scene, q) && !passable(scene, p, q)
-                    || zones.iter().any(|&z| {
-                        !Buffer {
-                            radius: z.radius + 0.6,
-                            ..z
-                        }
-                        .permits(p, q)
-                    })
-                {
-                    continue;
-                }
-                let h = estimate(next, target);
-                best[j] = cost;
-                parent[j] = i as u16;
-                pending.push(Reverse((cost + h, h, j)));
+                let i = address(seed)?;
+                seen[i] = stamp;
+                best[i] = (10. * p.distance(from)).round() as u32;
+                parent[i] = u16::MAX;
+                let h = estimate(seed, target);
+                pending.push(Reverse((best[i] + h, h, i)));
             }
         }
+        while let Some(Reverse((score, h, i))) = pending.pop() {
+            if seen[i] != stamp || score != best[i] + h {
+                continue;
+            }
+            let cell = point(i);
+            let p = cell.as_vec2();
+            if p.distance(goal) <= 1.6 && permitted(p, goal) && passable(scene, p, goal) {
+                let mut at = i;
+                loop {
+                    let q = point(at).as_vec2();
+                    if q != goal {
+                        route.path.push(q);
+                    }
+                    if parent[at] == u16::MAX {
+                        break;
+                    }
+                    at = usize::from(parent[at]);
+                }
+                return Some(route);
+            }
+            for y in -1..=1 {
+                for x in -1..=1 {
+                    if x == 0 && y == 0 {
+                        continue;
+                    }
+                    let next = cell + ivec2(x, y);
+                    let Some(j) = address(next) else { continue };
+                    let diagonal = x != 0 && y != 0;
+                    let cost = best[i] + if diagonal { 14 } else { 10 };
+                    let prev_best = if seen[j] == stamp { best[j] } else { u32::MAX };
+                    if cost >= prev_best
+                        || !safe(next)
+                        || diagonal && (!safe(cell + ivec2(x, 0)) || !safe(cell + ivec2(0, y)))
+                    {
+                        continue;
+                    }
+                    let q = next.as_vec2();
+                    // Low ramp sides may differ by less than the one-metre slope
+                    // threshold but are vertical steps. Check the interior as well.
+                    if elevation(scene, p) != elevation(scene, q) && !passable(scene, p, q)
+                        || zones.iter().any(|&z| {
+                            !Buffer {
+                                radius: z.radius + 0.6,
+                                ..z
+                            }
+                            .permits(p, q)
+                        })
+                    {
+                        continue;
+                    }
+                    let h = estimate(next, target);
+                    seen[j] = stamp;
+                    best[j] = cost;
+                    parent[j] = i as u16;
+                    pending.push(Reverse((cost + h, h, j)));
+                }
+            }
+        }
+        None
+    })
+}
+
+struct Scratch {
+    epoch: u32,
+    seen: Vec<u32>,
+    best: Vec<u32>,
+    parent: Vec<u16>,
+    pending: BinaryHeap<Reverse<(u32, u32, usize)>>,
+}
+
+impl Scratch {
+    fn new() -> Self {
+        Self {
+            epoch: 0,
+            seen: vec![0; LEN],
+            best: vec![u32::MAX; LEN],
+            parent: vec![u16::MAX; LEN],
+            pending: BinaryHeap::new(),
+        }
     }
-    None
+
+    fn reset(&mut self) -> u32 {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.epoch = 1;
+            self.seen.fill(0);
+        }
+        self.pending.clear();
+        self.epoch
+    }
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::new());
 }
 
 pub(super) fn clear(scene: Scene, from: Vec2, to: Vec2, mobs: &[Demon]) -> bool {

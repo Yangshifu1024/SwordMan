@@ -59,13 +59,83 @@ impl Path {
     }
 }
 
+#[derive(Clone, Copy)]
+struct LocalSample {
+    motion: Sample,
+    combat: crate::movement::CombatPose,
+}
+
+#[derive(Default)]
+struct LocalPath {
+    samples: VecDeque<LocalSample>,
+    displayed: Option<(Sample, crate::movement::CombatPose, bool)>,
+}
+
+impl LocalPath {
+    fn push(&mut self, sample: LocalSample, snap_distance: f32) {
+        if self.samples.back().is_some_and(|last| {
+            last.motion.pos.distance_squared(sample.motion.pos) > snap_distance * snap_distance
+        }) {
+            self.samples.clear();
+        }
+        if self.samples.len() == MAX_SAMPLES {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
+        self.displayed = Some((sample.motion, sample.combat, false));
+    }
+
+    fn sample(&self, time: f64) -> Option<(Sample, crate::movement::CombatPose, bool)> {
+        let first = *self.samples.front()?;
+        if self.samples.len() == 1 || time <= first.motion.tick as f64 {
+            return Some((first.motion, first.combat, false));
+        }
+        let i = self
+            .samples
+            .partition_point(|s| (s.motion.tick as f64) < time)
+            .min(self.samples.len() - 1);
+        let (a, b) = (self.samples[i - 1], self.samples[i]);
+        if b.motion.tick <= a.motion.tick {
+            return Some((b.motion, b.combat, false));
+        }
+        let t =
+            ((time - a.motion.tick as f64) / (b.motion.tick - a.motion.tick) as f64).min(1.) as f32;
+        let moving = (b.motion.stride - a.motion.stride).abs() > 0.001;
+        // Subtract first so stationary actors on distant maps stay bit-stable.
+        let pos = a.motion.pos + (b.motion.pos - a.motion.pos) * t;
+        let hand_offset = Vec3::Y * crate::movement::HALF_HEIGHT;
+        let combat = crate::movement::CombatPose::interpolate(
+            a.combat,
+            b.combat,
+            crate::movement::PoseSpan {
+                a_tick: a.motion.tick,
+                b_tick: b.motion.tick,
+                a_hand: a.motion.pos + hand_offset,
+                b_hand: b.motion.pos + hand_offset,
+                hand: pos + hand_offset,
+                t,
+            },
+        );
+        Some((
+            Sample {
+                tick: b.motion.tick,
+                pos,
+                face: a.motion.face.lerp(b.motion.face, t).normalize_or(b.motion.face),
+                stride: a.motion.stride + (b.motion.stride - a.motion.stride) * t,
+            },
+            combat,
+            moving,
+        ))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Tracks {
     clock: PeerClock,
     time: f64,
     latest: u64,
     age: f32,
-    local: Path,
+    local: LocalPath,
     paths: HashMap<MobId, Path>,
 }
 impl Tracks {
@@ -105,11 +175,14 @@ impl Tracks {
         if self.local.samples.is_empty() && self.latest != 0 {
             // Seed a manual-to-auto handoff from the last displayed pose.
             self.local.push(
-                Sample {
-                    tick: self.latest,
-                    pos: hero.display_feet(1.),
-                    face: Vec2::from_angle(hero.display_yaw()),
-                    stride: hero.stride_at(1.),
+                LocalSample {
+                    motion: Sample {
+                        tick: self.latest,
+                        pos: hero.display_feet(1.),
+                        face: Vec2::from_angle(hero.display_yaw()),
+                        stride: hero.stride_at(1.),
+                    },
+                    combat: hero.display_combat(),
                 },
                 crate::movement::SNAP_DISTANCE,
             );
@@ -117,11 +190,14 @@ impl Tracks {
     }
     pub(super) fn push_local(&mut self, hero: &Hero) {
         self.local.push(
-            Sample {
-                tick: self.latest,
-                pos: hero.feet(1.),
-                face: Vec2::from_angle(hero.yaw),
-                stride: hero.stride,
+            LocalSample {
+                motion: Sample {
+                    tick: self.latest,
+                    pos: hero.feet(1.),
+                    face: Vec2::from_angle(hero.yaw),
+                    stride: hero.stride,
+                },
+                combat: crate::movement::CombatPose::from_hero(hero),
             },
             crate::movement::SNAP_DISTANCE,
         );
@@ -131,8 +207,8 @@ impl Tracks {
         self.local.displayed = None;
     }
     pub(super) fn show_local(&self, hero: &mut Hero) {
-        if let Some((pose, moving)) = self.local.displayed {
-            hero.show_autoplay(pose.pos, pose.face.to_angle(), pose.stride, moving);
+        if let Some((pose, combat, moving)) = self.local.displayed {
+            hero.show_autoplay(pose.pos, pose.face.to_angle(), pose.stride, moving, combat);
         }
     }
     pub(super) fn advance(&mut self, dt: f32) {
