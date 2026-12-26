@@ -491,7 +491,7 @@ pub(super) fn ime_position(window_size: Vec2, name: &str, preedit: &str) -> Vec2
     let h = window_size.y.max(1.0);
     let u = w.min(h) / 756.0;
     let x0 = 0.07 * w;
-    let y0 = (h - roster::ONLINE_HEIGHT * u) * 0.5;
+    let y0 = (h - roster::HEIGHT * u) * 0.5;
     let cols: f32 = name
         .chars()
         .chain(preedit.chars())
@@ -499,7 +499,7 @@ pub(super) fn ime_position(window_size: Vec2, name: &str, preedit: &str) -> Vec2
         .sum();
     Vec2::new(
         x0 + (20.0 + cols * 20.0).min(420.0) * u,
-        y0 + (roster::ONLINE_DETAIL + 98.) * u,
+        y0 + (roster::DETAIL + 98.) * u,
     )
 }
 
