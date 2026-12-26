@@ -1,12 +1,12 @@
 # 青墨行（SwordMan）开发指南
 
-[下载与游玩](../README.md) · [开发手册](README.md) · [项目交接](handoff.md) · [游戏设计](game-design.md)
+[下载与游玩](../README.md) · [开发手册](README.md) · [项目交接](milestones/handoff.md) · [游戏设计](design/game-design.md)
 
-[源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [构建与发布](#推送标签构建) · [构建空间](#管理构建空间) · [Sculta](#sculta)
+[源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [构建与发布](#推送标签构建) · [官网发布](#官网发布) · [CI 缓存](#ci-缓存) · [构建空间](#管理构建空间) · [Sculta](#sculta)
 
 ## 桌面联网版
 
-在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](m18-6-i2.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](milestones/m18/perf-i2-ad.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
 
 ## 从源码启动
 
@@ -48,7 +48,7 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked --no-fail-fast
 ```
 
-[交接与回归命令](handoff.md)包括登录、场景预热、城内交易、居民、装备和野外测试。[四章回归](m17-report.md#复现)另列满级、巡猎与存档复测命令。运行预览时可使用 `cargo run --release --locked -- --preview`，或在构建后将下列参数传给 `target/release/swordman`。
+[交接与回归命令](milestones/handoff.md)包括登录、场景预热、城内交易、居民、装备和野外测试。[四章回归](milestones/m17-report.md#复现)另列满级、巡猎与存档复测命令。运行预览时可使用 `cargo run --release --locked -- --preview`，或在构建后将下列参数传给 `target/release/swordman`。
 
 | 参数 | 验证内容或输出位置 |
 | --- | --- |
@@ -64,7 +64,7 @@ cargo test --workspace --locked --no-fail-fast
 | `--demo` / `--battle-demo` | 移动 270 帧、战斗 210 帧，分别写入 `target/demo/`、`target/battle-demo/` |
 | `--flip-demo` | 八方向三段跳各 60 帧，写入 `target/flip-demo/` |
 
-启动时先在登录页预热，角色骨骼与模型就绪后在插画下绘制实际场景。可见网格和渲染管线连续多帧稳定后才开放操作。进入新阶段或增加渲染管线时重新计时，详见[启动与渲染实测](m17-report.md#前台野外采样)。
+启动时先在登录页预热，角色骨骼与模型就绪后在插画下绘制实际场景。可见网格和渲染管线连续多帧稳定后才开放操作。进入新阶段或增加渲染管线时重新计时，详见[启动与渲染实测](milestones/m17-report.md#前台野外采样)。
 
 ## 性能采样
 
@@ -76,22 +76,22 @@ cargo run --release --locked -- --field-profile
 
 `--profile` 自动跑五个场景，加 `--continuous` 可暂时取消更新频率限制。`--field-profile` 依次采集分散、交战、聚集和密集震地，写入 `target/perf/field-frames.csv`。加 `--field-quick` 进行短测，单独写入 `target/perf/field-quick.csv`。桌面默认高画质，可加 `--field-low` 或 `--field-medium`。每次换档前保留上一份 CSV。
 
-[前台野外三档画质](m17-report.md#前台野外采样) · [同屏实战容量](capacity.md) · [前台基线](foreground-capacity.md) · [Metal 呈现](metal-timing.md) · [启动预热](metal-performance.md) · [群战收支](field-balance.md)
+[前台野外三档画质](milestones/m17-report.md#前台野外采样) · [同屏实战容量](performance/capacity.md) · [前台基线](performance/foreground-capacity.md) · [Metal 呈现](performance/metal-timing.md) · [启动预热](performance/metal-performance.md) · [群战收支](world/field-balance.md)
 
 ## 代码导览
 
-- [固定模拟入口](../crates/simulation/src/simulation.rs) 与 [双端协议边界](m18-boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../crates/simulation/src/save/profile.rs)，本机存储通过 Store 提交。
+- [固定模拟入口](../crates/simulation/src/simulation.rs) 与 [双端协议边界](milestones/m18/boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../crates/simulation/src/save/profile.rs)，本机存储通过 Store 提交。
 - [问鼎江湖](../crates/simulation/src/endgame/) 使用独立场景和每次挑战的临时状态。只有材料、巅峰、通关与穿戴记录进入原版角色存档。操作见[满级挑战](playing.md#问鼎江湖)。用 `cargo test --release --locked endgame` 复测单人输入、满包、暂停、写入冲突和重试，用 `cargo test --release --locked protocol::tests` 复测协议。
 
 - [本地输入](../crates/simulation/src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../crates/simulation/src/character.rs)解析。[场景](../crates/simulation/src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
 - [移动](../crates/simulation/src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
 - [角色与镜头](../apps/client/src/view.rs) 沿用剑客原型「隼」与重剑「破晓」的基础外观和原有 13 段动画，新增一段收腿抱剑的前滚翻。跑步按实际移动距离采样，朝镜头纵向移动时略侧身持剑。镇内从水平向下俯视 47°，大地图为 64°，演武场为 39°。镜头随台面高度变化，空中只跟随跳跃高度的 20%。
 - [青墨镇](../crates/simulation/src/town/mod.rs) 使用固定布局的三维网格。地形、河道和通行碰撞见 [landscape.rs](../crates/simulation/src/town/landscape.rs)，民居与普通门楼见 [buildings.rs](../crates/simulation/src/town/buildings.rs)，独立地标及锻造道具见 [models.rs](../crates/simulation/src/town/models.rs)，布景与居民见 [streets.rs](../crates/simulation/src/town/streets.rs)，特色道具见 [props.rs](../crates/simulation/src/town/props.rs)。[全镇地图](../crates/simulation/src/town/atlas.rs) 使用同一场景的正交远景。
-- [青岚庭](../crates/simulation/src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art-style-guide.md)。
+- [青岚庭](../crates/simulation/src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art/style-guide.md)。
 - [战斗](../crates/simulation/src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../crates/simulation/src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../apps/client/src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../apps/client/src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。[弓手战斗](../crates/simulation/src/archery.rs)处理蓄力与飞箭碰撞，[长弓与衣装](../apps/client/src/longbow.rs)负责角色外观和弓光。
 - [测试](../apps/client/src/tests.rs) 覆盖移动与跳跃、八方向群攻、93 个目标的命中去重、追击登台、跳跃躲刀、连段衔接和重开。另有[输入时序](../apps/client/src/tests/input.rs)和[双角色与切图](../apps/client/src/tests/instances.rs)回归。[演示](../apps/client/src/demo.rs) 将模拟按键送入实际输入系统，使用每秒 30 帧的固定采样。战斗路线检查九种剑招均有命中且成功清场。
 
-[双城交付报告](m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](m17-report.md)
+[双城交付报告](milestones/m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](milestones/m17-report.md)
 
 ## 推送标签构建
 
@@ -115,6 +115,25 @@ cargo run --release --locked -- --field-profile
 
 也可以在 **Actions → Build SwordMan client** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](../packaging/README.md)。
 
+### 官网发布
+
+仓库 **Settings → Pages** 保持从 `gh-pages` 根目录发布，自定义域名为 `swordman.io`。GitHub 原生的 Pages 部署只允许来自 `gh-pages`。同步任务使用内置 `GITHUB_TOKEN` 写入静态文件并显式请求 Pages 构建，避免自动提交未触发部署。无需个人令牌。
+
+- **PR 检查**　涉及官网、资源、版本或相关工作流的 PR 会组装静态站点，核对版本、下载链接和引用资源，不上传或部署。
+- **正式发布**　客户端发布 GitHub Release 后调用 [Pages 工作流](../.github/workflows/pages.yml)。仅接受最新正式版 `vX.Y.Z`，拒绝回滚。工作流从该标签的提交读取 `website/`，补齐 HTML 和 CSS 引用的图片，保留 `CNAME` 和 `.nojekyll`。部署前再次核对标签提交和四个已上传的非空安装包，逐一检查下载链接可访问后再发布。等待新构建对应的提交与 `gh-pages` 一致，部署后比对[线上首页](https://swordman.io/)与构建产物的 SHA-256。
+- **手动重发**　在 `main` 运行 `gh workflow run pages.yml --ref main`。任务从最新正式标签重新组装官网，未发布的主分支页面不会上线，也无需重新打包或部署游戏服务器。
+
+### CI 缓存
+
+只有 `main` 上的构建可写入共享依赖缓存。PR 和版本标签只读，正式发布仍从标签源码构建。保存前清理工作区自身产物，签名凭据和安装包不进入缓存。[缓存键](../.github/scripts/cache-key.py)区分系统、架构、构建用途和 Rust 编译器，并按依赖及构建配置计算指纹。只改工作区版本号可复用原缓存。在 Actions 运行摘要中查看精确命中（`exact`）、兼容回退（`fallback`）或未命中（`miss`），以及缓存大小、恢复耗时、编译数量和各阶段耗时。
+
+| 操作 | 自动运行 | 在 `main` 手动运行 |
+| --- | --- | --- |
+| [预热三端发布依赖](../.github/workflows/warm-release-cache.yml) | 主分支依赖、工具链或相关构建配置变更时，以及每周二、五 02:17 UTC。精确命中则跳过重复编译。预热不打包、不签名、不发布 | `gh workflow run warm-release-cache.yml --ref main -f verify=true`。连续构建两轮，第二轮使用三台新执行器，须精确命中并重编客户端。省略 `-f verify=true` 则只预热 |
+| [清理历史缓存](../.github/workflows/cache-cleanup.yml) | 每日 05:23 UTC，以及主分支客户端、服务端或预热工作流成功后 | `gh workflow run cache-cleanup.yml --ref main` 默认只预览。查看运行摘要中的候选项后，加 `-f apply=true` 才会执行删除 |
+
+清理任务只使用 `main` 的脚本。仓库缓存总量超过 **8 GiB** 时才处理可识别的旧 Rust 缓存，包括过时的主分支副本、已关闭 PR 和历史标签缓存。各平台和用途都保留一份优先级最高的主分支缓存，开放 PR 的缓存与未知键不受影响。最新标签的缓存仅在主分支已有对应的新格式缓存且编译器版本不低于它时才可清理。
+
 ## 管理构建空间
 
 开发配置关闭调试符号，保留增量编译。项目使用 [tools/target-budget](../tools/target-budget) 统计磁盘占用并调用 Cargo 清理。所有操作限定到本项目 target。
@@ -131,9 +150,9 @@ cargo run --release --locked -- --field-profile
 
 ## Sculta
 
-[环境模型资源库](environment/README.md) 包含听雨客栈、望水楼、鸣铁铺和 8 个可复用部件。使用 `python3 tools/bake-environment.py --preview` 重建模型和预览，使用 `python3 tools/bake-environment.py --check` 验证导出文件。运行游戏只需要已导出的模型。
+[环境模型资源库](art/environment/README.md) 包含听雨客栈、望水楼、鸣铁铺和 8 个可复用部件。使用 `python3 tools/bake-environment.py --preview` 重建模型和预览，使用 `python3 tools/bake-environment.py --check` 验证导出文件。运行游戏只需要已导出的模型。
 
-角色的造型与动作应遵循 [SwordMan 美术规范](art-style-guide.md)。Sculta 接入配置见 [项目技能](../.agents/skills/sculta/SKILL.md)。
+角色的造型与动作应遵循 [SwordMan 美术规范](art/style-guide.md)。Sculta 接入配置见 [项目技能](../.agents/skills/sculta/SKILL.md)。
 
 编辑 [角色源文件](../art/kestrel.sculta) 或 [重剑源文件](../art/daybreak.sculta) 后，执行以下命令。工具调用 Sculta 严格检查并生成几何，随后组装关节、求解双臂并写入十四段动画。可用环境变量 SCULTA 指定 CLI 路径。
 

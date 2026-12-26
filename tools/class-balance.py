@@ -369,7 +369,7 @@ if __name__ == '__main__':
     cross_check_archer_script(rows)
     check_invariants(rows)
 
-    out = Path(__file__).resolve().parents[1] / 'docs' / 'class-balance.csv'
+    out = Path(__file__).resolve().parents[1] / 'docs' / 'classes' / 'balance.csv'
     fieldnames = list(dict.fromkeys(k for r in rows for k in r))
     with out.open('w', encoding='utf-8-sig', newline='') as f:
         writer = csv.DictWriter(f, lineterminator='\n', fieldnames=fieldnames)

@@ -10,7 +10,7 @@
 
 > **弓手正式开放。** 单机按 **F2** 切换栏位，在空栏按 **F3** 选择弓手。联网选择空栏后按 **Tab** 或点击职业栏切换。已有剑客可继续游玩。
 >
-> [逐月上手](docs/playing.md#逐月试玩) · [41 档外观与 21 档弓光](docs/archer/gallery.mp4) · [满级演武](docs/archer/peak.mp4) · [新版界面与聊天](docs/ui-upgrade.md)
+> [逐月上手](docs/playing.md#逐月试玩) · [41 档外观与 21 档弓光](docs/classes/archer/gallery.mp4) · [满级演武](docs/classes/archer/peak.mp4) · [新版界面与聊天](docs/design/ui-upgrade.md)
 
 ![逐月弓手满弦蓄力与新版战斗界面](docs/ui/charge.png)
 

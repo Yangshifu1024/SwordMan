@@ -2,13 +2,13 @@
 
 **青墨镇南门外 · 第一张野外地图 · 地形与场景原稿**
 
-> [现行布点](survey.md)为 259 普通、20 强化、9 精英，加啸月苍狼共 289 只。图中 16 个敌人标记保留早期地形、分岔和遭遇构图。[各区编制](field-expansion.md#chama)共 36 组。参见[刷新规则](../game-design.md#spawns)、[断辕坡](screens/wolves.png)、[响石桥北岸](screens/archer.png)和[续航与性能实测](../field-balance.md)。
+> [现行布点](survey.md)为 259 普通、20 强化、9 精英，加啸月苍狼共 289 只。图中 16 个敌人标记保留早期地形、分岔和遭遇构图。[各区编制](field-expansion.md#chama)共 36 组。参见[刷新规则](../design/game-design.md#spawns)、[断辕坡](screens/wolves.png)、[响石桥北岸](screens/archer.png)和[续航与性能实测](field-balance.md)。
 
 [青墨镇原始规划](qingmo.md#第一章与周边地图)记载，船工认出归帆埠的空船昨夜替南路商队运过货。隼从南门循车辙追出去，想问清船上那根钟槌从哪儿来。玩家可以直接出镇，抵达驿站后也能听到完整的线索。
 
 ![茶马古道布局与怪物分布。上北下南，从断辕坡到歇马棚，可经响石桥或芦花浅滩前往落铃驿。](chama.png)
 
-[可编辑地图 SVG](chama.svg) · [高清地图 PNG](chama.png) · [首战场景参考](chama-slope.png) · [项目美术规范](../art-style-guide.md)
+[可编辑地图 SVG](chama.svg) · [高清地图 PNG](chama.png) · [首战场景参考](chama-slope.png) · [项目美术规范](../art/style-guide.md)
 
 ## 一条车辙，两次选择
 

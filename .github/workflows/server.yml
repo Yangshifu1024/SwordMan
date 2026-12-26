@@ -18,6 +18,9 @@ on:
       - crates/**
       - tools/check-online.py
       - .github/workflows/server.yml
+      - .github/actions/**
+      - .github/scripts/cache-key.py
+      - .github/scripts/build-summary.mjs
   workflow_dispatch:
 
 concurrency:
@@ -26,6 +29,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CARGO_INCREMENTAL: '0'
@@ -94,35 +98,23 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        id: rustc
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
-          ver=$(rustc +stable --version | tr -d '\r\n' | tr -c 'A-Za-z0-9._-' '_')
-          echo "key=$ver" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/rust-cache
+        id: cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps
-            target/debug/build
-            target/debug/.fingerprint
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
-            target/.rustc_info.json
-          key: linux-server-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            linux-server-${{ steps.rustc.outputs.key }}-
+          profile: server
 
       - name: Lint, test and build headless server
+        shell: bash
         run: |
           cargo +stable fmt --all -- --check
-          cargo +stable clippy --locked -p server -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings
-          cargo +stable test --locked -p server -p swordman-simulation -p protocol -p game-core
-          cargo +stable build --release --locked -p server
+          cargo +stable clippy --locked -p server -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p server -p swordman-simulation -p protocol -p game-core 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable build --release --locked -p server 2>&1 | tee -a "$BUILD_LOG"
+
+      - name: Install online test dependencies
+        run: |
           python3 -m venv "$RUNNER_TEMP/online-test"
           "$RUNNER_TEMP/online-test/bin/python" -m pip install playwright
           "$RUNNER_TEMP/online-test/bin/python" -m playwright install --with-deps chromium
@@ -164,8 +156,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      - name: Clean workspace artifacts before caching
-        run: cargo +stable clean --offline --workspace
+      - uses: ./.github/actions/save-rust-cache
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.hit != 'true'
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
 
   release:
     name: Publish server image

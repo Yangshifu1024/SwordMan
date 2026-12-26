@@ -35,7 +35,7 @@ unset ADMIN_PASSWORD
 
 Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。服务端默认从源码构建，也可将同版本、同架构的 Linux 程序放到 `target/deploy/server`，用 `SERVER_TARGET=prebuilt docker compose up --build -d`。用 `docker compose down` 停止并保留卷。更换本地端口设置 `PORT`，测试用桌面包需重新编译。
 
-已有 PostgreSQL 时可单独设置 `DATABASE_URL`，运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动自动执行[版本化迁移](../apps/server/migrations/)。缺少数据库地址时仅允许[回环监听](m18-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
+已有 PostgreSQL 时可单独设置 `DATABASE_URL`，运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动自动执行[版本化迁移](../apps/server/migrations/)。缺少数据库地址时仅允许[回环监听](milestones/m18/web-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
 
 ## C1 账号与 C2 角色
 
@@ -49,13 +49,13 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 ## D1～D3 · 原版场景、战斗与成长
 
-- **同图同步**　角色档案连接收到 `Welcome` 后发送 `EnterMotion`（SM04）。升级时先部署服务端，再更新原生客户端。服务端进程通过[大区调度器](../apps/server/src/world.rs)调用[共享模拟库](../crates/simulation/src/authority.rs)，按 60 Hz 推进，默认每 3 步发送一次快照。服务端保留 `EnterFields`、`EnterSparse`、`EnterStream` 和旧的文本入口。位置与进行中的冷却、脱战倒计时合并写入，计时开始和结束立即保存，正常离线时提交最后快照。正常每秒提交一次非经济检查点。进程异常终止时，位置和倒计时回退至最近成功提交的检查点，数据库积压会扩大回退窗口。经济变动在发布前同步提交。详见[性能与复测](m18-6-i2.md)。客户端从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
+- **同图同步**　角色档案连接收到 `Welcome` 后发送 `EnterMotion`（SM04）。升级时先部署服务端，再更新原生客户端。服务端进程通过[大区调度器](../apps/server/src/world.rs)调用[共享模拟库](../crates/simulation/src/authority.rs)，按 60 Hz 推进，默认每 3 步发送一次快照。服务端保留 `EnterFields`、`EnterSparse`、`EnterStream` 和旧的文本入口。位置与进行中的冷却、脱战倒计时合并写入，计时开始和结束立即保存，正常离线时提交最后快照。正常每秒提交一次非经济检查点。进程异常终止时，位置和倒计时回退至最近成功提交的检查点，数据库积压会扩大回退窗口。经济变动在发布前同步提交。详见[性能与复测](milestones/m18/perf-i2-ad.md)。客户端从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
 - **战斗**　客户端把键盘、改键和 HUD 输入编码成[统一意图](../crates/protocol/src/lib.rs)。服务端按 60 Hz 运行原版[固定模拟](../crates/simulation/src/simulation.rs)和碰撞，约 20 Hz 返回状态。手动操作连续 45 个模拟步（750 毫秒）没有收到输入时，服务端松开按键并取消蓄力。角色代次、序号、场景和实例隔离旧连接与重复命令。普通野怪按下方贡献规则确定归属，再按原版规则发放经验与个人掉落，自动拾取遵守行囊过滤，F 手动拾取。野外败北后 E 回城。
 - **存档**　[角色记录](../crates/simulation/src/authority.rs)包含地图与落点、气血、冷却、进度、金币、行囊、未拾取掉落及剩余时间、武器、强化、任务与路标。服务端校验商店、训练和传送条件。角色记录变化时，先按控制代次与会话校验写入 PostgreSQL，再发帧。查看档案不会创建模拟角色。临时副本重登回到安全城镇，客户端不能上传本地档案或奖励。
 
 ## M18.3 · 共享世界
 
-[新版聊天操作与截图](ui-upgrade.md#聊天)
+[新版聊天操作与截图](design/ui-upgrade.md#聊天)
 
 按 **Enter** 展开左侧聊天面板。私聊时点输入栏或按 Tab 在角色名和消息间切换。Enter 发言，PageUp / PageDown 翻看最近消息，Esc 收起，再按 Esc 进入原版设置。打开面板不暂停服务器。
 
@@ -132,7 +132,7 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 [swordman.io](https://swordman.io/) 继续由 GitHub Pages 提供介绍和下载。游戏服务使用独立域名 `game.swordman.io`，将其 `A` 记录直接指向自建主机公网 IP（仅 DNS 解析，勿开启七层 CDN 代理），开放 TCP 80 和 443。后台路径支持通过环境变量 `ADMIN_PATH` 配置（默认 `/admin`，支持 `a-zA-Z0-9_-` 与 `/` 分段，接口同步挂载至 `/api<ADMIN_PATH>/*`）：未配置 `ADMIN_PATH` 时，Caddy 默认仅对本机回环及 `ADMIN_ALLOW`（可选 CIDR）放行 `/admin` 与 `/api/admin/*`（其余来源返回 `404`，可通过 `ssh -L 8080:127.0.0.1:8080` 访问 `http://127.0.0.1:8080/admin`）；配置了自定义 `ADMIN_PATH` 时，原 `/admin` 与 `/api/admin/*` 返回 `404`，并允许公网直接通过 `https://game.swordman.io<ADMIN_PATH>` 登录（仍受管理员密码保护；若同时设置了 `ADMIN_ALLOW`，则 Caddy 仍仅放行回环与该白名单 IP）。
 
-1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。推送 `main` 会分别触发[客户端工作流](../.github/workflows/client.yml)与[服务端工作流](../.github/workflows/server.yml)执行编译与测试（不发布，且同提交推送 `v*.*.*` 标签时自动双向去重）；推送版本标签时，前者固定地址打包三个桌面平台并发布 GitHub Release，后者依次执行 `verify`（PostgreSQL 联机回归与优雅停机校验）→ `release`（推送 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`）→ `deploy`（通过 SSH 同步编排文件并调用 [rollout.sh](../deploy/rollout.sh)）。不会改动官网。
+1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。推送版本标签后，[客户端工作流](../.github/workflows/client.yml)发布桌面安装包，最新正式版通过校验后自动更新 [swordman.io](https://swordman.io/)。[官网检查与手动重发](development.md#官网发布)独立于游戏服务器部署。[服务端工作流](../.github/workflows/server.yml)依次执行 `verify`（PostgreSQL 联机回归与优雅停机校验）→ `release`（推送 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`）→ `deploy`（通过 SSH 同步编排文件并调用 [rollout.sh](../deploy/rollout.sh)）。
 2. 生产主机准备专用部署用户（如 `swordman`，加入 `docker` 组）与目录 `/opt/swordman`，在权限 `600` 的 `/opt/swordman/.env` 中写入 `POSTGRES_PASSWORD`（首次生成并持续复用）和 `GAME_HOST=game.swordman.io`（如需按 IP 限制后台可追加 `ADMIN_ALLOW=<管理IP>/32`）。在 GitHub 仓库新建 `production` 环境并限制部署标签为 `v*.*.*`，配置 Secrets `DEPLOY_SSH_KEY`（部署私钥）、`DEPLOY_KNOWN_HOSTS`（主机指纹）以及可选 Variables：`DEPLOY_HOST`（默认取 `SWORDMAN_SERVER_HOST`）、`DEPLOY_PORT`（默认 `22`）、`DEPLOY_USER`（默认 `swordman`）、`DEPLOY_PATH`（默认 `/opt/swordman`）、`ADMIN_PATH`（可选，自定义后台路径，如 `/ops-panel`，也可改存为同名 Secret）、`ADMIN_ALLOW`（可选，后台访问 IP/CIDR 白名单）。私有镜像需提前在主机登录 `ghcr.io`。
 3. 每次推送标签部署时，[rollout.sh](../deploy/rollout.sh) 会先在旧服务保持在线期间预拉镜像，再发送 `SIGTERM` 优雅停服落盘与释放租约；若库已初始化，自动执行 `pg_dump -U swordman -Fc swordman` 备份至 `/opt/swordman/backups/` 并校验非空，随后原子更新 `.env` 的 `SERVER_IMAGE`、拉起新容器、热重载 Caddy 并等待 `/usr/local/bin/server healthcheck` 通过。首次部署完成后按上文执行一次 `bootstrap-admin` 创建管理员，建议定期将 `backups/` 异机保存并在隔离库演练恢复。迁移 0005 新增经济账本和托管期限，0006 将角色槽位扩至六个并补齐旧角色职业，0007 允许创建弓手。单区只启动一个 server，模拟程序必须与其同版本。
 
