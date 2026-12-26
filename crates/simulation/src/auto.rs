@@ -5,7 +5,7 @@ pub(crate) mod background;
 mod hunt;
 pub(crate) mod navigation;
 #[cfg(not(headless))]
-mod overlay;
+pub(crate) mod overlay;
 #[cfg(not(headless))]
 pub(crate) mod preview;
 mod recommend;

@@ -73,6 +73,42 @@ pub(crate) fn setup(cmd: &mut Commands, font: Option<Handle<Font>>) {
             TextFont::from_font_size(13.).with_font(font.clone().unwrap_or_default()),
         ));
     }
+    for i in 0..3 {
+        let stem = cmd
+            .spawn((
+                MateStem,
+                GlobalZIndex(-9),
+                Node {
+                    position_type: PositionType::Absolute,
+                    display: Display::None,
+                    width: px(2.),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba_u8(94, 214, 255, 224)),
+                Pickable::IGNORE,
+                bevy::ui::FocusPolicy::Pass,
+            ))
+            .id();
+        cmd.spawn((
+            Mate(i, stem),
+            GlobalZIndex(1),
+            Node {
+                position_type: PositionType::Absolute,
+                display: Display::None,
+                padding: UiRect::axes(px(7), px(2)),
+                border: UiRect::all(px(1)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba_u8(16, 86, 120, 238)),
+            BorderColor::all(Color::srgb_u8(94, 214, 255)),
+            Text::default(),
+            TextLayout::no_wrap(),
+            TextColor(Color::srgb_u8(232, 249, 255)),
+            TextFont::from_font_size(13.5).with_font(font.clone().unwrap_or_default()),
+            Pickable::IGNORE,
+            bevy::ui::FocusPolicy::Pass,
+        ));
+    }
     for i in (0..12).map(Some).chain([None]) {
         let bridge = i.is_some_and(|n| n >= 9);
         let label = if let Some(n) = i {
@@ -178,6 +214,10 @@ pub(super) struct Border(bool);
 pub(super) struct Stop(usize, Entity);
 #[derive(Component)]
 pub(super) struct Stem;
+#[derive(Component)]
+pub(super) struct Mate(usize, Entity);
+#[derive(Component)]
+pub(super) struct MateStem;
 pub(crate) const CHAMA: [(&str, Vec2); 10] = [
     ("青墨镇", vec2(0., 9.)),
     ("断辕坡", vec2(-19., 47.)),
@@ -267,8 +307,13 @@ impl FieldLabels {
     }
 }
 
-type StemFilter = (With<Stem>, Without<Stop>, Without<Border>);
+type StemFilter = (With<Stem>, Without<Stop>, Without<Border>, Without<Mate>, Without<MateStem>);
+type MateStemFilter = (With<MateStem>, Without<Stop>, Without<Border>, Without<Mate>, Without<Stem>);
+type MateFilter = (Without<Stop>, Without<Border>, Without<Stem>, Without<MateStem>);
+type StopFilter = (Without<Border>, Without<Stem>, Without<Mate>, Without<MateStem>);
+type BorderFilter = (Without<Stop>, Without<Stem>, Without<Mate>, Without<MateStem>);
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn landscape(
     player: Single<(&Hero, &Visit, &Character), With<LocalPlayer>>,
     mut layout: Local<FieldLabels>,
@@ -278,9 +323,13 @@ pub(super) fn landscape(
         Res<crate::waypoints::Travel>,
         Res<crate::scene::Arenas>,
     ),
-    mut labels: Query<(&Stop, &mut Text, &mut Node, &mut BackgroundColor)>,
-    mut sides: Query<(&Border, &mut Node), Without<Stop>>,
+    net: Option<Res<crate::multiplayer::Network>>,
+    peers: Query<&crate::multiplayer::Other>,
+    mut labels: Query<(&Stop, &mut Text, &mut Node, &mut BackgroundColor), StopFilter>,
+    mut mates: Query<(&Mate, &mut Text, &mut Node, &mut BorderColor), MateFilter>,
+    mut sides: Query<(&Border, &mut Node), BorderFilter>,
     mut stems: Query<(&mut Node, &mut UiTransform), StemFilter>,
+    mut mate_stems: Query<(&mut Node, &mut UiTransform), MateStemFilter>,
 ) {
     let (cam, tr) = *camera;
     let (hero, player, actor) = player.into_inner();
@@ -289,9 +338,80 @@ pub(super) fn landscape(
         _ => None,
     };
     let screen = cam.logical_viewport_size().unwrap_or_default();
-    if region.is_some() {
+    if player.map {
         let anchor = cam.world_to_viewport(tr, hero.feet(1.)).unwrap_or_default();
         layout.begin(screen, player_tag(anchor, screen, &actor.name));
+    }
+    let party_entries: Vec<_> = if player.map
+        && let Some(net) = net.as_deref()
+    {
+        net.party_mates(actor.id.0, player.scene, peers.iter())
+            .into_iter()
+            .filter(|m| m.line == net.line() && m.scene == player.scene)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for (Mate(i, stem), mut label, mut node, mut border) in &mut mates {
+        let (mut stem, mut rotation) = mate_stems.get_mut(*stem).unwrap();
+        if stem.display != Display::None {
+            stem.display = Display::None;
+        }
+        let Some(mate) = party_entries.get(*i) else {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        };
+        let Some(world_feet) = mate.world_feet else {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        };
+        let Ok(p) = cam.world_to_viewport(tr, world_feet) else {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        };
+        let text = format!(
+            "{}{}",
+            if mate.leader { "★ " } else { "◆ " },
+            mate.name
+        );
+        let size = vec2(
+            18. + text
+                .chars()
+                .map(|c| if c.is_ascii() { 8. } else { 13.5 })
+                .sum::<f32>(),
+            24.,
+        );
+        let pos = layout.pin(screen, p + vec2(0., -18.), size);
+        node.display = Display::Flex;
+        node.left = px(pos.x);
+        node.top = px(pos.y);
+        border.set_if_neq(BorderColor::all(if mate.leader {
+            Color::srgb_u8(255, 214, 132)
+        } else {
+            Color::srgb_u8(94, 214, 255)
+        }));
+        let edge = p.clamp(pos, pos + size);
+        let delta = edge - p;
+        let length = delta.length();
+        if length > 1. {
+            let middle = p.midpoint(edge);
+            stem.display = Display::Flex;
+            stem.left = px(middle.x.round() - 1.);
+            stem.top = px(middle.y - length * 0.5);
+            stem.height = px(length);
+            rotation.set_if_neq(UiTransform::from_rotation(Rot2::radians(
+                (-delta.x).atan2(delta.y),
+            )));
+        }
+        if label.0 != text {
+            label.0 = text;
+        }
     }
     for (side, mut node) in &mut sides {
         if region.is_some()

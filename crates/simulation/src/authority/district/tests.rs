@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::Region;
 fn join(id: u64) -> Event {
     Event {
         actor: id,
@@ -187,4 +188,230 @@ fn hundred_player_hotspot_overflow_transfer_rejoin_and_stale_input() {
     d.step(vec![]).unwrap();
     assert_eq!(d.routes[&1], 2);
     assert_eq!(d.player(1).binding.accepted, 0);
+}
+
+#[test]
+fn party_telemetry_syncs_across_scenes_and_lines_and_clears_on_leave() {
+    use Social::*;
+    let mut d = District::default();
+    d.step((1..=3).map(join).collect()).unwrap();
+    d.step(vec![
+        act(1, 1, Invite("侠2".into())),
+        act(2, 1, Accept),
+        act(1, 2, Invite("侠3".into())),
+        act(3, 1, Accept),
+    ])
+    .unwrap();
+    // Move actor 2 to Pine field, actor 3 to line 2.
+    {
+        let r = d.lines.get_mut(&1).unwrap();
+        let e2 = r.players[&2].entity;
+        let w = r.app.world_mut();
+        w.resource_mut::<Arenas>()
+            .get_mut(Scene::Field(Region::Pine));
+        *w.get_mut::<Visit>(e2).unwrap() = Visit {
+            scene: Scene::Field(Region::Pine),
+            ..default()
+        };
+        w.get_mut::<Hero>(e2)
+            .unwrap()
+            .reset_to(Hero::field(Region::Pine, vec2(12., 34.)));
+    }
+    d.transfer_line(3, 1, 2, Scene::Town);
+    d.step(vec![]).unwrap();
+    let m1 = &d.player(1).social.members;
+    assert_eq!(m1.len(), 2);
+    let m2 = m1.iter().find(|m| m.id == 2).unwrap();
+    assert_eq!(m2.line, 1);
+    assert_eq!(m2.scene, Scene::Field(Region::Pine));
+    assert!((m2.pos[0] - 12.).abs() <= 0.25 && (m2.pos[1] - 34.).abs() <= 0.25);
+    let m3 = m1.iter().find(|m| m.id == 3).unwrap();
+    assert_eq!(m3.line, 2);
+    assert_eq!(m3.scene, Scene::Town);
+    d.step(vec![act(2, 2, Leave)]).unwrap();
+    assert_eq!(d.player(1).social.members.len(), 1);
+    assert!(d.player(2).social.members.is_empty());
+    d.step(vec![act(1, 3, Disband)]).unwrap();
+    assert!(d.player(1).social.members.is_empty());
+    assert!(d.player(3).social.members.is_empty());
+}
+
+#[test]
+fn portable_warp_moves_to_safe_spot_across_maps_and_lines_with_gates() {
+    use Social::*;
+    let mut d = District::default();
+    d.step((1..=4).map(join).collect()).unwrap();
+    d.step(vec![
+        act(1, 1, Invite("侠2".into())),
+        act(2, 1, Accept),
+        act(1, 2, Invite("侠3".into())),
+        act(3, 1, Accept),
+    ])
+    .unwrap();
+    // Same-line cross-map warp from Town to Pine (no waypoint discovery required).
+    {
+        let r = d.lines.get_mut(&1).unwrap();
+        let e2 = r.players[&2].entity;
+        let w = r.app.world_mut();
+        w.resource_mut::<Arenas>()
+            .get_mut(Scene::Field(Region::Pine));
+        *w.get_mut::<Visit>(e2).unwrap() = Visit {
+            scene: Scene::Field(Region::Pine),
+            ..default()
+        };
+        let target_pos = vec2(0., 30.);
+        w.get_mut::<Hero>(e2)
+            .unwrap()
+            .reset_to(Hero::field(Region::Pine, target_pos));
+    }
+    d.step(vec![act(1, 3, Warp(2))]).unwrap();
+    assert_eq!(d.scene(1), Scene::Field(Region::Pine));
+    {
+        let r = &d.lines[&1];
+        let e1 = r.players[&1].entity;
+        let e2 = r.players[&2].entity;
+        let p1 = r
+            .app
+            .world()
+            .get::<Visit>(e1)
+            .unwrap()
+            .position(r.app.world().get::<Hero>(e1).unwrap());
+        let p2 = r
+            .app
+            .world()
+            .get::<Visit>(e2)
+            .unwrap()
+            .position(r.app.world().get::<Hero>(e2).unwrap());
+        assert!(Region::Pine.walkable(p1));
+        assert!(p1.distance(p2) <= 4.0);
+    }
+    // Too close (< 4m) is rejected with helpful note.
+    d.step(vec![act(1, 4, Warp(2))]).unwrap();
+    assert!(d.player(1).social.messages.back().unwrap().contains("身旁"));
+    // Non-teammate rejected.
+    d.step(vec![act(1, 5, Warp(4))]).unwrap();
+    assert!(d.player(1).social.messages.back().unwrap().contains("队友"));
+    // Elevated ramp / raised route check: terrain height is applied.
+    {
+        let r = d.lines.get_mut(&1).unwrap();
+        let e2 = r.players[&2].entity;
+        let e1 = r.players[&1].entity;
+        let (track, _) = crate::terrain::raised_route(Region::Pine).unwrap();
+        let mid = track[track.len() / 2];
+        let h_mid = crate::terrain::height(Region::Pine, mid);
+        let w = r.app.world_mut();
+        let mut h2 = Hero::field(Region::Pine, mid);
+        if h_mid > 0. {
+            h2.lift_to(h_mid);
+        }
+        w.get_mut::<Hero>(e2).unwrap().reset_to(h2);
+        w.get_mut::<Hero>(e1)
+            .unwrap()
+            .reset_to(Hero::field(Region::Pine, vec2(0., 13.)));
+    }
+    d.step(vec![act(1, 6, Warp(2))]).unwrap();
+    {
+        let r = &d.lines[&1];
+        let h1 = r.app.world().get::<Hero>(r.players[&1].entity).unwrap();
+        let v1 = r.app.world().get::<Visit>(r.players[&1].entity).unwrap();
+        let expected_y = crate::terrain::height(Region::Pine, v1.position(h1));
+        assert!((h1.support_y - expected_y).abs() < 0.01);
+    }
+    // Cross-line warp merges caller onto target's line.
+    d.transfer_line(3, 1, 2, Scene::Town);
+    d.step(vec![act(1, 7, Warp(3))]).unwrap();
+    assert_eq!(d.routes[&1], 2);
+    assert_eq!(d.scene(1), Scene::Town);
+    // City level gate blocks Lv.1 warping to Chixia (Lv.50).
+    {
+        let r = d.lines.get_mut(&2).unwrap();
+        let e3 = r.players[&3].entity;
+        let w = r.app.world_mut();
+        w.resource_mut::<Arenas>().get_mut(Scene::Chixia);
+        *w.get_mut::<Visit>(e3).unwrap() = Visit::in_city(crate::scene::City::Chixia);
+        w.get_mut::<Hero>(e3)
+            .unwrap()
+            .reset_to(Hero::in_city(Scene::Chixia, crate::town::SPAWN));
+    }
+    d.step(vec![act(1, 8, Warp(3))]).unwrap();
+    assert_eq!(d.scene(1), Scene::Town);
+    assert!(d.player(1).social.messages.back().unwrap().contains("Lv.50"));
+    // Gorge north gate blocks caller without clues.
+    {
+        let r = d.lines.get_mut(&2).unwrap();
+        let e3 = r.players[&3].entity;
+        let w = r.app.world_mut();
+        w.resource_mut::<Arenas>()
+            .get_mut(Scene::Field(Region::Gorge));
+        *w.get_mut::<Visit>(e3).unwrap() = Visit {
+            scene: Scene::Field(Region::Gorge),
+            ..default()
+        };
+        w.get_mut::<Hero>(e3)
+            .unwrap()
+            .reset_to(Hero::field(Region::Gorge, vec2(0., 20.)));
+    }
+    d.step(vec![act(1, 9, Warp(3))]).unwrap();
+    assert_eq!(d.scene(1), Scene::Town);
+    assert!(d.player(1).social.messages.back().unwrap().contains("线索"));
+    // Airborne caller rejected.
+    {
+        let r = d.lines.get_mut(&2).unwrap();
+        let e3 = r.players[&3].entity;
+        let e1 = r.players[&1].entity;
+        let w = r.app.world_mut();
+        *w.get_mut::<Visit>(e3).unwrap() = Visit {
+            scene: Scene::Field(Region::Pine),
+            ..default()
+        };
+        w.get_mut::<Hero>(e3)
+            .unwrap()
+            .reset_to(Hero::field(Region::Pine, vec2(0., 30.)));
+        w.get_mut::<Hero>(e1).unwrap().grounded = false;
+    }
+    d.step(vec![act(1, 10, Warp(3))]).unwrap();
+    assert_eq!(d.scene(1), Scene::Town);
+    // Dead caller rejected.
+    {
+        let r = d.lines.get_mut(&2).unwrap();
+        let e1 = r.players[&1].entity;
+        let mut h1 = r.app.world_mut().get_mut::<Hero>(e1).unwrap();
+        h1.grounded = true;
+        h1.combat.life = 0;
+    }
+    d.step(vec![act(1, 11, Warp(3))]).unwrap();
+    assert_eq!(d.scene(1), Scene::Town);
+    // Target in Court rejected.
+    {
+        let r = d.lines.get_mut(&2).unwrap();
+        let e1 = r.players[&1].entity;
+        let e3 = r.players[&3].entity;
+        let w = r.app.world_mut();
+        w.get_mut::<Hero>(e1).unwrap().combat.life = 10;
+        *w.get_mut::<Visit>(e3).unwrap() = Visit {
+            scene: Scene::Court(1),
+            ..default()
+        };
+        w.get_mut::<Hero>(e3).unwrap().reset_to(Hero::default());
+    }
+    d.step(vec![act(1, 12, Warp(3))]).unwrap();
+    assert_eq!(d.scene(1), Scene::Town);
+    assert!(d.player(1).social.messages.back().unwrap().contains("演武场"));
+    // Full line rejects cross-line warp.
+    let mut d_full = District::default();
+    d_full.step((1..=101).map(join).collect()).unwrap();
+    d_full
+        .step(vec![act(1, 1, Invite("侠101".into())), act(101, 1, Accept)])
+        .unwrap();
+    d_full.step(vec![act(101, 2, Warp(1))]).unwrap();
+    assert_eq!(d_full.routes[&101], 2);
+    assert!(
+        d_full
+            .player(101)
+            .social
+            .messages
+            .back()
+            .unwrap()
+            .contains("已满")
+    );
 }

@@ -188,3 +188,34 @@ fn map_redraw_drops_old_battle_and_delivery_markers() {
     assert!(!has_color(&data, DONE));
     assert!(has_color(&data, BRASS));
 }
+
+#[test]
+fn teammates_draw_dots_inside_and_arrows_at_the_rim() {
+    let mut data = vec![0; WIDTH * HEIGHT * 4];
+    let focus = vec2(0., 30.);
+    let mut inside = Map::new(&mut data, Scene::Field(Region::Chama), focus);
+    inside.ground();
+    inside.teammates(&[(focus + vec2(6., 0.), false)]);
+    assert!(has_color(&data, TEAM));
+    assert!(has_color(&data, TEAM_CORE));
+    assert!(!has_color(&data, BRASS));
+
+    let mut leader_in = Map::new(&mut data, Scene::Field(Region::Chama), focus);
+    leader_in.ground();
+    leader_in.teammates(&[(focus + vec2(6., 0.), true)]);
+    assert!(has_color(&data, TEAM));
+    assert!(has_color(&data, BRASS));
+
+    let mut off = Map::new(&mut data, Scene::Field(Region::Chama), focus);
+    off.ground();
+    off.teammates(&[(focus + vec2(0., -100.), false)]);
+    assert!(has_color(&data, TEAM));
+    // North off-chart arrow should paint near top center rim, not bottom.
+    let top_row_has_team = (0..18).any(|y| {
+        (WIDTH / 2 - 12..WIDTH / 2 + 12).any(|x| {
+            let i = (y * WIDTH + x) * 4;
+            data[i..i + 4] == ((TEAM << 8) | 255).to_be_bytes()
+        })
+    });
+    assert!(top_row_has_team);
+}

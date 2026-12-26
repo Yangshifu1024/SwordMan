@@ -233,6 +233,9 @@ impl Hall {
     pub(crate) fn captures_input(&self) -> bool {
         self.open || self.team || self.context.is_some()
     }
+    pub(crate) fn blocks_overlay(&self) -> bool {
+        self.open && !self.chat() || self.context.is_some()
+    }
 
     pub(crate) fn preferred_width(&self) -> f32 {
         self.width.unwrap_or(DEFAULT_CHAT)
@@ -331,6 +334,7 @@ fn input(
     menu: Res<crate::settings::Menu>,
     panels: Res<crate::panels::Panels>,
     v: Single<&Visit, With<LocalPlayer>>,
+    mut pilot: Option<Single<&mut crate::auto::Pilot, With<LocalPlayer>>>,
 ) {
     if net.epoch == 0 || net.social.line == 0 {
         if hall.open {
@@ -368,6 +372,14 @@ fn input(
             .find_map(|(cell, rel)| rel.cursor_over.then(|| cell.action.clone()).flatten())
         {
             hall.click(action, &mut net);
+            if matches!(
+                net.operations.last(),
+                Some(Operation::Social(Social::Warp(_)))
+            ) && let Some(p) = pilot.as_deref_mut()
+                && p.enabled()
+            {
+                p.stop("传送至队友，已停止挂机");
+            }
         }
     }
     for (p, interaction) in &buttons {
@@ -580,22 +592,25 @@ type HallNode<'a> = (
     Option<&'a RelativeCursorPosition>,
     Option<&'a mut BackgroundColor>,
 );
+#[allow(clippy::too_many_arguments)]
 fn draw(
     (hall, net): (Res<Hall>, Res<Network>),
     mut nodes: Query<HallNode>,
     window: Single<&Window>,
     mut root: Single<&mut UiTransform, With<HallRoot>>,
-    player: Single<&Visit, With<LocalPlayer>>,
+    player: Single<(&Visit, &Hero, &crate::auto::Pilot), With<LocalPlayer>>,
+    halt: Res<crate::auto::Halt>,
     mut texts: Query<(&mut Text, &mut TextColor)>,
     (menu, panels): (Res<crate::settings::Menu>, Res<crate::panels::Panels>),
 ) {
-    let v = player.into_inner();
+    let (v, hero, pilot) = *player;
     let s = &net.social;
     let size = window.resolution.size();
     let layout = hall.layout(size);
     let width = layout.chat;
     let inner = width - 18.;
-    let rows = visible_rows(&hall, &layout, s.party.len());
+    let auto_h = crate::auto::overlay::collapsed_height(v, pilot, halt.0, hero.combat.life);
+    let rows = visible_rows(&hall, &layout, s.party.len(), auto_h);
     for (part, mut node, kids, interaction, bg) in &mut nodes {
         if *part == Part::Root {
             node.display = if (hall.open && !hall.chat())
@@ -795,10 +810,16 @@ fn line_count(h: &Hall) -> usize {
 fn columns(width: f32) -> usize {
     ((width - 18.) / 8.).floor() as usize
 }
-const PARTY_TOP: f32 = 116.;
-const PARTY_STEP: f32 = 34.;
-fn visible_rows(h: &Hall, layout: &Bottom, members: usize) -> usize {
-    let top = PARTY_TOP + members.min(4) as f32 * PARTY_STEP + 6.;
+pub(crate) const PARTY_TOP: f32 = 116.;
+pub(crate) const PARTY_STEP: f32 = 34.;
+fn visible_rows(h: &Hall, layout: &Bottom, members: usize, auto_height: f32) -> usize {
+    let mut top = PARTY_TOP + members.min(4) as f32 * PARTY_STEP;
+    if members > 0 {
+        top += 6.;
+    }
+    if auto_height > 0. {
+        top += auto_height + 6.;
+    }
     let free = layout.height - top - layout.chat_bottom - chat_height(h, 0);
     line_count(h).min(((free / 21.).floor() as usize).max(2))
 }

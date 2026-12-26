@@ -107,7 +107,7 @@ impl Hall {
             self.form = default();
             self.hub.mode = 0;
         }
-        if matches!(op, Social::Raid | Social::Host(true)) {
+        if matches!(op, Social::Raid | Social::Host(true) | Social::Warp(_)) {
             self.open = false;
         }
         net.operations.push(Operation::Social(op));
@@ -462,7 +462,7 @@ pub(super) fn draw(
     frame: Single<(&mut Node, &mut UiTransform), With<Frame>>,
     mut cells: Query<Element, Without<Frame>>,
     mut texts: Query<(&mut Text, &mut TextColor, &mut TextFont), Without<Label>>,
-    player: Single<(&Bag, &Visit, &Hero, &Progress), With<LocalPlayer>>,
+    player: Single<(&Character, &Bag, &Visit, &Hero, &Progress), With<LocalPlayer>>,
     names: Query<(&Label, &Text)>,
     peers: Query<&Other>,
 ) {
@@ -494,7 +494,7 @@ pub(super) fn draw(
     root.display = Display::Flex;
     root.left = px((size.x - width) * 0.5);
     root.top = px((size.y - height) * 0.5);
-    let (bag, v, hero, p) = *player;
+    let (actor, bag, v, hero, p) = *player;
     let s = &net.social;
     let mut view = PageView::default();
     for mut icon in &mut icons {
@@ -529,18 +529,46 @@ pub(super) fn draw(
                     })
                     .collect();
                 nearby.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+                let local_pos = v.position(hero);
+                let mates = net.party_mates(actor.id.0, v.scene, peers.iter());
                 view.team(&h, s, &nearby, v.in_town(), |who| {
-                    let (actor, progress) = if who == s.name {
-                        (hero, p)
+                    if who == s.name {
+                        return Some(social::TeamInfo {
+                            id: actor.id.0,
+                            level: p.level,
+                            ratio: hero.combat.life as f32 / p.stats().max_life.max(1) as f32,
+                            detail: String::new(),
+                            can_warp: false,
+                        });
+                    }
+                    let mate = mates.iter().find(|m| m.name == who)?;
+                    let detail = if mate.life <= 0 {
+                        "已败北".into()
+                    } else if mate.line != net.line() {
+                        format!("{}线·{}", mate.line, mate.scene.label())
+                    } else if mate.scene != v.scene {
+                        mate.scene.label().into()
                     } else {
-                        let (id, _) = s.party.iter().find(|(_, name)| name == who)?;
-                        let peer = peers.iter().find(|peer| peer.id.0 == *id)?;
-                        (&peer.hero, &peer.progress)
+                        let delta = mate.pos - local_pos;
+                        let dist = delta.length();
+                        if dist < 5. {
+                            "身旁".into()
+                        } else {
+                            format!("{dist:.0}米{}", cardinal(delta))
+                        }
                     };
-                    Some((
-                        progress.level,
-                        actor.combat.life as f32 / progress.stats().max_life.max(1) as f32,
-                    ))
+                    let can_warp = mate.life > 0
+                        && crate::waypoints::Point::at(mate.scene).is_some()
+                        && !(mate.line == net.line()
+                            && mate.scene == v.scene
+                            && mate.pos.distance(local_pos) <= 4.0);
+                    Some(social::TeamInfo {
+                        id: mate.id,
+                        level: mate.level,
+                        ratio: mate.life as f32 / mate.max_life.max(1) as f32,
+                        detail,
+                        can_warp,
+                    })
                 });
             }
             1 => view.friends(&h, s),

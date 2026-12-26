@@ -189,3 +189,28 @@ fn a_replaced_invitation_needs_a_new_click() {
     press(&v, "加入", &mut h, &mut n);
     assert!(n.operations.is_empty());
 }
+
+#[test]
+fn team_panel_warp_button_sends_warp_and_closes_panel() {
+    let mut h = Hall::default();
+    let mut n = Network::default();
+    h.open_panel(0, &mut n);
+    n.social.name = "隼".into();
+    n.social.party = vec![(1, "隼".into()), (2, "听澜".into())];
+    let mut v = PageView::default();
+    v.team(&h, &n.social, &[], true, |who| {
+        (who == "听澜").then(|| social::TeamInfo {
+            id: 2,
+            level: 30,
+            ratio: 0.8,
+            detail: "松烟岭".into(),
+            can_warp: true,
+        })
+    });
+    press(&v, "传送", &mut h, &mut n);
+    assert!(matches!(
+        &n.operations[..],
+        [Operation::Social(Social::Warp(2))]
+    ));
+    assert!(!h.open);
+}

@@ -128,12 +128,29 @@ impl Default for Network {
 
 use crate::native_online::Bridge;
 
+#[derive(Clone, Debug)]
+pub(crate) struct PartyMate {
+    pub id: u64,
+    pub name: String,
+    pub leader: bool,
+    pub line: u16,
+    pub scene: crate::scene::Scene,
+    pub pos: Vec2,
+    pub world_feet: Option<Vec3>,
+    pub level: u16,
+    pub life: i32,
+    pub max_life: i32,
+}
+
 #[path = "multiplayer/hall.rs"]
 pub(crate) mod hall;
+#[path = "multiplayer/indicator.rs"]
+pub(crate) mod indicator;
 #[path = "multiplayer/market.rs"]
 mod market;
 pub fn install(app: &mut App) {
     hall::install(app);
+    indicator::install(app);
     app.insert_resource(Time::<Fixed>::from_hz(game_core::TICK_HZ.into()))
         .init_resource::<Network>()
         .init_resource::<InputQueue>()
@@ -653,6 +670,84 @@ impl Network {
     }
     pub(crate) fn line(&self) -> u16 {
         self.social.line
+    }
+    pub(crate) fn party_len(&self) -> usize {
+        if self.epoch == 0 || self.social.line == 0 {
+            0
+        } else {
+            self.social.party.len()
+        }
+    }
+    pub(crate) fn party_mates<'a>(
+        &self,
+        self_id: u64,
+        local_scene: crate::scene::Scene,
+        peers: impl IntoIterator<Item = &'a Other>,
+    ) -> Vec<PartyMate> {
+        if self.epoch == 0 || self.social.line == 0 || self.social.party.is_empty() {
+            return Vec::new();
+        }
+        let peer_map: std::collections::HashMap<u64, &Other> =
+            peers.into_iter().map(|p| (p.id.0, p)).collect();
+        let mut out = Vec::with_capacity(self.social.party.len().saturating_sub(1));
+        for (i, (id, name)) in self.social.party.iter().enumerate() {
+            if *id == self_id {
+                continue;
+            }
+            let leader = i == 0;
+            let live = peer_map.get(id).copied();
+            let telemetry = self.social.members.iter().find(|m| m.id == *id);
+            if let Some(peer) = live {
+                let feet = peer.hero.display_feet(1.);
+                let local = (feet - local_scene.origin()).xz();
+                let max_life = telemetry
+                    .map(|m| m.max_life)
+                    .unwrap_or_else(|| peer.progress.stats().max_life);
+                out.push(PartyMate {
+                    id: *id,
+                    name: name.clone(),
+                    leader,
+                    line: self.social.line,
+                    scene: local_scene,
+                    pos: local,
+                    world_feet: Some(feet),
+                    level: peer.progress.level,
+                    life: peer.hero.combat.life,
+                    max_life: max_life.max(1),
+                });
+            } else if let Some(m) = telemetry {
+                let pos = Vec2::from(m.pos);
+                let world_feet = if m.line == self.social.line && m.scene == local_scene {
+                    let y = match m.scene {
+                        crate::scene::Scene::Field(r) => crate::terrain::height(r, pos),
+                        _ => 0.,
+                    };
+                    Some(m.scene.origin() + vec3(pos.x, y, pos.y))
+                } else {
+                    None
+                };
+                out.push(PartyMate {
+                    id: *id,
+                    name: name.clone(),
+                    leader,
+                    line: m.line,
+                    scene: m.scene,
+                    pos,
+                    world_feet,
+                    level: m.level,
+                    life: m.life,
+                    max_life: m.max_life.max(1),
+                });
+            }
+        }
+        out
+    }
+    pub(crate) fn warp_to(&mut self, target_id: u64, pilot: &mut crate::auto::Pilot) {
+        if pilot.enabled() {
+            pilot.stop("传送至队友，已停止挂机");
+        }
+        self.operations
+            .push(Operation::Social(Social::Warp(target_id)));
     }
     fn sample_and_send_intent(
         &mut self,

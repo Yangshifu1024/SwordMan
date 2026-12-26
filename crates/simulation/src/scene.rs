@@ -139,6 +139,14 @@ impl Scene {
     pub fn gate_at(self, p: Vec2) -> Option<Region> {
         self.gates().find(|r| p.distance(r.gate()) < 4.5)
     }
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Town | Self::Chixia | Self::Beiming | Self::Tianque => self.home().name(),
+            Self::Field(r) => r.name(),
+            Self::Court(_) => "演武场",
+            Self::Trial(_, t) => t.name(),
+        }
+    }
 }
 impl Region {
     pub fn city(self) -> Scene {

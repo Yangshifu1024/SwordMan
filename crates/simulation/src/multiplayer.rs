@@ -47,7 +47,33 @@ pub(crate) enum Social {
     Lead(String),
     Disband,
     Block(String),
+    Warp(u64),
     Say(Channel, String),
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Teammate {
+    pub id: u64,
+    pub line: u16,
+    pub scene: crate::scene::Scene,
+    pub pos: [f32; 2],
+    pub level: u16,
+    pub life: i32,
+    pub max_life: i32,
+}
+#[cfg(not(headless))]
+pub(crate) fn cardinal(delta: bevy::prelude::Vec2) -> &'static str {
+    let angle = (-delta.y).atan2(delta.x);
+    let sector = (angle / std::f32::consts::FRAC_PI_4).round() as i32;
+    match sector.rem_euclid(8) {
+        0 => "东",
+        1 => "东北",
+        2 => "北",
+        3 => "西北",
+        4 => "西",
+        5 => "西南",
+        6 => "南",
+        _ => "东南",
+    }
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub(crate) enum Channel {
@@ -90,6 +116,8 @@ pub(crate) struct Community {
     #[serde(default, skip_serializing_if = "game_core::community::Roster::empty")]
     pub roster: game_core::community::Roster,
     pub party: Vec<(u64, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Teammate>,
     pub invite: Option<(u64, String)>,
     pub messages: std::collections::VecDeque<String>,
     #[cfg(any(test, headless))]

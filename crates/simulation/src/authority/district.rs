@@ -91,9 +91,23 @@ impl District {
         }
         // The district is single-writer. Prepare the target before moving the sole
         // component bundle, including the input cursor, inventory and quest state.
+        self.transfer_line(id, from, to, scene);
+    }
+    fn transfer_line(&mut self, id: u64, from: u16, to: u16, target_scene: Scene) {
+        if from == to {
+            return;
+        }
         self.ensure(to);
         let source = self.lines.get_mut(&from).unwrap();
         let mut p = source.players.remove(&id).unwrap();
+        let old_scene = source.app.world().get::<Visit>(p.entity).unwrap().scene;
+        source
+            .app
+            .world_mut()
+            .resource_mut::<Arenas>()
+            .get_mut(old_scene)
+            .arrows
+            .retain(|a| a.owner.0 != id);
         let mut e = source.app.world_mut().entity_mut(p.entity);
         let bundle = e
             .take::<(
@@ -113,7 +127,7 @@ impl District {
             .app
             .world_mut()
             .resource_mut::<Arenas>()
-            .get_mut(scene);
+            .get_mut(target_scene);
         p.entity = target.app.world_mut().spawn(bundle).id();
         p.social.line = to;
         target.players.insert(id, p);
@@ -251,6 +265,7 @@ impl District {
                 r.force.insert(*id);
             }
         }
+        self.sync_party_telemetry();
         for r in self.lines.values_mut() {
             r.force_frame = self.meter_dirty;
             for (&id, p) in &mut r.players {
@@ -307,6 +322,48 @@ impl District {
             .keys()
             .copied()
             .find(|&i| self.player(i).social.name.eq_ignore_ascii_case(name))
+    }
+    fn sync_party_telemetry(&mut self) {
+        let mut telemetry = BTreeMap::<u64, crate::multiplayer::Teammate>::new();
+        for (&line, r) in &self.lines {
+            let world = r.app.world();
+            for (&id, p) in &r.players {
+                if p.social.party.is_empty() {
+                    continue;
+                }
+                let e = world.entity(p.entity);
+                let h = e.get::<Hero>().unwrap();
+                let v = e.get::<Visit>().unwrap();
+                let progress = e.get::<Progress>().unwrap();
+                telemetry.insert(
+                    id,
+                    crate::multiplayer::Teammate {
+                        id,
+                        line,
+                        scene: v.scene,
+                        pos: quantize_pos(v.position(h)),
+                        level: progress.level,
+                        life: h.combat.life,
+                        max_life: progress.stats().max_life,
+                    },
+                );
+            }
+        }
+        for r in self.lines.values_mut() {
+            for (&id, p) in &mut r.players {
+                if p.social.party.is_empty() {
+                    p.social.members.clear();
+                    continue;
+                }
+                p.social.members = p
+                    .social
+                    .party
+                    .iter()
+                    .filter(|(mid, _)| *mid != id)
+                    .filter_map(|(mid, _)| telemetry.get(mid).cloned())
+                    .collect();
+            }
+        }
     }
     fn team(&mut self, team: Vec<(u64, String)>) {
         if team.len() == 1 {
@@ -443,6 +500,7 @@ impl District {
                 }
                 self.depart(id);
             }
+            Warp(target_id) => self.warp(id, target_id),
             Block(who) => self.change(id, game_core::community::Action::Block, &who),
             Directory(op, text) => self.change(id, op, &text),
             Say(channel, body) => {

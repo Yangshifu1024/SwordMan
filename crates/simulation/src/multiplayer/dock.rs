@@ -1,17 +1,54 @@
 //! Non-modal online shortcuts, social requests and player actions.
 use super::*;
+use crate::scene::Scene;
 use bevy::{input::mouse::MouseWheel, ui::FocusPolicy};
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum Tile {
     App(usize),
     Member(usize),
+    Warp(usize),
     Invite,
     Answer(bool),
     Context(usize),
 }
 use Tile::*;
-const MENU: [&str; 6] = ["", "私聊", "邀请组队", "添加好友", "当面交易", "屏蔽切换"];
+const MENU: [&str; 7] = [
+    "",
+    "私聊",
+    "邀请组队",
+    "添加好友",
+    "当面交易",
+    "屏蔽切换",
+    "传送至身边",
+];
+
+fn mate_can_warp(mate: &PartyMate, local_line: u16, local_scene: Scene, local_pos: Vec2) -> bool {
+    mate.life > 0
+        && crate::waypoints::Point::at(mate.scene).is_some()
+        && !(mate.line == local_line
+            && mate.scene == local_scene
+            && mate.pos.distance(local_pos) <= 4.0)
+}
+
+fn mate_location(mate: &PartyMate, local_line: u16, local_scene: Scene, local_pos: Vec2) -> String {
+    if mate.life <= 0 {
+        return "已败北".into();
+    }
+    if mate.line != local_line {
+        return format!("{}线·{}", mate.line, mate.scene.label());
+    }
+    if mate.scene != local_scene {
+        return mate.scene.label().into();
+    }
+    let delta = mate.pos - local_pos;
+    let dist = delta.length();
+    if dist < 5. {
+        "身旁".into()
+    } else {
+        format!("{dist:.0}米{}", cardinal(delta))
+    }
+}
 
 pub(super) fn setup(
     mut cmd: Commands,
@@ -21,12 +58,14 @@ pub(super) fn setup(
     let tiles = (0..6)
         .map(App)
         .chain((0..4).map(Member))
+        .chain((0..4).map(Warp))
         .chain([Invite, Answer(true), Answer(false)])
         .chain((0..MENU.len()).map(Context));
     for tile in tiles {
         let (w, h) = match tile {
             App(_) => (46, 62),
-            Member(_) => (178, 32),
+            Member(_) => (216, 32),
+            Warp(_) => (46, 32),
             Invite => (254, 34),
             Answer(_) => (126, 32),
             Context(_) => (148, 31),
@@ -78,7 +117,8 @@ pub(super) fn setup(
             }
             b.spawn((
                 Text::default(),
-                TextFont::from_font_size(14.).with_font(ink.body.clone()),
+                TextFont::from_font_size(if matches!(tile, Warp(_)) { 12.5 } else { 14. })
+                    .with_font(ink.body.clone()),
                 TextColor(Color::srgb_u8(255, 226, 164)),
                 TextLayout::no_wrap(),
                 FocusPolicy::Pass,
@@ -108,6 +148,16 @@ fn context(h: &mut Hall, n: &mut Network, i: usize, name: String) {
             h.open = true;
         }
         5 => n.operations.push(Operation::Social(Social::Block(name))),
+        6 => {
+            if let Some((id, _)) = n
+                .social
+                .party
+                .iter()
+                .find(|(_, who)| who == &name && who != &n.social.name)
+            {
+                n.operations.push(Operation::Social(Social::Warp(*id)));
+            }
+        }
         _ => {}
     }
 }
@@ -127,9 +177,15 @@ pub(super) fn pointer(
     time: Res<Time<Real>>,
     menu: Res<crate::settings::Menu>,
     panels: Res<crate::panels::Panels>,
-    v: Single<&Visit, With<LocalPlayer>>,
+    halt: Res<crate::auto::Halt>,
+    local: Single<
+        (&Character, &Visit, &Hero, &mut crate::auto::Pilot),
+        With<LocalPlayer>,
+    >,
+    peers: Query<&Other>,
 ) {
     let scroll = wheel.read().map(|m| m.y.signum() as i32).sum::<i32>();
+    let (actor, v, hero, mut pilot) = local.into_inner();
     if net.epoch == 0
         || net.social.line == 0
         || menu.blocks_game()
@@ -151,6 +207,7 @@ pub(super) fn pointer(
     let right = mouse.just_pressed(MouseButton::Right);
     let view = window.resolution.size();
     let layout = hall.layout(view);
+    let auto_h = crate::auto::overlay::collapsed_height(v, &pilot, halt.0, hero.combat.life);
     if !mouse.pressed(MouseButton::Left) || hall.open && !hall.chat() {
         hall.resizing = None;
     }
@@ -161,7 +218,7 @@ pub(super) fn pointer(
         hall.resizing = Some((
             cursor,
             layout.chat,
-            visible_rows(&hall, &layout, net.social.party.len()),
+            visible_rows(&hall, &layout, net.social.party.len(), auto_h),
         ));
         mouse.clear_just_pressed(MouseButton::Left);
     }
@@ -189,7 +246,7 @@ pub(super) fn pointer(
                 && rel.cursor_over
                 && let Some(point) = rel.normalized
             {
-                let count = visible_rows(&hall, &layout, net.social.party.len());
+                let count = visible_rows(&hall, &layout, net.social.party.len(), auto_h);
                 let row = ((point.y + 0.5) * count as f32) as usize;
                 let lines = logged_lines(
                     &net.logs[hall.channel],
@@ -246,12 +303,35 @@ pub(super) fn pointer(
                 }
                 Context(i) => {
                     if let Some((name, _)) = menu {
-                        context(&mut hall, &mut net, i, name)
+                        context(&mut hall, &mut net, i, name);
+                        if i == 6
+                            && matches!(
+                                net.operations.last(),
+                                Some(Operation::Social(Social::Warp(_)))
+                            )
+                            && pilot.enabled()
+                        {
+                            pilot.stop("传送至队友，已停止挂机");
+                        }
                     }
                 }
                 Member(i) => {
                     if let Some((_, name)) = net.social.party.get(i) {
                         hall.context = Some((name.clone(), cursor));
+                    }
+                }
+                Warp(i) => {
+                    if let Some(&(id, _)) = net.social.party.get(i)
+                        && id != actor.id.0
+                    {
+                        let local_pos = v.position(hero);
+                        let can_warp = net
+                            .party_mates(actor.id.0, v.scene, peers.iter())
+                            .iter()
+                            .any(|m| m.id == id && mate_can_warp(m, net.line(), v.scene, local_pos));
+                        if can_warp {
+                            net.warp_to(id, &mut pilot);
+                        }
                     }
                 }
                 Invite => {}
@@ -284,7 +364,8 @@ pub(super) fn pointer(
         if scroll != 0 {
             if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
                 hall.lines = Some(
-                    (visible_rows(&hall, &layout, net.social.party.len()) as i32 + scroll * 2)
+                    (visible_rows(&hall, &layout, net.social.party.len(), auto_h) as i32
+                        + scroll * 2)
                         .clamp(2, 12) as usize,
                 );
             } else {
@@ -311,7 +392,7 @@ pub(super) fn draw(
     net: Res<Network>,
     window: Single<&Window>,
     mut tiles: Query<TileView>,
-    mut text: Query<&mut Text>,
+    mut text: Query<(&mut Text, &mut TextFont)>,
     mut bars: Query<&mut Node, Without<Tile>>,
     local: Single<(&Visit, &Hero, &Progress, &Character), With<LocalPlayer>>,
     peers: Query<&Other>,
@@ -323,7 +404,9 @@ pub(super) fn draw(
     let size = window.resolution.size();
     let layout = hall.layout(size);
     let k = layout.unit;
-    let view = (size / k.max(0.001)).max(vec2(150., 194.));
+    let view = (size / k.max(0.001)).max(vec2(150., 226.));
+    let local_pos = v.position(hero);
+    let mates = net.party_mates(actor.id.0, v.scene, peers.iter());
     let invite = if hall.open && hall.team && hall.hub.mode == 0 {
         None
     } else if let Some((_, trial, ready)) = s.proposal {
@@ -346,6 +429,7 @@ pub(super) fn draw(
         }
         let mut active = rel.cursor_over;
         let mut notify = false;
+        let mut muted = false;
         let (x, y, label) = match *tile {
             App(i) => {
                 active |= hall.open && !hall.chat() && hall.tab == i;
@@ -363,27 +447,58 @@ pub(super) fn draw(
                 let Some((id, name)) = s.party.get(i) else {
                     continue;
                 };
-                let data = if *id == actor.id.0 {
-                    Some((hero, progress))
+                let is_self = *id == actor.id.0;
+                node.width = px(if is_self { 266. } else { 216. });
+                let tag = if i == 0 { "队长" } else { "队员" };
+                let (ratio, detail) = if is_self {
+                    (
+                        hero.combat.life as f32 / progress.stats().max_life.max(1) as f32,
+                        format!("Lv.{}", progress.level),
+                    )
+                } else if let Some(mate) = mates.iter().find(|m| m.id == *id) {
+                    (
+                        mate.life as f32 / mate.max_life.max(1) as f32,
+                        mate_location(mate, net.line(), v.scene, local_pos),
+                    )
                 } else {
-                    peers
-                        .iter()
-                        .find(|p| p.id.0 == *id)
-                        .map(|p| (&p.hero, &p.progress))
+                    (0., "远处".to_owned())
                 };
-                let ratio = data.map_or(0., |(h, p)| {
-                    h.combat.life as f32 / p.stats().max_life.max(1) as f32
-                });
                 if let Ok(mut bar) = bars.get_mut(kids[0]) {
                     bar.width = percent(100. * ratio.clamp(0., 1.));
                 }
-                let tag = if i == 0 { "队长" } else { "队员" };
-                let level = data.map_or("远处".to_string(), |(_, p)| format!("Lv.{}", p.level));
                 (
                     14.,
                     PARTY_TOP + PARTY_STEP * i as f32,
-                    format!("{tag}  {name}  {level}"),
+                    format!("{tag} {name}  {detail}"),
                 )
+            }
+            Warp(i) => {
+                let Some((id, _)) = s.party.get(i) else {
+                    continue;
+                };
+                if *id == actor.id.0 {
+                    continue;
+                }
+                let Some(mate) = mates.iter().find(|m| m.id == *id) else {
+                    continue;
+                };
+                let (text_label, enabled) = if mate.life <= 0 {
+                    ("败北", false)
+                } else if matches!(mate.scene, Scene::Court(_)) {
+                    ("演武", false)
+                } else if matches!(mate.scene, Scene::Trial(..)) {
+                    ("秘境", false)
+                } else if mate.line == net.line()
+                    && mate.scene == v.scene
+                    && mate.pos.distance(local_pos) <= 4.0
+                {
+                    ("身旁", false)
+                } else {
+                    ("传送", true)
+                };
+                active &= enabled;
+                muted = !enabled;
+                (234., PARTY_TOP + PARTY_STEP * i as f32, text_label.into())
             }
             Invite => {
                 let Some(msg) = &invite else { continue };
@@ -398,7 +513,15 @@ pub(super) fn draw(
                 let Some((name, point)) = &hall.context else {
                     continue;
                 };
-                let pos = (*point / k).clamp(Vec2::ZERO, view - vec2(150., 194.));
+                if i == 6
+                    && !s
+                        .party
+                        .iter()
+                        .any(|(id, who)| who == name && *id != actor.id.0)
+                {
+                    continue;
+                }
+                let pos = (*point / k).clamp(Vec2::ZERO, view - vec2(150., 226.));
                 (
                     pos.x,
                     pos.y + 32. * i as f32,
@@ -418,13 +541,26 @@ pub(super) fn draw(
             Color::srgb_u8(18, 106, 106)
         } else if notify {
             Color::srgb_u8(141, 55, 44)
+        } else if muted {
+            Color::srgba_u8(12, 34, 42, 220)
         } else {
             Color::srgba_u8(6, 29, 37, 235)
         };
-        if let Ok(mut t) = text.get_mut(*kids.last().unwrap())
-            && t.0 != label
-        {
-            t.0 = label;
+        if let Ok((mut t, mut font)) = text.get_mut(*kids.last().unwrap()) {
+            if matches!(tile, Member(_)) {
+                let units: f32 = label
+                    .chars()
+                    .map(|c| if c.is_ascii() { 0.58 } else { 1. })
+                    .sum();
+                let avail = (w - 12.).max(60.);
+                let px_size = bevy::text::FontSize::Px((avail / units.max(1.)).clamp(10., 13.5));
+                if font.font_size != px_size {
+                    font.font_size = px_size;
+                }
+            }
+            if t.0 != label {
+                t.0 = label;
+            }
         }
     }
 }

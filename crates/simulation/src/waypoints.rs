@@ -248,6 +248,10 @@ impl Travel {
         self.request = None;
         self.prepared = None;
     }
+    #[cfg(any(test, headless))]
+    pub(crate) fn clear_source(&mut self) {
+        self.source = None;
+    }
     fn tick(&mut self, hostile: bool) {
         self.combat = if hostile {
             300

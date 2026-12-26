@@ -614,7 +614,14 @@ fn update(
                 r.result(t, c.life == 0, &key(10), &key(12))
             }
             Field::Guide if v.map => {
-                format!("↑ 北    ·    朱红为当前位置       [ {} ] 收起地图", key(17))
+                if bar.network.as_deref().is_some_and(|n| n.party_len() > 1) {
+                    format!(
+                        "↑ 北    ·    朱红为当前位置    ·    天蓝为队友       [ {} ] 收起地图",
+                        key(17)
+                    )
+                } else {
+                    format!("↑ 北    ·    朱红为当前位置       [ {} ] 收起地图", key(17))
+                }
             }
             Field::Guide if c.life == 0 && region.is_some() => String::new(),
             Field::Guide if practice => {

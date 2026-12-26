@@ -129,6 +129,12 @@ impl Hero {
         self.previous = self.center;
         self.grounded = false;
     }
+    #[cfg(any(test, headless))]
+    pub(crate) fn lift_to(&mut self, y: f32) {
+        self.center.y += y;
+        self.previous.y = self.center.y;
+        self.support_y = y;
+    }
     // Smooth sub-millimetre contact jitter in the dense crowd animation
     // copy only. The current position, orientation and combat data stay exact.
     #[cfg(any(test, headless))]

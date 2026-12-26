@@ -32,6 +32,17 @@ pub(crate) enum Action {
     Mark(Region),
     Confirm,
     Cancel,
+    Warp(u64),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct WorldMate {
+    id: u64,
+    name: String,
+    leader: bool,
+    line: u16,
+    scene: Scene,
+    alive: bool,
 }
 
 #[derive(Resource)]
@@ -111,7 +122,9 @@ impl Page {
         let confirming = std::mem::take(&mut self.confirm);
         match action {
             Action::World => self.target = Some(origin),
-            Action::Open | Action::Regional | Action::Close | Action::Mark(_) => self.target = None,
+            Action::Open | Action::Regional | Action::Close | Action::Mark(_) | Action::Warp(_) => {
+                self.target = None
+            }
             Action::Select(scene) => self.target = Some(scene),
             Action::Step(delta) => {
                 let selected = self.target?;
@@ -143,9 +156,10 @@ type Hits<'a> = (
 #[allow(clippy::too_many_arguments)] // Independent input and UI system parameters.
 pub(crate) fn navigate(
     mut page: ResMut<Page>,
-    mut visit: Single<&mut Visit, With<LocalPlayer>>,
+    player: Single<(&mut Visit, &mut crate::auto::Pilot), With<LocalPlayer>>,
     mut travel: ResMut<Travel>,
     mut panels: ResMut<Panels>,
+    mut net: Option<ResMut<crate::multiplayer::Network>>,
     (menu, settings, recording): (
         Res<Menu>,
         Res<Settings>,
@@ -155,6 +169,7 @@ pub(crate) fn navigate(
     (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     mut hits: Query<Hits>,
 ) {
+    let (mut visit, mut pilot) = player.into_inner();
     if recording.is_none() && !window.focused
         || menu.blocks_game()
         || panels.blocks()
@@ -221,6 +236,13 @@ pub(crate) fn navigate(
                 Some(r)
             };
         }
+        Action::Warp(target_id) => {
+            if let Some(net) = net.as_deref_mut() {
+                net.warp_to(target_id, &mut pilot);
+                visit.map = false;
+                *page = Page::default();
+            }
+        }
         _ => {}
     }
     if let Some(scene) = page.act(action, visit.scene, |s| travel.blocked(s).is_some()) {
@@ -241,11 +263,14 @@ struct View {
     pending: bool,
     blocked: Option<&'static str>,
     territory: Option<super::Territory>,
+    line: u16,
+    mates: Vec<WorldMate>,
 }
 
 type Actor<'a> = (&'a Visit, &'a Character, &'a Progress, &'a Quests);
 type Root<'a> = (Entity, &'a mut Node, &'a mut BackgroundColor);
 
+#[allow(clippy::too_many_arguments)]
 fn draw(
     mut cmd: Commands,
     mut page: ResMut<Page>,
@@ -258,6 +283,8 @@ fn draw(
         Res<Travel>,
         Res<crate::scene::Arenas>,
     ),
+    net: Option<Res<crate::multiplayer::Network>>,
+    peers: Query<&crate::multiplayer::Other>,
     mut last: Local<Option<View>>,
 ) {
     let (entity, mut node, mut tint) = overlay.into_inner();
@@ -279,6 +306,24 @@ fn draw(
         // Courts have no regional atlas or point of their own.
         page.target = Some(visit.home().scene());
     }
+    let (line, mates) = if let Some(net) = net.as_deref() {
+        (
+            net.line(),
+            net.party_mates(actor.id.0, visit.scene, peers.iter())
+                .into_iter()
+                .map(|m| WorldMate {
+                    id: m.id,
+                    name: m.name,
+                    leader: m.leader,
+                    line: m.line,
+                    scene: m.scene,
+                    alive: m.life > 0,
+                })
+                .collect(),
+        )
+    } else {
+        (0, Vec::new())
+    };
     let view = View {
         screen: window.resolution.size(),
         at: visit.scene,
@@ -293,6 +338,8 @@ fn draw(
         territory: page
             .target
             .and_then(|s| super::Territory::known(s, &travel, &arenas)),
+        line,
+        mates,
     };
     if view.screen.min_element() <= 0. || last.as_ref() == Some(&view) {
         return;

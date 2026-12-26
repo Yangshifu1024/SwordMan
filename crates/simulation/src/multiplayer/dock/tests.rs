@@ -18,3 +18,19 @@ fn player_actions_use_selected_name_and_trade_requires_confirmation() {
     assert_eq!(h.target, "听澜");
     assert!(h.open && h.tab == 4 && h.hub.confirm.is_none());
 }
+
+#[test]
+fn context_menu_warp_targets_other_party_member() {
+    let mut h = Hall::default();
+    let mut n = Network::default();
+    n.social.name = "隼".into();
+    n.social.party = vec![(1, "隼".into()), (2, "听澜".into())];
+    context(&mut h, &mut n, 6, "听澜".into());
+    assert!(matches!(
+        &n.operations[..],
+        [Operation::Social(Social::Warp(2))]
+    ));
+    n.operations.clear();
+    context(&mut h, &mut n, 6, "隼".into());
+    assert!(n.operations.is_empty());
+}
