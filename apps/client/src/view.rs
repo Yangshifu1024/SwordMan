@@ -317,11 +317,12 @@ fn pose(
         };
         let mut next = *model;
         next.translation = hero.display_feet(alpha);
+        let facing = hero.display_yaw();
         // A slight side-on guard keeps the blade visible when running along the view axis.
         let guard_angle = if progress.school != crate::character::School::Swordsman {
             0.
         } else {
-            0.36 * hero.yaw.sin().powi(6)
+            0.36 * facing.sin().powi(6)
         };
         let flip = hero.flip_at(alpha);
         let attack = hero.visible_swing();
@@ -331,7 +332,7 @@ fn pose(
         } else if attack.is_some() {
             (-dir.y).atan2(dir.x)
         } else {
-            hero.yaw - guard_angle
+            facing - guard_angle
         };
         next.rotation = Quat::from_rotation_y(yaw);
         if hero.combat.life == 0 {

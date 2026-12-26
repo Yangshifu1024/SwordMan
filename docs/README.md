@@ -42,6 +42,8 @@
 
 | 主题 | 文档入口 |
 | --- | --- |
+| 联网巡猎和托管时的角色、怪物跳动 | [定位、位移对照与回归方法](performance/online-motion.md) |
+| 十二野区地形生成基准（v0.3.0） | [切图耗时与网格内存](performance/field-performance.md) |
 | 客户端帧耗、Metal 呈现与百人压测基线 | [性能与压测基线](performance/README.md) · [客户端与 Metal](performance/README.md#client) · [百人联机压测](performance/README.md#server-scale) · [上屏采样工具](../tools/metal/README.md) |
 | 版本说明与历史变更 | [当前版 v0.7.0](releases/v0.7.0.md) · [历史变更记录（v0.2.0～v0.6.2）](CHANGELOG.md) |
 

@@ -1,5 +1,7 @@
 //! Flat-shaded, vertex-coloured scenery built from independent triangles.
 use super::*;
+use std::sync::LazyLock;
+
 #[derive(Default)]
 pub(crate) struct Stonework {
     positions: Vec<Vec3>,
@@ -17,6 +19,16 @@ pub(crate) fn polar(angle: f32) -> Vec3 {
     vec3(angle.cos(), 0., angle.sin())
 }
 
+// All scenery tints are opaque 8-bit sRGB. Use Bevy's transfer function
+// once per channel value instead of three times per triangle.
+fn linear_tint(tint: u32) -> [f32; 4] {
+    static LINEAR: LazyLock<[f32; 256]> =
+        LazyLock::new(|| std::array::from_fn(|i| Color::srgb_u8(i as u8, 0, 0).to_linear().red));
+    let [_, r, g, b] = tint.to_be_bytes();
+    let table = &*LINEAR;
+    [table[r as usize], table[g as usize], table[b as usize], 1.]
+}
+
 impl Stonework {
     pub fn random(&mut self) -> f32 {
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -27,21 +39,31 @@ impl Stonework {
     pub fn spatial_batches(self, size: f32) -> impl Iterator<Item = Self> {
         let mut cells = std::collections::BTreeMap::new();
         let (triangles, _) = self.positions.as_chunks::<3>();
-        for (i, p) in triangles.iter().enumerate() {
-            let [a, b, c] = p.map(|vertex| vertex.xz());
-            let span = a.max(b).max(c) - a.min(b).min(c);
-            // Long river and road surfaces would inflate a local cell's bounds.
-            let key = (span.max_element() <= size * 0.5).then(|| {
-                let center = (a + b + c) / (3. * size) + Vec2::splat(0.5);
-                (center.x.floor() as i32, center.y.floor() as i32)
-            });
+        let mut keys = triangles
+            .iter()
+            .map(|p| {
+                let [a, b, c] = p.map(|vertex| vertex.xz());
+                let span = a.max(b).max(c) - a.min(b).min(c);
+                // Long river and road surfaces would inflate a local cell's bounds.
+                (span.max_element() <= size * 0.5).then(|| {
+                    let center = (a + b + c) / (3. * size) + Vec2::splat(0.5);
+                    (center.x.floor() as i32, center.y.floor() as i32)
+                })
+            })
+            .peekable();
+        // A single prop typically contributes many consecutive faces to
+        // one cell. Append each run in order with just one tree lookup.
+        let mut start = 0;
+        while let Some(key) = keys.next() {
+            while keys.next_if_eq(&key).is_some() {}
+            let end = 3 * (triangles.len() - keys.len());
             let batch = cells.entry(key).or_insert_with(Self::default);
-            let range = 3 * i..3 * i + 3;
-            batch.positions.extend_from_slice(p);
             batch
-                .normals
-                .extend_from_slice(&self.normals[range.clone()]);
-            batch.colors.extend_from_slice(&self.colors[range]);
+                .positions
+                .extend_from_slice(&self.positions[start..end]);
+            batch.normals.extend_from_slice(&self.normals[start..end]);
+            batch.colors.extend_from_slice(&self.colors[start..end]);
+            start = end;
         }
         cells.into_values()
     }
@@ -58,8 +80,7 @@ impl Stonework {
         let normal = (b - a).cross(c - a).normalize_or_zero();
         self.positions.extend([a, b, c]);
         self.normals.extend([normal; 3]);
-        let color = Color::srgb_u8((tint >> 16) as u8, (tint >> 8) as u8, tint as u8);
-        self.colors.extend([color.to_linear().to_f32_array(); 3]);
+        self.colors.extend([linear_tint(tint); 3]);
     }
     pub fn up(&mut self, [a, b, c]: [Vec3; 3], tint: u32) {
         if (b - a).cross(c - a).y < 0. {

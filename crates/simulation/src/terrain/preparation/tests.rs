@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+#[ignore = "Field mesh generation only, excludes ECS insertion, rendering and presentation"]
+fn field_generation_cost() {
+    use std::{
+        hash::{DefaultHasher, Hash, Hasher},
+        hint::black_box,
+        time::Instant,
+    };
+    for r in Region::ALL {
+        // Warm immutable collision data as at startup. Fingerprint the
+        // ordered mesh attributes outside the measured interval.
+        let parts = generate(r);
+        let mut hash = DefaultHasher::new();
+        let mut vertices = 0;
+        for part in &parts {
+            vertices += part.mesh.count_vertices();
+            part.cover.is_some().hash(&mut hash);
+            for (_, values) in part.mesh.attributes() {
+                values.get_bytes().hash(&mut hash);
+            }
+        }
+        eprintln!(
+            "mesh {r:?} parts={} vertices={vertices} attributes={:016x}",
+            parts.len(),
+            hash.finish()
+        );
+    }
+    for round in 1..=5 {
+        for r in Region::ALL {
+            let start = Instant::now();
+            let mut parts = black_box(generate(black_box(r)));
+            let us = start.elapsed().as_micros();
+            // Mirror the two Bevy extraction paths. Exclude drop, asset
+            // events, scheduling, GPU upload and drawing from both times.
+            let start = Instant::now();
+            let extracted: Vec<_> = parts
+                .iter_mut()
+                .map(|part| {
+                    if part.mesh.asset_usage == RenderAssetUsages::RENDER_WORLD {
+                        part.mesh.take_gpu_data().unwrap()
+                    } else {
+                        part.mesh.clone()
+                    }
+                })
+                .collect();
+            let extract_us = start.elapsed().as_micros();
+            eprintln!("generate {round} {r:?} {us} {extract_us}");
+            drop(black_box(extracted));
+        }
+    }
+}
+
+#[test]
 fn prefetch_starts_outside_the_interaction_radius_only_at_an_open_gate() {
     assert_eq!(nearby(Scene::Town, crate::town::SPAWN, true), None);
     assert_eq!(nearby(Scene::Town, Vec2::ZERO, true), None);
@@ -109,6 +161,12 @@ fn approach_stages_hidden_meshes_and_fast_entry_reuses_every_part() {
         vertices
     );
     assert!(meshes.iter().all(|(_, m)| m.final_aabb.is_some()));
+    for (_, mesh) in meshes.iter_mut() {
+        assert_eq!(mesh.asset_usage, RenderAssetUsages::RENDER_WORLD);
+        let extracted = mesh.take_gpu_data().unwrap();
+        assert!(mesh.try_attributes().is_err());
+        assert_eq!(mesh.get_aabb(), extracted.get_aabb());
+    }
     cache.show(&mut world.commands(), None);
     world.flush();
     assert_eq!(world.get::<Visibility>(root), Some(&Visibility::Hidden));
@@ -116,4 +174,18 @@ fn approach_stages_hidden_meshes_and_fast_entry_reuses_every_part() {
     assert_eq!(cache.visible, Some(root));
     assert_eq!(meshes.len(), count);
     assert_eq!(cache.fields.len(), 1);
+
+    // A revisit can mix already-extracted terrain and CPU-readable
+    // indexed models. Keep the same camera statistics for both.
+    use bevy::{camera::visibility::VisibleEntities, ecs::system::RunSystemOnce};
+    let cube = world.spawn(Mesh3d(meshes.add(Cuboid::default()))).id();
+    let mut visible = VisibleEntities::default();
+    for child in world.get::<Children>(root).unwrap().iter().chain([cube]) {
+        visible.push(child, std::any::TypeId::of::<Mesh3d>());
+    }
+    world.insert_resource(meshes);
+    let stats = world
+        .run_system_once(move |stats: crate::profile::MeshStats| stats.count(&visible))
+        .unwrap();
+    assert_eq!(stats, (count + 1, vertices / 3 + 12));
 }

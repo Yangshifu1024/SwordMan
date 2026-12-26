@@ -1,6 +1,6 @@
 //! Field meshes can be built off the main thread. Only the renderable scene
 //! waits for them. Static collision and gameplay still use the same lots.
-use super::{Kind::*, Region, Stonework, ground, scenery};
+use super::{FieldTriangles, Kind::*, Region, Stonework, ground, scenery};
 use crate::{
     character::LocalPlayer,
     loading::Loading,
@@ -14,6 +14,7 @@ use crate::{
     },
 };
 use bevy::{
+    asset::RenderAssetUsages,
     camera::primitives::MeshAabb,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready},
@@ -36,7 +37,10 @@ struct Part {
 impl Part {
     fn new(geometry: Stonework, cover: Option<Cover>) -> Self {
         let mut mesh = geometry.finish();
-        // Bounds are immutable. Calculate them once alongside the geometry.
+        // Collision uses the independent lot plan. The render world can
+        // take the vertex buffers instead of cloning them on extraction.
+        mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        // Supply bounds for culling even before the first extraction.
         mesh.final_aabb = mesh.get_aabb().map(Into::into);
         Self { mesh, cover }
     }
@@ -125,9 +129,11 @@ impl Field {
         // Bound both small prop count and dense ground uploads per town frame.
         let mut vertices = 0;
         for (i, part) in parts.by_ref().enumerate() {
-            vertices += part.mesh.count_vertices();
+            let count = part.mesh.count_vertices();
+            vertices += count;
             let mut entity = cmd.spawn((
                 ChildOf(self.root),
+                FieldTriangles(count / 3),
                 Mesh3d(meshes.add(part.mesh)),
                 MeshMaterial3d(matte.clone()),
             ));

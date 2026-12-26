@@ -2,6 +2,8 @@
 
 本文汇总《青墨行》现行有效的客户端帧耗、macOS Metal 呈现、同屏实战容量与服务端同区域百人压测基线及复测入口。各阶段历史明细与已清理的原始 `.zip` 采样包（原 `docs/benchmarks/`）保留在 Git 历史中。
 
+专项复测见[联网挂机与怪物倒地平滑](online-motion.md)和[十二野区地形生成基准（v0.3.0）](field-performance.md)。
+
 <a id="client"></a>
 ## 一、客户端帧耗、Metal 呈现与前台同屏容量
 

@@ -24,6 +24,12 @@ use bevy::prelude::*;
 use std::{f32::consts::TAU, sync::OnceLock};
 
 #[cfg(not(headless))]
+/// Immutable field meshes give up their CPU buffers on extraction. Keep
+/// the triangle count for profilers, including a cover's depth-only pass.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct FieldTriangles(pub usize);
+
+#[cfg(not(headless))]
 pub fn install(app: &mut App) {
     // Gate proximity controls rendering work only. World queries always see
     // the full collision layout, including fields never visited by this client.

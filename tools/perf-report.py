@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Summarize SwordMan --profile CSV files or macOS Metal HUD logs."""
+"""Summarize SwordMan --profile, --field-profile, --leader-trace or Metal HUD logs."""
 import csv
 import json
 import sys
 from collections import defaultdict
+from itertools import groupby
 from math import ceil, sqrt
-from statistics import mean
+from statistics import mean, median
 
 
 def percentile(values, fraction):
@@ -72,6 +73,55 @@ def layer(paths):
                           f'stddev {sqrt(variance):.3f} ms, max {max(b["Max (ms)"] for b in rows):.2f} ms')
 
 
+def leader(paths):
+    """Keep the first two application intervals separate from steady combat."""
+    entries = defaultdict(list)
+    settings = set()
+    unfocused = 0
+    for run, path in enumerate(paths, 1):
+        seen = set()
+        with open(path, newline='', encoding='utf-8') as f:
+            for scene, group in groupby(csv.DictReader(f), lambda row: row['scene']):
+                rows = list(group)
+                if (scene in seen or len(rows) < 3 or rows[0]['event'] != 'entry'
+                        or any(int(row['frame']) != i for i, row in enumerate(rows))
+                        or int(rows[-1]['tick']) < 252):
+                    raise SystemExit(f'{path}: incomplete or repeated trace for {scene}')
+                seen.add(scene)
+                unfocused += sum(row['focused'] != '1' for row in rows)
+                settings.update(tuple(row[k] for k in ('width', 'height', 'fps', 'vsync',
+                                                       'aa', 'shadows', 'offscreen')) for row in rows)
+                intervals = [int(row['interval_us']) for row in rows]
+                entries[scene].append((intervals, int(rows[0]['main_us'])))
+        if len(seen) not in (12, 17) or any(len(v) != run for v in entries.values()):
+            raise SystemExit(f'{path}: expected the same twelve scenes (legacy) or seventeen scenes in every trace')
+    if len(settings) != 1:
+        raise SystemExit('Compare traces with matching window, pacing and quality settings')
+    if unfocused:
+        print(f'Warning: {unfocused} frames without focus. Repeat before comparing timings.',
+              file=sys.stderr)
+    print('Application intervals (ms), width height fps vsync aa shadows offscreen:', *settings.pop())
+    print('scene    runs  entry50   main50 second50  rest95    slow entry/second/rest (>16.667 ms)')
+    totals = [0, 0, 0]
+    frames = 0
+    for scene, runs in entries.items():
+        samples = [intervals for intervals, _ in runs]
+        frames += sum(map(len, samples))
+        entry = median(s[0] for s in samples)
+        main = median(t for _, t in runs)
+        second = median(s[1] for s in samples)
+        rest = median(percentile(s[2:], .95) for s in samples)
+        slow = [0, 0, 0]
+        for intervals in samples:
+            for i, t in enumerate(intervals):
+                if t > 16667:
+                    slow[min(i, 2)] += 1
+        totals = [a + b for a, b in zip(totals, slow)]
+        print(f'{scene:8} {len(runs):4} {entry/1000:8.3f} {main/1000:8.3f} '
+              f'{second/1000:8.3f} {rest/1000:7.3f}    {"/".join(map(str, slow))}')
+    print(f'{frames} frames, slow entry/second/rest: {"/".join(map(str, totals))}')
+
+
 def profile(paths):
     groups = defaultdict(list)
     warmup = defaultdict(list)
@@ -103,7 +153,9 @@ def profile(paths):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] == ['--layer']:
+    if sys.argv[1:2] == ['--leader']:
+        leader(sys.argv[2:] or ['target/perf/leader-frames.csv'])
+    elif sys.argv[1:2] == ['--layer']:
         layer(sys.argv[2:])
     elif sys.argv[1:2] == ['--metal']:
         metal(sys.argv[2:] or ['target/perf/metal.log'])

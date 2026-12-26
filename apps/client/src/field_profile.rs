@@ -5,7 +5,7 @@ use crate::{
     enemy::Arena,
     input::{InputQueue, read_keys},
     movement::Hero,
-    profile::{RenderTime, render_clock},
+    profile::{MeshStats, RenderTime, render_clock},
     progression::Progress,
     scene::{Arenas, Region::Chama, Scene},
     settings::Settings,
@@ -13,7 +13,7 @@ use crate::{
     view::WorldCamera,
 };
 use bevy::{app::RunFixedMainLoopSystems, camera::visibility::VisibleEntities, prelude::*};
-use std::{any::TypeId, fmt::Write};
+use std::fmt::Write;
 use web_time::Instant;
 
 const STAGES: [&str; 4] = ["spread", "skirmish", "crowd", "plunge"];
@@ -166,8 +166,7 @@ fn sample(
     mut run: ResMut<Run>,
     (render, window, settings): (Res<RenderTime>, Single<&Window>, Res<Settings>),
     view: Single<(&Camera, &GlobalTransform, &VisibleEntities), With<WorldCamera>>,
-    handles: Query<&Mesh3d>,
-    meshes: Res<Assets<Mesh>>,
+    stats: MeshStats,
     arenas: Res<Arenas>,
     player: Single<(&Hero, &Visit), With<LocalPlayer>>,
 ) {
@@ -182,19 +181,7 @@ fn sample(
     let arena = arenas.get(visit.scene);
     let population = arena.wild.as_ref().unwrap();
     assert_eq!(population.region, Chama);
-    let mut count = 0;
-    let mut triangles = 0;
-    for &e in visible.iter(TypeId::of::<Mesh3d>()) {
-        count += 1;
-        if let Ok(handle) = handles.get(e)
-            && let Some(mesh) = meshes.get(handle)
-        {
-            triangles += mesh
-                .indices()
-                .map_or_else(|| mesh.count_vertices(), |i| i.len())
-                / 3;
-        }
-    }
+    let (count, triangles) = stats.count(visible);
     let inside = Rect::from_corners(Vec2::ZERO, window.size());
     let onscreen = arena
         .mobs

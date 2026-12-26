@@ -5,6 +5,7 @@ use crate::{
     loading::Loading,
     movement::Hero,
     scene::{Region, Scene},
+    terrain::FieldTriangles,
 };
 use bevy::{
     light::NotShadowCaster,
@@ -199,6 +200,7 @@ fn reveal(
     mut previous: Local<Option<(Scene, bool, u64)>>,
     paint: Res<Finishes>,
     mut cmd: Commands,
+    field_triangles: Query<&FieldTriangles>,
     mut covers: Query<(
         Entity,
         &mut Cover,
@@ -209,7 +211,7 @@ fn reveal(
     let (hero, visit) = local.into_inner();
     let camera = (visit.scene, visit.map, hero.placement);
     let cut = previous.replace(camera) != Some(camera);
-    let feet = hero.feet(1.);
+    let feet = hero.display_feet(1.);
     let slope = visit.camera_mode().pitch().tan();
     for (entity, mut c, mesh, mut mat) in &mut covers {
         let blocked = !visit.map && c.scene == visit.scene && c.blocks(feet, slope);
@@ -241,14 +243,15 @@ fn reveal(
         } else if c.depth.is_none() {
             // Release the occluder's shadow as well so it doesn't black out the hero.
             cmd.entity(entity).insert(NotShadowCaster);
-            c.depth = Some(
-                cmd.spawn((
-                    ChildOf(entity),
-                    mesh.clone(),
-                    MeshMaterial3d(paint.depth.clone()),
-                ))
-                .id(),
-            );
+            let mut depth = cmd.spawn((
+                ChildOf(entity),
+                mesh.clone(),
+                MeshMaterial3d(paint.depth.clone()),
+            ));
+            if let Ok(count) = field_triangles.get(entity) {
+                depth.insert(*count);
+            }
+            c.depth = Some(depth.id());
         }
     }
 }
