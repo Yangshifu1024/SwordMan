@@ -445,7 +445,7 @@ pub(super) fn draw(
         }
     };
     let (slot, school) = session.slot();
-    let chooser = if mode == First && crate::character::archer_creation() {
+    let chooser = if mode == First && crate::character::creation_schools().len() > 1 {
         "  ·  F3 换职业"
     } else {
         ""
@@ -551,7 +551,10 @@ pub(super) fn draw(
                     (message.as_str(), ALERT)
                 } else if mode == Returning {
                     (location.as_str(), MUTED)
-                } else if mode == First && input.is_empty() && crate::character::archer_creation() {
+                } else if mode == First
+                    && input.is_empty()
+                    && crate::character::creation_schools().len() > 1
+                {
                     (arts.as_str(), MUTED)
                 } else {
                     ("1–8 个字，可用汉字、英文字母或数字", MUTED)

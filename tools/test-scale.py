@@ -188,7 +188,7 @@ async def delayed_send(ws, message, delay):
     await ws.send_json(message)
 
 
-async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, stream_v3, rtt_ms, jitter_ms, archers):
+async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, stream_v3, rtt_ms, jitter_ms, archers, umbrellas, synchronized):
     workload = Workload(scenario, fixture_db) if scenario in ("mixed","raid") else None
     randomizer = random.Random(186)
 
@@ -221,7 +221,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 res.raise_for_status()
                 h = {'Cookie':res.cookies.output(header='',attrs=[]).strip().split(';')[0],
                      'x-swordman':'1'}
-            async with http.post(root+'/api/characters',headers=h,json=dict(slot=1,name=name,school="Archer" if i<archers else "Swordsman")) as res:
+            async with http.post(root+'/api/characters',headers=h,json=dict(slot=1,name=name,school="Archer" if i<archers else "Umbrella" if i<archers+umbrellas else "Swordsman")) as res:
                 res.raise_for_status()
                 return h,(await res.json())['id']
 
@@ -264,6 +264,9 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         ack=frame['ack']
                     if i == 0 and not preparing:
                         arrivals.append(time.monotonic())
+                        if umbrellas and peers and len(arrivals) % 3 == 0:
+                            live = sum(bool(row[2]["combat"].get("rain", {}).get("flight")) for row in crowd(peers))
+                            traffic["peak_umbrellas"] = max(traffic["peak_umbrellas"], live)
                         if archers:
                             flights = json.loads(prev)[6].get("flights", [])
                             traffic["peak_arrows"] = max(traffic["peak_arrows"], len(flights))
@@ -293,7 +296,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
             async with http.post(root+'/api/play',headers=h,json=dict(id=actor)) as res:
                 ticket=(await res.json())['ticket']
             ws=await http.ws_connect(root+'/ws',headers=h)
-            await ws.send_json(dict(kind='Join',version=2,ticket=ticket))
+            await ws.send_json(dict(kind='Join',version=3,ticket=ticket))
             welcome=await ws.receive_json()
             assert welcome['kind']=='Welcome',welcome
             await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse' if stream_v2 else 'EnterFields' if stream_v3 else 'EnterMotion'))
@@ -359,6 +362,11 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                     assert all(lines[i]==1+i%4 for i in range(n)), Counter(lines.values())
                     print("balanced", Counter(lines.values()))
                 if scenario == "raid":
+                    # The authority clears the boss at UTC quarter hours, even mid-run.
+                    remaining = 900 - time.time() % 900
+                    if remaining <= hold + 2:
+                        print("warning: raid rotates in", round(remaining, 1),
+                              "seconds; exclude inactive windows and retest", flush=True)
                     seq += 1
                     for ws,epoch,_ in sockets:
                         await ws.send_json(workload.operation(epoch,seq,"Raid"))
@@ -421,6 +429,10 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                                            released=2 if frame == 7 else int(frame == 0))
                         if workload:
                             message=workload.message(i,seq,len(samples)//n,message)
+                        if (archers <= i < archers + umbrellas and message["kind"] == "Intent"
+                                and (scenario != "mixed" or i < 80)):
+                            cast = (seq + (0 if synchronized else i)) % 8 == 0
+                            message.update(held=0 if cast else 1, pressed=2 if cast else 0)
                         if rtt_ms:
                             scheduled.append(delayed_send(ws,message,delay()))
                         else:
@@ -474,6 +486,10 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 if traffic:
                     print("B/s/player", {k:round(traffic[k]/elapsed/n) for k in ("personal","peers","header")},
                           "full peer blocks",traffic["full"], "of", traffic["frames"])
+                if umbrellas:
+                    print("first socket peak umbrellas", traffic["peak_umbrellas"])
+                    if not legacy and scenario in ("field","crowd"):
+                        assert traffic["peak_umbrellas"] > 0, "no umbrellas observed"
                 if archers and scenario in ("crowd", "field"):
                     print("first socket peak arrows / frames with arrows", traffic["peak_arrows"], traffic["arrow_frames"])
                     assert traffic["peak_arrows"] > 0, "no arrows observed"
@@ -481,6 +497,9 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                       *(round(1000*v,1) for v in [statistics.median(samples),samples[int(.95*len(samples))],samples[int(.99*len(samples))],max(samples)]),
                       'Hz',round((ticks[0]-start_tick)/elapsed,1),'bytes/s/player',round((total-first)/elapsed/n),'elapsed',round(elapsed,1),flush=True)
                 if workload:
+                    if scenario == "raid" and umbrellas:
+                        print("umbrella contributors", sum(i < umbrellas for i in workload.contributors),
+                              "of", umbrellas)
                     workload.verify()
             if limit < 2000: return
             await connect(2000, overflow=True)
@@ -506,7 +525,11 @@ if __name__=='__main__':
     parser.add_argument("--rtt-ms", type=int, default=0, help="extra round trip for measured inputs and frames")
     parser.add_argument("--jitter-ms", type=int, default=0, help="one-way uniform jitter amplitude")
     parser.add_argument("--archers",type=int,default=0,help="first N characters use longbows and alternate K/J")
+    parser.add_argument("--umbrellas",type=int,default=0,help="umbrella characters after archers")
+    parser.add_argument("--synchronized",action="store_true",help="cast all umbrellas on the same round")
     args=parser.parse_args()
+    if not 0 <= args.umbrellas <= args.limit - args.archers:
+        parser.error("invalid umbrella count")
     if not 0<=args.archers<=args.limit or args.archers and args.scenario in ("mixed","raid"):
         parser.error("use --archers with town, crowd, spread or field and a valid participant count")
     if not 0 <= args.jitter_ms <= args.rtt_ms / 2:

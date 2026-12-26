@@ -60,7 +60,7 @@ fn drive(
     let (mut p, mut bag, mut h) = player.into_inner();
     // Render the two independent progression tracks with the same live
     // rig, camera and character sheet used by the rotating preview.
-    if p.school == crate::character::School::Archer
+    if p.school != crate::character::School::Swordsman
         && std::env::args().any(|arg| arg == "--archer-catalog")
     {
         if i == 0 {
@@ -93,7 +93,7 @@ fn drive(
         }
         return;
     }
-    let outfits = if p.school == crate::character::School::Archer {
+    let outfits = if p.school != crate::character::School::Swordsman {
         [(1, 0), (100, 50), (200, 0), (200, 100)]
     } else {
         OUTFITS

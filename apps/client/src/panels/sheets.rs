@@ -54,7 +54,9 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         [41., 88., 28., 54.],
         17.,
         PAPER,
-        if p.school == crate::character::School::Archer {
+        if p.school == crate::character::School::Umbrella {
+            "伞\n客"
+        } else if p.school == crate::character::School::Archer {
             "弓\n手"
         } else {
             "剑\n客"
@@ -131,7 +133,42 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
     );
     ui.text(x + 79., 335., 14., MUTED, p.weapon.kind_name());
     ui.rect(580., 306., 1., 44., LINE);
-    if p.school == crate::character::School::Archer {
+    if p.school == crate::character::School::Umbrella {
+        let theme = [
+            "青墨伞客",
+            "芦渡烟雨",
+            "松烟墨匠",
+            "赤霞绯云",
+            "沉砚隐士",
+            "北溟寒竹",
+            "冰镜流云",
+            "天阙机巧",
+            "九霄紫岚",
+            "听雨墨仙",
+        ][usize::from(progress.look().saturating_sub(1) / 4)];
+        ui.text(
+            598.,
+            301.,
+            15.,
+            PAPER,
+            format!("衣装 {:02}   {theme}", progress.look()),
+        );
+        ui.text(
+            598.,
+            332.,
+            15.,
+            GOLD,
+            format!(
+                "伞光 {:02}   {}",
+                progress.glow(),
+                if p.bag.unlocked.contains(&crate::inventory::Product::Tassel) {
+                    "伞柄玉坠"
+                } else {
+                    "机括墨伞"
+                }
+            ),
+        );
+    } else if p.school == crate::character::School::Archer {
         let (armor, aura) = crate::longbow::stage_names(progress);
         ui.text(
             598.,
@@ -198,7 +235,7 @@ fn effect(i: usize, s: Stats) -> String {
         11 => format!("{:.0}%", s.dash * 100.),
         12 => format!("{:.0}%", s.reach * 100.),
         13 => format!("{:.0}%", s.attack_speed * 100.),
-        14 => format!("{:.0}%", s.wave * 100.),
+        14 => format!("{:.1}%", s.wave * 100.),
         _ => format!("{:.1}%", (s.chain_multiplier(10) - 1.) * 100.),
     }
 }

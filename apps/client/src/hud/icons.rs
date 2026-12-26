@@ -917,6 +917,25 @@ fn moonshot(index: usize, tier: usize) -> Image {
     t.finish()
 }
 pub(super) fn emblem(index: usize, tier: usize) -> Image {
+    if index >= 14 {
+        let slot = (index - 14) % 3;
+        let hue = [JADE, BLUE, ICE, 0x89efcd, 0x99ccff, LILAC, GOLD][tier];
+        let mut t = Tile::new([0x104654, 0x17335a, 0x244466][slot]);
+        t.halo(32, 32, 25, 25, 0x137582);
+        if index >= 17 {
+            t.arc(WHITE, [(8, 13), (30, 1), (53, 9)], 2.);
+        }
+        t.arc(GOLD, [(32, 13), (32, 54), (23, 52)], 3.);
+        for x in [7, 19, 32, 45, 57] {
+            t.arc(hue, [(32, 14), ((32 + x) / 2, 16), (x, 34)], 4.);
+        }
+        t.arc(WHITE, [(7, 34), (32, -4), (57, 34)], 3.);
+        for i in 0..=slot as i32 {
+            let y = 38 + i * 6;
+            t.arc(hue, [(8, y), (30, y + 10), (57, y - 4)], 2.);
+        }
+        return t.finish();
+    }
     if index >= 8 {
         return moonshot(index, tier);
     }

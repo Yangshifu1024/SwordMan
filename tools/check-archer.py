@@ -1,4 +1,5 @@
-"""Disposable loopback smoke test. Start the server with its default settings,
+"""For 听雨 use --umbrella in both runs and set SWORDMAN_UMBRELLA=1 then 0.
+Disposable loopback smoke test. Start the server with its default settings,
 then restart with SWORDMAN_ARCHER=0 and rerun with --closed in the same folder."""
 import asyncio
 import json
@@ -10,7 +11,9 @@ import aiohttp
 
 root = f"http://127.0.0.1:{int(sys.argv[1])}"
 closed = "--closed" in sys.argv
-state = Path("target/archer-test.json")
+umbrella = "--umbrella" in sys.argv
+school = "Umbrella" if umbrella else "Archer"
+state = Path(f"target/{school.lower()}-test.json")
 
 
 async def run(http):
@@ -40,7 +43,7 @@ async def run(http):
         if "confirm" in ticket:
             ticket = await post("play", headers, id=actor, confirm=ticket["confirm"])
         ws = await http.ws_connect(root + "/ws", headers=headers)
-        await ws.send_json(dict(kind="Join", version=1 if old else 2, ticket=ticket["ticket"]))
+        await ws.send_json(dict(kind="Join", version=(2 if umbrella else 1) if old else 3, ticket=ticket["ticket"]))
         reply = await ws.receive_json(timeout=5)
         if old:
             assert reply["code"] == "Version", reply
@@ -53,7 +56,7 @@ async def run(http):
     if closed:
         first, second = json.loads(state.read_text())
         empty = await register()
-        await post("characters", empty, True, school="Archer", name=secrets.token_hex(4), slot=1)
+        await post("characters", empty, True, school=school, name=secrets.token_hex(4), slot=1)
         assert not await roster(empty)
     else:
         first, second = await register(), await register()
@@ -61,18 +64,18 @@ async def run(http):
         await post("characters", first, True, school="Unknown", name="无名", slot=1)
         for slot in range(1, 7):
             await post("characters", first, slot=slot, name=secrets.token_hex(4),
-                       school="Archer" if slot % 2 == 0 else "Swordsman")
-        await post("characters", first, True, slot=2, school="Archer", name=secrets.token_hex(4))
+                       school=school if slot % 2 == 0 else "Swordsman")
+        await post("characters", first, True, slot=2, school=school, name=secrets.token_hex(4))
         await post("characters", second, slot=1, name=secrets.token_hex(4))
     rows = await roster(first)
-    assert [r["school"] for r in rows] == ["Swordsman", "Archer"] * 3
+    assert [r["school"] for r in rows] == ["Swordsman", school] * 3
     await join(first, rows[0]["id"], True)
     for row in rows + rows[:2]:
         ws, epoch = await join(first, row["id"])
         frame = await ws.receive_json(timeout=5)
         p = json.loads(frame["data"])[0]
         assert p["school"] == row["school"] and str(p["id"]) == row["id"]
-        assert p["life"] == (80 if p["school"] == "Archer" else 100)
+        assert p["life"] == (80 if p["school"] == "Archer" else 90 if p["school"] == "Umbrella" else 100)
         await ws.close()
     print("PASS six slots, reentry, mixed version, creation switch", closed)
     watcher, _ = await join(second, (await roster(second))[0]["id"])
@@ -84,7 +87,12 @@ async def run(http):
         found = {}
         for _ in range(55):
             msg = await ws.receive_json(timeout=4)
-            visual = json.loads(msg["data"])[6].get("flights", [])
+            data = json.loads(msg["data"])
+            if umbrella:
+                hero = data[2] if ws is shooter else next((obj[2] for obj in data[4] if str(obj[0]) == rows[1]["id"]), {})
+                visual = hero.get("combat", {}).get("rain", {}).get("flight")
+            else:
+                visual = data[6].get("flights", [])
             if visual:
                 found[msg["tick"]] = visual
             if found and not visual:
@@ -103,7 +111,11 @@ async def run(http):
     shared = a.keys() & b.keys()
     assert shared and all(a[t] == b[t] for t in shared)
     print("received",len(a),len(b),a[min(shared)])
-    assert all(len(frame) == 1 and frame[0][-1] for frame in list(a.values()) + list(b.values()))
+    if umbrella:
+        assert len({frame["start"] for frame in a.values()}) == 1
+        assert any(frame["age"] >= 94 for frame in a.values())
+    else:
+        assert all(len(frame) == 1 and frame[0][-1] for frame in list(a.values()) + list(b.values()))
     print("PASS two sockets, common ticks", len(shared), "first", a[min(shared)])
     await shooter.close()
     await watcher.close()

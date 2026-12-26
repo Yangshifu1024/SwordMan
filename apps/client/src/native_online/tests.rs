@@ -148,12 +148,16 @@ fn tab_selects_an_archer_for_creation_unless_disabled() {
     let (mut p, rx, _etx) = test_panel();
     p.step = Step::Create(2);
     p.name = "月华".into();
-    assert_eq!(CLASSES[p.class_index], School::Swordsman);
+    assert_eq!(classes()[p.class_index], School::Swordsman);
     p.input_with_mods(KeyCode::Tab, "", false, false);
     p.input_with_mods(KeyCode::Enter, "", false, false);
     let expected =
         if game_core::archer_creation_enabled(std::env::var("SWORDMAN_ARCHER").as_deref().ok()) {
             School::Archer
+        } else if game_core::umbrella_creation_enabled(
+            std::env::var("SWORDMAN_UMBRELLA").as_deref().ok(),
+        ) {
+            School::Umbrella
         } else {
             School::Swordsman
         };

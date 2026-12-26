@@ -112,6 +112,26 @@ fn record(
     }
     *keys = match *mode {
         Recording::Movement => keys_at(i),
+        Recording::Battle if player.1.school == crate::character::School::Umbrella => {
+            use KeyCode::*;
+            let mut keys = ButtonInput::default();
+            if matches!(i, 3 | 119) {
+                keys.press(KeyK);
+            }
+            if matches!(i,17..=105|137..=166) {
+                keys.press(KeyJ);
+                if !matches!(i, 17 | 137) {
+                    keys.clear_just_pressed(KeyJ);
+                }
+            }
+            if matches!(i, 60..=69) {
+                keys.press(KeyS);
+            }
+            if i == 106 {
+                keys.press(KeyL);
+            }
+            keys
+        }
         Recording::Battle if player.1.school == crate::character::School::Archer => {
             use KeyCode::*;
             let mut pressed = ButtonInput::default();
@@ -240,7 +260,7 @@ pub fn town_preview(
     *keys = ButtonInput::default();
     if n % 16 == 0 {
         if let Some(p) = pos {
-            hero.reset_to(Hero::in_town(p));
+            hero.relocate(Hero::in_town(p));
         }
         if let Some(k) = key {
             keys.press(k);

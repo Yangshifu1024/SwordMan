@@ -279,7 +279,7 @@ impl Panel {
                     })
                 }
                 1 => {
-                    let school = super::CLASSES[self.class_index];
+                    let school = super::classes()[self.class_index];
                     let weapon = school.starter(crate::character::WeaponId(0));
                     Some(FieldView {
                         label: "门　　派",
@@ -298,7 +298,7 @@ impl Panel {
                     })
                 }
                 2 => {
-                    let def = super::CLASSES[self.class_index].definition();
+                    let def = super::classes()[self.class_index].definition();
                     Some(FieldView {
                         label: "武　　学",
                         value: format!("{} · {}", def.manual, def.scripture),

@@ -23,6 +23,7 @@ cargo run --release --locked
 | 临时满级剑客，开放所有传送点 | `cargo run --release --locked -- tour` |
 | 直达无怪演武场 | `cargo run --release --locked -- --practice` |
 | 直接挑战四名守卫 | `cargo run --release --locked -- --battle` |
+| 一级伞客挑战守卫，追加 `--umbrella-peak` 试满级 | `cargo run --release --locked -- --battle --umbrella` |
 | 一级弓手自由练习 | `cargo run --release --locked -- --practice --archer` |
 | 200 级弓手挑战守卫，武器强化 +100 | `cargo run --release --locked -- --battle --archer --archer-peak` |
 | 使用隔离角色检查登录 | `cargo run --release --locked -- --login-preview` |

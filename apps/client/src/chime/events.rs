@@ -11,6 +11,7 @@ pub(super) struct Samples {
     takeoff: Option<(u64, u8)>,
     landing: u8,
     bow: (Option<u64>, bool, u64, u16),
+    rain: Option<(u64, u8, bool)>,
     strike: Option<u64>,
     hit: Option<u64>,
     enemy: bool,
@@ -38,7 +39,13 @@ fn swing(kind: Strike) -> Cue {
         Strike::Rising | Strike::Air3 => Cue::Rising,
         Strike::Heavy => Cue::Heavy,
         Strike::Plunge => Cue::Plunge,
-        Strike::Dash
+        Strike::Ink
+        | Strike::SkyInk
+        | Strike::Vortex
+        | Strike::SkyVortex
+        | Strike::Breeze
+        | Strike::SkyBreeze
+        | Strike::Dash
         | Strike::Volley
         | Strike::SkyVolley
         | Strike::Retreat
@@ -83,6 +90,22 @@ impl Samples {
                     h.combat.chain,
                 )
             }),
+            rain: h
+                .combat
+                .rain
+                .as_ref()
+                .and_then(|r| r.flight.as_ref())
+                .map(|f| {
+                    (
+                        f.start,
+                        if f.age < 22 {
+                            0
+                        } else {
+                            ((f.age - 22) / 18 + 1).min(if f.extended { 5 } else { 4 })
+                        },
+                        f.extended,
+                    )
+                }),
             strike: attack.map(|s| s.started_at),
             hit: attack.filter(|s| s.has_hit()).map(|s| s.started_at),
             enemy,
@@ -92,6 +115,13 @@ impl Samples {
             return now;
         };
 
+        match (prev.rain, now.rain) {
+            (None, Some(_)) => emit(Cue::Rush),
+            (Some(_), None) if h.combat.life > 0 => emit(Cue::Return),
+            (Some(a), Some(b)) if b.2 && !a.2 => emit(Cue::BowFull),
+            (Some(a), Some(b)) if b.1 > a.1 => emit(Cue::Blade),
+            _ => {}
+        }
         if now.bow.0.is_some() && now.bow.0 != prev.bow.0 {
             emit(Cue::BowDraw);
         }

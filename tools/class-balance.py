@@ -211,7 +211,7 @@ def evaluate(cls, level, forge, style):
         r_base = 16 if tier >= 1 else 13
         j_len = fr(13) + fr(14) + fr(18)
         # Physical flight-hover-return floor: 8 windup + 14 out + 72 hover + 12 return = 106 ticks.
-        cycle = max(106, 24 + 2 * j_len)
+        cycle = max(106, 22 + 2 * j_len)
         v_dmg = 4 * hit(p_base, 1.0, v_sk) + hit(r_base, 1.0, v_sk)
         j_dmg = sum(hit(b) for b in j_bases)
         single = (v_dmg + 2 * j_dmg) * 60 / cycle

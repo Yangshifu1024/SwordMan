@@ -91,7 +91,76 @@ impl Pilot {
                 self.switch(Phase::Hunt);
                 return action;
             }
-            if let Some(b) = &hero.combat.bow
+            if let Some(r) = &hero.combat.rain
+                && d.length() <= 4.8
+                && (m.pos.y - hero.feet(1.).y).abs() < 2.7
+                && navigation::clear(scene, pos, target, mobs)
+            {
+                self.blocked = 0;
+                self.route = None;
+                let aim = d.normalize_or_zero().round();
+                let end = pos - aim.normalize_or_zero() * 4.1;
+                if d.length() < 1.8
+                    && hero.combat.cooldown[2] == 0
+                    && end.distance(camp.pos) <= radius
+                    && navigation::clear(scene, pos, end, mobs)
+                {
+                    action.direction = -aim;
+                    action.slots[2].pressed = true;
+                } else if r.recast == 0
+                    && r.flight.is_none()
+                    && r.action.is_none()
+                    && hero.combat.cooldown[1] == 0
+                    && d.length() >= 3.5
+                {
+                    // 优先覆盖密集的怪群，仍须覆盖当前目标。不把伞投向障碍物或保护区。
+                    let range = r.radius();
+                    let score = |axis: Vec2| {
+                        let point = pos + axis.normalize_or_zero() * 4.8;
+                        if point.distance(target) > range
+                            || !navigation::clear(scene, pos, point, mobs)
+                        {
+                            return 0;
+                        }
+                        mobs.iter()
+                            .filter(|mob| {
+                                mob.hp > 0
+                                    && !mob.protected_pack()
+                                    && (mob.pos.xz() - origin).distance_squared(point)
+                                        <= range * range
+                            })
+                            .count()
+                    };
+                    let mut best = (score(aim), aim);
+                    for axis in [
+                        Vec2::X,
+                        Vec2::Y,
+                        Vec2::NEG_X,
+                        Vec2::NEG_Y,
+                        Vec2::ONE,
+                        Vec2::NEG_ONE,
+                        vec2(1., -1.),
+                        vec2(-1., 1.),
+                    ] {
+                        let hits = score(axis);
+                        if hits > best.0 {
+                            best = (hits, axis);
+                        }
+                    }
+                    if best.0 > 0 {
+                        action.direction = best.1;
+                        action.slots[1].pressed = true;
+                    } else {
+                        action.direction = aim;
+                        action.slots[0].held = true;
+                    }
+                } else {
+                    if hero.combat.face.dot(d.normalize_or_zero()) < 0.8 {
+                        action.direction = aim;
+                    }
+                    action.slots[0].held = true;
+                }
+            } else if let Some(b) = &hero.combat.bow
                 && d.length() <= 7.35
                 && (m.pos.y - hero.feet(1.).y).abs() < 2.7
                 && m.in_archery_bounds(hero.feet(1.))

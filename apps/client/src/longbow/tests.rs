@@ -2,6 +2,13 @@ use super::*;
 
 #[test]
 fn archer_mesh_grid_is_finite_and_all_liveries_are_distinct() {
+    grid(School::Archer);
+}
+#[test]
+fn umbrella_mesh_grid() {
+    grid(School::Umbrella);
+}
+fn grid(school: School) {
     use bevy::mesh::VertexAttributeValues;
     use std::collections::HashSet;
     assert_eq!(ARMOR.into_iter().collect::<HashSet<_>>().len(), 41);
@@ -10,7 +17,7 @@ fn archer_mesh_grid_is_finite_and_all_liveries_are_distinct() {
     for l in 0..=40 {
         for g in 0..=20 {
             let p = Progress {
-                school: School::Archer,
+                school,
                 level: (l * 5).max(1),
                 enhancement: g * 5,
                 ..default()

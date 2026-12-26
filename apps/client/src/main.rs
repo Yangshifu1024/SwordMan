@@ -201,10 +201,14 @@ fn main() {
         }
     }
     longbow::install(&mut app);
-    if !connected && (practice || battle || battle_demo || character) && flag("--archer") {
+    if !connected
+        && (practice || battle || battle_demo || character || flag("--town-preview"))
+        && (flag("--archer") || flag("--umbrella"))
+    {
         use character::{Character, LocalPlayer, School, WeaponId};
         let e = app.world().resource_entity::<LocalPlayer>().unwrap();
-        let peak = (battle_demo || battle || practice) && flag("--archer-peak");
+        let peak = (battle_demo || battle || practice)
+            && (flag("--archer-peak") || flag("--umbrella-peak"));
         if battle_demo {
             let hp = if peak { 200 } else { 1 };
             app.world_mut()
@@ -216,7 +220,11 @@ fn main() {
                 enemy::Demon::new(7., 0., 240 * hp, 240),
             ];
         }
-        let school = School::Archer;
+        let school = if flag("--umbrella") {
+            School::Umbrella
+        } else {
+            School::Archer
+        };
         let p = progression::Progress {
             school,
             level: if peak { 200 } else { 1 },
@@ -229,9 +237,19 @@ fn main() {
             .unwrap()
             .combat
             .life = p.stats().max_life;
-        app.world_mut()
-            .entity_mut(e)
-            .insert((Character::new(school, id, "逐月", WeaponId(id.0)), p));
+        app.world_mut().entity_mut(e).insert((
+            Character::new(
+                school,
+                id,
+                if school == School::Umbrella {
+                    "听雨"
+                } else {
+                    "逐月"
+                },
+                WeaponId(id.0),
+            ),
+            p,
+        ));
     }
     terrain::install(&mut app);
     residents::install(&mut app);
