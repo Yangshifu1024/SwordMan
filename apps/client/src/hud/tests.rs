@@ -71,3 +71,75 @@ fn action_art_is_cached_once_per_form_and_quick_item() {
         assert_eq!(tier[5], icons.0[0][5]);
     }
 }
+
+#[test]
+fn portraits_decode_all_schools_and_switch_with_character_school() {
+    use crate::character::{CharacterId, School, WeaponId};
+
+    let mut images = Assets::default();
+    let dawn = images.add(load_png(
+        include_bytes!("../../../../docs/ui/qingmo-dawn.png"),
+        "embedded Qingmo dawn PNG",
+    ));
+    let portraits = load_portraits(&mut images, dawn.clone());
+    assert_eq!(
+        images.get(&portraits.archer).unwrap().size(),
+        UVec2::splat(320)
+    );
+    assert_eq!(
+        images.get(&portraits.umbrella).unwrap().size(),
+        UVec2::splat(320)
+    );
+    let expected = [
+        (
+            School::Swordsman,
+            dawn,
+            Some(SWORDSMAN_PORTRAIT),
+            portraits.character_icons[0].clone(),
+        ),
+        (
+            School::Archer,
+            portraits.archer.clone(),
+            None,
+            portraits.character_icons[1].clone(),
+        ),
+        (
+            School::Umbrella,
+            portraits.umbrella.clone(),
+            None,
+            portraits.character_icons[2].clone(),
+        ),
+        (
+            School::Swordsman,
+            portraits.swordsman.clone(),
+            Some(SWORDSMAN_PORTRAIT),
+            portraits.character_icons[0].clone(),
+        ),
+    ];
+
+    let mut app = App::new();
+    app.insert_resource(portraits)
+        .insert_resource(LocalPlayer)
+        .add_systems(Update, sync_portraits);
+    let actor = app.world().resource_entity::<LocalPlayer>().unwrap();
+    app.world_mut().entity_mut(actor).insert(Character::new(
+        School::Swordsman,
+        CharacterId(1),
+        "测试",
+        WeaponId(1),
+    ));
+    let avatar = app.world_mut().spawn((Portrait, ImageNode::default())).id();
+    let shortcut_icon = app
+        .world_mut()
+        .spawn((shortcuts::CharacterIcon, ImageNode::default()))
+        .id();
+
+    for (school, image, rect, icon) in expected {
+        app.world_mut().get_mut::<Character>(actor).unwrap().school = school;
+        app.update();
+        let av = app.world().get::<ImageNode>(avatar).unwrap();
+        assert_eq!((&av.image, av.rect), (&image, rect), "{school:?} avatar");
+        let ic = app.world().get::<ImageNode>(shortcut_icon).unwrap();
+        assert_eq!(ic.image, icon, "{school:?} character shortcut icon");
+    }
+}

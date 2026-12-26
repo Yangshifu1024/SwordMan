@@ -52,3 +52,44 @@ fn utility_art_is_stable_and_each_quick_item_is_distinct() {
         .collect();
     assert_eq!(all.len(), Item::MEDICINES.len());
 }
+
+#[test]
+fn character_icons_are_valid_and_distinct_per_school() {
+    use crate::character::School;
+
+    let schools = [School::Swordsman, School::Archer, School::Umbrella];
+    let images: Vec<_> = schools
+        .into_iter()
+        .map(|school| character_icon(school).data.unwrap())
+        .collect();
+    for pixels in &images {
+        assert_eq!(pixels.len(), SIDE * SIDE * 4);
+        assert_eq!(
+            [pixels[3], pixels[SIDE * 4 - 1], pixels[pixels.len() - 1]],
+            [0; 3]
+        );
+    }
+    for (i, left) in images.iter().enumerate() {
+        for (j, right) in images.iter().enumerate().skip(i + 1) {
+            let changed = left
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(right.as_chunks::<4>().0)
+                .filter(|(a, b)| {
+                    a.iter()
+                        .zip(b.iter())
+                        .map(|(x, y)| u16::from(x.abs_diff(*y)))
+                        .sum::<u16>()
+                        > 80
+                })
+                .count();
+            assert!(
+                changed > SIDE * SIDE / 12,
+                "schools {:?} and {:?} icons barely differ ({changed} px)",
+                schools[i],
+                schools[j]
+            );
+        }
+    }
+}
