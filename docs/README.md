@@ -12,6 +12,7 @@
 | 查看 v0.5.3 变化、平台支持和升级提示 | [版本说明](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [开发交接](handoff.md) |
 | 试玩与验收弓手 | [逐阶段记录与录像](archer-report.md) · [试玩方法](playing.md#逐月试玩) · [《青墨行·逐月》开发范围](archer.md#review) · [分阶段交付与验收](archer.md#milestones) · [数值模拟](archer-balance.md) |
 | 验收战斗界面与聊天 | [布局、动作条、交互、弹框与聊天截图](ui-upgrade.md) |
+| 设计后续职业、外观成长与开发验收 | [八大门派总纲](classes-roadmap.md) · [弓手·逐月](archer.md)（[模拟](archer-balance.md)） · [枪客·惊澜](spear.md) · [刀盾·霜刃](shieldblade.md) · [伞客·听雨](umbrella.md) · [医侠·青囊](physician.md) · [拳宗·撼山](pugilist.md) · [琴客·清商](zither.md) · [八职业数值表](class-balance.csv) |
 | 构建桌面安装包 | [各平台打包](../packaging/README.md) · [macOS 签名与 Apple 公证](../packaging/macos/README.md) |
 | 查看第四章、四章升级路线与行囊改动 | [M17 天阙城与满级回归](m17-report.md) |
 | 核对 M15、M16 完成情况与性能缺口 | [开发总结与北溟收益对照](m15-m16-summary.md) |
