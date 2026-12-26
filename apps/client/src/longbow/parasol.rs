@@ -114,11 +114,11 @@ pub(super) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
     } else {
         0.
     };
-    let rain = h.combat.rain.as_deref();
+    let rain = h.display_rain();
     let act = rain.and_then(|r| r.action);
     let away = rain.is_some_and(|r| r.flight.is_some());
-    let glide = rain.is_some_and(|r| r.glide()) && !h.grounded;
-    let phase = act.map_or(0., |a| f32::from(a.age) / f32::from(a.duration));
+    let glide = rain.is_some_and(|r| r.glide);
+    let phase = act.map_or(0., |a| (a.age / f32::from(a.duration)).clamp(0., 1.));
     let force = (phase * PI).sin();
     let slide = act.is_some_and(|a| a.slot == 2);
     let cast = act.is_some_and(|a| a.slot == 1);
@@ -276,11 +276,12 @@ pub(super) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
 pub(super) fn effects(
     s: &mut Stonework,
     h: &Hero,
+    feet: Vec3,
     p: &Progress,
     tassel: bool,
     detail: bool,
 ) -> bool {
-    let Some(r) = &h.combat.rain else {
+    let Some(r) = h.display_rain() else {
         return false;
     };
     let mut active = false;
@@ -289,7 +290,7 @@ pub(super) fn effects(
         if detail {
             s.ring(
                 point - Vec3::Y * 0.7,
-                0.3 + 1.65 * (f32::from(ttl % 20) / 20.),
+                0.3 + 1.65 * (ttl.rem_euclid(20.) / 20.),
                 0.018,
                 16,
                 JADE,
@@ -298,10 +299,11 @@ pub(super) fn effects(
         active = true;
     }
     if r.guard > 0 {
-        s.ring(h.feet(1.) + Vec3::Y * 0.32, 0.51, 0.035, 12, 0xd1fbf5);
+        s.ring(feet + Vec3::Y * 0.32, 0.51, 0.035, 12, 0xd1fbf5);
         active = true;
     }
-    if let Some(f) = &r.flight {
+    let hand = feet + Vec3::Y * 0.9;
+    if let Some(f) = r.flight {
         let back = f.age >= f.returning();
         let center = f.pos;
         Canopy {
@@ -309,20 +311,20 @@ pub(super) fn effects(
             grip: center
                 + Vec3::Y
                     * (0.46
-                        * ((f.age - 8) as f32 / 14.)
+                        * ((f.age - 8.).max(0.) / 14.)
                             .min(1.)
-                            .min((center - h.feet(1.) - Vec3::Y * 0.9).length() / 1.2)
+                            .min((center - hand).length() / 1.2)
                         - 0.20),
             axis: Vec3::Y,
             open: 1.,
-            spin: f.age as f32 * 0.31,
+            spin: f.age * 0.31,
         }
         .draw(s, p, tassel);
-        if f.age >= 22 && !back {
+        if f.age >= 22. && !back {
             let foot = center - Vec3::Y * 0.83;
             s.ring(foot, f.radius, 0.039, 40, 0x44bec3);
             if detail {
-                let t = f32::from((f.age - 22) % 18) / 18.;
+                let t = (f.age - 22.).rem_euclid(18.) / 18.;
                 s.ring(
                     foot + Vec3::Y * 0.04,
                     f.radius * (1. - t),
@@ -332,7 +334,7 @@ pub(super) fn effects(
                 );
             }
         } else if back {
-            let tail = (center - h.feet(1.) - Vec3::Y * 0.9).normalize_or_zero();
+            let tail = (center - hand).normalize_or_zero();
             limb(s, center, center + tail * 0.92, 0.083, 0.012, glow(p));
         }
         active = true;
@@ -340,8 +342,8 @@ pub(super) fn effects(
     if let Some(a) = r.action
         && a.slot != 1
     {
-        let t = a.age as f32 / a.duration as f32;
-        let center = h.feet(1.) + Vec3::Y * 0.85;
+        let t = (a.age / f32::from(a.duration)).clamp(0., 1.);
+        let center = feet + Vec3::Y * 0.85;
         if a.slot == 0 {
             let skill = crate::combat::Strike::Ink.skill(p);
             let radius = (skill.reach + if a.index == 2 { 0.2 } else { 0. }) * t.min(0.5) * 2.;

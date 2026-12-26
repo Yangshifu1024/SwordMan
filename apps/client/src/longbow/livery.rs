@@ -393,7 +393,7 @@ impl Livery {
         s: &mut Stonework,
         points: [Vec3; 5],
         sign: f32,
-        tick: u64,
+        tick: f64,
         charged: bool,
         flash: bool,
     ) {
@@ -551,7 +551,7 @@ impl Livery {
         let point = tip + x * 0.05 + z * 0.039;
         let width = if charged { 0.033 } else { 0.021 };
         let flash_len = if flash { 0.32 } else { 0.095 };
-        let phase = (tick % 42) as f32 / 42.;
+        let phase = (tick.rem_euclid(42.)) as f32 / 42.;
         let jewel = point + y * 0.066;
         star(s, jewel, x * 0.079, y * 0.113, lit);
         if g >= 2 || charged {

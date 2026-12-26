@@ -24,36 +24,87 @@ pub fn install(app: &mut App) {
     app.add_systems(Update, (dress, flights));
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct BodyPoseKey {
+    school: School,
+    look: u16,
+    glow: u8,
+    tassel: bool,
+    grounded: bool,
+    running: bool,
+    stride_q: i32,
+    rain_away: bool,
+    rain_glide: bool,
+    rain_action: Option<(u8, u8, u8)>,
+    bow_draw: Option<(crate::combat::Strike, u8, bool, bool, u8)>,
+    bow_pitch_q: i8,
+    bow_flash_q: Option<u8>,
+    bow_aura_q: u8,
+}
 #[derive(Component)]
 struct ArticulatedBody {
-    pose: (School, u16, u8, bool, u32, u64, bool),
+    pose: BodyPoseKey,
 }
-fn pose(h: &Hero, p: &Progress, tassel: bool) -> (School, u16, u8, bool, u32, u64, bool) {
-    let moving = h
-        .combat
-        .rain
-        .as_ref()
-        .is_some_and(|r| r.action.is_some() || r.flight.is_some())
-        || h.combat.bow.as_ref().is_some_and(|b| b.draw.is_some())
-        || p.glow() >= 14;
-    (
-        p.school,
-        p.look(),
-        p.glow(),
+fn pose(h: &Hero, p: &Progress, tassel: bool) -> BodyPoseKey {
+    let running = h.running();
+    let combat = h.display_combat();
+    let rain = combat.rain;
+    let bow = combat.bow;
+    let draw = bow.and_then(|b| b.draw);
+    let bow_flash_q = bow
+        .filter(|b| b.last_shot != 0)
+        .map(|b| (combat.tick - b.last_shot as f64).max(0.))
+        .filter(|&dt| dt < 9.)
+        .map(|dt| dt.floor() as u8);
+    let bow_pitch_q = if draw.is_some() {
+        bow.map_or(0, |b| {
+            (b.direction.y.clamp(-0.82, 0.82).asin() * 64.).round() as i8
+        })
+    } else {
+        0
+    };
+    let bow_aura_q = if p.school == School::Archer && p.glow() >= 14 {
+        (combat.tick.rem_euclid(42.) / 2.).floor() as u8
+    } else {
+        0
+    };
+    BodyPoseKey {
+        school: p.school,
+        look: p.look(),
+        glow: p.glow(),
         tassel,
-        h.stride_at(1.).to_bits(),
-        if moving {
-            h.combat.tick / 2 + 3
+        grounded: h.grounded,
+        running,
+        stride_q: if running {
+            (h.stride_at(1.) * 12.).round() as i32
         } else {
-            u64::from(h.grounded)
+            0
         },
-        h.combat.rain.as_ref().is_some_and(|r| r.flight.is_some()),
-    )
+        rain_away: rain.is_some_and(|r| r.flight.is_some()),
+        rain_glide: rain.is_some_and(|r| r.glide),
+        rain_action: rain
+            .and_then(|r| r.action)
+            .map(|a| (a.slot, a.index, a.age.floor() as u8)),
+        bow_draw: draw.map(|d| {
+            (
+                d.kind,
+                d.segment,
+                d.fired,
+                d.full,
+                d.age(combat.tick).floor() as u8,
+            )
+        }),
+        bow_pitch_q,
+        bow_flash_q,
+        bow_aura_q,
+    }
 }
 #[derive(Component)]
 struct Replaced;
 #[derive(Component)]
-struct FlightMesh;
+struct FlightMesh {
+    hash: u64,
+}
 
 // Polygonal frusta oriented along arbitrary joint axes.
 fn limb(s: &mut Stonework, a: Vec3, b: Vec3, r: f32, t: f32, color: u32) {
@@ -156,12 +207,16 @@ pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
         return parasol::body(h, p, tassel);
     }
     let look = Livery::new(p);
-    let tick = h.combat.tick;
-    let bow = h.combat.bow.as_deref();
-    let flash = bow.is_some_and(|b| b.last_shot != 0 && tick.saturating_sub(b.last_shot) < 4);
+    let combat = h.display_combat();
+    let tick = combat.tick;
+    let bow = combat.bow;
+    let flash = bow.is_some_and(|b| {
+        let dt = tick - b.last_shot as f64;
+        b.last_shot != 0 && (0. ..4.).contains(&dt)
+    });
     let mut s = Stonework::default();
     let phase = h.stride_at(1.) * 4.;
-    let draw = h.combat.bow.as_ref().and_then(|b| b.draw);
+    let draw = bow.and_then(|b| b.draw);
     let tension = draw.map_or(0., |d| {
         if d.fired {
             0.
@@ -171,7 +226,7 @@ pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
                 2 => 3,
                 _ => 5,
             };
-            (d.age(tick) as f32 / f32::from(length)).min(1.)
+            (d.age(tick) / f32::from(length)).min(1.)
         }
     });
     let bob = if h.running() {
@@ -182,8 +237,8 @@ pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
     let retreat = draw
         .filter(|d| d.kind.slot() == 2 && !d.kind.aerial())
         .map_or(0., |d| {
-            let t = d.age(tick).saturating_sub(3).min(13);
-            (std::f32::consts::PI * f32::from(t) / 13.).sin() * 0.16
+            let t = (d.age(tick) - 3.).clamp(0., 13.);
+            (std::f32::consts::PI * t / 13.).sin() * 0.16
         });
     let lift = Vec3::Y * retreat;
     let hips = Vec3::Y * (0.71 + bob) + lift;
@@ -389,11 +444,14 @@ fn dress(
                 found = true;
                 if !articulated {
                     cmd.entity(e).despawn();
-                } else if current.pose != pose(h, p, tassel)
-                    && let Some(mut asset) = meshes.get_mut(&mesh.0)
-                {
-                    current.pose = pose(h, p, tassel);
-                    *asset = body(h, p, tassel);
+                } else {
+                    let key = pose(h, p, tassel);
+                    if current.pose != key
+                        && let Some(mut asset) = meshes.get_mut(&mesh.0)
+                    {
+                        current.pose = key;
+                        *asset = body(h, p, tassel);
+                    }
                 }
             } else if articulated && !hidden.contains(e) {
                 cmd.entity(e).insert((Replaced, Visibility::Hidden));
@@ -420,6 +478,7 @@ fn dress(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flights(
     mut cmd: Commands,
     local: Single<
@@ -433,13 +492,24 @@ fn flights(
         With<LocalPlayer>,
     >,
     others: Query<&Other>,
-    (settings, arenas): (Res<crate::settings::Settings>, Res<Arenas>),
+    (settings, arenas, fixed): (
+        Res<crate::settings::Settings>,
+        Res<Arenas>,
+        Res<Time<Fixed>>,
+    ),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    current: Query<(Entity, &Mesh3d), With<FlightMesh>>,
+    mut current: Query<(Entity, &Mesh3d, &mut FlightMesh)>,
+    mut scratch: Local<Stonework>,
 ) {
     let (v, h, actor, progress, bag) = *local;
     let arena = arenas.get(v.scene);
+    let alpha = if h.combat.stop > 0 {
+        1.
+    } else {
+        fixed.overstep_fraction()
+    };
+    let local_feet = h.display_feet(alpha);
     let detail = !matches!(
         settings.quality.shadows,
         crate::settings::Shadows::Off | crate::settings::Shadows::Low
@@ -454,16 +524,25 @@ fn flights(
                 .map(|peer| &peer.progress)
         }
     };
-    let mut s = Stonework::default();
+    let s = &mut *scratch;
+    s.clear();
     let mut active = parasol::effects(
-        &mut s,
+        s,
         h,
+        local_feet,
         progress,
         bag.unlocked.contains(&crate::inventory::Product::Tassel),
         detail,
     );
     for o in &others {
-        active |= parasol::effects(&mut s, &o.hero, &o.progress, o.tassel, detail);
+        active |= parasol::effects(
+            s,
+            &o.hero,
+            o.hero.display_feet(1.),
+            &o.progress,
+            o.tassel,
+            detail,
+        );
     }
     // A short local tracer covers the uplink only. Authority takes over as
     // soon as it has a matching flight. It never changes an enemy component.
@@ -494,7 +573,7 @@ fn flights(
             let limit = if idx == 0 { primary_limit } else { d.range };
             if distance < limit {
                 shaft(
-                    &mut s,
+                    s,
                     launch + dir * distance,
                     dir,
                     if ghost.anchor.5 { GOLD } else { WHITE },
@@ -504,14 +583,14 @@ fn flights(
         }
     }
     for f in &arena.pictures {
-        effects::flight(&mut s, f.position(), f.direction(), f.5, gear(f.0), detail);
+        effects::flight(s, f.position(), f.direction(), f.5, gear(f.0), detail);
         active = true;
     }
     for salvo in &arena.salvos {
         if let Some(anchor) = arena.pictures.get(usize::from(salvo.0)) {
             let g = gear(anchor.0);
             for (pos, dir) in salvo.expand(anchor) {
-                effects::flight(&mut s, pos, dir, anchor.5, g, detail);
+                effects::flight(s, pos, dir, anchor.5, g, detail);
                 active = true;
             }
         }
@@ -519,7 +598,7 @@ fn flights(
     for arrow in &arena.arrows {
         let g = gear(arrow.owner);
         for bolt in arrow.bolts.iter().filter(|b| b.alive) {
-            effects::flight(&mut s, bolt.pos, bolt.direction, arrow.draw.full, g, detail);
+            effects::flight(s, bolt.pos, bolt.direction, arrow.draw.full, g, detail);
             active = true;
         }
     }
@@ -527,13 +606,14 @@ fn flights(
         for (pic, _) in &arena.flashes {
             let g = gear(pic.anchor.0);
             for (pos, dir) in pic.bolts() {
-                effects::flight(&mut s, pos, dir, pic.anchor.5, g, detail);
+                effects::flight(s, pos, dir, pic.anchor.5, g, detail);
                 active = true;
             }
         }
     }
     if let Some(b) = &h.combat.bow
-        && let Some(d) = b.draw
+        && let Some(pose_bow) = h.display_bow()
+        && let Some(d) = pose_bow.draw
     {
         let charge_k = !d.fired && d.kind.slot() == 1;
         let ring_color = if charge_k && d.full {
@@ -564,16 +644,22 @@ fn flights(
             }
         }
         if charge_k {
-            let origin = h.feet(1.)
+            let origin = local_feet
                 + Vec3::Y * 1.08
-                + b.direction.xz().normalize_or(Vec2::X).extend(0.).xzy() * 0.28;
+                + pose_bow
+                    .direction
+                    .xz()
+                    .normalize_or(Vec2::X)
+                    .extend(0.)
+                    .xzy()
+                    * 0.28;
             if origin.distance_squared(b.mark) > 0.0001 {
-                limb(&mut s, origin, b.mark, 0.011, 0.018, ring_color);
+                limb(s, origin, b.mark, 0.011, 0.018, ring_color);
             }
             s.block(b.mark, Vec3::splat(0.09), ring_color);
             let center = origin + Vec3::Y * 1.05;
-            let n =
-                usize::from(d.age(h.combat.tick).min(d.full_at())) * 12 / usize::from(d.full_at());
+            let full = f32::from(d.full_at());
+            let n = (d.age(h.display_tick()).min(full) * 12. / full).floor() as usize;
             for i in 0..12 {
                 s.block(
                     center + Vec3::X * ((i as f32 - 5.5) * 0.085),
@@ -584,17 +670,25 @@ fn flights(
             active = true;
         }
     }
-    if let Ok((id, mesh)) = current.single() {
+    if let Ok((id, mesh, mut state)) = current.single_mut() {
         if !active {
             cmd.entity(id).despawn();
-        } else if let Some(mut asset) = meshes.get_mut(&mesh.0) {
-            *asset = s.finish();
+        } else {
+            let hash = s.fingerprint();
+            if state.hash != hash
+                && let Some(mut asset) = meshes.get_mut(&mesh.0)
+            {
+                state.hash = hash;
+                *asset = s.to_mesh();
+            }
         }
     } else if active {
         cmd.spawn((
-            FlightMesh,
+            FlightMesh {
+                hash: s.fingerprint(),
+            },
             NoFrustumCulling,
-            Mesh3d(meshes.add(s.finish())),
+            Mesh3d(meshes.add(s.to_mesh())),
             MeshMaterial3d(materials.add(StandardMaterial {
                 unlit: true,
                 cull_mode: None,

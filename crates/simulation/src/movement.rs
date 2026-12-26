@@ -11,6 +11,9 @@ use crate::{
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
+mod presentation;
+pub(crate) use presentation::{BowPose, CombatPose, PoseSpan, RainPose};
+
 pub const HALF_HEIGHT: f32 = 0.9;
 pub const JUMP_SPEED: f32 = 9.25;
 pub use game_core::SPEED;
@@ -658,6 +661,7 @@ struct Motion {
     age: f32,
     span: f32,
     autoplay: Option<WalkPose>,
+    combat: Option<CombatPose>,
 }
 
 #[derive(Clone, Copy)]
@@ -769,7 +773,29 @@ impl Hero {
             self.visual_offset = Vec3::ZERO;
         }
     }
-    pub(crate) fn show_autoplay(&mut self, visible: Vec3, yaw: f32, stride: f32, moving: bool) {
+    pub(crate) fn display_combat(&self) -> CombatPose {
+        self.presentation
+            .as_ref()
+            .and_then(|m| m.combat)
+            .unwrap_or_else(|| CombatPose::from_hero(self))
+    }
+    pub(crate) fn display_rain(&self) -> Option<RainPose> {
+        self.display_combat().rain
+    }
+    pub(crate) fn display_bow(&self) -> Option<BowPose> {
+        self.display_combat().bow
+    }
+    pub(crate) fn display_tick(&self) -> f64 {
+        self.display_combat().tick
+    }
+    pub(crate) fn show_autoplay(
+        &mut self,
+        visible: Vec3,
+        yaw: f32,
+        stride: f32,
+        moving: bool,
+        combat: CombatPose,
+    ) {
         // Unlike a remote peer, this Hero also drives local targeting and
         // navigation. Leave its simulation state, including previous, intact.
         self.visual_offset = Vec3::ZERO;
@@ -783,6 +809,7 @@ impl Hero {
                 stride,
                 moving,
             }),
+            combat: Some(combat),
         });
     }
     pub(crate) fn display_yaw(&self) -> f32 {
@@ -800,7 +827,12 @@ impl Hero {
             };
         }
     }
-    pub(crate) fn set_remote_feet(&mut self, visible: Vec3, moving_dir: Option<Vec2>) {
+    pub(crate) fn set_remote_feet(
+        &mut self,
+        visible: Vec3,
+        moving_dir: Option<Vec2>,
+        combat: Option<CombatPose>,
+    ) {
         self.visual_offset = Vec3::ZERO;
         self.presentation = Some(Motion {
             from: visible,
@@ -808,6 +840,7 @@ impl Hero {
             age: 0.,
             span: 0.05,
             autoplay: None,
+            combat,
         });
         // Keep Hero::running() and stride_at(alpha) aligned with the interpolated
         // timeline rather than the raw 20 Hz snapshot pair.
@@ -829,6 +862,7 @@ impl Hero {
                 age: 0.,
                 span: 0.05,
                 autoplay: None,
+                combat: None,
             });
         }
     }
