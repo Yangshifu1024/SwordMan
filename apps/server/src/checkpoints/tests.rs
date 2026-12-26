@@ -523,3 +523,52 @@ async fn unchanged_host_does_not_wait_for_unrelated_trade_but_renewal_does() {
     assert_eq!(now.iter().map(|f| f.actor).collect::<Vec<_>>(), [6]);
     assert_eq!(pipe.staged.dirty, [1, 2, 3, 4].into());
 }
+
+#[test]
+fn only_dense_position_batches_start_early_and_keep_the_original_deadline() {
+    let mut writer = Writer::default();
+    let hosted = BTreeSet::new();
+    let frames: Vec<_> = (1..=80)
+        .map(|id| {
+            let mut f = frame(id, 57);
+            writer.last.insert(
+                id,
+                Checkpoint {
+                    epoch: f.epoch,
+                    tick: 0,
+                    saved: f.saved.clone(),
+                    durable: f.durable.clone(),
+                },
+            );
+            Arc::get_mut(&mut f)
+                .unwrap()
+                .saved
+                .profile
+                .push_str("moved");
+            f
+        })
+        .collect();
+    let rows = |writer: &Writer, count| {
+        writer.hot_rows(frames.iter().take(count).map(AsRef::as_ref), &hosted)
+    };
+    assert!(rows(&writer, 47).is_empty());
+    let first = rows(&writer, 80);
+    assert_eq!(first.len(), 40);
+    assert!(writer.last.values().all(|c| c.tick == 0));
+    // 假设提前写入遗漏一行，下一批仍然要写回。
+    writer.apply_hot(first.into_iter().skip(1).collect());
+    assert!(rows(&writer, 80).is_empty());
+    let mut frames = frames;
+    for f in &mut frames {
+        let f = Arc::get_mut(f).unwrap();
+        f.tick = 60;
+        f.saved.profile.push('2');
+    }
+    let second = writer.hot_rows(frames.iter().map(AsRef::as_ref), &hosted);
+    assert_eq!(second.len(), 41);
+    assert!(second.iter().any(|r| r.id == 1 && r.profile.ends_with('2')));
+    let f = Arc::get_mut(&mut frames[1]).unwrap();
+    f.saved.gold += 1;
+    assert!(!writer.hot([&*f], &hosted));
+    assert!(writer.needs_commit(f));
+}

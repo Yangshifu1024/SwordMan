@@ -470,12 +470,17 @@ pub(crate) fn step(
             arena.advance(&mut targets, &slide, time.delta());
             ai += t.elapsed().as_micros() as u64;
         }
+        // 同一固定步、同一场景只查询静态地形。只共享完全相同的胶囊扫掠，
+        // 保持角色的碰撞响应、攻击结算及对怪物的修改按角色顺序执行。
+        let mut sweeps = (group.len() >= 8).then(|| Sweeps::with_capacity(group.len()));
         for player in group.iter_mut() {
             let h = &mut *player.hero;
             if !player.advancing || h.combat.life == 0 {
                 continue;
             }
-            integrate(h, &mut arena.mobs, &slide, &time);
+            integrate_motion(h, &arena.mobs, &slide, &time, sweeps.as_mut());
+            h.resolve(&mut arena.mobs);
+            crate::rain::step(h, &mut arena.mobs, &slide);
             if let Some(arrow) = crate::archery::shoot(h, player.id, &arena.mobs, &slide) {
                 arena.arrows.push(arrow);
             }
@@ -516,13 +521,20 @@ pub(crate) fn step(
     }
 }
 
-fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
-    integrate_motion(h, mobs, slide, time);
-    h.resolve(mobs);
-    crate::rain::step(h, mobs, slide);
+// Hero 的胶囊尺寸、扫掠参数、旋转和步长在同一组内恒定。位级比较避免量化误差。
+type Sweeps = std::collections::HashMap<[[u32; 3]; 2], (MoveAndSlideOutput, bool)>;
+
+fn sweep_key(start: Vec3, velocity: Vec3) -> [[u32; 3]; 2] {
+    [start, velocity].map(|v| v.to_array().map(f32::to_bits))
 }
 
-fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
+fn integrate_motion(
+    h: &mut Hero,
+    mobs: &[Demon],
+    slide: &MoveAndSlide,
+    time: &Time<Fixed>,
+    sweeps: Option<&mut Sweeps>,
+) {
     let dt = time.delta_secs();
     h.steer(dt, mobs);
     h.velocity.y = match &h.combat.swing {
@@ -592,23 +604,32 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
         0.
     };
     sweep.y -= lift / dt;
-    let mut supported = false;
-    let out = slide.move_and_slide(
-        &h.shape,
-        h.center + Vec3::Y * lift,
-        Quat::IDENTITY,
-        sweep,
-        time.delta(),
-        &MoveAndSlideConfig {
-            skin_width: SKIN,
-            ..default()
-        },
-        &default(),
-        |hit| {
-            supported |= hit.normal.y > 0.78 && h.velocity.y <= 0.;
-            MoveAndSlideHitResponse::Accept
-        },
-    );
+    let start = h.center + Vec3::Y * lift;
+    let query = || {
+        let mut floor = false;
+        let out = slide.move_and_slide(
+            &h.shape,
+            start,
+            Quat::IDENTITY,
+            sweep,
+            time.delta(),
+            &MoveAndSlideConfig {
+                skin_width: SKIN,
+                ..default()
+            },
+            &default(),
+            |hit| {
+                floor |= hit.normal.y > 0.78;
+                MoveAndSlideHitResponse::Accept
+            },
+        );
+        (out, floor)
+    };
+    let (out, floor) = match sweeps {
+        Some(cache) => *cache.entry(sweep_key(start, sweep)).or_insert_with(query),
+        None => query(),
+    };
+    let supported = floor && h.velocity.y <= 0.;
     h.center = out.position;
     let burst =
         retreat.is_some() || breeze.is_some() || dash || h.flip.is_some() || shove != Vec2::ZERO;
@@ -699,7 +720,7 @@ impl Hero {
             );
             self.update_flip();
             self.buffered = self.buffered.saturating_sub(1);
-            integrate_motion(self, mobs, slide, time);
+            integrate_motion(self, mobs, slide, time, None);
             self.advance_swing_visual();
             crate::rain::step(self, &mut [], slide);
             #[cfg(not(headless))]

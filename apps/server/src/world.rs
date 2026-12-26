@@ -339,7 +339,14 @@ fn exchange(
         publish(&publish_tx, &mut seats, now)?;
         drop(done.released);
         drop(updates);
-        step.finish(&settlement.timings, db_start, publish_start, batch, oldest);
+        step.finish(
+            tick,
+            &settlement.timings,
+            db_start,
+            publish_start,
+            batch,
+            oldest,
+        );
         next += period;
         // Recover brief scheduling delays with the same fixed steps.
         // Bound the backlog so a long suspension cannot fast-forward a fight.

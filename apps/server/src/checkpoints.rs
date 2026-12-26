@@ -163,9 +163,26 @@ impl Writer {
         frames: impl IntoIterator<Item = &'a Update>,
         hosted: &BTreeSet<u64>,
     ) -> Vec<HotRow> {
-        frames
-            .into_iter()
-            .filter(|f| self.last[&f.actor].due(f, false))
+        // 仅在写入器空闲、整步只有可合并状态时调用。大量角色同步进场后可能
+        // 在同一步到期，提前一个常规快照间隔写一部分。小批次不增加额外事务。
+        let mut due = Vec::new();
+        let mut soon = Vec::new();
+        for f in frames {
+            let last = &self.last[&f.actor];
+            if last.due(f, false) {
+                due.push(f);
+            } else if f.tick.saturating_sub(last.tick) >= u64::from(game_core::TICK_HZ) - 3
+                && last.saved != f.saved
+            {
+                soon.push(f);
+            }
+        }
+        if soon.len() >= 48 {
+            // 已到期的行全部保留，不能因均分而推迟。失败时仍以最后一次成功提交为准。
+            let advance = soon.len().saturating_sub(due.len()) / 2;
+            due.extend(soon.into_iter().take(advance));
+        }
+        due.into_iter()
             .map(|f| HotRow {
                 id: f.actor as i64,
                 epoch: f.epoch as i32,
@@ -957,6 +974,14 @@ impl<D> Pipeline<D> {
             .ok_or_else(|| std::io::Error::other("no checkpoint job in flight"))?;
         elapsed("存档往返", job.started);
         if crate::ack_trace::enabled() {
+            if !job.dirty.is_empty() && !job.global {
+                use std::fmt::Write;
+                let mut line = format!("ack_gate {}", crate::ack_trace::us(job.started));
+                for actor in &job.dirty {
+                    let _ = write!(line, " {actor}");
+                }
+                eprintln!("{line}");
+            }
             eprintln!(
                 "ack_store {} {} {} {}",
                 crate::ack_trace::us(job.started),

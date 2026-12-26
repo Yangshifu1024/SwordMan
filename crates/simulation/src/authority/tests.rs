@@ -1181,3 +1181,94 @@ fn umbrella_two_views_share_damage_and_return() {
         }
     }
 }
+
+#[test]
+fn crowd_and_single_hero_follow_identical_terrain_sweeps() {
+    let mut single = TestAuthority::new();
+    let mut crowd = TestAuthority::new();
+    single.join(1, 1, "侠1");
+    for id in 1..=10 {
+        crowd.join(id, 1, &format!("侠{id}"));
+    }
+    for seq in 1..=72 {
+        let event = |id| {
+            let mut event = keys(id, seq, 0);
+            if let Change::Keys(k) = &mut event.change {
+                k.axis = if id == 10 || seq > 48 { [0, 1] } else { [1, 0] };
+                k.jump = seq == 20;
+            }
+            event
+        };
+        single.step(vec![event(1)]);
+        crowd.step((1..=10).map(event).collect());
+        for id in 1..=9 {
+            assert_eq!(single.hero_feet(1), crowd.hero_feet(id));
+        }
+    }
+    assert_ne!(single.hero_feet(1), crowd.hero_feet(10));
+}
+
+#[test]
+fn durable_cache_follows_exact_record_changes_and_rejoin() {
+    let mut realm = party();
+    let mut previous = None;
+    for raid in [0, 0, 120, 120, 0] {
+        realm.players.get_mut(&1).unwrap().last_raid = raid;
+        let report = next_all(&mut realm).remove(0);
+        let cached = realm.players[&1].durable_cache.as_ref().unwrap();
+        assert_eq!(report.durable, serde_json::to_string(&cached.0).unwrap());
+        assert_eq!(cached.0.last_raid, raid);
+        if let Some((prev, text)) = previous {
+            assert_eq!(prev == raid, text == report.durable);
+        }
+        previous = Some((raid, report.durable));
+    }
+    let saved = next_all(&mut realm).remove(0).saved;
+    realm.join(1, 2, "行者1".into(), saved).unwrap();
+    assert!(realm.players[&1].durable_cache.is_none());
+}
+
+#[test]
+fn parallel_snapshot_preserves_actor_order_and_serial_bytes() {
+    let mut serial = TestAuthority::new();
+    let mut parallel = TestAuthority::new();
+    for id in 1..=51 {
+        for host in [&mut serial, &mut parallel] {
+            host.join(id, 1, &format!("侠{id}"));
+            // 三个分组各有一名角色能看见同一只怪，覆盖并行共享序列化结果。
+            if matches!(id, 1 | 18 | 35) {
+                field(&mut host.0, id);
+            }
+        }
+    }
+    // Demon::new 分配进程内唯一编号，两个世界必须从同一份初态开始。
+    let mut fox = Demon::new(0., 102.2, 500, 240);
+    fox.kind = Kind::Fox;
+    let initial = serde_json::to_vec(&fox).unwrap();
+    for host in [&mut serial, &mut parallel] {
+        let mut arenas = host.0.app.world_mut().resource_mut::<Arenas>();
+        let arena = arenas.get_mut(FIELD);
+        arena.wild = None;
+        arena.mobs = vec![serde_json::from_slice(&initial).unwrap()];
+    }
+    let mates = PartyPositions::default();
+    let mut batches = 0;
+    for seq in 1..=9 {
+        let events = || (1..=51).map(|id| keys(id, seq, 0)).collect();
+        let expected = serial.0.step_with_parties(events(), &mates, false).unwrap();
+        let got = parallel
+            .0
+            .step_with_parties(events(), &mates, true)
+            .unwrap();
+        assert_eq!(expected.len(), got.len());
+        batches += usize::from(got.len() == 51);
+        for (a, b) in expected.iter().zip(&got) {
+            assert_eq!((a.actor, a.ack, a.tick), (b.actor, b.ack, b.tick));
+            assert_eq!(a.data, b.data);
+            assert_eq!(a.legacy(), b.legacy());
+            assert_eq!(a.saved, b.saved);
+            assert_eq!(a.durable, b.durable);
+        }
+    }
+    assert!(batches >= 3);
+}

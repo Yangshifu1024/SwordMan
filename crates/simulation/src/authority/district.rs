@@ -338,7 +338,7 @@ impl District {
         if self.lines.len() < 2 {
             return self.lines.values_mut().next().map_or_else(
                 || Ok(Vec::new()),
-                |r| r.step_with_parties(vec![], remote_mates),
+                |r| r.step_with_parties(vec![], remote_mates, true),
             );
         }
         // Finish roster changes and cross-line transfers before lending each
@@ -353,7 +353,9 @@ impl District {
         });
         let mut batches = pool.scope(|scope| {
             for (&line, realm) in &mut self.lines {
-                scope.spawn(async move { (line, realm.step_with_parties(vec![], remote_mates)) });
+                scope.spawn(
+                    async move { (line, realm.step_with_parties(vec![], remote_mates, false)) },
+                );
             }
         });
         batches.sort_unstable_by_key(|b| b.0);

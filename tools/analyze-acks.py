@@ -1,11 +1,58 @@
 """对齐同机 test-scale 的确认记录和 SWORDMAN_TRACE_ACK=1 的服务端日志。"""
 import argparse
 import csv
+from bisect import bisect_right
 from statistics import median
 from collections import defaultdict
 
 
-def read_log(lines):
+class Timeline:
+    """按输入关联首次发布和实际送达的快照。各存档任务由单个大区顺序执行。"""
+    def __init__(self, stream):
+        self.writer = csv.writer(stream)
+        self.writer.writerow((
+            "actor", "epoch", "sequence", "input_tick", "publish_tick", "sent_tick",
+            "total_us", "server_us", "to_server_us", "to_step_us", "step_to_publish_us",
+            "publish_to_encode_us", "encode_us", "socket_us", "to_read_us", "decode_us",
+            "publish_step_lag_us", "simulation_us", "snapshot_us", "movement_us",
+            "frames", "ready_to_publish_us", "gated_overlap_us", "store_starts_us"))
+        self.ticks = {}
+        self.first = {}
+        self.work = {}
+        self.frames = {}
+        self.gates = {}
+
+    def record(self, key, origin, received, ack, times, begin, steps, writes, ends):
+        actor, epoch, seq, sent_tick = key
+        incoming, encoding, writing, end = times
+        first_tick, at = self.first.get(key[:3], (None, None))
+        if at is None or first_tick not in steps or at > encoding:
+            return
+        ready = steps[first_tick][1]
+        work = self.work.get(first_tick)
+        # 阶段只覆盖最终首次发布那张快照就绪后的等待。排队合并可能跨越更早的步。
+        # 旧版日志没有角色范围，不能将恰好重叠的任务记为该角色的依赖。
+        overlap, jobs = 0, []
+        known = work is not None
+        for i in range(bisect_right(ends, ready), len(writes)):
+            start, stop, all_held, count = writes[i]
+            if start >= at:
+                break
+            actors = self.gates.get(start, ())
+            if not all_held and len(actors) != count:
+                known = False
+            if all_held or actor in actors:
+                jobs.append(str(start))
+                overlap += min(stop, at) - max(start, ready)
+        self.writer.writerow((
+            actor, epoch, seq, self.ticks[key[:3]], first_tick, sent_tick,
+            ack-origin, end-incoming, incoming-origin, begin-incoming, at-begin,
+            encoding-at, writing-encoding, end-writing, received-end, ack-received,
+            *([work[i] for i in (0, 2, 3, 6)] if work else [None]*4),
+            self.frames[first_tick], at-ready, overlap if known else None, " ".join(jobs)))
+
+
+def read_log(lines, timeline=None):
     inputs, steps, published, sent = {}, {}, {}, {}
     writes = []
     for line in lines:
@@ -14,23 +61,36 @@ def read_log(lines):
         event, *args = line.split()
         if event == "ack_input":
             for key in args[2:]:
-                inputs[tuple(map(int, key.split(":")))] = int(args[0])
+                identity = tuple(map(int, key.split(":")))
+                inputs[identity] = int(args[0])
+                if timeline:
+                    timeline.ticks[identity] = int(args[1])
         elif event == "ack_step":
             tick, start, ready, *_ = map(int, args)
             steps[tick] = start, ready
+            if timeline:
+                timeline.frames[tick] = int(args[4])
+        elif timeline and event == "ack_work":
+            timeline.work[int(args[0])] = tuple(map(int, args[1:]))
+        elif timeline and event == "ack_gate":
+            timeline.gates[int(args[0])] = set(map(int, args[1:]))
         elif event == "ack_store":
             writes.append(tuple(map(int, args)))
         elif event == "ack_publish":
             actor, epoch, seq, tick, at = map(int, args)
             published[actor, epoch, seq, tick] = at
+            if timeline:
+                timeline.first.setdefault((actor, epoch, seq), (tick, at))
         elif event == "ack_send":
             actor, epoch, seq, tick, *times = map(int, args)
             sent[actor, epoch, seq, tick] = times
     return inputs, steps, published, sent, writes
 
 
-def summarize(client, server):
-    inputs, steps, published, sent, writes = read_log(server)
+def summarize(client, server, details=None):
+    timeline = Timeline(details) if details else None
+    inputs, steps, published, sent, writes = read_log(server, timeline)
+    ends = [stop for _, stop, _, _ in writes]
     samples = defaultdict(list)
     work = defaultdict(list)
     peak, count = None, 0
@@ -50,6 +110,8 @@ def summarize(client, server):
         incoming, encoding, writing, end = sent[key]
         begin = inputs[key[:3]]
         start, ready = steps[tick]
+        if timeline:
+            timeline.record(key, origin, received, ack, sent[key], begin, steps, writes, ends)
         samples["服务端合计"].append(end - incoming)
         samples["构造请求至服务端接收"].append(incoming - origin)
         samples["等待模拟接收"].append(begin - incoming)
@@ -93,4 +155,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client", type=argparse.FileType("r", encoding="utf-8"))
     parser.add_argument("server", type=argparse.FileType("r", encoding="utf-8"))
+    parser.add_argument("--details", type=argparse.FileType("x", encoding="utf-8"),
+                        help="逐条导出首次发布、实际发送和存档等待，新建 CSV")
     summarize(**vars(parser.parse_args()))

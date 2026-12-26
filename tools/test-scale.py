@@ -213,6 +213,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
     arrivals = []
     counts = []
     preparing = True
+    peak = None
     # 使用单调时钟计算耗时。仅同机诊断时，按固定偏移与服务端的微秒时间对齐。
     trace = csv.writer(ack_trace) if ack_trace else None
     if trace:
@@ -232,14 +233,13 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 return h,(await res.json())['id']
 
         async def read(i,ws):
-            nonlocal total,visible
+            nonlocal total,visible,peak
             peers=b''
             prev = b''
             try:
                 stream = delayed_frames(ws, delay) if rtt_ms else ws
                 async for msg in stream:
-                    if trace:
-                        received = time.monotonic()
+                    received = time.monotonic()
                     if msg.type==aiohttp.WSMsgType.BINARY:
                         total+=len(msg.data)
                         magic,epoch,tick,ack,pos,size,mode=struct.unpack_from("<4sIQIIIB",msg.data)
@@ -285,6 +285,9 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                     if acknowledged:
                         acknowledged_at = time.monotonic()
                         timings[i] = acknowledged_at - sent[i]
+                        # 关闭逐条追踪时也保留最慢确认的身份与帧号，整场结束后只输出一次。
+                        if peak is None or timings[i] > peak[0]:
+                            peak = (timings[i], i, seq, ticks[i], received - sent[i])
                     if ((workload or scenario == "field") and acknowledged
                             or i not in lines or (preparing and scenario != "town") or scenario == "crowd"):
                         state=json.loads(prev)
@@ -415,6 +418,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 first=total
                 start_tick=ticks[0]
                 samples=[]
+                peak = None
                 window_start, window_tick, window_bytes, offset = started, start_tick, first, 0
                 raid_active = raid_total = 0
                 first_input = seq + 1
@@ -524,6 +528,10 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 if archers and scenario in ("crowd", "field"):
                     print("first socket peak arrows / frames with arrows", traffic["peak_arrows"], traffic["arrow_frames"])
                     assert traffic["peak_arrows"] > 0, "no arrows observed"
+                duration, player, sequence, tick, to_read = peak
+                print("peak_ack", json.dumps(dict(actor=users[player][1], epoch=sockets[player][1],
+                      sequence=sequence, tick=tick, total_us=round(duration*1e6),
+                      send_to_read_us=round(to_read*1e6), over_150ms=sum(t > .15 for t in samples))))
                 print(n,'acks',len(samples),'p50/p95/p99/max ms',
                       *(round(1000*v,1) for v in [statistics.median(samples),samples[int(.95*len(samples))],samples[int(.99*len(samples))],max(samples)]),
                       'Hz',round((ticks[0]-start_tick)/elapsed,1),'bytes/s/player',round((total-first)/elapsed/n),'elapsed',round(elapsed,1),flush=True)
