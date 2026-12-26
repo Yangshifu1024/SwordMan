@@ -233,3 +233,110 @@ fn rain_vfx_draws_finite_geometry_for_all_states_and_tracks_display_feet() {
         |p: &Paint| p.positions.iter().map(|v| v.x).sum::<f32>() / p.positions.len() as f32;
     assert!((mean_x(&shifted_last) - mean_x(&origin_last) - 5.).abs() < 0.01);
 }
+
+#[test]
+fn archer_vfx_draws_finite_geometry_for_all_states_and_idle_is_empty() {
+    use crate::{
+        archery::{Bow, Draw},
+        character::School,
+        progression::Progress,
+    };
+
+    let make = |kind: Strike, segment: u8, fired: bool, full: bool, age: u64, last_shot: u64| {
+        let mut h = Hero::default();
+        h.combat.tick = age + 100;
+        let mut bow: Bow = serde_json::from_value(serde_json::json!({
+            "draw": null,
+            "target": null,
+            "direction": [1.0, 0.0, 0.0],
+            "mark": [5.0, 1.0, 0.0],
+            "last_shot": last_shot,
+            "memory": 0,
+            "pending": [0, 0, 0],
+            "held": false,
+            "release": false,
+            "locked": false,
+            "air_shots": 0,
+            "air_retreat": false
+        }))
+        .unwrap();
+        let draw: Draw = serde_json::from_value(serde_json::json!({
+            "kind": kind,
+            "start": 100,
+            "tier": 6,
+            "segment": segment,
+            "fired": fired,
+            "at": if fired { Some(age as u8) } else { None },
+            "full": full,
+            "critical": false,
+            "range": 10.0,
+            "far": 0.0
+        }))
+        .unwrap();
+        bow.draw = Some(draw);
+        h.combat.bow = Some(Box::new(bow));
+        h
+    };
+
+    // Idle hero emits zero vertices.
+    let idle_p = Progress {
+        school: School::Archer,
+        level: 1,
+        enhancement: 0,
+        ..default()
+    };
+    let mut idle_paint = Paint {
+        up: Vec3::Y,
+        detail: true,
+        ..default()
+    };
+    idle_paint.archer(&Hero::default(), Vec3::ZERO, &idle_p);
+    assert!(idle_paint.positions.is_empty());
+
+    let cases = [
+        make(Strike::Volley, 0, true, false, 7, 105),
+        make(Strike::Volley, 1, true, false, 7, 105),
+        make(Strike::Volley, 2, true, false, 7, 105),
+        make(Strike::Pierce, 0, false, false, 20, 0),
+        make(Strike::Pierce, 0, false, true, 36, 0),
+        make(Strike::Pierce, 0, true, true, 38, 136),
+        make(Strike::Retreat, 0, false, false, 6, 0),
+        make(Strike::SkyRetreat, 0, false, false, 6, 0),
+    ];
+    let mut counts = Vec::new();
+    for level in [1, 200] {
+        for enhancement in [0, 50, 100] {
+            let progress = Progress {
+                school: School::Archer,
+                level,
+                enhancement,
+                ..default()
+            };
+            for hero in &cases {
+                let mut paint = Paint {
+                    up: Vec3::Y,
+                    detail: true,
+                    ..default()
+                };
+                paint.archer(hero, Vec3::ZERO, &progress);
+                assert!(!paint.positions.is_empty(), "{level}/{enhancement}");
+                assert!(paint.positions.iter().all(|p| p.is_finite()));
+                assert!(
+                    paint
+                        .colors
+                        .iter()
+                        .flatten()
+                        .all(|&c| c.is_finite() && (0. ..=1.).contains(&c))
+                );
+                if level == 200 && enhancement == 100 {
+                    counts.push(paint.positions.len());
+                }
+            }
+        }
+    }
+    // Volley 1/2/3 scale up in vertex count.
+    assert!(counts[0] < counts[1] && counts[1] < counts[2]);
+    // Pierce draw < full < release or distinct counts across phases.
+    assert_ne!(counts[3], counts[4]);
+    assert_ne!(counts[4], counts[5]);
+}

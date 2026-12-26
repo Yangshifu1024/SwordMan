@@ -1,12 +1,13 @@
 use super::*;
+use crate::character::School;
 
 #[test]
-fn archer_mesh_grid_is_finite_and_all_liveries_are_distinct() {
-    use bevy::mesh::VertexAttributeValues;
+fn archer_stage_names_are_41_and_21_unique() {
     use std::collections::HashSet;
     assert_eq!(ARMOR.into_iter().collect::<HashSet<_>>().len(), 41);
     assert_eq!(AURA.into_iter().collect::<HashSet<_>>().len(), 21);
-    let mut looks = HashSet::new();
+    let mut armor_seen = HashSet::new();
+    let mut aura_seen = HashSet::new();
     for l in 0..=40 {
         for g in 0..=20 {
             let p = Progress {
@@ -15,32 +16,43 @@ fn archer_mesh_grid_is_finite_and_all_liveries_are_distinct() {
                 enhancement: g * 5,
                 ..default()
             };
-            let mesh = body(&Hero::default(), &p, false);
-            let Some(VertexAttributeValues::Float32x3(vertices)) =
-                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            else {
-                panic!()
-            };
-            assert!(vertices.len() > 900);
-            assert!(
-                vertices
-                    .iter()
-                    .flatten()
-                    .all(|v| v.is_finite() && v.abs() < 3.)
-            );
-            let Some(VertexAttributeValues::Float32x4(colors)) =
-                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-            else {
-                panic!()
-            };
-            let mut key = 0u64;
-            for value in vertices.iter().flatten().chain(colors.iter().flatten()) {
-                key = key.rotate_left(9).wrapping_mul(31) ^ u64::from(value.to_bits());
-            }
-            assert!(looks.insert(key), "{l}/{g}");
+            let (armor, aura) = stage_names(&p);
+            armor_seen.insert(armor);
+            aura_seen.insert(aura);
         }
     }
-    assert_eq!(looks.len(), 861);
+    assert_eq!(armor_seen.len(), 41);
+    assert_eq!(aura_seen.len(), 21);
+}
+
+#[test]
+fn archer_flight_arrows_are_finite_across_levels_and_glows() {
+    use bevy::mesh::VertexAttributeValues;
+    let mut buf = Stonework::default();
+    for level in [1, 50, 100, 150, 200] {
+        for enhancement in [0, 50, 100] {
+            let p = Progress {
+                school: School::Archer,
+                level,
+                enhancement,
+                ..default()
+            };
+            for full in [false, true] {
+                for fine in [false, true] {
+                    buf.clear();
+                    effects::flight(&mut buf, vec3(3.0, 1.1, 0.2), Vec3::X, full, Some(&p), fine);
+                    let mesh = buf.to_mesh();
+                    let Some(VertexAttributeValues::Float32x3(pos)) =
+                        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                    else {
+                        panic!()
+                    };
+                    assert!(!pos.is_empty());
+                    assert!(pos.iter().flatten().all(|v| v.is_finite()));
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -164,24 +176,4 @@ fn parasol_flight_builds_lit_and_additive_meshes_and_tracks_display_pos() {
         true,
     ));
     assert_eq!(body_buf.fingerprint(), fp_origin);
-}
-
-#[test]
-fn archer_body_pose_key_quantizes_stride() {
-    let p = Progress {
-        school: School::Archer,
-        level: 50,
-        enhancement: 25,
-        ..default()
-    };
-    let mut run_a = Hero::default();
-    run_a.lift_to(0.);
-    run_a.stride = 1.00;
-    run_a.set_remote_feet(Vec3::ZERO, Some(Vec2::X), None);
-    let mut run_b = run_a.clone();
-    run_b.stride = 1.02;
-    let mut run_c = run_a.clone();
-    run_c.stride = 1.12;
-    assert_eq!(pose(&run_a, &p, false), pose(&run_b, &p, false));
-    assert_ne!(pose(&run_a, &p, false), pose(&run_c, &p, false));
 }

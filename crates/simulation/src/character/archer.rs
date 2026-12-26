@@ -15,11 +15,11 @@ pub(super) static SCHOOL: SchoolDef = SchoolDef {
     name: "弓手",
     manual: "逐月弓诀",
     scripture: "望舒经",
-    model: "embedded://swordman/kestrel.glb",
+    model: "embedded://swordman/moonchaser.glb",
     mount: Mount {
         grip: "BowGrip",
         weapon: "Longbow",
-        tip: "Nock",
+        tip: "BowAura",
     },
     weapons: &[WeaponKind::Longbow],
     starter: &BOW,

@@ -455,3 +455,161 @@ fn umbrella_tassel_and_honor_trophies_attach_and_clear_cleanly() {
         0
     );
 }
+
+#[test]
+fn archer_861_combos_are_finite_normalized_and_distinct() {
+    use ArcherSlot::AAura;
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .add_systems(Update, equip_archer);
+    let player = app
+        .world_mut()
+        .spawn((
+            LocalPlayer,
+            Progress {
+                school: crate::character::School::Archer,
+                ..default()
+            },
+            Bag::default(),
+        ))
+        .id();
+    let layer = RenderLayers::layer(3);
+    let mut pairs = Vec::new();
+    let mut cmd = app.world_mut().commands();
+    for name in [
+        "Head",
+        "Chest",
+        "WristL",
+        "WristR",
+        "Quiver",
+        "CoatR",
+        "CoatL",
+        "BowLimbU",
+        "BowLimbL",
+        "BowTassel",
+        "BowGrip",
+    ] {
+        let a = cmd.spawn(Transform::default()).id();
+        let b = cmd.spawn((Transform::default(), layer.clone())).id();
+        bind_archer(&mut cmd, a, name);
+        bind_archer_preview(&mut cmd, b, name, &layer);
+        pairs.push([a, b]);
+    }
+    app.world_mut().flush();
+    let w = app.world();
+    let auras = pairs.last().unwrap().map(|parent| {
+        w.get::<Children>(parent)
+            .unwrap()
+            .iter()
+            .find(|&id| w.get::<ArcherSlot>(id) == Some(&AAura))
+            .unwrap()
+    });
+    pairs.push(auras);
+
+    let mut ids = HashMap::new();
+    let mut verified = HashMap::new();
+    let mut combos = std::collections::HashSet::new();
+    for look in 0..=40 {
+        for glow in 0..=20u8 {
+            *app.world_mut().get_mut::<Progress>(player).unwrap() = Progress {
+                school: crate::character::School::Archer,
+                level: (look * 5).max(1),
+                enhancement: glow * 5,
+                ..default()
+            };
+            app.update();
+            let world = app.world();
+            let mut sig = 0u64;
+            for &[a, b] in &pairs {
+                let slot = *world.get::<ArcherSlot>(a).unwrap();
+                let [left, right] = [a, b].map(|id| world.get::<ArcherWorn>(id).unwrap());
+                let step = if slot == AAura { u16::from(glow) } else { look };
+                assert_eq!((left.step, right.step), (step, step));
+                assert_eq!(left.extras.len(), right.extras.len());
+                for (i, (&x, &y)) in left.extras.iter().zip(&right.extras).enumerate() {
+                    assert_ne!(x, y);
+                    assert_eq!(world.get::<ChildOf>(x).unwrap().parent(), a);
+                    assert_eq!(world.get::<ChildOf>(y).unwrap().parent(), b);
+                    assert_eq!(world.get::<RenderLayers>(x), None);
+                    assert_eq!(world.get::<RenderLayers>(y), Some(&layer));
+                    let assets = |id| {
+                        (
+                            world.get::<Mesh3d>(id).unwrap().0.id(),
+                            world
+                                .get::<MeshMaterial3d<StandardMaterial>>(id)
+                                .unwrap()
+                                .0
+                                .id(),
+                        )
+                    };
+                    let handles = assets(x);
+                    assert_eq!(assets(y), handles);
+                    assert_eq!(*ids.entry((slot, step, i)).or_insert(handles), handles);
+                    let mesh_hash = *verified.entry(handles.0).or_insert_with(|| {
+                        let mesh = world.resource::<Assets<Mesh>>().get(handles.0).unwrap();
+                        let mat = world
+                            .resource::<Assets<StandardMaterial>>()
+                            .get(handles.1)
+                            .unwrap();
+                        assert_eq!(mat.alpha_mode == AlphaMode::Add, slot == AAura);
+                        assert_eq!(mat.unlit, slot == AAura);
+                        let vertices = |attr| mesh.attribute(attr).unwrap().as_float3().unwrap();
+                        let pos = vertices(Mesh::ATTRIBUTE_POSITION);
+                        let norm = vertices(Mesh::ATTRIBUTE_NORMAL);
+                        assert_eq!(pos.len(), norm.len());
+                        assert!(pos.iter().all(|&v| Vec3::from_array(v).is_finite()));
+                        assert!(
+                            norm.iter().all(|&v| Vec3::from_array(v).is_normalized()),
+                            "degenerate archer {slot:?} {step}"
+                        );
+                        let mut h = 0u64;
+                        for v in pos.iter().flatten() {
+                            h = h.rotate_left(9).wrapping_mul(31) ^ u64::from(v.to_bits());
+                        }
+                        if let Some(bevy::mesh::VertexAttributeValues::Float32x4(cols)) =
+                            mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+                        {
+                            for c in cols.iter().flatten() {
+                                h = h.rotate_left(9).wrapping_mul(31) ^ u64::from(c.to_bits());
+                            }
+                        }
+                        h
+                    });
+                    sig = sig.rotate_left(7).wrapping_mul(31) ^ mesh_hash ^ (i as u64 + 1);
+                }
+            }
+            assert!(combos.insert(sig), "duplicate archer combo {look}/{glow}");
+        }
+    }
+    assert_eq!(combos.len(), 861);
+    assert_eq!(ids.keys().filter(|(slot, _, _)| *slot == AAura).count(), 38);
+}
+
+#[test]
+fn archer_tassel_and_honor_trophies_attach_and_clear_cleanly() {
+    use crate::endgame::Honor::*;
+    for (slot, honor) in [
+        (ArcherSlot::ATassel, Ink),
+        (ArcherSlot::ACoat(1), Flood),
+        (ArcherSlot::ACoat(-1), Flood),
+        (ArcherSlot::AChest, Snow),
+        (ArcherSlot::AChest, Summit),
+        (ArcherSlot::AChest, Sword),
+    ] {
+        let mesh = archer::trophy(slot, honor).expect("expected archer trophy");
+        assert!(mesh.count_vertices() > 0);
+        let norms = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(norms.iter().all(|&v| Vec3::from_array(v).is_normalized()));
+    }
+    let tassel_mesh = archer::gear(ArcherSlot::ATassel, 0, true);
+    assert!(tassel_mesh.count_vertices() > 0);
+    assert_eq!(
+        archer::gear(ArcherSlot::ATassel, 0, false).count_vertices(),
+        0
+    );
+}

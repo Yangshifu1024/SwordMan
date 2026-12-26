@@ -36,7 +36,7 @@ pub(crate) struct PreviewPart;
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(PostStartup, setup)
-        .add_systems(Update, (sync_preview_rig, display, bow_preview).chain());
+        .add_systems(Update, (sync_preview_rig, display).chain());
 }
 
 pub(super) fn target() -> Image {
@@ -216,6 +216,12 @@ fn bind(
                         cmd.entity(part).insert(Visibility::Hidden);
                     }
                 }
+                AvatarKind::Moonchaser => {
+                    crate::outfit::bind_archer_preview(&mut cmd, part, label, &STAGE);
+                    if label == "NockArrow" {
+                        cmd.entity(part).insert(Visibility::Hidden);
+                    }
+                }
             }
         }
         if players.contains(part) {
@@ -266,16 +272,19 @@ fn display(
     let look = f32::from(progress.look()) / 40.;
     let rotation = Quat::from_rotation_y(START_ANGLE + spin.radians);
     root.set_if_neq(Transform::from_rotation(rotation));
-    let (center, height) = if progress.school == School::Umbrella {
-        (
+    let (center, height) = match progress.school {
+        School::Umbrella => (
             rotation * Vec3::X * 0.08 + Vec3::Y * 1.12,
             2.72 + 0.14 * look,
-        )
-    } else {
-        (
+        ),
+        School::Archer => (
+            rotation * Vec3::X * 0.12 + Vec3::Y * 1.06,
+            2.76 + 0.12 * look,
+        ),
+        _ => (
             rotation * Vec3::X * (0.15 + look * 0.17) + Vec3::Y * (1.23 + 0.26 * look),
             2.94 + 0.62 * look,
-        )
+        ),
     };
     let camera_pose =
         Transform::from_translation(center + vec3(0., 1.6, 10.)).looking_at(center, Vec3::Y);
@@ -290,54 +299,3 @@ fn display(
 
 #[derive(Component)]
 struct Plinth;
-#[derive(Component)]
-struct BowPreview;
-#[derive(Component)]
-struct HiddenForBow;
-fn bow_preview(
-    mut cmd: Commands,
-    root: Single<(Entity, &Children), With<DisplayModel>>,
-    local: Single<(&Progress, &crate::inventory::Bag), With<LocalPlayer>>,
-    parts: Query<(Has<Plinth>, Has<BowPreview>, Has<HiddenForBow>)>,
-    mut assets: ResMut<Assets<Mesh>>,
-    mut paints: ResMut<Assets<StandardMaterial>>,
-    mut cache: Local<Option<(u16, u8, bool, School)>>,
-) {
-    let (p, bag) = *local;
-    let bow = p.school == School::Archer;
-    let tassel = bag.unlocked.contains(&crate::inventory::Product::Tassel);
-    let key = (p.look(), p.glow(), tassel, p.school);
-    let (id, children) = *root;
-    let mut ready = false;
-    for child in children.iter() {
-        let Ok((stand, model, hidden)) = parts.get(child) else {
-            continue;
-        };
-        if model {
-            if !bow || *cache != Some(key) {
-                cmd.entity(child).despawn();
-            } else {
-                ready = true;
-            }
-        } else if !stand && bow && !hidden {
-            cmd.entity(child).insert((HiddenForBow, Visibility::Hidden));
-        } else if !bow && hidden {
-            cmd.entity(child)
-                .remove::<HiddenForBow>()
-                .insert(Visibility::Inherited);
-        }
-    }
-    if bow && !ready {
-        *cache = Some(key);
-        cmd.spawn((
-            BowPreview,
-            STAGE,
-            ChildOf(id),
-            Mesh3d(assets.add(crate::longbow::body(&default(), p, tassel))),
-            MeshMaterial3d(paints.add(StandardMaterial {
-                cull_mode: None,
-                ..default()
-            })),
-        ));
-    }
-}
