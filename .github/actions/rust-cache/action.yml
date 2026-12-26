@@ -1,0 +1,45 @@
+name: Restore Rust dependencies
+description: Restore only compatible dependency artifacts and export cache metrics.
+inputs:
+  profile:
+    description: client-release, client-check, client-test, or server
+    required: true
+  trial:
+    description: Use a fresh, isolated cache namespace for a two-pass dry run
+    default: 'false'
+outputs:
+  hit:
+    description: Exact dependency fingerprint hit
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.13'
+    - id: info
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        TRIAL: ${{ inputs.trial }}
+      run: python .github/scripts/cache-key.py
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ${{ steps.info.outputs.paths }}
+        key: ${{ steps.info.outputs.key }}
+        restore-keys: ${{ steps.info.outputs.prefixes }}
+    - shell: bash
+      env:
+        KEY: ${{ steps.info.outputs.key }}
+        PATHS: ${{ steps.info.outputs.paths }}
+        MATCH: ${{ steps.restore.outputs.cache-matched-key }}
+        START: ${{ steps.info.outputs.start }}
+      run: |
+        {
+          echo "CACHE_KEY=$KEY"
+          echo "MATCHED_KEY=$MATCH"
+          echo "RESTORE_MS=$(node -p 'Date.now() - Number(process.env.START)')"
+          echo "BUILD_LOG=ci-build.log"
+          printf 'CACHE_PATHS<<END\n%s\nEND\n' "$PATHS"
+        } >> "$GITHUB_ENV"

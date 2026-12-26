@@ -1,0 +1,80 @@
+name: Warm release cache
+on:
+  push:
+    branches: [main, feat/ci-cache-and-pages]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - 'rust-toolchain*'
+      - '.cargo/**'
+      - '.github/actions/**'
+      - .github/scripts/cache-key.py
+      - .github/workflows/warm-release-cache.yml
+      - packaging/windows/build.ps1
+  schedule:
+    - cron: '17 2 * * 2,5'
+  workflow_dispatch:
+    inputs:
+      verify:
+        description: Verify exact cache hits on three fresh runners
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: warm-client-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  warm:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/ci-cache-and-pages'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compile release client
+        uses: ./.github/actions/warm-client
+        with:
+          trial: ${{ github.ref != 'refs/heads/main' && 'true' || 'false' }}
+      - name: Build summary
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
+
+  verify:
+    needs: warm
+    if: inputs.verify || github.ref == 'refs/heads/feat/ci-cache-and-pages'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compile release client
+        uses: ./.github/actions/warm-client
+        with:
+          trial: ${{ github.ref != 'refs/heads/main' && 'true' || 'false' }}
+          verify: 'true'
+      - name: Build summary
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs

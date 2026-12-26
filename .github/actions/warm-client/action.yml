@@ -1,0 +1,52 @@
+name: Compile release client
+description: Use the actual client release configuration without packaging or signing.
+inputs:
+  verify:
+    description: Require an exact hit on a fresh runner and rebuild the client
+    default: 'false'
+  trial:
+    description: Isolate this validation from shared main caches
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: rustup toolchain install stable --profile minimal --no-self-update
+    - uses: ./.github/actions/rust-cache
+      id: cache
+      with:
+        profile: client-release
+        trial: ${{ inputs.trial }}
+    - if: inputs.verify == 'true' && steps.cache.outputs.hit != 'true'
+      shell: bash
+      run: |
+        echo "::error::Second build did not restore the exact key $CACHE_KEY"
+        exit 1
+    - if: runner.os == 'Linux' && (inputs.verify == 'true' || steps.cache.outputs.hit != 'true')
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends g++ pkg-config libasound2-dev libudev-dev \
+          libx11-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
+    - if: runner.os != 'Windows' && (inputs.verify == 'true' || steps.cache.outputs.hit != 'true')
+      shell: bash
+      run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
+    - if: runner.os == 'Windows' && (inputs.verify == 'true' || steps.cache.outputs.hit != 'true')
+      shell: pwsh
+      run: |
+        ./packaging/windows/build.ps1 2>&1 | Tee-Object -FilePath $env:BUILD_LOG
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - if: inputs.verify == 'true'
+      shell: bash
+      run: |
+        python - <<'PY'
+        import os, re
+        from pathlib import Path
+        log = re.sub(r'\x1b\[[0-9;]*m', '', Path(os.environ['BUILD_LOG']).read_text(encoding='utf-8'))
+        packages = re.findall(r'^\s*Compiling (\S+)', log, re.M)
+        print(f'Exact restore: {len(packages)} Cargo compile records')
+        if 'client' not in packages or len(packages) > 20:
+            raise SystemExit('Expected a fresh client build with reused dependencies')
+        PY
+    - if: inputs.verify != 'true' && steps.cache.outputs.hit != 'true'
+      uses: ./.github/actions/save-rust-cache
