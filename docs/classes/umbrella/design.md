@@ -1,6 +1,6 @@
 # 《青墨行·听雨》伞客职业设计与开发计划
 
-[实装与验收记录](report.md) · [试玩](../../playing.md#听雨试玩)
+[实装与百人验收](report.md) · [复测与开放](report.md#acceptance) · [试玩](../../playing.md#听雨试玩)
 
 听雨在逐月后接入。单机与联网共用固定步模拟，进度独立。实际参数见[门派表](../../../crates/simulation/src/character/umbrella.rs)与[战斗规则](../../../crates/simulation/src/rain.rs)。
 

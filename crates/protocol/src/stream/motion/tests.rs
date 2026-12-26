@@ -22,11 +22,17 @@ fn exact_motion_with_new_actor_and_swing() {
         (4, &moved, 6, false),
         (5, &one, 6, false),
         (6, &two, 6, true),
+        (7, &two, 6, false),
+        (8, &one, 6, false),
     ] {
         if cell {
             previous = None;
         }
-        let block = std::sync::Arc::new(Block::new(raw.clone(), previous.as_deref()));
+        let block = if tick == 7 {
+            previous.clone().unwrap()
+        } else {
+            std::sync::Arc::new(Block::new(raw.clone(), previous.as_deref()))
+        };
         previous = Some(block.clone());
         if mode == 0 {
             continue;
@@ -58,6 +64,11 @@ fn exact_motion_with_new_actor_and_swing() {
     }
     for (a, b) in [(&one, &two), (&two, &one)] {
         let base = Motion::project(a).unwrap();
+        let mut repeat = base.repeat();
+        assert_eq!(base.patch(&base).unwrap(), repeat);
+        assert!(base.is_repeat(&repeat));
+        repeat.pop();
+        assert!(!base.is_repeat(&repeat));
         let full = base.full();
         assert_eq!(
             Motion::read_full(&full).unwrap().restore().as_ref(),

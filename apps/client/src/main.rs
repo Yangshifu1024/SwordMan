@@ -37,6 +37,10 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 fn main() {
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--umbrella-review") {
+        return demon::gallery::umbrella::review();
+    }
     let connected = std::env::args().nth(1).as_deref() == Some("--online");
     let launched = web_time::Instant::now();
     let flag = |name: &str| std::env::args().any(|arg| arg == name);

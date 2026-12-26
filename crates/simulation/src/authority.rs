@@ -86,7 +86,12 @@ impl LineWorld {
 }
 type Cell = (Scene, i32, i32);
 fn peer_view(hero: &Hero) -> std::borrow::Cow<'_, Hero> {
-    if let Some(b) = hero.combat.bow.as_ref() {
+    if let Some(r) = hero.combat.rain.as_ref() {
+        let mut peer = hero.clone();
+        peer.combat.rain = Some(Box::new(r.pose()));
+        peer.combat.cooldown = [0; 3];
+        std::borrow::Cow::Owned(peer)
+    } else if let Some(b) = hero.combat.bow.as_ref() {
         let mut peer = hero.clone();
         peer.combat.bow = Some(Box::new(b.pose()));
         peer.combat.cooldown = [0; 3];
@@ -488,12 +493,18 @@ impl Realm {
             BTreeMap::new()
         };
 
-        for (&scene, group) in &groups {
+        for (&scene, group) in &mut groups {
             if group.len() <= 6 {
                 continue;
             }
+            let dense = group.len() >= 48;
+            if dense {
+                for player in group.iter_mut() {
+                    player.2.to_mut().compact_peer_motion();
+                }
+            }
             let mut audiences = BTreeMap::new();
-            for player in group {
+            for player in group.iter() {
                 let (x, z) = cell(&player.2);
                 let key = (scene, x, z);
                 if self.blocks.contains_key(&key) || !cadence && !due(&player.0.0) {
@@ -502,7 +513,7 @@ impl Realm {
                 // Only remote bodies are interpolated at 10 Hz in large
                 // crowds. Keep local corrections, projectiles and mobs at
                 // 20 Hz. A newly visible cell still needs an immediate base.
-                if group.len() >= 48
+                if dense
                     && cadence
                     && !self.force_frame
                     && !tick.is_multiple_of(6)
@@ -836,6 +847,10 @@ impl SimulationHost {
         }
         Ok(Self(realm))
     }
+    pub fn forget_character(&mut self, id: u64) {
+        self.0.forget_character(id);
+    }
+
     pub fn advance(
         &mut self,
         events: Vec<Event>,

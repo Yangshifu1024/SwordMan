@@ -197,3 +197,17 @@ fn check(encoder: &mut Encoder) {
     assert_eq!(decoder.ack(), 19);
     assert!(apply("甲", &[1; 12]).is_none());
 }
+
+#[test]
+fn long_common_prefix_keeps_byte_alignment_across_utf8_and_tail_edits() {
+    for n in [0, 1, 31, 63, 64, 65, 2048] {
+        let start = "伞,客".repeat(n);
+        for (a, b) in [("", "尾"), ("1,2", "1"), ("松,雨", "柏,云,雪")] {
+            let (x, y) = (format!("{start}{a}"), format!("{start}{b}"));
+            for fields in [false, true] {
+                let patch = changes_inner(&x, &y, fields, true).unwrap();
+                assert_eq!(apply_changes(&x, &patch, fields).as_ref(), Some(&y));
+            }
+        }
+    }
+}

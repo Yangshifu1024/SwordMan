@@ -111,6 +111,7 @@ pub fn api(state: Accounts, admin_path: &str) -> Router {
             "/api/characters",
             get(characters::list).post(characters::create),
         )
+        .route("/api/characters/delete", post(characters::delete))
         .route("/api/play", post(characters::play))
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::from_fn(guard))

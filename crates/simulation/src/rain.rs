@@ -25,6 +25,9 @@ pub struct Rain {
     held: bool,
     request: Option<(u8, u8)>,
     air_hits: u8,
+    #[cfg(all(test, not(headless)))]
+    #[serde(skip)]
+    pub flight_hits: usize,
     pub mist: Option<(Vec3, u8)>,
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -65,6 +68,20 @@ impl Flight {
     }
 }
 impl Rain {
+    // Observers only animate the hero. Keep flight identity and every
+    // rendered phase, without replaying buffered input or cooldowns.
+    #[cfg(any(test, headless))]
+    pub(crate) fn pose(&self) -> Self {
+        Self {
+            action: self.action,
+            flight: self.flight.clone(),
+            guard: self.guard,
+            mist: self.mist,
+            held: self.glide(),
+            ..default()
+        }
+    }
+
     pub fn radius(&self) -> f32 {
         self.radius
     }
@@ -402,6 +419,10 @@ pub fn step(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide) {
             r.guard = 60;
         }
         r.flight = None;
+    }
+    #[cfg(all(test, not(headless)))]
+    {
+        r.flight_hits = c.damage_log.len();
     }
     if let Some(a) = r.action {
         match (a.slot, a.age) {

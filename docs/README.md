@@ -27,7 +27,7 @@
 | --- | --- |
 | 八大门派总纲与演进路线 | [八大门派总纲](classes/roadmap.md) · [八职业统一数值表](classes/balance.csv)（由 `tools/class-balance.py` 生成） |
 | 弓手 ·《逐月》（已正式开放） | [设计方案](classes/archer/design.md) · [验收与数值/移动靶报告](classes/archer/report.md) · [数值复算](classes/archer/report.md#balance) · [平衡表](classes/archer/balance.csv) · [建角与试玩](playing.md#逐月试玩) · [联网升级](online.md#逐月升级与建角) |
-| 伞客 ·《听雨》（底层已预埋，默认关闭） | [设计方案](classes/umbrella/design.md) · [实装与验收](classes/umbrella/report.md) · [试玩](playing.md#听雨试玩) |
+| 伞客 ·《听雨》（已默认开放） | [设计方案](classes/umbrella/design.md) · [实装与百人验收](classes/umbrella/report.md) · [百人复测](classes/umbrella/report.md#acceptance) · [试玩](playing.md#听雨试玩) |
 | 后续五大新职业（按序规划） | [枪客·惊澜](classes/spear.md) · [刀盾·霜刃](classes/shieldblade.md) · [医侠·青囊](classes/physician.md) · [拳宗·撼山](classes/pugilist.md) · [琴客·清商](classes/zither.md) |
 
 ## 美术规范与世界场景
@@ -43,7 +43,7 @@
 | 主题 | 文档入口 |
 | --- | --- |
 | 客户端帧耗、Metal 呈现与百人压测基线 | [性能与压测基线](performance/README.md) · [客户端与 Metal](performance/README.md#client) · [百人联机压测](performance/README.md#server-scale) · [上屏采样工具](../tools/metal/README.md) |
-| 版本说明与历史变更 | [当前版 v0.6.2](releases/v0.6.2.md) · [历史变更记录（v0.2.0～v0.6.0）](CHANGELOG.md) |
+| 版本说明与历史变更 | [当前版 v0.7.0](releases/v0.7.0.md) · [历史变更记录（v0.2.0～v0.6.2）](CHANGELOG.md) |
 
 后续开发以[游戏设计文档](design/game-design.md)中的已确认决策为依据。查当前可玩行为时看项目说明，查模型、武器和特效时看[美术规范](art/style-guide.md)。调整平衡数值时同步更新模拟脚本与对应职业文档。早期 M14～M18 里程碑归档、过程原图与原始 `.zip` 采样包均保留在 Git 历史中。
 

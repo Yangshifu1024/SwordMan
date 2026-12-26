@@ -42,6 +42,28 @@ impl TestAuthority {
     pub(crate) fn mob_hp(&self, scene: Scene, idx: usize) -> i32 {
         self.0.app.world().resource::<Arenas>().get(scene).mobs[idx].hp
     }
+    pub(crate) fn add_umbrella_observer(&mut self) {
+        self.join(2, 1, "旁观");
+        let realm = &mut self.0;
+        for id in [1, 2] {
+            field(realm, id);
+        }
+        let world = realm.app.world_mut();
+        let mut caster = world.get_mut::<Hero>(realm.players[&1].entity).unwrap();
+        caster.combat.face = Vec2::X;
+        let origin = caster.feet(1.);
+        let mut arenas = world.resource_mut::<Arenas>();
+        let arena = arenas.get_mut(FIELD);
+        arena.wild = None;
+        arena.mobs = [(4.1, 1), (4.8, 500)]
+            .into_iter()
+            .map(|(x, hp)| {
+                let mut m = Demon::new(origin.x + x, origin.z, hp, 250);
+                m.kind = Kind::Fox;
+                m
+            })
+            .collect();
+    }
     pub(crate) fn hero_feet(&self, id: u64) -> Vec3 {
         let entity = self.0.players[&id].entity;
         self.0.app.world().get::<Hero>(entity).unwrap().feet(1.)
