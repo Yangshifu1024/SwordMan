@@ -23,7 +23,7 @@ const COIN_COLLECT_SQ: f32 = 0.65;
 const PULL_SQ: f32 = 18. * 18.;
 const PULL_SPEED: f32 = 0.36;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Drop {
     pub scene: Scene,
     pub position: Vec3,

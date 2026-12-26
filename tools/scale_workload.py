@@ -15,7 +15,8 @@ class Workload:
             raise ValueError("use --fixture-db NAME_test with a fresh local shard")
         self.database = database
         self.raid = scenario == "raid"
-        self.states = {}
+        self.hunters = {}
+        self.traders = {}
         self.hosts = set()
         self.contributors = set()
         self.pickups = set()
@@ -52,8 +53,14 @@ class Workload:
         assert count == "100"
 
     def observe(self, i, state):
-        self.states[i] = state
+        # 下一轮只需角色坐标、存活目标或交易字段。不要让百条连接各自
+        # 保留整张 JSON 对象树，导致事件循环在回收时长时间停顿。
         social = state[6]
+        if self.raid or i < 80:
+            targets = [m["pos"] for m in state[5] if m["hp"] > 0]
+            self.hunters[i] = (state[2]["center"], targets)
+        elif i >= 90:
+            self.traders[i] = (social["name"], social["nonce"], state[0]["bag"])
         if social["hosting"]:
             self.hosts.add(i)
         if social.get("run", {}).get("contribution", 0):
@@ -69,8 +76,7 @@ class Workload:
 
     def message(self, i, seq, step, intent):
         if self.raid or i < 80:
-            x, _, z = self.states[i][2]["center"]
-            targets = [m["pos"] for m in self.states[i][5] if m["hp"] > 0]
+            (x, _, z), targets = self.hunters[i]
             def distance(pos):
                 return (pos[0]-x)**2 + (pos[2]-z)**2
             tx, _, tz = min(targets, key=distance, default=(-20, 0, 146))
@@ -90,7 +96,7 @@ class Workload:
         turn = step - pair*4
         if turn == 0 and not buyer:
             action = {"Offer":dict(item="淬锋砂",quantity=2,price=10,buyout=10,
-                                   to=self.states[i+1][6]["name"])}
+                                   to=self.traders[i+1][0])}
         elif turn == 1 and buyer:
             action = {"Buy":pair+1}
         elif turn == 2:
@@ -99,7 +105,7 @@ class Workload:
             return self.operation(intent["epoch"], seq, {"Say":["World",f"百人压测{step}"]})
         else:
             return intent
-        return self.operation(intent["epoch"], seq, {"Market":[self.states[i][6]["nonce"],action]})
+        return self.operation(intent["epoch"], seq, {"Market":[self.traders[i][1],action]})
 
     def verify(self):
         if self.raid:
@@ -111,6 +117,6 @@ class Workload:
               "field gold recipients", len(self.pickups))
         assert trades == "5" and self.hosts == set(range(80,90)) and self.chat and self.pickups
         for i in range(90,100):
-            bag = self.states[i][0]["bag"]
+            bag = self.traders[i][2]
             assert bag["gold"] == (90 if i%2 else 110), bag
             assert sum(s["count"] for s in bag["slots"] if s["item"]=="Sand") == (6 if i%2 else 2)

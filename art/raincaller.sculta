@@ -1,0 +1,160 @@
+# Raincaller (听雨 / 伞客). Z up, +X forward, -Y toward camera.
+# Mesh name prefix maps to joint in tools/bake-raincaller.py.
+units("m")
+def ink(m)      = m | mat("Ink",      color=(0.10, 0.13, 0.20), roughness=0.92)
+def hair(m)     = m | mat("Hair",     color=(0.07, 0.08, 0.13), roughness=0.90)
+def jade(m)     = m | mat("Jade",     color=(0.08, 0.48, 0.49), roughness=0.84)
+def deep(m)     = m | mat("DeepJade", color=(0.05, 0.30, 0.34), roughness=0.88)
+def paper(m)    = m | mat("Paper",    color=(0.92, 0.91, 0.87), roughness=0.92)
+def mint(m)     = m | mat("Mint",     color=(0.39, 0.89, 0.74), roughness=0.78)
+def brass(m)    = m | mat("Brass",    color=(0.91, 0.66, 0.22), emissive=(0.14, 0.06, 0.01), roughness=0.45, metallic=0.35)
+def skin(m)     = m | mat("Skin",     color=(0.97, 0.73, 0.56), roughness=0.88)
+def eyeglow(m)  = m | mat("EyeGlow",  color=(0.85, 0.98, 0.95), emissive=(0.55, 0.92, 0.84), roughness=0.3)
+
+def ring(r, s, h, z) = cone(r, s, h, segs=12) | move(0, 0, z)
+def panel(pts, t) = extrude2d(pts, -t, t) | rot(90, 0, 0)
+
+# ---- Torso: waisted jade-teal scholar-martial robe with ivory crossed lapel ----
+Chest_coat = jade(ring(0.140, 0.212, 0.365, 0.242)) | scale(0.76, 1.0, 1.0)
+Chest_inner = paper(ring(0.128, 0.184, 0.310, 0.340)) | scale(0.78, 0.96, 1.0) | move(0.022, 0, 0)
+Chest_yoke = deep(ring(0.212, 0.135, 0.098, 0.460)) | scale(0.79, 1.02, 1.0)
+Chest_lapelL = paper(box(0.048, 0.30, 0.35) | rot(24, 9, 0) | move(0.118, 0.024, 0.315))
+Chest_lapelR = jade(box(0.056, 0.32, 0.33) | rot(-24, 7, 0) | move(0.122, -0.026, 0.310))
+Chest_goldL = brass(box(0.020, 0.026, 0.31) | rot(24, 9, 0) | move(0.140, 0.058, 0.315))
+Chest_goldR = brass(box(0.020, 0.026, 0.30) | rot(-24, 7, 0) | move(0.144, -0.056, 0.310))
+Chest_back = deep(ring(0.148, 0.205, 0.290, 0.250)) | scale(0.80, 1.02, 1.0) | move(-0.028, 0, 0)
+Chest_mantle = paper(ring(0.228, 0.155, 0.068, 0.468)) | scale(0.81, 1.04, 1.0) | rot(0, -5, 0) | move(-0.01, 0, 0)
+Chest_mantleTrim = mint(ring(0.232, 0.226, 0.018, 0.436)) | scale(0.81, 1.04, 1.0) | rot(0, -5, 0) | move(-0.01, 0, 0)
+Chest_neck = skin(ring(0.088, 0.092, 0.155, 0.525))
+Chest_collar = ink(ring(0.165, 0.195, 0.082, 0.502)) | rot(0, -6, 0) | move(0.025, 0, 0)
+Chest_knot = brass(cyl(0.028, 0.062, axis=y, segs=8, at=(-0.158, 0.0, 0.495)))
+Chest_fastener = brass(box(0.026, 0.052, 0.026) | rot(0, 45, 0) | move(0.146, 0, 0.405))
+
+# ---- Pelvis & Sash ----
+Pelvis_sash = ink(ring(0.172, 0.166, 0.115, 0.068)) | scale(0.90, 1.12, 1.0)
+Pelvis_band = paper(ring(0.176, 0.172, 0.036, 0.092)) | scale(0.91, 1.13, 1.0)
+Pelvis_cord = brass(ring(0.179, 0.177, 0.018, 0.060)) | scale(0.92, 1.13, 1.0)
+Pelvis_clasp = brass(box(0.052, 0.090, 0.068) | bevel(all, 0.009) | move(0.156, 0, 0.068))
+Pelvis_jade = mint(box(0.026, 0.048, 0.040) | rot(0, 45, 0) | move(0.172, 0, 0.068))
+Pelvis_waist = jade(ring(0.228, 0.168, 0.160, -0.048)) | scale(0.91, 1.10, 1.0)
+Pelvis_hem = paper(ring(0.236, 0.228, 0.026, -0.125)) | scale(0.91, 1.10, 1.0)
+
+# ---- Triple split long robe panels (distinct from Kestrel's single back coat) ----
+CoatBack_main = jade(panel([(0.02, 0.02), (-0.08, 0.03), (-0.28, -0.34), (-0.42, -0.52), (-0.06, -0.49), (0.01, -0.25)], 0.165))
+CoatBack_lining = paper(panel([(0.01, -0.02), (-0.09, -0.02), (-0.26, -0.34), (-0.37, -0.48), (-0.07, -0.45), (0.0, -0.24)], 0.140)) | move(0.016, 0, 0)
+CoatBack_trim = mint(panel([(-0.42, -0.52), (-0.39, -0.48), (-0.05, -0.455), (-0.06, -0.495)], 0.168))
+
+CoatR_main = jade(panel([(0.04, 0.02), (-0.08, 0.02), (-0.17, -0.43), (-0.02, -0.48), (0.11, -0.39), (0.08, -0.15)], 0.022)) | rot(0, 0, -14)
+CoatR_lining = paper(panel([(0.03, 0.0), (-0.06, 0.0), (-0.14, -0.41), (-0.02, -0.45), (0.09, -0.37), (0.06, -0.15)], 0.016)) | move(0, 0.014, 0) | rot(0, 0, -14)
+CoatR_trim = brass(panel([(-0.17, -0.43), (-0.02, -0.48), (0.11, -0.39), (0.09, -0.36), (-0.02, -0.44), (-0.15, -0.40)], 0.024)) | rot(0, 0, -14)
+
+CoatL_main = CoatR_main | mirror(y)
+CoatL_lining = CoatR_lining | mirror(y)
+CoatL_trim = CoatR_trim | mirror(y)
+
+# ---- Twin shoulder silk streamers (3-seg main, 2-seg secondary) ----
+SilkA_cloth = paper(panel([(0.03, 0.034), (-0.09, 0.052), (-0.34, 0.028), (-0.33, -0.052), (0.02, -0.042)], 0.016))
+SilkA_trim = mint(panel([(-0.34, 0.028), (-0.33, -0.052), (-0.28, -0.048), (-0.29, 0.031)], 0.018))
+SilkB_cloth = paper(panel([(0.025, 0.032), (-0.14, 0.046), (-0.33, 0.022), (-0.32, -0.046), (0.02, -0.038)], 0.015))
+SilkC_fork = jade(panel([(0.02, 0.030), (-0.36, 0.065), (-0.24, 0.002), (-0.32, -0.045), (0.02, -0.036)], 0.014))
+SilkC_tip = brass(box(0.024, 0.032, 0.072) | rot(0, -14, 0) | move(-0.17, 0, 0.006))
+
+SilkD_cloth = jade(panel([(0.02, 0.030), (-0.12, 0.044), (-0.31, 0.018), (-0.30, -0.040), (0.02, -0.032)], 0.014))
+SilkE_tail = mint(panel([(0.02, 0.026), (-0.38, 0.042), (-0.28, -0.024), (-0.36, -0.055), (0.01, -0.032)], 0.013))
+
+# ---- Head, serene unmasked face, jade-white eyes, high bun + jade hairpin ----
+Head_neck = skin(ring(0.082, 0.092, 0.085, 0.030))
+Head_face = skin(ring(0.130, 0.164, 0.205, 0.158)) | scale(0.95, 0.90, 1.0) | move(0.042, 0, 0)
+Head_chin = skin(cone(0.096, 0.130, 0.072, segs=10) | scale(0.92, 0.86, 1.0) | move(0.052, 0, 0.064))
+Head_crown = hair(ring(0.158, 0.206, 0.265, 0.212)) | scale(1.03, 0.95, 1.0) | move(-0.028, 0, 0)
+Head_top = hair(cone(0.190, 0.092, 0.095, segs=12) | move(-0.030, 0, 0.335))
+Head_band = jade(ring(0.192, 0.188, 0.028, 0.264)) | scale(1.04, 0.96, 1.0) | move(-0.008, 0, 0)
+_bangs = hair(panel([(0.02, 0.31), (0.140, 0.265), (0.156, 0.195), (0.112, 0.14), (0.056, 0.21)], 0.022)) | move(0, -0.145, 0)
+Head_bangs = _bangs | mirror(y)
+_cheek = hair(panel([(-0.02, 0.25), (0.092, 0.235), (0.084, -0.02), (0.038, -0.05), (-0.015, 0.09)], 0.020)) | move(0, -0.152, 0)
+Head_cheek = _cheek | mirror(y)
+
+_brow = hair(panel([(0.072, 0.228), (0.188, 0.212), (0.186, 0.196), (0.076, 0.214)], 0.012)) | rot(0, 0, 32) | move(0.055, -0.195, 0)
+_eye = eyeglow(panel([(0.105, 0.206), (0.172, 0.199), (0.162, 0.183), (0.112, 0.190)], 0.010)) | rot(0, 0, 32) | move(0.064, -0.200, 0)
+Head_brow = _brow | mirror(y)
+Head_eye = _eye | mirror(y)
+Head_nose = skin(box(0.046, 0.036, 0.062) | rot(0, 22, 0) | move(0.188, 0, 0.148))
+
+# High bun + transverse gilded jade hairpin (Lv.1 silhouette opposite Kestrel's wide reed hat)
+Hairpin_bun = hair(cone(0.094, 0.072, 0.128, segs=10) | move(0, 0, 0.048))
+Hairpin_cuff = brass(ring(0.098, 0.092, 0.028, 0.016))
+Hairpin_rod = brass(cyl(0.011, 0.34, axis=y, segs=8, at=(0, 0.015, 0.075)))
+Hairpin_jade = mint(cone(0.028, 0.012, 0.070, segs=8) | rot(90, 0, 0) | move(0, -0.185, 0.075))
+Hairpin_bead = brass(cyl(0.020, 0.028, axis=y, segs=8, at=(0, 0.182, 0.075)))
+
+# Trailing two-segment ink ponytail
+HairTailA_lock = hair(panel([(0.04, 0.05), (-0.08, 0.04), (-0.16, -0.28), (-0.04, -0.31), (0.04, -0.18)], 0.055))
+HairTailA_tie = mint(ring(0.068, 0.062, 0.026, -0.02))
+HairTailB_tip = hair(panel([(0.02, 0.02), (-0.09, 0.02), (-0.18, -0.34), (-0.08, -0.38), (0.01, -0.16)], 0.040))
+
+# ---- Arms & Signature Wide Bell Water-Sleeves ----
+ArmR_silk = jade(ring(0.094, 0.086, 0.275, -0.145))
+ArmR_cap = deep(ring(0.118, 0.078, 0.085, 0.032))
+ArmR_band = brass(ring(0.099, 0.099, 0.018, -0.268))
+ArmL_silk = ArmR_silk
+ArmL_cap = ArmR_cap
+ArmL_band = ArmR_band
+
+# Iconic flared double-layer water-sleeves on WristR / WristL
+WristR_elbow = deep(ring(0.082, 0.076, 0.105, -0.035))
+WristR_bell = jade(ring(0.132, 0.088, 0.235, -0.168)) | scale(1.06, 0.94, 1.0)
+WristR_cuff = paper(ring(0.145, 0.128, 0.072, -0.268)) | scale(1.08, 0.95, 1.0)
+WristR_trim = mint(ring(0.148, 0.145, 0.020, -0.296)) | scale(1.08, 0.95, 1.0)
+WristR_drape = jade(panel([(0.02, -0.04), (-0.14, -0.08), (-0.23, -0.32), (-0.08, -0.33), (0.05, -0.25)], 0.028)) | move(0, 0.0, 0)
+WristR_drapeTrim = paper(panel([(-0.23, -0.32), (-0.08, -0.33), (-0.07, -0.30), (-0.21, -0.29)], 0.030))
+
+WristL_elbow = WristR_elbow
+WristL_bell = WristR_bell
+WristL_cuff = WristR_cuff
+WristL_trim = WristR_trim
+WristL_drape = WristR_drape
+WristL_drapeTrim = WristR_drapeTrim
+
+# ---- Sculpted Hands: Grip fist (when holding parasol) & Two-Finger Sword Seal (when thrown) ----
+HandRGrip_palm = skin(box(0.098, 0.086, 0.092) | bevel(all, 0.024) | move(0.008, -0.008, 0))
+HandRGrip_fingers = skin(box(0.064, 0.066, 0.098) | bevel(all, 0.018) | move(0.036, 0.024, 0))
+HandRGrip_thumb = skin(box(0.052, 0.048, 0.062) | bevel(all, 0.015) | move(0.032, -0.034, 0.020))
+HandRGrip_wrap = ink(ring(0.056, 0.062, 0.034, 0.052))
+
+HandRSeal_palm = skin(box(0.084, 0.072, 0.094) | bevel(all, 0.020) | move(0, 0, 0.01))
+HandRSeal_index = skin(cyl(0.015, 0.135, axis=x, segs=8, at=(0.088, -0.015, 0.026)))
+HandRSeal_middle = skin(cyl(0.015, 0.145, axis=x, segs=8, at=(0.093, 0.015, 0.024)))
+HandRSeal_curled = skin(box(0.054, 0.042, 0.052) | bevel(all, 0.014) | move(0.038, 0.012, -0.024))
+HandRSeal_thumb = skin(box(0.048, 0.034, 0.040) | bevel(all, 0.012) | move(0.034, -0.024, -0.014))
+HandRSeal_wrap = ink(ring(0.054, 0.060, 0.034, 0.052))
+
+HandL_palm = skin(box(0.092, 0.072, 0.105) | bevel(all, 0.022))
+HandL_fingers = skin(box(0.068, 0.052, 0.082) | bevel(all, 0.016) | move(0.022, 0, -0.068))
+HandL_thumb = skin(box(0.046, 0.040, 0.058) | bevel(all, 0.013) | move(0.032, 0.034, -0.010))
+HandL_wrap = ink(ring(0.056, 0.062, 0.034, 0.052))
+
+# ---- Slender martial trousers, dark ink shin wraps, brass-trimmed boots ----
+ThighR_silk = deep(ring(0.118, 0.138, 0.285, -0.175)) | scale(1.06, 0.92, 1.0)
+ThighR_knee = ink(ring(0.092, 0.118, 0.115, -0.342)) | scale(1.05, 0.90, 1.0)
+ThighR_trim = mint(ring(0.122, 0.120, 0.018, -0.275)) | scale(1.06, 0.92, 1.0)
+ThighL_silk = ThighR_silk
+ThighL_knee = ThighR_knee
+ThighL_trim = ThighR_trim
+
+ShinR_sock = paper(ring(0.064, 0.094, 0.395, -0.185))
+ShinR_wrap = ink(ring(0.072, 0.088, 0.220, -0.265))
+ShinR_strap = brass(ring(0.089, 0.090, 0.018, -0.165))
+ShinR_boot = ink(ring(0.076, 0.086, 0.135, -0.335))
+ShinR_edge = mint(ring(0.084, 0.084, 0.016, -0.272))
+ShinL_sock = ShinR_sock
+ShinL_wrap = ShinR_wrap
+ShinL_strap = ShinR_strap
+ShinL_boot = ShinR_boot
+ShinL_edge = ShinR_edge
+
+FootR_shoe = ink(box(0.285, 0.156, 0.118) | bevel(all, 0.030) | move(0.064, 0, -0.028))
+FootR_sole = paper(box(0.298, 0.164, 0.032) | bevel(vertical, 0.034) | move(0.064, 0, -0.0865))
+FootR_toe = brass(box(0.038, 0.132, 0.044) | bevel(vertical, 0.016) | move(0.190, 0, -0.044))
+FootL_shoe = FootR_shoe
+FootL_sole = FootR_sole
+FootL_toe = FootR_toe

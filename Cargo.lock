@@ -524,6 +524,7 @@ dependencies = [
  "axum-core",
  "base64 0.22.1",
  "bytes",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body",
@@ -539,6 +540,7 @@ dependencies = [
  "serde_core",
  "serde_json",
  "serde_path_to_error",
+ "serde_urlencoded",
  "sha1",
  "sync_wrapper",
  "tokio",
@@ -3349,6 +3351,7 @@ version = "0.7.1"
 dependencies = [
  "glam 0.33.12",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

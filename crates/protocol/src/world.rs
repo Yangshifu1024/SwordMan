@@ -66,9 +66,22 @@ pub fn expand(data: String) -> Option<String> {
 #[derive(Serialize, Deserialize, Default)]
 pub struct Settlement {
     pub timings: Vec<(u16, [u64; 6])>,
+    /// 本步目录写入影响的角色。无法完整列举时，全区等待提交。
+    #[serde(skip)]
+    pub directory_wait: Option<std::collections::BTreeSet<u64>>,
+    /// 托管状态或额度变更时，包含启停角色及受影响账号的全部在线角色。
+    #[serde(skip)]
+    pub meter_wait: Option<std::collections::BTreeSet<u64>>,
+    /// 仅供本进程决定发帧时机，不改变必写钱包或账本内容。
+    #[serde(skip)]
+    pub market_wait: std::collections::BTreeSet<u64>,
+    /// 本步读取交易行的角色，包括操作失败后自动刷新的请求者。
+    #[serde(skip)]
+    pub market_readers: std::collections::BTreeSet<u64>,
     pub ledger: Option<String>,
     pub journal: Vec<String>,
-    pub required: Vec<u64>,
+    /// 交易发生时的角色和连接代次。合并后不能用重连的新钱包替代原参与者。
+    pub required: std::collections::BTreeSet<(u64, u32)>,
     pub hosted: Vec<u64>,
     pub pending: bool,
 }

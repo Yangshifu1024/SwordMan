@@ -184,3 +184,39 @@ fn forge_never_publishes_a_trade_that_failed_to_commit() {
     assert_eq!(Session::open(folder.clone()).data.progress.enhancement, 1);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn periodic_save_publishes_after_commit_and_rejects_stale_revision() {
+    let path = std::env::temp_dir().join(format!("swordman-periodic-{}", std::process::id()));
+    let mut session = Session::open(path.clone());
+    session.enter("青墨").unwrap();
+    let mut stale = Session::open(path.clone());
+    let mut next = session.snapshot();
+    next.life -= 1;
+    let revision = session.revision();
+    // 另一个文件句柄持有同一角色的锁，周期提交应立刻归还游戏线程。
+    let lock = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path.join("character-1.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    session.save_periodic(next.clone()).unwrap();
+    assert!(
+        session
+            .pending
+            .as_ref()
+            .is_some_and(|job| !job.is_finished())
+    );
+    assert_eq!(session.revision(), revision);
+    assert_ne!(session.snapshot(), next);
+    drop(lock);
+    session.finish_checkpoint().unwrap();
+    assert_eq!(session.revision(), revision + 1);
+    assert_eq!(session.snapshot(), next);
+    stale.save_periodic(stale.snapshot()).unwrap();
+    assert!(stale.finish_checkpoint().is_err());
+    assert_eq!(stale.revision(), revision);
+    assert_eq!(Session::open(path.clone()).snapshot(), next);
+    std::fs::remove_dir_all(path).unwrap();
+}

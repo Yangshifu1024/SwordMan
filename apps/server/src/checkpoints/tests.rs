@@ -41,7 +41,7 @@ impl Writer {
         ) else {
             return Ok(Vec::new());
         };
-        let done = execute(db, &plan).await?;
+        let done = execute(db, &plan, &mut Store::default()).await?;
         Ok(self.apply(&plan, &done))
     }
 }
@@ -188,13 +188,24 @@ async fn gold_audit_and_wallet_fences_are_atomic() -> Result<(), sqlx::Error> {
 
     change.ledger = Some("spent".into());
     // Missing wallet, then stale ledger version. Both must undo the UPDATE.
-    for required in [vec![10, 11], vec![10]] {
+    for required in [
+        BTreeSet::from([(10, 3), (11, 1)]),
+        BTreeSet::from([(10, 3)]),
+    ] {
         change.required = required;
         assert!(matches!(
             writer.flush(&db, [&frame], false, &change).await,
             Err(sqlx::Error::RowNotFound)
         ));
     }
+    // 新连接自己的写入与账本版本都有效，但不能替旧连接结算。
+    writer.revision = 1;
+    change.required = [(10, 2), (10, 3)].into();
+    change.journal = vec!["交易".into()];
+    assert!(matches!(
+        writer.flush(&db, [&frame], false, &change).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
     let row: (String, i64, i64, String, i64) = sqlx::query_as(
         "SELECT world_state, gold, c.revision, ledger, (SELECT COUNT(*) FROM economy_events)
          FROM characters c CROSS JOIN economy",
@@ -207,4 +218,357 @@ async fn gold_audit_and_wallet_fences_are_atomic() -> Result<(), sqlx::Error> {
         .execute(&db)
         .await?;
     Ok(())
+}
+
+fn frame(actor: u64, tick: u64) -> Arc<Update> {
+    Arc::new(Update {
+        actor,
+        epoch: 1,
+        tick,
+        ack: 1,
+        saved: Save {
+            school: "Swordsman".into(),
+            profile: "start".into(),
+            gold: 0,
+            xp: 0,
+            level: 1,
+        },
+        durable: "same".into(),
+        block: None,
+        data: String::new(),
+    })
+}
+
+fn occupied_pipeline() -> Pipeline<()> {
+    let db = sqlx::mysql::MySqlPoolOptions::new()
+        .connect_lazy_with(sqlx::mysql::MySqlConnectOptions::new());
+    let mut writer = Writer::default();
+    for actor in 1..=6 {
+        writer.last.insert(
+            actor,
+            Checkpoint {
+                epoch: 1,
+                tick: 0,
+                saved: frame(actor, 0).saved.clone(),
+                durable: "same".into(),
+            },
+        );
+    }
+    // 用一笔在途任务阻止真正发起数据库请求，分别检查暂存和执行阶段。
+    let mut pipe = Pipeline::<()>::new(writer, db, tokio::runtime::Handle::current());
+    pipe.inflight = Some(Inflight {
+        ledger_hosted: None,
+        frames: vec![],
+        dirty: BTreeSet::new(),
+        global: false,
+        departures: vec![],
+        started: Instant::now(),
+    });
+    pipe
+}
+
+#[tokio::test]
+async fn scoped_directory_commit_holds_off_cadence_member_and_preserves_economic_barrier() {
+    let mut pipe = occupied_pipeline();
+    let scoped = Settlement {
+        directory_wait: Some([1, 2].into()),
+        ..Default::default()
+    };
+    let (now, _) = pipe
+        .step(&[frame(1, 1), frame(3, 1)], &scoped, Some("{}".into()))
+        .unwrap();
+    assert_eq!(now.iter().map(|f| f.actor).collect::<Vec<_>>(), [3]);
+    let staged = std::mem::take(&mut pipe.staged);
+    pipe.inflight.as_mut().unwrap().dirty = staged.dirty;
+    let (now, _) = pipe
+        .step(&[frame(2, 2), frame(3, 2)], &Settlement::default(), None)
+        .unwrap();
+    assert_eq!(now.iter().map(|f| f.actor).collect::<Vec<_>>(), [3]);
+    let economic = Settlement {
+        ledger: Some("{}".into()),
+        ..scoped
+    };
+    let (now, _) = pipe
+        .step(&[frame(3, 3)], &economic, Some("{}".into()))
+        .unwrap();
+    assert!(now.is_empty() && pipe.staged.global);
+}
+
+#[test]
+fn meter_renewal_holds_all_siblings_and_other_dirty_saves_but_never_weakens_trade() {
+    let mut writer = Writer {
+        hosted: [1].into(),
+        ..Default::default()
+    };
+    let mut change = Settlement {
+        hosted: vec![1],
+        ledger: Some("{}".into()),
+        meter_wait: Some([1, 2].into()),
+        ..Default::default()
+    };
+    let mut frame = Update {
+        actor: 3,
+        epoch: 1,
+        tick: 8,
+        ack: 5,
+        saved: Save {
+            school: "Swordsman".into(),
+            profile: "position".into(),
+            gold: 0,
+            xp: 0,
+            level: 1,
+        },
+        durable: "same".into(),
+        block: None,
+        data: String::new(),
+    };
+    writer.last.insert(
+        3,
+        Checkpoint {
+            epoch: 1,
+            tick: 7,
+            saved: frame.saved.clone(),
+            durable: frame.durable.clone(),
+        },
+    );
+    let barrier = |change: &Settlement| {
+        Writer::ledger_barrier(
+            change,
+            &writer.hosted,
+            &change.hosted.iter().copied().collect(),
+        )
+    };
+    assert_eq!(barrier(&change), Some([1, 2].into()));
+    assert!(!writer.needs_commit(&frame));
+    frame.saved.gold += 1;
+    assert!(writer.needs_commit(&frame));
+    change.required.insert((3, 1));
+    assert!(barrier(&change).is_none());
+    change.required.clear();
+    change.journal.push("成交".into());
+    assert!(barrier(&change).is_none());
+    change.journal.clear();
+    change.hosted.push(3);
+    assert!(barrier(&change).is_none());
+    change.hosted.pop();
+    change.meter_wait = Some([2].into());
+    assert!(barrier(&change).is_none());
+    change.meter_wait = None;
+    assert!(barrier(&change).is_none());
+}
+
+#[tokio::test]
+async fn market_waits_for_participants_and_late_readers_across_merged_steps() {
+    let mut pipe = occupied_pipeline();
+    pipe.inflight.as_mut().unwrap().ledger_hosted = Some(BTreeSet::new());
+    let trade = Settlement {
+        ledger: Some("trade".into()),
+        required: [(1, 1)].into(),
+        journal: vec!["挂单".into()],
+        market_wait: [1, 2].into(),
+        market_readers: [3].into(),
+        ..Default::default()
+    };
+    let frames = |tick| (1..=6).map(|id| frame(id, tick)).collect::<Vec<_>>();
+    let actors = |now: &[Arc<Update>]| now.iter().map(|f| f.actor).collect::<Vec<_>>();
+    let (now, _) = pipe.step(&frames(1), &trade, None).unwrap();
+    assert_eq!(actors(&now), [4, 5, 6]);
+    // 本步只刷新市场，下一步才出帧。两笔未提交的账本都可能被读到。
+    let read = Settlement {
+        market_readers: [4].into(),
+        ..Default::default()
+    };
+    pipe.step(&[], &read, None).unwrap();
+    assert!(pipe.inflight.as_ref().unwrap().dirty.contains(&4));
+    assert!(pipe.staged.dirty.contains(&4));
+    let next = Settlement {
+        ledger: Some("sale".into()),
+        journal: vec!["成交".into()],
+        required: [(2, 1)].into(),
+        market_wait: [2, 5].into(),
+        ..Default::default()
+    };
+    let (now, _) = pipe.step(&frames(2), &next, None).unwrap();
+    assert_eq!(actors(&now), [6]);
+    assert_eq!(pipe.staged.required, [(1, 1), (2, 1)].into());
+    assert_eq!(pipe.staged.journal, ["挂单", "成交"]);
+    assert_eq!(pipe.staged.ledger.as_deref(), Some("sale"));
+    let staged = std::mem::take(&mut pipe.staged);
+    pipe.inflight.as_mut().unwrap().dirty = staged.dirty;
+    let (now, _) = pipe.step(&frames(3), &Settlement::default(), None).unwrap();
+    assert_eq!(actors(&now), [6]);
+    // 纯读也走 hot 快速路径，不能绕过在途账本。
+    let read = Settlement {
+        market_readers: [6].into(),
+        ..Default::default()
+    };
+    assert!(pipe.step(&frames(4), &read, None).unwrap().0.is_empty());
+    assert!(
+        pipe.step(&frames(5), &Settlement::default(), None)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    let plan = pipe
+        .writer
+        .plan(
+            &frames(2),
+            &BTreeSet::new(),
+            staged.ledger,
+            staged.journal,
+            staged.required,
+            BTreeSet::new(),
+            None,
+        )
+        .unwrap();
+    let failed = Finished::Full(Box::new(plan), Err(sqlx::Error::RowNotFound));
+    assert!(pipe.finish(failed).is_err());
+    assert_eq!(pipe.writer.revision, 0);
+}
+
+#[tokio::test]
+async fn meter_and_market_merge_without_advancing_committed_host_state() {
+    let mut pipe = occupied_pipeline();
+    let frames = [frame(1, 1), frame(6, 1)];
+    let start = Settlement {
+        ledger: Some("start".into()),
+        hosted: vec![1],
+        meter_wait: Some([1, 2].into()),
+        journal: vec!["上架".into()],
+        required: [(3, 1)].into(),
+        market_wait: [3, 4].into(),
+        ..Default::default()
+    };
+    let (now, _) = pipe.step(&frames, &start, None).unwrap();
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].actor, 6);
+    assert_eq!(pipe.staged.dirty, [1, 2, 3, 4].into());
+    let quiet = Settlement {
+        hosted: vec![1],
+        ..Default::default()
+    };
+    assert_eq!(pipe.step(&frames, &quiet, None).unwrap().0.len(), 1);
+    let job = pipe.inflight.as_mut().unwrap();
+    let staged = std::mem::take(&mut pipe.staged);
+    job.ledger_hosted = staged.hosted;
+    job.dirty = staged.dirty;
+    assert_eq!(pipe.step(&frames, &quiet, None).unwrap().0.len(), 1);
+    assert!(pipe.writer.hosted.is_empty());
+    // 遗漏刚停托管的旧角色或必写钱包时，不能放行无关帧。
+    let stop = Settlement {
+        ledger: Some("stop".into()),
+        meter_wait: Some([2].into()),
+        ..Default::default()
+    };
+    assert!(pipe.step(&frames, &stop, None).unwrap().0.is_empty());
+    assert!(pipe.staged.global);
+    let mut incomplete = start;
+    incomplete.market_wait.remove(&3);
+    assert!(Writer::ledger_barrier(&incomplete, &BTreeSet::new(), &[1].into()).is_none());
+}
+
+#[tokio::test]
+async fn queued_writes_recheck_personal_saves_but_keep_ledger_dependencies() {
+    let mut pipe = occupied_pipeline();
+    let earning = |actor| {
+        let mut f = frame(actor, 2);
+        Arc::get_mut(&mut f).unwrap().saved.gold = 10;
+        f
+    };
+    let sale = Settlement {
+        ledger: Some("sale".into()),
+        required: [(1, 1)].into(),
+        journal: vec!["成交".into()],
+        market_wait: [1, 2].into(),
+        ..Default::default()
+    };
+    let frames = [earning(1), earning(2), earning(3), frame(4, 2), earning(5)];
+    pipe.inflight.as_mut().unwrap().dirty = [1, 2, 3, 4].into();
+    let (now, _) = pipe.step(&frames, &sale, None).unwrap();
+    assert!(now.is_empty());
+    assert_eq!(pipe.staged.gameplay, [1, 2, 3, 5].into());
+    // 模拟前一笔返回。1、2 仍有交易，3 已落盘，4 需要写回原值，5 有新收入。
+    pipe.inflight = None;
+    for id in 1..=4 {
+        pipe.writer.last.get_mut(&id).unwrap().saved.gold = 10;
+    }
+    pipe.launch();
+    assert_eq!(pipe.inflight.as_ref().unwrap().dirty, [1, 2, 4, 5].into());
+    let (now, _) = pipe.step(&frames, &Settlement::default(), None).unwrap();
+    assert_eq!(now.iter().map(|f| f.actor).collect::<Vec<_>>(), [3]);
+}
+
+#[tokio::test]
+async fn unchanged_host_does_not_wait_for_unrelated_trade_but_renewal_does() {
+    let mut pipe = occupied_pipeline();
+    pipe.writer.hosted.insert(1);
+    let trade = Settlement {
+        ledger: Some("offer".into()),
+        hosted: vec![1],
+        journal: vec!["上架".into()],
+        required: [(3, 1)].into(),
+        market_wait: [3, 4].into(),
+        ..Default::default()
+    };
+    let frames = [frame(1, 1), frame(3, 1), frame(4, 1), frame(6, 1)];
+    let (now, _) = pipe.step(&frames, &trade, None).unwrap();
+    assert_eq!(now.iter().map(|f| f.actor).collect::<Vec<_>>(), [1, 6]);
+    let renewal = Settlement {
+        ledger: Some("renew".into()),
+        hosted: vec![1],
+        meter_wait: Some([1, 2].into()),
+        ..Default::default()
+    };
+    let (now, _) = pipe.step(&frames, &renewal, None).unwrap();
+    assert_eq!(now.iter().map(|f| f.actor).collect::<Vec<_>>(), [6]);
+    assert_eq!(pipe.staged.dirty, [1, 2, 3, 4].into());
+}
+
+#[test]
+fn only_dense_position_batches_start_early_and_keep_the_original_deadline() {
+    let mut writer = Writer::default();
+    let hosted = BTreeSet::new();
+    let frames: Vec<_> = (1..=80)
+        .map(|id| {
+            let mut f = frame(id, 57);
+            writer.last.insert(
+                id,
+                Checkpoint {
+                    epoch: f.epoch,
+                    tick: 0,
+                    saved: f.saved.clone(),
+                    durable: f.durable.clone(),
+                },
+            );
+            Arc::get_mut(&mut f)
+                .unwrap()
+                .saved
+                .profile
+                .push_str("moved");
+            f
+        })
+        .collect();
+    let rows = |writer: &Writer, count| {
+        writer.hot_rows(frames.iter().take(count).map(AsRef::as_ref), &hosted)
+    };
+    assert!(rows(&writer, 47).is_empty());
+    let first = rows(&writer, 80);
+    assert_eq!(first.len(), 40);
+    assert!(writer.last.values().all(|c| c.tick == 0));
+    // 假设提前写入遗漏一行，下一批仍然要写回。
+    writer.apply_hot(first.into_iter().skip(1).collect());
+    assert!(rows(&writer, 80).is_empty());
+    let mut frames = frames;
+    for f in &mut frames {
+        let f = Arc::get_mut(f).unwrap();
+        f.tick = 60;
+        f.saved.profile.push('2');
+    }
+    let second = writer.hot_rows(frames.iter().map(AsRef::as_ref), &hosted);
+    assert_eq!(second.len(), 41);
+    assert!(second.iter().any(|r| r.id == 1 && r.profile.ends_with('2')));
+    let f = Arc::get_mut(&mut frames[1]).unwrap();
+    f.saved.gold += 1;
+    assert!(!writer.hot([&*f], &hosted));
+    assert!(writer.needs_commit(f));
 }

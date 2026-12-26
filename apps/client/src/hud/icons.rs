@@ -8,7 +8,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 pub(crate) use navigation::online_icon;
-pub(super) use navigation::{pickup, shortcut};
+pub(super) use navigation::{character_icon, pickup, shortcut};
 
 const SIDE: usize = 128;
 const JADE_GLAZE: u32 = 0x075d5c;

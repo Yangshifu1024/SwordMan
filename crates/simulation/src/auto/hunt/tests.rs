@@ -196,3 +196,42 @@ fn embroiderer_steps_in_only_after_the_needle_window_against_a_lone_enemy() {
         );
     }
 }
+
+#[test]
+fn steer_retargets_and_throttles_replans_without_dropping_direction() {
+    use crate::{enemy::Arena, wild::sites};
+    let region = Region::Chama;
+    let scene = Scene::Field(region);
+    let mobs = Arena::wild(region).mobs;
+    let pos = sites::camps(region)
+        .iter()
+        .find(|s| !s.elite)
+        .unwrap()
+        .center;
+    let mut pilot = Pilot::default();
+    pilot.toggle();
+    pilot.checkpoint = pos;
+
+    let goal = pos + vec2(10., 0.);
+    assert!(pilot.steer(scene, pos, goal, 0.6, &mobs).is_some());
+    assert_eq!(pilot.replan_cooldown, 12);
+
+    // 轻微偏移应直接局部修补，不触发重新规划（冷却仅按步递减）。
+    let nudged = goal + vec2(0.65, 0.);
+    assert!(pilot.steer(scene, pos, nudged, 0.6, &mobs).is_some());
+    assert_eq!(pilot.goal, nudged);
+    assert_eq!(pilot.replan_cooldown, 11);
+
+    // 冷却期内大幅变更目标仍保留旧路径并输出方向，避免卡顿或丢方向。
+    let far = pos + vec2(0., 10.);
+    assert!(pilot.steer(scene, pos, far, 0.6, &mobs).is_some());
+    assert_eq!(pilot.goal, nudged);
+    assert_eq!(pilot.replan_cooldown, 10);
+
+    // 等待冷却归零后触发重规划并更新目标。
+    for _ in 0..10 {
+        let _ = pilot.steer(scene, pos, far, 0.6, &mobs);
+    }
+    assert_eq!(pilot.goal, far);
+    assert_eq!(pilot.replan_cooldown, 12);
+}

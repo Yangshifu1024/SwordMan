@@ -69,6 +69,41 @@ impl Stonework {
     }
 
     #[cfg(not(headless))]
+    pub fn clear(&mut self) {
+        self.positions.clear();
+        self.normals.clear();
+        self.colors.clear();
+        self.seed = 0;
+    }
+    #[cfg(not(headless))]
+    pub fn fingerprint(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        let mut mix = |v: u64| {
+            h ^= v;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        };
+        mix(self.positions.len() as u64);
+        for p in &self.positions {
+            mix(u64::from(p.x.to_bits()));
+            mix(u64::from(p.y.to_bits()));
+            mix(u64::from(p.z.to_bits()));
+        }
+        for c in &self.colors {
+            for v in c {
+                mix(u64::from(v.to_bits()));
+            }
+        }
+        h
+    }
+    #[cfg(not(headless))]
+    pub fn to_mesh(&self) -> Mesh {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions.clone());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals.clone());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors.clone());
+        mesh
+    }
+    #[cfg(not(headless))]
     pub fn finish(self) -> Mesh {
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default());
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);

@@ -303,15 +303,41 @@ pub async fn login<const ADMIN: bool>(
     issue::<ADMIN>(tx, id, name).await
 }
 
+/// 独立小事务，避免登录请求承担历史过期会话和外键级联的清理成本。
+/// 所有鉴权路径仍直接检查 expires，清理进度不影响凭据的有效期。
+pub async fn clean_sessions(db: MySqlPool, world: std::sync::Weak<crate::world::Host>) {
+    use std::time::Duration;
+    let mut delay = Duration::from_secs(1);
+    loop {
+        tokio::select! {
+            _ = db.close_event() => return,
+            _ = tokio::time::sleep(delay) => {}
+        }
+        if world.strong_count() == 0 {
+            return;
+        }
+        delay = match sqlx::query(
+            "DELETE FROM sessions WHERE expires<=UTC_TIMESTAMP(6) ORDER BY expires,digest LIMIT 32",
+        )
+        .execute(&db)
+        .await
+        {
+            Ok(result) if result.rows_affected() == 32 => Duration::from_millis(100),
+            Ok(_) => Duration::from_secs(30),
+            Err(e) => {
+                eprintln!("会话清理失败，稍后重试 {e}");
+                Duration::from_secs(30)
+            }
+        };
+    }
+}
+
 async fn issue<const ADMIN: bool>(
     mut tx: Transaction<'_, MySql>,
     id: i64,
     name: String,
 ) -> Result<Response> {
     let token = secret();
-    sqlx::query("DELETE FROM sessions WHERE expires<=UTC_TIMESTAMP(6)")
-        .execute(&mut *tx)
-        .await?;
     sqlx::query(
         "INSERT INTO sessions(digest,account,expires) VALUES(?,?,DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 12 HOUR))",
     )

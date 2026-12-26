@@ -11,6 +11,9 @@ use crate::{
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
+mod presentation;
+pub(crate) use presentation::{BowPose, CombatPose, PoseSpan, RainPose};
+
 pub const HALF_HEIGHT: f32 = 0.9;
 pub const JUMP_SPEED: f32 = 9.25;
 pub use game_core::SPEED;
@@ -471,12 +474,18 @@ pub(crate) fn step(
             arena.advance(&mut targets, &slide, time.delta());
             ai += t.elapsed().as_micros() as u64;
         }
+        // 同一固定步、同一场景只查询静态地形。只共享完全相同的胶囊扫掠，
+        // 保持角色的碰撞响应、攻击结算及对怪物的修改按角色顺序执行。
+        let mut sweeps = (group.len() >= 8).then(|| Sweeps::with_capacity(group.len()));
         for player in group.iter_mut() {
             let h = &mut *player.hero;
             if !player.advancing || h.combat.life == 0 {
                 continue;
             }
-            integrate(h, &mut arena.mobs, &slide, &time);
+            integrate_motion(h, &arena.mobs, &slide, &time, sweeps.as_mut());
+            h.resolve(&mut arena.mobs);
+            crate::rain::step(h, &mut arena.mobs, &slide);
+            crate::silk::step(h, &mut arena.mobs, &slide);
             if let Some(arrow) = crate::archery::shoot(h, player.id, &arena.mobs, &slide) {
                 arena.arrows.push(arrow);
             }
@@ -517,14 +526,20 @@ pub(crate) fn step(
     }
 }
 
-fn integrate(h: &mut Hero, mobs: &mut [Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
-    integrate_motion(h, mobs, slide, time);
-    h.resolve(mobs);
-    crate::rain::step(h, mobs, slide);
-    crate::silk::step(h, mobs, slide);
+// Hero 的胶囊尺寸、扫掠参数、旋转和步长在同一组内恒定。位级比较避免量化误差。
+type Sweeps = std::collections::HashMap<[[u32; 3]; 2], (MoveAndSlideOutput, bool)>;
+
+fn sweep_key(start: Vec3, velocity: Vec3) -> [[u32; 3]; 2] {
+    [start, velocity].map(|v| v.to_array().map(f32::to_bits))
 }
 
-fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &Time<Fixed>) {
+fn integrate_motion(
+    h: &mut Hero,
+    mobs: &[Demon],
+    slide: &MoveAndSlide,
+    time: &Time<Fixed>,
+    sweeps: Option<&mut Sweeps>,
+) {
     let dt = time.delta_secs();
     h.steer(dt, mobs);
     h.velocity.y = match &h.combat.swing {
@@ -599,23 +614,32 @@ fn integrate_motion(h: &mut Hero, mobs: &[Demon], slide: &MoveAndSlide, time: &T
         0.
     };
     sweep.y -= lift / dt;
-    let mut supported = false;
-    let out = slide.move_and_slide(
-        &h.shape,
-        h.center + Vec3::Y * lift,
-        Quat::IDENTITY,
-        sweep,
-        time.delta(),
-        &MoveAndSlideConfig {
-            skin_width: SKIN,
-            ..default()
-        },
-        &default(),
-        |hit| {
-            supported |= hit.normal.y > 0.78 && h.velocity.y <= 0.;
-            MoveAndSlideHitResponse::Accept
-        },
-    );
+    let start = h.center + Vec3::Y * lift;
+    let query = || {
+        let mut floor = false;
+        let out = slide.move_and_slide(
+            &h.shape,
+            start,
+            Quat::IDENTITY,
+            sweep,
+            time.delta(),
+            &MoveAndSlideConfig {
+                skin_width: SKIN,
+                ..default()
+            },
+            &default(),
+            |hit| {
+                floor |= hit.normal.y > 0.78;
+                MoveAndSlideHitResponse::Accept
+            },
+        );
+        (out, floor)
+    };
+    let (out, floor) = match sweeps {
+        Some(cache) => *cache.entry(sweep_key(start, sweep)).or_insert_with(query),
+        None => query(),
+    };
+    let supported = floor && h.velocity.y <= 0.;
     h.center = out.position;
     let burst =
         retreat.is_some() || breeze.is_some() || dash || h.flip.is_some() || shove != Vec2::ZERO;
@@ -665,6 +689,7 @@ struct Motion {
     age: f32,
     span: f32,
     autoplay: Option<WalkPose>,
+    combat: Option<CombatPose>,
 }
 
 #[derive(Clone, Copy)]
@@ -706,7 +731,7 @@ impl Hero {
             );
             self.update_flip();
             self.buffered = self.buffered.saturating_sub(1);
-            integrate_motion(self, mobs, slide, time);
+            integrate_motion(self, mobs, slide, time, None);
             self.advance_swing_visual();
             crate::rain::step(self, &mut [], slide);
             crate::silk::predict(self, mobs, slide);
@@ -777,7 +802,29 @@ impl Hero {
             self.visual_offset = Vec3::ZERO;
         }
     }
-    pub(crate) fn show_autoplay(&mut self, visible: Vec3, yaw: f32, stride: f32, moving: bool) {
+    pub(crate) fn display_combat(&self) -> CombatPose {
+        self.presentation
+            .as_ref()
+            .and_then(|m| m.combat)
+            .unwrap_or_else(|| CombatPose::from_hero(self))
+    }
+    pub(crate) fn display_rain(&self) -> Option<RainPose> {
+        self.display_combat().rain
+    }
+    pub(crate) fn display_bow(&self) -> Option<BowPose> {
+        self.display_combat().bow
+    }
+    pub(crate) fn display_tick(&self) -> f64 {
+        self.display_combat().tick
+    }
+    pub(crate) fn show_autoplay(
+        &mut self,
+        visible: Vec3,
+        yaw: f32,
+        stride: f32,
+        moving: bool,
+        combat: CombatPose,
+    ) {
         // Unlike a remote peer, this Hero also drives local targeting and
         // navigation. Leave its simulation state, including previous, intact.
         self.visual_offset = Vec3::ZERO;
@@ -791,6 +838,7 @@ impl Hero {
                 stride,
                 moving,
             }),
+            combat: Some(combat),
         });
     }
     pub(crate) fn display_yaw(&self) -> f32 {
@@ -808,7 +856,12 @@ impl Hero {
             };
         }
     }
-    pub(crate) fn set_remote_feet(&mut self, visible: Vec3, moving_dir: Option<Vec2>) {
+    pub(crate) fn set_remote_feet(
+        &mut self,
+        visible: Vec3,
+        moving_dir: Option<Vec2>,
+        combat: Option<CombatPose>,
+    ) {
         self.visual_offset = Vec3::ZERO;
         self.presentation = Some(Motion {
             from: visible,
@@ -816,6 +869,7 @@ impl Hero {
             age: 0.,
             span: 0.05,
             autoplay: None,
+            combat,
         });
         // Keep Hero::running() and stride_at(alpha) aligned with the interpolated
         // timeline rather than the raw 20 Hz snapshot pair.
@@ -837,6 +891,7 @@ impl Hero {
                 age: 0.,
                 span: 0.05,
                 autoplay: None,
+                combat: None,
             });
         }
     }

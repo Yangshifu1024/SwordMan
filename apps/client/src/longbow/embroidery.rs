@@ -4,6 +4,7 @@ use super::*;
 use crate::enemy::Demon;
 use std::f32::consts::{PI, TAU};
 
+const SKIN: u32 = 0xf8bc87;
 const HAIR: u32 = 0x1d1d36;
 const PEARL: u32 = 0xe5dccb;
 const BLUE: u32 = 0x0d5263;
@@ -206,7 +207,7 @@ fn petals(s: &mut Stonework, center: Vec3, normal: Vec3, size: f32, n: usize, co
 
 mod tailoring;
 use tailoring::{costume, hairpin};
-pub(super) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
+pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
     let mut s = Stonework::default();
     let rig = Rig::sample(h);
     costume(&mut s, &rig, h, p, tassel);

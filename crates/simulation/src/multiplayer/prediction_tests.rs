@@ -104,6 +104,93 @@ fn submit_actions(app: &mut App, seq: u64, actions: Actions) {
 }
 
 #[test]
+fn saturated_transport_preserves_input_operation_and_refill_sequence() {
+    let (mut app, _) = client_app();
+    let bridge = app.world().resource::<Bridge>();
+    let snapshot = make_snapshot(
+        Hero::in_town(crate::town::SPAWN),
+        Visit::start(),
+        vec![],
+        false,
+        0,
+    );
+    bridge.inject(1, 3, 0, snapshot);
+    app.update();
+    let bridge = app.world().resource::<Bridge>();
+    bridge.take_pending();
+    for _ in 0..64 {
+        bridge.try_send(1, || Some(("queued".into(), ()))).unwrap();
+    }
+    let mut net = app.world_mut().resource_mut::<Network>();
+    let seq = net.sequence;
+    net.operations.push(Operation::Social(Social::Warp(12)));
+    net.restock(Order::Rest, 42);
+    submit_actions(
+        &mut app,
+        1,
+        Actions {
+            jump: true,
+            ..default()
+        },
+    );
+    app.update();
+    let net = app.world().resource::<Network>();
+    assert_eq!(net.sequence, seq);
+    assert!(net.waiting.is_none() && net.refill.is_some());
+    assert_eq!(net.operations.len(), 1);
+    assert_eq!(app.world().resource::<Bridge>().take_pending().len(), 64);
+    app.update();
+    let messages = app.world().resource::<Bridge>().take_pending();
+    assert_eq!(messages.len(), 3);
+    let requests: Vec<Request> = messages
+        .iter()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert!(matches!(&requests[0], Request::Intent(i) if i.jump && i.sequence == seq+1));
+    assert!(matches!(&requests[1], Request::Operation{ sequence, .. } if *sequence == seq+2));
+    let net = app.world().resource::<Network>();
+    assert_eq!(net.waiting, Some((seq + 3, 42)));
+    assert!(net.operations.is_empty() && net.refill.is_none());
+
+    // 容量只够发送前一项，后一项留在原连接，代次切换后不得重发。
+    let bridge = app.world().resource::<Bridge>();
+    for _ in 0..63 {
+        bridge.try_send(1, || Some(("queued".into(), ()))).unwrap();
+    }
+    app.world_mut()
+        .resource_mut::<Network>()
+        .operations
+        .extend([
+            Operation::Social(Social::Warp(13)),
+            Operation::Social(Social::Warp(14)),
+        ]);
+    app.update();
+    assert_eq!(app.world().resource::<Network>().operations.len(), 1);
+    submit_actions(
+        &mut app,
+        2,
+        Actions {
+            jump: true,
+            ..default()
+        },
+    );
+    app.update();
+    let bridge = app.world().resource::<Bridge>();
+    assert_eq!(bridge.take_pending().len(), 64);
+    let snapshot = make_snapshot(
+        Hero::in_town(crate::town::SPAWN),
+        Visit::start(),
+        vec![],
+        false,
+        0,
+    );
+    bridge.inject(2, 1, 0, snapshot);
+    app.update();
+    assert!(app.world().resource::<Bridge>().take_pending().is_empty());
+    assert!(app.world().resource::<Network>().operations.is_empty());
+}
+
+#[test]
 fn partial_ack_replays_movement_without_repeating_jump_at_120_hz() {
     use protocol::world::{Change, Command as WireCmd};
 
@@ -1257,4 +1344,73 @@ fn online_hunt_moves_and_hits_with_delayed_batched_snapshots() {
     // The aerial plunge travels at 20 m/s. Compare both axes against
     // the actual simulation, allowing at most the 15% catch-up rate.
     assert!(peak.cmple(server_peak * 1.15 + Vec2::splat(0.001)).all());
+}
+
+#[test]
+fn peer_umbrella_return_interpolates_smoothly_on_timeline() {
+    let hand_y = crate::movement::HALF_HEIGHT;
+    let peer_with_flight = |tick: u64, x: f32, flight: Option<(Vec3, u8)>| {
+        let mut h = Hero::in_town(vec2(x, 0.));
+        h.combat.tick = tick;
+        let rain: crate::rain::Rain = serde_json::from_value(serde_json::json!({
+            "action": null,
+            "flight": flight.map(|(pos, age)| serde_json::json!({
+                "start": 10,
+                "pos": [pos.x, pos.y, pos.z],
+                "age": age,
+                "extended": false,
+                "radius": 2.6,
+                "target": [pos.x, pos.y, pos.z],
+                "tier": 0,
+                "air": false
+            })),
+            "guard": 0,
+            "recast": 0,
+            "haste": 0,
+            "held": false,
+            "request": null,
+            "air_hits": 0,
+            "mist": null
+        }))
+        .unwrap();
+        h.combat.rain = Some(Box::new(rain));
+        h
+    };
+    let origin = Hero::in_town(Vec2::ZERO).feet(1.);
+    let mut tl = PeerTimeline::default();
+    let h0 = peer_with_flight(100, 0., Some((origin + vec3(1.8, hand_y, 0.), 94)));
+    let h1 = peer_with_flight(103, 0., Some((origin + vec3(0.6, hand_y, 0.), 97)));
+    let h2 = peer_with_flight(106, 0., None);
+    assert!(tl.push(300, h0.clone(), true, h0.feet(1.), 298.));
+    assert!(tl.push(303, h1, true, h0.feet(1.), 299.));
+    assert!(tl.push(306, h2, true, h0.feet(1.), 300.));
+
+    let mut out = Hero::default();
+    let mut prev_pos: Option<Vec3> = None;
+    let mut distinct_positions = 0usize;
+    for step in 0..=12 {
+        let rt = 300. + step as f64 * 0.5;
+        tl.sample_into(&mut out, rt, 1. / 120.);
+        let hand = out.display_feet(1.) + Vec3::Y * hand_y;
+        match out.display_rain().and_then(|r| r.flight) {
+            Some(f) => {
+                if let Some(prev) = prev_pos {
+                    let delta = f.pos.distance(prev);
+                    assert!(delta <= 0.25, "rt={rt} jump={delta:.4}");
+                    if delta > 0.01 {
+                        distinct_positions += 1;
+                    }
+                }
+                prev_pos = Some(f.pos);
+            }
+            None => {
+                if let Some(prev) = prev_pos.take() {
+                    let remain = prev.distance(hand);
+                    assert!(remain <= 0.25, "rt={rt} vanish_gap={remain:.4}");
+                }
+            }
+        }
+    }
+    assert!(distinct_positions >= 6, "expected smooth 120 Hz steps, got {distinct_positions}");
+    assert!(out.display_rain().unwrap().flight.is_none());
 }

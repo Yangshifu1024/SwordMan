@@ -102,7 +102,7 @@ impl InputQueue {
         }
         actions
     }
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.pending.clear();
         self.automatic.clear();
     }

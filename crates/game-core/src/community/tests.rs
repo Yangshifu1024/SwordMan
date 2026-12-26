@@ -76,3 +76,28 @@ fn deleting_a_character_clears_both_sides_before_name_reuse() {
     assert_eq!(d.roster(6, |_| false).contacts.len(), 1);
     assert!(d.members(6).is_none());
 }
+
+#[test]
+fn membership_index_survives_reload_and_all_removal_paths() {
+    let mut d = book();
+    d.act(1, Found, "青墨").unwrap();
+    d.act(2, Apply, "青墨").unwrap();
+    d.act(1, Approve, "侠2").unwrap();
+    let raw = serde_json::to_string(&d).unwrap();
+    assert!(!raw.contains("membership"));
+    let mut d: Directory = serde_json::from_str(&raw).unwrap();
+    assert_eq!(d.roster(2, |_| false).guild, "青墨");
+    d.act(2, Leave, "").unwrap();
+    assert!(d.members(2).is_none());
+    d.act(2, Apply, "青墨").unwrap();
+    d.act(1, Approve, "侠2").unwrap();
+    d.act(1, Expel, "侠2").unwrap();
+    assert!(d.members(2).is_none());
+    d.act(2, Found, "归云").unwrap();
+    d.act(3, Apply, "归云").unwrap();
+    d.act(2, Approve, "侠3").unwrap();
+    d.act(2, Disband, "归云").unwrap();
+    assert!(d.members(2).is_none() && d.members(3).is_none());
+    d.forget(1);
+    assert!(d.members(1).is_none());
+}

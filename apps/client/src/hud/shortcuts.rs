@@ -68,6 +68,8 @@ pub(super) struct Prompt;
 pub(super) struct Caption(Shortcut);
 #[derive(Component)]
 pub(super) struct Binding(Shortcut);
+#[derive(Component)]
+pub(super) struct CharacterIcon;
 
 pub(super) fn spawn(ui: &mut ChildSpawnerCommands, ink: &Ink, images: &mut Assets<Image>) {
     let text = |size, color| {
@@ -87,11 +89,14 @@ pub(super) fn spawn(ui: &mut ChildSpawnerCommands, ink: &Ink, images: &mut Asset
                 bar::shortcut_slot(),
             ))
             .with_children(|ui| {
-                ui.spawn((
+                let mut icon = ui.spawn((
                     bar::slot_icon(images.add(icons::shortcut(action)), 24),
                     FocusPolicy::Pass,
-                ))
-                .with_child((bar::icon_frame(), FocusPolicy::Pass));
+                ));
+                if action == Character {
+                    icon.insert(CharacterIcon);
+                }
+                icon.with_child((bar::icon_frame(), FocusPolicy::Pass));
                 ui.spawn((Caption(action), text(14., PAPER)));
                 ui.spawn((Binding(action), text(12., GOLD)));
             });

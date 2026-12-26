@@ -40,12 +40,16 @@ fn main() {
     #[cfg(debug_assertions)]
     match std::env::args().nth(1).as_deref() {
         Some("--umbrella-review") => {
-            return demon::gallery::umbrella::review(character::School::Umbrella);
+            return demon::gallery::umbrella::review();
         }
         Some("--embroiderer-review") => {
-            return demon::gallery::umbrella::review(character::School::Embroiderer);
+            return demon::gallery::embroidery::review();
         }
         _ => {}
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--archer-review") {
+        return demon::gallery::archer::review();
     }
     let connected = std::env::args().nth(1).as_deref() == Some("--online");
     let launched = web_time::Instant::now();

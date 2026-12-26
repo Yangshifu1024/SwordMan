@@ -1,0 +1,45 @@
+# Raincaller Parasol (听雨). Z up along shaft, origin at UmbrellaGrip.
+# Total closed length: pommel (-0.18) to finial (+1.18) = 1.36 m.
+# CanopyOpen hub sits at z = +1.06; RibEven/RibOdd gores hinge at (0,0,0) pointing down -Z (length 0.62 m).
+units("m")
+def ebony(m)    = m | mat("Ebony",    color=(0.10, 0.11, 0.16), roughness=0.58)
+def brass(m)    = m | mat("Brass",    color=(0.91, 0.66, 0.22), emissive=(0.14, 0.06, 0.01), roughness=0.42, metallic=0.40)
+def jade(m)     = m | mat("Jade",     color=(0.08, 0.48, 0.49), roughness=0.80)
+def deep(m)     = m | mat("DeepJade", color=(0.05, 0.28, 0.32), roughness=0.84)
+def paperA(m)   = m | mat("PaperA",   color=(0.92, 0.91, 0.87), roughness=0.88)
+def paperB(m)   = m | mat("PaperB",   color=(0.76, 0.87, 0.84), roughness=0.88)
+def inkwash(m)  = m | mat("InkWash",  color=(0.15, 0.26, 0.32), roughness=0.90)
+def mint(m)     = m | mat("Mint",     color=(0.39, 0.89, 0.74), roughness=0.72)
+
+# ---- Shaft & Mechanical Fittings (Umbrella node, origin at grip z = 0) ----
+Umbrella_shaft = ebony(cone(0.020, 0.015, 1.28, segs=10) | move(0, 0, 0.46))
+Umbrella_pommel = brass(cone(0.030, 0.023, 0.065, segs=10) | move(0, 0, -0.1475))
+Umbrella_pommelCap = brass(cone(0.016, 0.030, 0.022, segs=10) | move(0, 0, -0.169))
+Umbrella_gripWrap = jade(cyl(0.0235, 0.145, segs=10, at=(0, 0, 0.0)))
+Umbrella_guardLow = brass(cyl(0.030, 0.022, segs=10, at=(0, 0, -0.072)))
+Umbrella_guardHigh = brass(cyl(0.030, 0.022, segs=10, at=(0, 0, 0.072)))
+Umbrella_runner = brass(cone(0.034, 0.026, 0.062, segs=10) | move(0, 0, 0.60))
+Umbrella_runnerRing = mint(cyl(0.036, 0.016, segs=10, at=(0, 0, 0.585)))
+Umbrella_finialBase = brass(cone(0.044, 0.032, 0.045, segs=10) | move(0, 0, 1.095))
+Umbrella_finialMid = jade(cone(0.029, 0.022, 0.032, segs=10) | move(0, 0, 1.132))
+Umbrella_finialTip = brass(cone(0.022, 0.005, 0.034, segs=10) | move(0, 0, 1.163))
+
+# ---- Canopy Hub (CanopyOpen node at z = +1.06) ----
+CanopyOpen_hub = ebony(cone(0.072, 0.056, 0.052, segs=8) | move(0, 0, -0.002))
+CanopyOpen_hubRim = brass(cyl(0.076, 0.016, segs=8, at=(0, 0, 0.012)))
+
+# ---- Canonical Rib Gore Templates (hinged at (0,0,0), pointing along -Z length 0.62 m) ----
+# Width runs along Y (±0.245 m at rim); thickness runs along X (+X is outer top face when opened via +qz).
+def gore_plate(pts, t0, t1) = extrude2d(pts, t0, t1) | rot(0, 90, 0)
+
+RibEven_spar = brass(cyl(0.0085, 0.625, axis=z, segs=6, at=(-0.009, 0, -0.3125)))
+RibEven_tip = brass(cyl(0.013, 0.024, axis=z, segs=6, at=(-0.006, 0, -0.624)))
+RibEven_paper = paperA(gore_plate([(0.0, -0.010), (0.618, -0.246), (0.618, 0.246), (0.0, 0.010)], -0.005, 0.005))
+RibEven_border = jade(gore_plate([(0.515, -0.207), (0.620, -0.248), (0.620, 0.248), (0.515, 0.207)], -0.0065, 0.007))
+RibEven_ink = inkwash(gore_plate([(0.30, -0.112), (0.495, -0.188), (0.46, 0.02), (0.37, -0.02), (0.505, 0.145), (0.34, 0.110)], 0.0052, 0.0082))
+
+RibOdd_spar = ebony(cyl(0.0085, 0.625, axis=z, segs=6, at=(-0.009, 0, -0.3125)))
+RibOdd_tip = mint(cyl(0.013, 0.024, axis=z, segs=6, at=(-0.006, 0, -0.624)))
+RibOdd_paper = paperB(gore_plate([(0.0, -0.010), (0.618, -0.246), (0.618, 0.246), (0.0, 0.010)], -0.005, 0.005))
+RibOdd_border = ebony(gore_plate([(0.515, -0.207), (0.620, -0.248), (0.620, 0.248), (0.515, 0.207)], -0.0065, 0.007))
+RibOdd_ink = jade(gore_plate([(0.24, -0.088), (0.44, -0.155), (0.49, 0.175), (0.32, 0.110)], 0.0052, 0.0082))

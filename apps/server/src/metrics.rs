@@ -177,6 +177,7 @@ impl Step {
     }
     pub fn finish(
         self,
+        tick: u64,
         lines: &[(u16, [u64; 6])],
         db: Instant,
         publish: Instant,
@@ -243,15 +244,27 @@ impl Step {
         let step = w.ticks;
         let report = step.is_multiple_of(600).then(|| w.clone());
         drop(w);
-        if work > 1_000_000 / game_core::TICK_HZ as u64 || self.lag >= 50_000 && batch > 0 {
+        let slow = work > 1_000_000 / game_core::TICK_HZ as u64 || self.lag >= 50_000 && batch > 0;
+        if !slow && !crate::ack_trace::enabled() && report.is_none() {
+            return;
+        }
+        let [simulation, snapshot, ai, combat, movement, loot] =
+            std::array::from_fn(|i| lines.iter().map(|x| x.1[i]).sum::<u64>());
+        if crate::ack_trace::enabled() {
+            eprintln!(
+                "ack_work {tick} {} {work} {simulation} {snapshot} {ai} {combat} {movement} {loot} {write} {dispatch} {batch}",
+                self.lag
+            );
+        }
+        if slow {
             eprintln!(
                 "slow_step {}",
                 json!({
                     "step":step, "work_us":work, "lag_us":self.lag, "db_us":write,
                     "publish_us":dispatch, "cpu_us":usage.map(|x|x.0),
                     "queue_us":usage.map(|x|x.1), "batch":batch, "oldest_us":oldest,
-                    "simulation_us":lines.iter().map(|x|x.1[0]).sum::<u64>(),
-                    "snapshot_us":lines.iter().map(|x|x.1[1]).sum::<u64>(),
+                    "tick":tick, "simulation_us":simulation,"snapshot_us":snapshot,
+                    "ai_us":ai, "combat_us":combat, "movement_us":movement, "loot_us":loot,
                 })
             );
         }

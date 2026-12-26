@@ -123,6 +123,7 @@ pub(crate) struct Pilot {
     notice: &'static str,
     retreat: Option<&'static str>,
     route: Option<navigation::Route>,
+    replan_cooldown: u8,
     goal: Vec2,
     checkpoint: Vec2,
     blocked: u16,
@@ -153,6 +154,7 @@ impl From<History> for Pilot {
             notice: "尚未开启",
             retreat: None,
             route: None,
+            replan_cooldown: 0,
             goal: Vec2::ZERO,
             checkpoint: Vec2::ZERO,
             blocked: 0,
@@ -206,6 +208,7 @@ impl Pilot {
         self.notice = reason;
         self.camp = None;
         self.route = None;
+        self.replan_cooldown = 0;
         self.target = None;
         self.quarry = None;
     }
@@ -217,6 +220,7 @@ impl Pilot {
         }
         self.phase = phase;
         self.route = None;
+        self.replan_cooldown = 0;
         self.blocked = 0;
         self.target = None;
         self.quarry = None;

@@ -272,11 +272,18 @@ impl Customer<'_> {
     }
     fn commit_order(
         &mut self,
-        session: Option<&mut Session>,
+        mut session: Option<&mut Session>,
         arenas: &mut Arenas,
         ticket: &Ticket,
         auto: Option<crate::auto::History>,
     ) -> Result<Effect, String> {
+        // 周期存档成功后修订号可能已变化，必须在核对交易凭据前收取结果。
+        if let Some(s) = session.as_deref_mut()
+            && let Err(error) = s.finish_checkpoint()
+        {
+            s.error = Some(error.clone());
+            return Err(error);
+        }
         if let Some(error) = session.as_deref().and_then(|s| s.error.as_ref()) {
             return Err(error.clone());
         }

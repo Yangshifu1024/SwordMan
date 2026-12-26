@@ -2,6 +2,10 @@
 //! bars. These are the prewarmed meshes and poses, never simulated monsters.
 use super::*;
 #[cfg(debug_assertions)]
+pub(crate) mod archer;
+#[cfg(debug_assertions)]
+pub(crate) mod embroidery;
+#[cfg(debug_assertions)]
 pub(crate) mod umbrella;
 use crate::{
     enemy::Demon,

@@ -109,7 +109,7 @@ label{display:block;margin-top:18px;font-weight:500}label input{width:100%;margi
 const $=s=>document.querySelector(s), text=(s,v)=>$(s).textContent=v;
 const login=$('#login'),modal=$('#modal'),edit=$('#edit'),query=$('#query'),filter=$('#filter');
 const tabs=[...document.querySelectorAll('nav button')];
-let tab=0,page=0,data,target,timer;
+let tab=0,page=0,data,target,timer,searchTimer,request=0;
 const views=[
  ['封测账号','管理玩家登录权限与角色状态','搜索账号',['全部状态','已启用','已停用'],['账号','状态','角色数','创建日期 (UTC)','最近登录','操作']],
  ['角色名册','查看服务器保存的角色和控制状态','搜索角色或账号',['全部状态','在线','离线'],['名号','所属账号','栏位','等级','状态','存档版本','最近变更']],
@@ -118,7 +118,7 @@ const views=[
  ['性能监控','最近 600 次采样 · 每 3 秒刷新','搜索分线或指标',[],['指标','样本','P50','P95','P99']]
 ];
 function lock(){
- data=null;modal.close();$('#shell').hidden=true;$('#gate').hidden=false;login.reset();
+ request++;clearTimeout(searchTimer);data=null;modal.close();$('#shell').hidden=true;$('#gate').hidden=false;login.reset();
 }
 const apiBase='/api'+location.pathname.replace(/\/+$/,'')+'/';
 async function api(path,body){
@@ -133,22 +133,22 @@ function badge(label,cls=''){
 }
 const time=v=>v?new Date(v).toLocaleString('zh-CN',{hour12:false}):'尚未登录';
 function draw(){
- if(!data)return;
+ if(!data||data.tab!==tab)return;
  const {players,roles,events}=data;
  const [title,subtitle,hint,choices,cols]=views[tab];
  text('#title',title);text('#subtitle',subtitle);query.placeholder=hint;
- const counts=tab===3?data.totals:[players.length,roles.length,roles.filter(r=>r.online).length,players.filter(r=>!r.enabled).length];
+ const counts=tab===3?data.totals:data.counts;
  $('#stats').innerHTML=(tab===3?['行囊金币','托管角色','24 小时成交','24 小时大额']:['封测账号','角色总数','在线角色','已停用账号']).map((label,i)=>
   '<article><small>'+label+'</small><b>'+counts[i]+'</b><svg><use href="#'+['people','blade','live','ban'][i]+'"/></svg></article>').join('');
  const q=query.value.trim().toLowerCase(), f=filter.selectedIndex;
- const rows=[players,roles,events,data.ledger,data.performance][tab].filter(r=>
-   [r.username,r.name,r.operator,r.event,r.target].some(v=>v?.toLowerCase().includes(q)) &&
-   (f<=0||Boolean(tab===0?r.enabled:r.online)===(f===1)));
- const pages=Math.max(1,Math.ceil(rows.length/10));page=Math.min(page,pages-1);
+ const list=[players,roles,events,data.ledger,data.performance][tab];
+ const rows=tab<2?list:list.filter(r=>[r.name,r.operator,r.event,r.target].some(v=>v?.toLowerCase().includes(q)));
+ const total=tab<2?data.total:rows.length;
+ const pages=Math.max(1,Math.ceil(total/10));page=Math.min(page,pages-1);
  const head=$('thead'),body=$('tbody');head.replaceChildren();body.replaceChildren();
  const tr=head.insertRow();cols.forEach(c=>{const th=document.createElement('th');th.textContent=c;tr.append(th)});
  if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=cols.length;cell.className='empty';cell.textContent=q||f>0?'没有匹配的记录':['还没有封测账号，点击「发放账号」开始。','玩家创建角色后会显示在此处。','暂无操作记录','暂无经济流水','等待玩家进入游戏'][tab]}
- for(const r of rows.slice(page*10,page*10+10)){
+ for(const r of tab<2?rows:rows.slice(page*10,page*10+10)){
    const row=body.insertRow();
    let cells;
    if(tab===0){
@@ -160,26 +160,34 @@ function draw(){
    else cells=[time(r.at),r.operator,r.event,r.target];
    cells.forEach(value=>row.insertCell().append(value));
  }
- text('#total','共 '+rows.length+' 条');text('#page',(page+1)+' / '+pages);
+ text('#total','共 '+total+' 条');text('#page',(page+1)+' / '+pages);
  $('#prev').disabled=!page;$('#next').disabled=page+1>=pages;
 }
 function select(i){
- tab=i;page=0;query.value='';filter.hidden=i>=2;
+ request++;clearTimeout(searchTimer);tab=i;page=0;query.value='';filter.hidden=i>=2;
  filter.replaceChildren(...views[i][3].map(s=>new Option(s)));
- tabs.forEach((b,j)=>b.setAttribute('aria-current',i===j));draw();
+ tabs.forEach((b,j)=>b.setAttribute('aria-current',i===j));
+ $('thead').replaceChildren();$('tbody').replaceChildren();text('#title',views[i][0]);text('#subtitle',views[i][1]);
+ $('#prev').disabled=$('#next').disabled=true;
 }
 async function refresh(initial=false){
- text('#fail','');
- try{data=await api('overview');text('#operator',data.username);$('#gate').hidden=true;$('#shell').hidden=false;draw()}
- catch(e){if(initial===true&&e.message==="请重新登录")return;text($('#gate').hidden?'#fail':'#login .error',e.message)}
+ text('#fail','');clearTimeout(searchTimer);
+ const id=++request;
+ const params=new URLSearchParams(tab<2?{tab,page,q:query.value.trim(),filter:filter.selectedIndex}:{tab});
+ try{
+   const result=await api('overview?'+params);
+   if(id!==request)return;
+   data={...result,tab};page=result.page??page;
+   text('#operator',data.username);$('#gate').hidden=true;$('#shell').hidden=false;draw()
+ }catch(e){if(id!==request||(initial===true&&e.message==="请重新登录"))return;text($('#gate').hidden?'#fail':'#login .error',e.message)}
 }
 let polling=false;
 setInterval(async()=>{
- if(!data||tab!==4||document.hidden||polling)return;
+ if(!data||data.tab!==4||tab!==4||document.hidden||polling)return;
  polling=true;
  try{
    const samples=await api('performance');
-   if(data && tab===4){data.performance=samples;draw();text('#fail','')}
+   if(data?.tab===4 && tab===4){data.performance=samples;draw();text('#fail','')}
  }catch(e){text('#fail',e.message)}finally{polling=false}
 },3000);
 login.onsubmit=async e=>{
@@ -204,8 +212,15 @@ edit.onsubmit=async e=>{
  }catch(err){text('#edit .error',err.message)}finally{btn.disabled=false}
 };
 modal.onclose=()=>edit.reset();$('#cancel').onclick=()=>modal.close();$('#add').onclick=()=>open(null);
-tabs.forEach((btn,i)=>btn.onclick=()=>select(i));
-query.oninput=filter.onchange=()=>{page=0;draw()};$('#prev').onclick=()=>{page--;draw()};$('#next').onclick=()=>{page++;draw()};
+tabs.forEach((btn,i)=>btn.onclick=()=>{select(i);refresh()});
+function showPage(){if(tab<2)refresh();else draw()}
+query.oninput=()=>{
+ page=0;
+ if(tab>=2){draw();return}
+ request++;clearTimeout(searchTimer);searchTimer=setTimeout(refresh,180);
+};
+filter.onchange=()=>{page=0;showPage()};
+$('#prev').onclick=()=>{page=Math.max(0,page-1);showPage()};$('#next').onclick=()=>{page++;showPage()};
 $('#refresh').onclick=refresh;$('#logout').onclick=async()=>{try{await api('logout',{});lock()}catch(e){text('#fail',e.message)}};
 select(0);refresh(true);
 </script>

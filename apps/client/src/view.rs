@@ -18,6 +18,75 @@ use bevy::{
 use std::{f32::consts::FRAC_PI_2, path::Path};
 
 pub(crate) const MODEL: &str = crate::character::School::Swordsman.definition().model;
+pub(crate) const RAINCALLER_MODEL: &str = crate::character::School::Umbrella.definition().model;
+pub(crate) const MOONCHASER_MODEL: &str = crate::character::School::Archer.definition().model;
+
+const RAIN_CLIPS: [&str; 19] = [
+    "Idle",
+    "IdleBare",
+    "Run",
+    "RunBare",
+    "Jump",
+    "Jump",
+    "Land",
+    "Flip",
+    "Recall",
+    "Glide",
+    "GlideCast",
+    "Ink1",
+    "Ink2",
+    "Ink3",
+    "Finger1",
+    "Finger2",
+    "Finger3",
+    "Throw",
+    "Slide",
+];
+
+const ARCHER_CLIPS: [&str; 17] = [
+    "Idle",
+    "Run",
+    "Jump",
+    "Jump",
+    "Land",
+    "Flip",
+    "Recall",
+    "Volley1",
+    "Volley2",
+    "Volley3",
+    "PierceDraw",
+    "PierceHold",
+    "PierceRelease",
+    "Retreat",
+    "AirVolley",
+    "AirPierce",
+    "AirRetreat",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum AvatarKind {
+    Kestrel,
+    Raincaller,
+    Moonchaser,
+}
+
+impl AvatarKind {
+    pub(crate) fn for_school(school: crate::character::School) -> Self {
+        match school {
+            crate::character::School::Umbrella => Self::Raincaller,
+            crate::character::School::Archer => Self::Moonchaser,
+            _ => Self::Kestrel,
+        }
+    }
+
+    pub(crate) fn model(self) -> &'static str {
+        match self {
+            Self::Kestrel => MODEL,
+            Self::Raincaller => RAINCALLER_MODEL,
+            Self::Moonchaser => MOONCHASER_MODEL,
+        }
+    }
+}
 
 /// Gameplay and startup systems must ignore offscreen views and their lights.
 #[derive(Component)]
@@ -80,13 +149,22 @@ impl CameraMode {
 pub struct Presentation;
 impl Plugin for Presentation {
     fn build(&self, app: &mut App) {
-        app.world()
-            .resource::<EmbeddedAssetRegistry>()
-            .insert_asset(
-                "assets/kestrel.glb".into(),
-                Path::new("swordman/kestrel.glb"),
-                &include_bytes!("../../../assets/kestrel.glb")[..],
-            );
+        let registry = app.world().resource::<EmbeddedAssetRegistry>();
+        registry.insert_asset(
+            "assets/kestrel.glb".into(),
+            Path::new("swordman/kestrel.glb"),
+            &include_bytes!("../../../assets/kestrel.glb")[..],
+        );
+        registry.insert_asset(
+            "assets/raincaller.glb".into(),
+            Path::new("swordman/raincaller.glb"),
+            &include_bytes!("../../../assets/raincaller.glb")[..],
+        );
+        registry.insert_asset(
+            "assets/moonchaser.glb".into(),
+            Path::new("swordman/moonchaser.glb"),
+            &include_bytes!("../../../assets/moonchaser.glb")[..],
+        );
         app.init_resource::<SharedGraph>()
             .insert_resource(GlobalAmbientLight {
                 brightness: 670.,
@@ -94,20 +172,67 @@ impl Plugin for Presentation {
                 ..default()
             })
             .add_systems(Startup, setup)
-            .add_systems(Update, (pose, follow, markers));
+            .add_systems(
+                Update,
+                (
+                    sync_avatar,
+                    pose,
+                    toggle_umbrella_hand,
+                    sync_archer_parts,
+                    follow,
+                    markers,
+                )
+                    .chain(),
+            );
     }
 }
 
 #[derive(Component)]
-pub(crate) struct Kestrel(Handle<Gltf>);
+pub(crate) struct Kestrel {
+    kind: AvatarKind,
+}
+
+#[derive(Component)]
+pub(crate) struct AvatarScene {
+    owner: Entity,
+    handle: Handle<Gltf>,
+    kind: AvatarKind,
+}
 
 #[derive(Component)]
 pub(crate) struct Rig {
     owner: Entity,
+    kind: AvatarKind,
     layers: [Layer; 2],
 }
+
+#[derive(Component)]
+struct UmbrellaHeld {
+    owner: Entity,
+}
+
+#[derive(Component)]
+struct UmbrellaSeal {
+    owner: Entity,
+}
+
+#[derive(Component)]
+struct ArcherArrow {
+    owner: Entity,
+}
+
+#[derive(Component)]
+struct ArcherPitch {
+    owner: Entity,
+    angle: f32,
+}
+
 #[derive(Resource, Default)]
-struct SharedGraph(Option<(Handle<AnimationGraph>, [Layer; 2])>);
+struct SharedGraph {
+    kestrel: Option<(Handle<AnimationGraph>, [Layer; 2])>,
+    raincaller: Option<(Handle<AnimationGraph>, [Layer; 2])>,
+    moonchaser: Option<(Handle<AnimationGraph>, [Layer; 2])>,
+}
 #[derive(Clone)]
 struct Layer {
     clips: std::sync::Arc<[AnimationNodeIndex]>,
@@ -122,24 +247,43 @@ enum Marker {
     AirStep,
 }
 
+fn spawn_avatar_scene(cmd: &mut Commands, assets: &AssetServer, owner: Entity, kind: AvatarKind) {
+    let model = kind.model();
+    cmd.spawn((
+        AvatarScene {
+            owner,
+            handle: assets.load(model),
+            kind,
+        },
+        ChildOf(owner),
+        Transform::default(),
+        Visibility::Inherited,
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(model))),
+    ))
+    .observe(bind);
+}
+
 pub(crate) fn remote(
     cmd: &mut Commands,
     assets: &AssetServer,
     other: crate::multiplayer::Other,
 ) -> Entity {
-    cmd.spawn((
-        Kestrel(assets.load(MODEL)),
-        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
-        Transform::from_translation(other.hero.display_feet(1.)),
-        other,
-    ))
-    .observe(bind)
-    .id()
+    let kind = AvatarKind::for_school(other.progress.school);
+    let root = cmd
+        .spawn((
+            Kestrel { kind },
+            Transform::from_translation(other.hero.display_feet(1.)),
+            other,
+        ))
+        .id();
+    spawn_avatar_scene(cmd, assets, root, kind);
+    root
 }
 
 fn setup(
     mut cmd: Commands,
     assets: Res<AssetServer>,
+    progress: Single<&crate::progression::Progress, With<LocalPlayer>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -180,12 +324,9 @@ fn setup(
         .build(),
         Transform::from_xyz(-5., 9., 4.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    cmd.spawn((
-        Kestrel(assets.load(MODEL)),
-        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
-        Transform::default(),
-    ))
-    .observe(bind);
+    let kind = AvatarKind::for_school(progress.school);
+    let root = cmd.spawn((Kestrel { kind }, Transform::default())).id();
+    spawn_avatar_scene(&mut cmd, &assets, root, kind);
 
     for (kind, mesh, color) in [
         (
@@ -219,54 +360,129 @@ fn setup(
     }
 }
 
+fn sync_avatar(
+    mut cmd: Commands,
+    progress: Single<&crate::progression::Progress, With<LocalPlayer>>,
+    assets: Res<AssetServer>,
+    children: Query<&Children>,
+    scenes: Query<(), With<AvatarScene>>,
+    mut roots: Query<(Entity, &mut Kestrel, Option<&crate::multiplayer::Other>)>,
+) {
+    for (entity, mut root, other) in &mut roots {
+        let school = other.map_or(progress.school, |o| o.progress.school);
+        let desired = AvatarKind::for_school(school);
+        if root.kind == desired {
+            continue;
+        }
+        if let Ok(list) = children.get(entity) {
+            for child in list.iter() {
+                if scenes.contains(child) {
+                    cmd.entity(child).despawn();
+                }
+            }
+        }
+        root.kind = desired;
+        spawn_avatar_scene(&mut cmd, &assets, entity, desired);
+    }
+}
+
+type BindTargets<'w, 's> = (
+    Query<'w, 's, (), With<AnimationPlayer>>,
+    Query<'w, 's, (&'static Name, Option<&'static AnimationTargetId>)>,
+);
+
 fn bind(
     event: On<WorldInstanceReady>,
     mut cmd: Commands,
     children: Query<&Children>,
-    roots: Query<(&Kestrel, Option<&crate::multiplayer::Other>)>,
+    (scenes, others): (
+        Query<&AvatarScene>,
+        Query<(), With<crate::multiplayer::Other>>,
+    ),
     (gltfs, mut graphs, mut cache): (
         Res<Assets<Gltf>>,
         ResMut<Assets<AnimationGraph>>,
         ResMut<SharedGraph>,
     ),
-    players: Query<(), With<AnimationPlayer>>,
-    joints: Query<(&Name, Option<&AnimationTargetId>)>,
+    (players, joints): BindTargets,
 ) {
-    let (root, other) = roots.get(event.entity).unwrap();
-    let model = gltfs.get(&root.0).unwrap();
+    let Ok(scene) = scenes.get(event.entity) else {
+        return;
+    };
+    let Some(model) = gltfs.get(&scene.handle) else {
+        return;
+    };
+    let is_remote = others.contains(scene.owner);
+    let slot = match scene.kind {
+        AvatarKind::Kestrel => &mut cache.kestrel,
+        AvatarKind::Raincaller => &mut cache.raincaller,
+        AvatarKind::Moonchaser => &mut cache.moonchaser,
+    };
+    let need_graph = slot.is_none();
     let mut graph = AnimationGraph::new();
+    let grip_name = match scene.kind {
+        AvatarKind::Kestrel => crate::character::School::Swordsman.definition().mount.grip,
+        AvatarKind::Raincaller => crate::character::School::Umbrella.definition().mount.grip,
+        AvatarKind::Moonchaser => crate::character::School::Archer.definition().mount.grip,
+    };
     for id in children.iter_descendants(event.entity) {
         let Ok((name, joint)) = joints.get(id) else {
             continue;
         };
-        crate::outfit::bind(&mut cmd, id, name.as_str());
-        if other.is_none()
-            && name.as_str() == crate::character::School::Swordsman.definition().mount.grip
-        {
+        let label = name.as_str();
+        match scene.kind {
+            AvatarKind::Kestrel => crate::outfit::bind(&mut cmd, id, label),
+            AvatarKind::Raincaller => {
+                crate::outfit::bind_umbrella(&mut cmd, id, label);
+                if matches!(label, "Umbrella" | "HandR_grip") {
+                    cmd.entity(id).insert(UmbrellaHeld { owner: scene.owner });
+                } else if label == "HandR_seal" {
+                    cmd.entity(id)
+                        .insert((UmbrellaSeal { owner: scene.owner }, Visibility::Hidden));
+                }
+            }
+            AvatarKind::Moonchaser => {
+                crate::outfit::bind_archer(&mut cmd, id, label);
+                if label == "NockArrow" {
+                    cmd.entity(id)
+                        .insert((ArcherArrow { owner: scene.owner }, Visibility::Hidden));
+                } else if label == "PitchRoot" {
+                    cmd.entity(id).insert(ArcherPitch {
+                        owner: scene.owner,
+                        angle: 0.,
+                    });
+                }
+            }
+        }
+        if !is_remote && label == grip_name {
             cmd.entity(id).insert(crate::feedback::Grip);
         }
-        if cache.0.is_none()
-            && let Some(joint) = joint
-        {
+        if need_graph && let Some(joint) = joint {
             let legs = ["Thigh", "Shin", "Foot"]
                 .iter()
-                .any(|p| name.starts_with(p));
+                .any(|p| label.starts_with(p));
             graph.add_target_to_mask_group(*joint, if legs { 0 } else { 1 });
         }
     }
     // Run the legs independently while the arms swing. The two jump samples
     // let the second takeoff blend from any point of the first jump.
-    let (handle, layers) = cache
-        .0
+    let (handle, layers) = slot
         .get_or_insert_with(|| {
-            let layers = [1, 2].map(|mask| {
-                let clips: Vec<_> = ["Idle", "Run", "Jump", "Jump", "Land"]
+            let clip_names: Vec<&str> = match scene.kind {
+                AvatarKind::Kestrel => ["Idle", "Run", "Jump", "Jump", "Land"]
                     .into_iter()
                     .chain(Strike::ALL.map(|k| k.data().clip))
                     .chain(["Flip"])
+                    .collect(),
+                AvatarKind::Raincaller => RAIN_CLIPS.into_iter().collect(),
+                AvatarKind::Moonchaser => ARCHER_CLIPS.into_iter().collect(),
+            };
+            let layers = [1, 2].map(|mask| {
+                let clips: Vec<_> = clip_names
+                    .iter()
                     .map(|name| {
                         graph.add_clip_with_mask(
-                            model.named_animations[name].clone(),
+                            model.named_animations[*name].clone(),
                             mask,
                             1.,
                             graph.root,
@@ -287,14 +503,257 @@ fn bind(
     let player = children
         .iter_descendants(event.entity)
         .find(|&id| players.contains(id))
-        .expect("Kestrel animation root");
+        .expect("character animation root");
     cmd.entity(player).insert((
         AnimationGraphHandle(handle),
         Rig {
             layers,
-            owner: event.entity,
+            kind: scene.kind,
+            owner: scene.owner,
         },
     ));
+}
+
+fn toggle_umbrella_hand(
+    hero: Single<&Hero, With<LocalPlayer>>,
+    models: Query<Option<&crate::multiplayer::Other>, With<Kestrel>>,
+    mut held: Query<(&UmbrellaHeld, &mut Visibility), Without<UmbrellaSeal>>,
+    mut seal: Query<(&UmbrellaSeal, &mut Visibility), Without<UmbrellaHeld>>,
+) {
+    let is_away = |owner| {
+        let Ok(remote) = models.get(owner) else {
+            return false;
+        };
+        let h = remote.map_or(*hero, |o| &o.hero);
+        h.display_rain().is_some_and(|r| r.flight.is_some())
+    };
+    for (item, mut vis) in &mut held {
+        vis.set_if_neq(if is_away(item.owner) {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+    for (item, mut vis) in &mut seal {
+        vis.set_if_neq(if is_away(item.owner) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
+fn sync_archer_parts(
+    time: Res<Time>,
+    hero: Single<&Hero, With<LocalPlayer>>,
+    models: Query<Option<&crate::multiplayer::Other>, With<Kestrel>>,
+    mut arrows: Query<(&ArcherArrow, &mut Visibility)>,
+    mut pitches: Query<(&mut ArcherPitch, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    let bow_of = |owner| {
+        let Ok(remote) = models.get(owner) else {
+            return None;
+        };
+        remote.map_or(*hero, |o| &o.hero).display_bow()
+    };
+    for (item, mut vis) in &mut arrows {
+        let show = bow_of(item.owner)
+            .and_then(|b| b.draw)
+            .is_some_and(|d| !d.fired);
+        vis.set_if_neq(if show {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+    let blend = 1. - (-dt * 18.).exp();
+    for (mut pitch, mut tr) in &mut pitches {
+        let target = bow_of(pitch.owner)
+            .filter(|b| b.draw.is_some())
+            .map_or(0., |b| b.direction.y.clamp(-0.72, 0.72).asin() * 0.65);
+        pitch.angle += (target - pitch.angle) * blend;
+        if pitch.angle.abs() < 1e-4 && target == 0. {
+            pitch.angle = 0.;
+        }
+        tr.rotation = Quat::from_rotation_z(pitch.angle);
+    }
+}
+
+fn pose_moonchaser(
+    hero: &Hero,
+    time: &Time,
+    alpha: f32,
+    flip: Option<f32>,
+    rig: &mut Rig,
+    player: &mut AnimationPlayer,
+) {
+    let bow = hero.display_bow();
+    let draw = bow.and_then(|b| b.draw);
+    let tick = hero.display_tick();
+    let (base_clip, base_frame) = if hero.recall.ticks > 0 {
+        (6, ((hero.recall.ticks - 1) as f32) % 48.)
+    } else if let Some(frame) = flip {
+        (5, frame.clamp(0., 24.))
+    } else if !hero.grounded {
+        let index = if hero.jumps() <= 1 { 3 } else { 2 };
+        (
+            index,
+            ((JUMP_SPEED - hero.vertical_speed()) * 2.).clamp(0., 36.),
+        )
+    } else if hero.landing > 0 {
+        (4, (7 - hero.landing) as f32)
+    } else if hero.running() {
+        (1, (hero.stride_at(alpha) * 60. / 5.) % 28.)
+    } else {
+        (0, (time.elapsed_secs() * 60.) % 144.)
+    };
+    let action_pose = draw.map(|d| {
+        let age = d.age(tick);
+        let dur = f32::from(d.duration).max(1.);
+        match d.kind.slot() {
+            0 => {
+                if !hero.grounded {
+                    (14, (age * 20. / dur).clamp(0., 20.), true)
+                } else {
+                    let seg = (d.segment as usize).min(2);
+                    (7 + seg, (age * 20. / dur).clamp(0., 20.), !hero.running())
+                }
+            }
+            1 => {
+                if d.fired {
+                    let rel = bow
+                        .map_or(0., |b| (tick - b.last_shot as f64).max(0.) as f32)
+                        .clamp(0., 14.);
+                    (12, rel, hero.grounded && !hero.running())
+                } else if d.full {
+                    (
+                        11,
+                        (time.elapsed_secs() * 60.) % 24.,
+                        hero.grounded && !hero.running(),
+                    )
+                } else {
+                    let full = f32::from(d.full_at()).max(1.);
+                    if !hero.grounded {
+                        (15, (age * 36. / full).clamp(0., 36.), true)
+                    } else {
+                        (10, (age * 36. / full).clamp(0., 36.), !hero.running())
+                    }
+                }
+            }
+            _ => {
+                let clip = if hero.grounded { 13 } else { 16 };
+                (clip, (age * 24. / dur).clamp(0., 24.), true)
+            }
+        }
+    });
+    for (idx, layer) in rig.layers.iter_mut().enumerate() {
+        let (clip, frame) = match action_pose {
+            Some((c, f, full_body)) if idx == 0 || full_body => (c, f),
+            _ => (base_clip, base_frame),
+        };
+        let blend = if hero.combat.stop > 0 {
+            1.
+        } else {
+            1. - (-time.delta_secs() * if clip >= 4 { 65. } else { 26. }).exp()
+        };
+        apply_layer(layer, player, clip, frame, blend);
+    }
+}
+
+fn pose_raincaller(
+    hero: &Hero,
+    time: &Time,
+    alpha: f32,
+    flip: Option<f32>,
+    rig: &mut Rig,
+    player: &mut AnimationPlayer,
+) {
+    let rain = hero.display_rain();
+    let away = rain.is_some_and(|r| r.flight.is_some());
+    let glide = rain.is_some_and(|r| r.glide);
+    let act = rain.and_then(|r| r.action);
+    let (base_clip, base_frame) = if hero.recall.ticks > 0 {
+        (8, ((hero.recall.ticks - 1) as f32) % 48.)
+    } else if let Some(frame) = flip {
+        (7, frame.clamp(0., 24.))
+    } else if glide {
+        (9, (time.elapsed_secs() * 60.) % 48.)
+    } else if !hero.grounded {
+        let index = if hero.jumps() <= 1 { 5 } else { 4 };
+        (
+            index,
+            ((JUMP_SPEED - hero.vertical_speed()) * 2.).clamp(0., 36.),
+        )
+    } else if hero.landing > 0 {
+        (6, (7 - hero.landing) as f32)
+    } else if hero.running() {
+        (
+            if away { 3 } else { 2 },
+            (hero.stride_at(alpha) * 60. / 5.) % 28.,
+        )
+    } else {
+        (if away { 1 } else { 0 }, (time.elapsed_secs() * 60.) % 144.)
+    };
+    let action_pose = act.map(|a| {
+        let norm = (a.age / f32::from(a.duration).max(1.)).clamp(0., 1.);
+        match a.slot {
+            2 => (18, norm * 22., true),
+            1 => (17, norm * 24., hero.grounded && !hero.running()),
+            _ if glide => (10, norm * 18., false),
+            _ => {
+                let idx = a.index.min(2) as usize;
+                let base = if away { 14 } else { 11 };
+                let len = [13., 14., 18.][idx];
+                (base + idx, norm * len, hero.grounded && !hero.running())
+            }
+        }
+    });
+    for (idx, layer) in rig.layers.iter_mut().enumerate() {
+        let (clip, frame) = match action_pose {
+            Some((c, f, full_body)) if idx == 0 || full_body => (c, f),
+            _ => (base_clip, base_frame),
+        };
+        let blend = if hero.combat.stop > 0 {
+            1.
+        } else {
+            1. - (-time.delta_secs() * if clip >= 6 { 65. } else { 26. }).exp()
+        };
+        apply_layer(layer, player, clip, frame, blend);
+    }
+}
+
+fn apply_layer(
+    layer: &mut Layer,
+    player: &mut AnimationPlayer,
+    clip: usize,
+    frame: f32,
+    blend: f32,
+) {
+    let previous = std::mem::replace(&mut layer.current, clip);
+    let Layer { clips, weights, .. } = layer;
+    for (i, (&node, weight)) in clips.iter().zip(weights.iter_mut()).enumerate() {
+        // Inactive clips have already been stopped. Keep the exact
+        // residual weight for the next transition but avoid redundant
+        // AnimationPlayer hash table removals.
+        if i != clip && i != previous && *weight == 0. {
+            continue;
+        }
+        let was_active = i == previous || *weight > 0.001;
+        *weight *= 1. - blend;
+        if i == clip {
+            *weight += blend;
+            player
+                .play(node)
+                .pause()
+                .set_seek_time(frame / 60.)
+                .set_weight(*weight);
+        } else if *weight > 0.001 {
+            player.play(node).pause().set_weight(*weight);
+        } else if was_active {
+            player.stop(node);
+        }
+    }
 }
 
 pub(crate) fn pose(
@@ -329,8 +788,14 @@ pub(crate) fn pose(
         let dir = hero.combat.face;
         let yaw = if let Some(a) = hero.combat.silk.as_ref().and_then(|s| s.action) {
             (-a.dir.y).atan2(a.dir.x)
-        } else if let Some(a) = hero.combat.rain.as_ref().and_then(|r| r.action) {
+        } else if let Some(a) = hero.display_rain().and_then(|r| r.action) {
             (-a.dir.y).atan2(a.dir.x)
+        } else if let Some(b) = hero.display_bow()
+            && b.draw.is_some()
+            && b.direction.xz().length_squared() > 1e-4
+        {
+            let xz = b.direction.xz();
+            (-xz.y).atan2(xz.x)
         } else if attack.is_some() {
             (-dir.y).atan2(dir.x)
         } else {
@@ -340,7 +805,7 @@ pub(crate) fn pose(
         if hero.combat.life == 0 {
             next.rotation *= Quat::from_rotation_z(-1.32);
         } else if let Some(frame) = flip {
-            // Rotate the entire rig (including both hands and the equipped sword)
+            // Rotate the entire rig (including both hands and the equipped weapon)
             // about the capsule centre. Local +X is forward, +Y is up.
             let t = frame / f32::from(FLIP_TICKS);
             let turn = -std::f32::consts::TAU * t * t * (3. - 2. * t);
@@ -352,6 +817,14 @@ pub(crate) fn pose(
         }
 
         model.set_if_neq(next);
+        if rig.kind == AvatarKind::Raincaller {
+            pose_raincaller(hero, &time, alpha, flip, &mut rig, &mut player);
+            continue;
+        }
+        if rig.kind == AvatarKind::Moonchaser {
+            pose_moonchaser(hero, &time, alpha, flip, &mut rig, &mut player);
+            continue;
+        }
         let (clip, frame) = if hero.recall.ticks > 0 {
             // Retain the two-handed guard from the rising sword's preparation.
             // Ease into the pose, breathe, then raise the head on the final beat.
@@ -405,30 +878,7 @@ pub(crate) fn pose(
             } else {
                 1. - (-time.delta_secs() * if clip >= 4 { 65. } else { 26. }).exp()
             };
-            let previous = std::mem::replace(&mut layer.current, clip);
-            let Layer { clips, weights, .. } = layer;
-            for (i, (&node, weight)) in clips.iter().zip(weights.iter_mut()).enumerate() {
-                // Inactive clips have already been stopped. Keep the exact
-                // residual weight for the next transition but avoid redundant
-                // AnimationPlayer hash table removals.
-                if i != clip && i != previous && *weight == 0. {
-                    continue;
-                }
-                let was_active = i == previous || *weight > 0.001;
-                *weight *= 1. - blend;
-                if i == clip {
-                    *weight += blend;
-                    player
-                        .play(node)
-                        .pause()
-                        .set_seek_time(frame / 60.)
-                        .set_weight(*weight);
-                } else if *weight > 0.001 {
-                    player.play(node).pause().set_weight(*weight);
-                } else if was_active {
-                    player.stop(node);
-                }
-            }
+            apply_layer(layer, &mut player, clip, frame, blend);
         }
     }
 }

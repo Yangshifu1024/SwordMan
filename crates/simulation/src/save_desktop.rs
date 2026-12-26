@@ -121,6 +121,30 @@ type CheckpointPlayer<'a> = (
     &'a mut crate::auto::Pilot,
 );
 
+impl Session {
+    // 普通周期保存至多有一笔在途。仅成功后才更新会话修订号与基线。
+    fn save_periodic(&mut self, next: Profile) -> Result<(), String> {
+        let Some(store) = self.store.clone() else {
+            return self.write(next);
+        };
+        if self.pending.is_some() || next.id != self.data.id || next.school != self.data.school {
+            return Err("角色或存档已变更，请重新确认".into());
+        }
+        next.validate()?;
+        let revision = self.revision;
+        self.pending = Some(
+            std::thread::Builder::new()
+                .name("checkpoint".into())
+                .spawn(move || {
+                    let committed = store.commit(next.id, revision, &next)?;
+                    Ok((committed, next))
+                })
+                .map_err(|e| format!("无法启动存档线程（{e}）"))?,
+        );
+        Ok(())
+    }
+}
+
 fn checkpoint(
     mut session: ResMut<Session>,
     mut panels: ResMut<Panels>,
@@ -139,23 +163,35 @@ fn checkpoint(
     }
     let (c, h, v, p, bag, q, mut pilot) = actor.into_inner();
     let now = time.elapsed_secs_f64();
-    let due = now - *last >= 3. || !exit.is_empty();
+    let exiting = !exit.is_empty();
+    let due = now - *last >= 3. || exiting;
+    if let Some(job) = &session.pending {
+        if !exiting && !job.is_finished() {
+            return;
+        }
+        if let Err(err) = session.finish_checkpoint() {
+            panels.notify(err.clone());
+            session.error = Some(err);
+            if let (Some(q), Some(h)) = (queue.as_deref_mut(), halt.as_deref_mut()) {
+                pilot.save_failed(q, h);
+            }
+            *last = now;
+            return;
+        }
+    }
     let city_changed = !matches!(
         v.scene,
         crate::scene::Scene::Court(_) | crate::scene::Scene::Trial(..)
     ) && v.scene.home() != session.data.city;
-    if !due
-        && !city_changed
-        && (session.error.is_some()
-            || (c.inn == session.data.inn
-                && travel
-                    .as_ref()
-                    .is_none_or(|t| t.discovery == session.data.discovery)
-                && p == &session.data.progress
-                && q == &session.data.quests
-                && bag.gold == session.data.bag.gold
-                && bag.slots == session.data.bag.slots))
-    {
+    let changed = c.inn != session.data.inn
+        || travel
+            .as_ref()
+            .is_some_and(|t| t.discovery != session.data.discovery)
+        || p != &session.data.progress
+        || q != &session.data.quests
+        || bag.gold != session.data.bag.gold
+        || bag.slots != session.data.bag.slots;
+    if !due && !city_changed && (session.error.is_some() || !changed) {
         return;
     }
     *last = now;
@@ -197,7 +233,12 @@ fn checkpoint(
     if next == session.data {
         return;
     }
-    if let Err(err) = session.write(next) {
+    let result = if exiting || city_changed || changed || session.error.is_some() {
+        session.write(next)
+    } else {
+        session.save_periodic(next)
+    };
+    if let Err(err) = result {
         panels.notify(err.clone());
         session.error = Some(err);
         if let (Some(q), Some(h)) = (queue.as_deref_mut(), halt.as_deref_mut()) {

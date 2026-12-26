@@ -1,0 +1,37 @@
+name: Rerun unstarted CI jobs
+
+on:
+  workflow_run:
+    workflows: [Build SwordMan client, Warm release cache]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+  pull-requests: read
+
+concurrency:
+  group: rerun-unstarted-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Retry runner acquisition timeouts
+    # Never run PR code or trigger reruns for fork workflow runs with write scope.
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.run_attempt < 5 &&
+      contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Check unstarted jobs and retry failed jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 -B .github/scripts/rerun_unstarted.py --run-id "$RUN_ID" --apply
