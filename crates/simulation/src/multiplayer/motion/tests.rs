@@ -23,6 +23,37 @@ fn smooth_between_packets_and_stop_on_loss_or_transition() {
 }
 
 #[test]
+fn fatal_hit_during_launch_keeps_the_visible_fall_on_the_same_timeline() {
+    let mut tracks = Tracks::default();
+    let mut mob = Demon::new(0., 0., 100, 0);
+    mob.grounded = false;
+    // At 120 Hz the screen is still showing the launch when the server
+    // confirms the kill. The visible corpse must not jump to the final height.
+    for (tick, height) in [(60, 0.54), (63, 0.94)] {
+        mob.pos.y = height;
+        tracks.push(std::slice::from_ref(&mob), tick, tick as f64 / 60., true);
+    }
+    tracks.time = 60.;
+    tracks.advance(0.);
+    let before = tracks.position(&mob);
+    mob.hp = 0;
+    mob.fallen = 20;
+    mob.pos.y = 1.15;
+    tracks.push(std::slice::from_ref(&mob), 66, 1.1, true);
+    tracks.advance(1. / 120.);
+    let (visible, _, walk) = tracks.pose(&mob);
+    assert!(visible.y > before.y && visible.y - before.y < 0.08);
+    assert_eq!(visible, tracks.position(&mob));
+    assert_eq!(walk, 0.);
+    tracks.advance(0.2);
+    assert_eq!(tracks.position(&mob), mob.pos);
+
+    mob.fallen = 0;
+    tracks.push(std::slice::from_ref(&mob), 87, 1.45, true);
+    assert!(tracks.paths.is_empty());
+}
+
+#[test]
 fn jitter_and_skipped_snapshots_do_not_rewind_or_exceed_the_catchup_rate() {
     for hz in [30, 60, 90, 120, 144] {
         let mut tracks = Tracks::default();

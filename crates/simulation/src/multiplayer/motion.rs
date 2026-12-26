@@ -83,7 +83,9 @@ impl Tracks {
         self.latest = tick;
         self.age = 0.;
         for m in mobs {
-            if m.hp <= 0 {
+            // A lethal hit still leaves a visible falling model. Dropping
+            // the path early would snap it past the buffered launch or shove.
+            if m.hp <= 0 && m.fallen == 0 {
                 continue;
             }
             self.paths.entry(m.id()).or_default().push(
@@ -158,7 +160,7 @@ impl Tracks {
         let Some((pose, moving)) = self.paths.get(&m.id()).and_then(|path| path.displayed) else {
             return (m.pos, m.face, 0.);
         };
-        let walk = if moving && m.grounded {
+        let walk = if m.hp > 0 && moving && m.grounded {
             pose.stride.sin()
         } else {
             0.

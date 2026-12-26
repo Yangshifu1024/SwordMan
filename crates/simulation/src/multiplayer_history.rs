@@ -343,6 +343,9 @@ impl Network {
             }
         }
     }
+    pub(crate) fn hosting(&self) -> bool {
+        self.social.hosting
+    }
     pub(crate) fn hosting_panel(&mut self) {
         self.show_host = true;
     }
