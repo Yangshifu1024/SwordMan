@@ -7,7 +7,7 @@
 动手修改前，按任务涉及范围先读对应权威文档（完整总览见 [开发手册](docs/README.md)）：
 
 - **编译、预览、采样与排障**：[开发指南](docs/development.md) · [联网与自建部署](docs/online.md)
-- **核心玩法、门派架构与权威边界**：[游戏设计](docs/design/game-design.md) · [门派与联机扩展架构](docs/design/gameplay-architecture.md) · [双端权威边界](docs/milestones/m18/boundary.md) · [SM05 网络同步](docs/design/network-sm05.md)
+- **核心玩法、门派架构与权威边界**：[游戏设计](docs/design/game-design.md) · [门派与联机扩展架构](docs/design/gameplay-architecture.md) · [双端权威边界](docs/design/gameplay-architecture.md#boundary) · [SM05 网络同步](docs/design/network-sm05.md)
 - **门派职业与数值基线**：[八大门派总纲](docs/classes/roadmap.md) · [弓手逐月](docs/classes/archer/design.md) 及 `docs/classes/` 下各职业方案
 - **角色、武器、怪物、特效与建筑**：[SwordMan 美术规范](docs/art/style-guide.md) · [环境模型库](docs/art/environment/README.md) · [Sculta 技能](.agents/skills/sculta/SKILL.md)
 
@@ -35,7 +35,7 @@
 
 ## 6. 文档结构、验证门禁与发布安全
 
-- **维护 `docs/` 分层**：`docs/` 顶层仅保留 `README.md`、`playing.md`、`development.md`、`online.md`；新增文档按主题归入 `art/`、`classes/`、`design/`、`milestones/`、`performance/`、`releases/`、`ui/`、`world/`（子目录内文件不加重复目录前缀），并更新 [docs/README.md](docs/README.md)。
+- **维护 `docs/` 分层**：`docs/` 顶层仅保留 `README.md`、`playing.md`、`development.md`、`online.md`、`CHANGELOG.md`；新增文档按主题归入 `art/`、`classes/`、`design/`、`performance/`、`releases/`、`ui/`、`world/`（子目录内文件不加重复目录前缀），并更新 [docs/README.md](docs/README.md)。
 - **隔离预览与临时产物**：运行实机预览或采样时使用隔离参数（`--preview`、`--practice`、`tour`、`--login-preview` 等），避免改写正式存档。截图、录像与性能原始数据留在 `target/`，禁止向仓库提交临时录像、原始大表或 `.zip` 基准压缩包；构建目录超限时用 `tools/target-budget` 或 `cargo trim` 清理。
 - **提交前必跑检查**：
   ```sh

@@ -1,6 +1,6 @@
 # 《青墨行·霜刃》刀客（单刀配盾）职业设计与开发计划
 
-**评审基线为 [v0.5.3](../releases/v0.5.3.md)（`dca8dab`）。** 新版本名《青墨行·霜刃》，推出顺序位于枪客《惊澜》（[spear.md](spear.md)）之后、总第 4 职业。按确认方案，刀客采用 **右手雁翎单刀 + 左手玄铁圆盾（刀盾）** 组合，初始兵械同名「霜刃」。以下玩法、数值及工期均为设计提案，尚未实装。单机和联网共用战斗规则，各自保存进度。
+**评审基线为 [v0.5.3](../CHANGELOG.md#v053)（`dca8dab`）。** 新版本名《青墨行·霜刃》，推出顺序位于枪客《惊澜》（[spear.md](spear.md)）之后、总第 4 职业。按确认方案，刀客采用 **右手雁翎单刀 + 左手玄铁圆盾（刀盾）** 组合，初始兵械同名「霜刃」。以下玩法、数值及工期均为设计提案，尚未实装。单机和联网共用战斗规则，各自保存进度。
 
 全局推出顺序与跨职业平衡见 [八大门派总纲](roadmap.md)。
 
@@ -178,7 +178,7 @@ Lv.1～4 初始为短铁额箍、棉麻半甲、单刃钢刀与包铁木圆盾�
 
 ### 5.4 两套存档分别演进
 
-- **联网（PostgreSQL）**：在 `0008_spearman.sql` 之后新增迁移 `0009_shieldblade.sql`，放宽 `school` 白名单加入 `'Shieldblade'`（仍保持 6 栏），同步更新 [`characters.rs`](../../apps/server/src/characters.rs)。`GuardState` 与 `counter_ready` 属临时战斗态**绝不落库**；关闭新建后存量刀盾角色仍须正常加载。
+- **联网（MySQL 8.0）**：在 `0008_spearman.sql` 之后新增迁移 `0009_shieldblade.sql`，放宽 `school` 白名单加入 `'Shieldblade'`（仍保持 6 栏），同步更新 [`characters.rs`](../../apps/server/src/characters.rs)。`GuardState` 与 `counter_ready` 属临时战斗态**绝不落库**；关闭新建后存量刀盾角色仍须正常加载。
 - **单机**：沿用 [`save.rs`](../../crates/simulation/src/save.rs) / [`save_desktop.rs`](../../crates/simulation/src/save_desktop.rs) 按槽独立 `revision` 原子写入，禁止跨端覆盖。
 
 ## 6. 开发计划与验收

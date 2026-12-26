@@ -1,6 +1,6 @@
 # 《青墨行·清商》琴客职业设计与开发计划
 
-**评审基线为 [v0.5.3](../releases/v0.5.3.md)（`dca8dab`）。** 新版本名《青墨行·清商》，推出顺序位于拳宗《撼山》（[pugilist.md](pugilist.md)）之后、总第 8 职业，填满扩容后的 **8 栏角色名册**。初始古琴同名「清商」。以下玩法、数值及工期均为设计提案，尚未实装。单机和联网共用战斗规则，各自保存进度。
+**评审基线为 [v0.5.3](../CHANGELOG.md#v053)（`dca8dab`）。** 新版本名《青墨行·清商》，推出顺序位于拳宗《撼山》（[pugilist.md](pugilist.md)）之后、总第 8 职业，填满扩容后的 **8 栏角色名册**。初始古琴同名「清商」。以下玩法、数值及工期均为设计提案，尚未实装。单机和联网共用战斗规则，各自保存进度。
 
 全局推出顺序与跨职业平衡见 [八大门派总纲](roadmap.md)。
 
@@ -178,7 +178,7 @@ Lv.1～4 初始为素巾玉簪、焦尾桐木琴与浅月白广袖儒衫。每�
 
 ### 5.4 两套存档分别演进
 
-- **联网（PostgreSQL）**：在 `0012_pugilist_roster8.sql` 之后新增迁移 `0013_zither.sql`，扩白名单加入 `'Zither'`（**至此 8 职业全部就位，填满扩容后的 8 栏名册**），同步更新 [`characters.rs`](../../apps/server/src/characters.rs)。双音标记与鼓舞增益**绝不落库**；关闭新建后存量琴客仍须正常加载。
+- **联网（MySQL 8.0）**：在 `0012_pugilist_roster8.sql` 之后新增迁移 `0013_zither.sql`，扩白名单加入 `'Zither'`（**至此 8 职业全部就位，填满扩容后的 8 栏名册**），同步更新 [`characters.rs`](../../apps/server/src/characters.rs)。双音标记与鼓舞增益**绝不落库**；关闭新建后存量琴客仍须正常加载。
 - **单机**：沿用 [`save.rs`](../../crates/simulation/src/save.rs) / [`save_desktop.rs`](../../crates/simulation/src/save_desktop.rs) 按槽独立 `revision` 原子写入，禁止跨端覆盖。
 
 ## 6. 开发计划与验收

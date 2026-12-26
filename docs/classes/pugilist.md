@@ -1,6 +1,6 @@
 # 《青墨行·撼山》拳宗职业设计与开发计划
 
-**评审基线为 [v0.5.3](../releases/v0.5.3.md)（`dca8dab`）。** 新版本名《青墨行·撼山》，推出顺序位于医侠《青囊》（[physician.md](physician.md)）之后、总第 7 职业，初始重型拳甲同名「撼山」。因前六职业已填满既有 6 栏账号名册，本版本同步负责 **联网名册 6 栏 → 8 栏扩容**。以下玩法、数值及工期均为设计提案，尚未实装。单机和联网共用战斗规则，各自保存进度。
+**评审基线为 [v0.5.3](../CHANGELOG.md#v053)（`dca8dab`）。** 新版本名《青墨行·撼山》，推出顺序位于医侠《青囊》（[physician.md](physician.md)）之后、总第 7 职业，初始重型拳甲同名「撼山」。因前六职业已填满既有 6 栏账号名册，本版本同步负责 **联网名册 6 栏 → 8 栏扩容**。以下玩法、数值及工期均为设计提案，尚未实装。单机和联网共用战斗规则，各自保存进度。
 
 全局推出顺序与跨职业平衡见 [八大门派总纲](roadmap.md)。
 
@@ -170,7 +170,7 @@ Lv.1～4 初始为束发短巾、麻布缠手、粗皮肩带与素铁护拳。�
 | 场景 | 权威结算与验证重点 |
 | --- | --- |
 | [普通野外](../../crates/simulation/src/authority/rewards.rs) | 600 步贡献与 20 m 胜队规则；击退撞伤后排同样按真实扣血记入贡献 |
-| [世界首领](../../crates/simulation/src/authority/challenges.rs) | `v0.5.3` 下白盾吸收、刷新与非致死扣血全部合并落盘屏障，杜绝频繁 PostgreSQL 写入 |
+| [世界首领](../../crates/simulation/src/authority/challenges.rs) | `v0.5.3` 下白盾吸收、刷新与非致死扣血全部合并落盘屏障，杜绝频繁 MySQL 8.0 写入 |
 | [问鼎与组队房间](../../crates/simulation/src/authority/district/acceptance.rs) | 离场或切层清零白盾；试炼塔 20 层中靠霸体崩拳可单刷破盾 |
 | [自动巡猎](../../crates/simulation/src/auto/hunt.rs) 与 [托管](../../crates/simulation/src/authority/district/hosting.rs) | 距怪 `> 2.5 m` 先用 `L` 铁山靠贴脸聚怪，近身执行 `J×4 → 满蓄 K` |
 
