@@ -57,7 +57,8 @@ pub async fn create(
     let (user, _) = state.user(&headers, false).await?;
     let school = form.school.as_deref().unwrap_or("Swordsman");
     if !(school == "Swordsman"
-        || school == "Archer" && std::env::var("SWORDMAN_ARCHER").as_deref() == Ok("1"))
+        || school == "Archer"
+            && game_core::archer_creation_enabled(std::env::var("SWORDMAN_ARCHER").as_deref().ok()))
     {
         return Err(bad("该职业暂未开放"));
     }

@@ -1,0 +1,155 @@
+name: Publish SwordMan website
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Published stable release tag
+        type: string
+        required: true
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - website/**
+      - assets/**
+      - docs/**
+      - Cargo.toml
+      - .github/scripts/pages*.py
+      - .github/workflows/pages.yml
+      - .github/workflows/client.yml
+
+permissions: {}
+
+jobs:
+  build:
+    name: Assemble and validate website
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
+      index_hash: ${{ steps.site.outputs.index_hash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Test website checks
+        run: python3 -B .github/scripts/pages_test.py
+      - name: Resolve the latest stable release
+        if: github.event_name != 'pull_request'
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]; then
+            python3 .github/scripts/pages.py select >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == "refs/tags/$TAG" ]]; then
+            python3 .github/scripts/pages.py select --tag "$TAG" --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Deploy from a release tag or dispatch from main"
+            exit 1
+          fi
+
+      # A manual run uses the workflow on main but only publishes the tagged files.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.release.outputs.sha || github.sha }}
+          path: source
+      - name: Assemble static files and validate links
+        id: site
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: python3 .github/scripts/pages.py build --source source --tag "$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: swordman-static-site
+          path: _site
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    name: Deploy and verify swordman.io
+    needs: build
+    if: >-
+      needs.build.outputs.sha != '' &&
+      ((github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag)) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: swordman-pages-production
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: swordman-static-site
+          path: _site
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: gh-pages
+          path: published
+      - name: Recheck and publish only the validated static tree to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ needs.build.outputs.sha }}
+          EXPECTED: ${{ needs.build.outputs.index_hash }}
+        run: |
+          site="repos/$GITHUB_REPOSITORY/pages"
+          test "$(gh api "$site" --jq '[.build_type,.source.branch,.source.path,.cname]|join(" ")')" = "legacy gh-pages / swordman.io"
+          python3 .github/scripts/pages.py select --tag "$TAG" --sha "$SHA" --verify-downloads
+          echo "$EXPECTED  _site/index.html" | sha256sum --check
+          test -f _site/.nojekyll
+          test "$(cat _site/CNAME)" = swordman.io
+          # Stage the artifact as a complete tree without copying the source checkout.
+          git -C published --work-tree="$GITHUB_WORKSPACE/_site" add -fA -- :/
+          if ! git -C published diff --cached --quiet; then
+            git -C published -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Publish swordman.io from $SHA ($TAG)"
+          fi
+          previous=$(gh api "$site/builds/latest" --jq .url)
+          commit=$(git -C published rev-parse HEAD)
+          git -C published push origin HEAD:refs/heads/gh-pages
+
+          # GITHUB_TOKEN pushes alone do not start a Pages build.
+          gh api --method POST "$site/builds"
+          for attempt in {1..60}; do
+            latest=$(gh api "$site/builds/latest")
+            if [[ $(jq -r .url <<< "$latest") != "$previous" && $(jq -r .commit <<< "$latest") == "$commit" ]]; then
+              case "$(jq -r .status <<< "$latest")" in
+                built) echo "Built gh-pages at $commit"; exit 0 ;;
+                errored) echo "::error::Pages build failed for $commit"; exit 1 ;;
+              esac
+            fi
+            sleep 5
+          done
+          echo "::error::No completed Pages build for $commit"
+          exit 1
+      - name: Verify the live homepage matches the validated artifact
+        env:
+          EXPECTED: ${{ needs.build.outputs.index_hash }}
+        run: |
+          for attempt in {1..20}; do
+            url="https://swordman.io/?pages=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt"
+            if curl -fsS --max-time 15 -o "$RUNNER_TEMP/home" "$url" &&
+               echo "$EXPECTED  $RUNNER_TEMP/home" | sha256sum --check; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::https://swordman.io/ does not match the published release"
+          exit 1

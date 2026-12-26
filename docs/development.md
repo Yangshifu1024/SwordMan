@@ -2,7 +2,7 @@
 
 [下载与游玩](../README.md) · [开发手册](README.md) · [项目交接](milestones/handoff.md) · [游戏设计](design/game-design.md)
 
-[源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [构建与发布](#推送标签构建) · [构建空间](#管理构建空间) · [Sculta](#sculta)
+[源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [构建与发布](#推送标签构建) · [官网发布](#官网发布) · [CI 缓存](#ci-缓存) · [构建空间](#管理构建空间) · [Sculta](#sculta)
 
 ## 桌面联网版
 
@@ -16,13 +16,15 @@
 cargo run --release --locked
 ```
 
-编译完成后可直接运行 `./target/release/swordman`。游戏入口为 [apps/client/src/main.rs](../apps/client/src/main.rs)。[隼的 GLB](../assets/kestrel.glb) 在编译时嵌入程序，包含角色、双手重剑和 14 段动画。日常开发可使用已导出的模型。
+编译完成后可直接运行 `./target/release/swordman`。[单机与联网建角](playing.md#逐月试玩)默认开放弓手。下表的 `--archer` 用于指定演武角色。游戏入口为 [apps/client/src/main.rs](../apps/client/src/main.rs)。[隼的 GLB](../assets/kestrel.glb) 在编译时嵌入程序，包含角色、双手重剑和 14 段动画。日常开发可使用已导出的模型。
 
 | 启动目标 | 命令 |
 | --- | --- |
 | 临时满级剑客，开放所有传送点 | `cargo run --release --locked -- tour` |
 | 直达无怪演武场 | `cargo run --release --locked -- --practice` |
 | 直接挑战四名守卫 | `cargo run --release --locked -- --battle` |
+| 一级弓手自由练习 | `cargo run --release --locked -- --practice --archer` |
+| 200 级弓手挑战守卫，武器强化 +100 | `cargo run --release --locked -- --battle --archer --archer-peak` |
 | 使用隔离角色检查登录 | `cargo run --release --locked -- --login-preview` |
 
 常规启动会读写正式存档。地图巡览、直达演武、录制、性能采样与预览入口不写正式角色文件。巡览沿用本机设置，操作和临时角色规则见[地图巡览](playing.md#地图巡览)。
@@ -83,21 +85,54 @@ cargo run --release --locked -- --field-profile
 
 - [本地输入](../crates/simulation/src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../crates/simulation/src/character.rs)解析。[场景](../crates/simulation/src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
 - [移动](../crates/simulation/src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
-- [角色与镜头](../apps/client/src/view.rs) 沿用「隼」与「破晓」的基础外观和原有 13 段动画，新增一段收腿抱剑的前滚翻。跑步按实际移动距离采样，朝镜头纵向移动时略侧身持剑。镇内从水平向下俯视 47°，大地图为 64°，演武场为 39°。镜头随台面高度变化，空中只跟随跳跃高度的 20%。
+- [角色与镜头](../apps/client/src/view.rs) 沿用剑客原型「隼」与重剑「破晓」的基础外观和原有 13 段动画，新增一段收腿抱剑的前滚翻。跑步按实际移动距离采样，朝镜头纵向移动时略侧身持剑。镇内从水平向下俯视 47°，大地图为 64°，演武场为 39°。镜头随台面高度变化，空中只跟随跳跃高度的 20%。
 - [青墨镇](../crates/simulation/src/town/mod.rs) 使用固定布局的三维网格。地形、河道和通行碰撞见 [landscape.rs](../crates/simulation/src/town/landscape.rs)，民居与普通门楼见 [buildings.rs](../crates/simulation/src/town/buildings.rs)，独立地标及锻造道具见 [models.rs](../crates/simulation/src/town/models.rs)，布景与居民见 [streets.rs](../crates/simulation/src/town/streets.rs)，特色道具见 [props.rs](../crates/simulation/src/town/props.rs)。[全镇地图](../crates/simulation/src/town/atlas.rs) 使用同一场景的正交远景。
 - [青岚庭](../crates/simulation/src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art/style-guide.md)。
-- [战斗](../crates/simulation/src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../crates/simulation/src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../apps/client/src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../apps/client/src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。
+- [战斗](../crates/simulation/src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../crates/simulation/src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../apps/client/src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../apps/client/src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。[弓手战斗](../crates/simulation/src/archery.rs)处理蓄力与飞箭碰撞，[长弓与衣装](../apps/client/src/longbow.rs)负责角色外观和弓光。
 - [测试](../apps/client/src/tests.rs) 覆盖移动与跳跃、八方向群攻、93 个目标的命中去重、追击登台、跳跃躲刀、连段衔接和重开。另有[输入时序](../apps/client/src/tests/input.rs)和[双角色与切图](../apps/client/src/tests/instances.rs)回归。[演示](../apps/client/src/demo.rs) 将模拟按键送入实际输入系统，使用每秒 30 帧的固定采样。战斗路线检查九种剑招均有命中且成功清场。
 
 [双城交付报告](milestones/m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](milestones/m17-report.md)
 
 ## 推送标签构建
 
-推送到 `main` 或发起 PR 会触发 [Build SwordMan client](../.github/workflows/client.yml) 和 [Build SwordMan server](../.github/workflows/server.yml)：客户端执行完整单测（含 `login::` 与 `native_online::`）及 Windows / macOS `cargo check` 快速编译检查（Linux 由 `clippy --all-targets` 覆盖），服务端执行编译与 PostgreSQL 联机回归，均不发布新版本。同一提交同时推送 `main` 与 `v*.*.*` 标签时自动双向去重：若 `main` 启动时发现当前 commit 已有 `v*.*.*` 标签则直接跳过；若先推 `main` 后推标签，标签工作流会自动取消同一 commit 上未完成的 `main` 任务并优先使用构建机。推送 `v*.*.*` 标签时触发发布流程：客户端并行执行 Windows x86_64、Linux x86_64、macOS arm64（Apple Silicon）的 `--release` 安装包构建与签名公证并发布 GitHub Release，服务端完成联机回归后推送同标签 GHCR 镜像并自动滚动部署至生产服务器。删除标签不会执行构建。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 未通过验证时，客户端 Release 会停止发布。
+推送到 `main` 或提交涉及相关路径的 PR，会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查。服务端执行编译与 PostgreSQL 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
 
-四个桌面安装包（EXE、DMG、DEB、RPM）全部就绪后，工作流会自动创建对应标签的 GitHub Release，生成发布说明，并将四个文件上传到 **Releases → Assets**。重跑时会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
+推送 `v*.*.*` 标签会启动正式发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时推送分支和标签时，分支任务会跳过，已启动且未完成的分支任务可能被标签工作流取消。删除标签不会执行构建。
+
+- **客户端**并行构建 Windows x86_64、Linux x86_64 和 macOS arm64 安装包。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 验证失败会阻止客户端 Release 发布。
+- **服务端**完成联机回归后，推送同标签 GHCR 镜像并自动部署至生产服务器。从 v0.5.3 升级到 v0.6.0 时请核对[协议 v2 和数据库迁移 0007](online.md#逐月升级与建角)。
+
+四个安装包的文件名都包含完整标签。以 [v0.6.0](releases/v0.6.0.md) 为例，发布后在 **Releases → Assets** 下应看到以下文件。
+
+| 平台 | 安装包 |
+| --- | --- |
+| Windows x64 | `SwordMan-v0.6.0-windows-x86_64-setup.exe` |
+| macOS Apple 芯片 | `SwordMan-v0.6.0-macos-arm64.dmg` |
+| Linux DEB | `SwordMan-v0.6.0-linux-amd64.deb` |
+| Linux RPM | `SwordMan-v0.6.0-linux-x86_64.rpm` |
+
+四个安装包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 逐月 v0.6.0` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 
 也可以在 **Actions → Build SwordMan client** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](../packaging/README.md)。
+
+### 官网发布
+
+仓库 **Settings → Pages** 保持从 `gh-pages` 根目录发布，自定义域名为 `swordman.io`。GitHub 原生的 Pages 部署只允许来自 `gh-pages`。同步任务使用内置 `GITHUB_TOKEN` 写入静态文件并显式请求 Pages 构建，避免自动提交未触发部署。无需个人令牌。
+
+- **PR 检查**　涉及官网、资源、版本或相关工作流的 PR 会组装静态站点，核对版本、下载链接和引用资源，不上传或部署。
+- **正式发布**　客户端发布 GitHub Release 后调用 [Pages 工作流](../.github/workflows/pages.yml)。仅接受最新正式版 `vX.Y.Z`，拒绝回滚。工作流从该标签的提交读取 `website/`，补齐 HTML 和 CSS 引用的图片，保留 `CNAME` 和 `.nojekyll`。部署前再次核对标签提交和四个已上传的非空安装包，逐一检查下载链接可访问后再发布。等待新构建对应的提交与 `gh-pages` 一致，部署后比对[线上首页](https://swordman.io/)与构建产物的 SHA-256。
+- **手动重发**　在 `main` 运行 `gh workflow run pages.yml --ref main`。任务从最新正式标签重新组装官网，未发布的主分支页面不会上线，也无需重新打包或部署游戏服务器。
+
+### CI 缓存
+
+只有 `main` 上的构建可写入共享依赖缓存。PR 和版本标签只读，正式发布仍从标签源码构建。保存前清理工作区自身产物，签名凭据和安装包不进入缓存。[缓存键](../.github/scripts/cache-key.py)区分系统、架构、构建用途和 Rust 编译器，并按依赖及构建配置计算指纹。只改工作区版本号可复用原缓存。在 Actions 运行摘要中查看精确命中（`exact`）、兼容回退（`fallback`）或未命中（`miss`），以及缓存大小、恢复耗时、编译数量和各阶段耗时。
+
+| 操作 | 自动运行 | 在 `main` 手动运行 |
+| --- | --- | --- |
+| [预热三端发布依赖](../.github/workflows/warm-release-cache.yml) | 主分支依赖、工具链或相关构建配置变更时，以及每周二、五 02:17 UTC。精确命中则跳过重复编译。预热不打包、不签名、不发布 | `gh workflow run warm-release-cache.yml --ref main -f verify=true`。连续构建两轮，第二轮使用三台新执行器，须精确命中并重编客户端。省略 `-f verify=true` 则只预热 |
+| [清理历史缓存](../.github/workflows/cache-cleanup.yml) | 每日 05:23 UTC，以及主分支客户端、服务端或预热工作流成功后 | `gh workflow run cache-cleanup.yml --ref main` 默认只预览。查看运行摘要中的候选项后，加 `-f apply=true` 才会执行删除 |
+
+清理任务只使用 `main` 的脚本。仓库缓存总量超过 **8 GiB** 时才处理可识别的旧 Rust 缓存，包括过时的主分支副本、已关闭 PR 和历史标签缓存。各平台和用途都保留一份优先级最高的主分支缓存，开放 PR 的缓存与未知键不受影响。最新标签的缓存仅在主分支已有对应的新格式缓存且编译器版本不低于它时才可清理。
 
 ## 管理构建空间
 

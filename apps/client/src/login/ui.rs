@@ -142,7 +142,7 @@ pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource) {
     ui.spawn((at(18., 23., 4., 16.), BackgroundColor(GOLD)));
     diamond(ui, 20., 24., 6., GOLD, Color::srgb_u8(228, 89, 53));
     ui.spawn(at(52., 0., 340., 42.))
-        .with_child(label("青 墨 行  ·  破 晓", serif, 19., GOLD));
+        .with_child(label("青 墨 行  ·  逐 月", serif, 19., GOLD));
     ui.spawn(at(0., 59., 315., 99.)).with_child((
         Caption::Title,
         label("", serif, 72., PAPER),

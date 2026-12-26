@@ -17,6 +17,7 @@ on:
       - packaging/**
       - .github/scripts/**
       - .github/workflows/client.yml
+      - .github/actions/**
   workflow_dispatch:
 
 concurrency:
@@ -25,10 +26,16 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CARGO_INCREMENTAL: '0'
   CARGO_TERM_COLOR: always
+  # Only tag builds package installers. Keep the full tag, including any RC suffix.
+  WINDOWS_PACKAGE: SwordMan-${{ github.ref_name }}-windows-x86_64-setup.exe
+  MACOS_PACKAGE: SwordMan-${{ github.ref_name }}-macos-arm64.dmg
+  DEB_PACKAGE: SwordMan-${{ github.ref_name }}-linux-amd64.deb
+  RPM_PACKAGE: SwordMan-${{ github.ref_name }}-linux-x86_64.rpm
 
 jobs:
   version:
@@ -83,17 +90,16 @@ jobs:
         if: steps.dedup.outputs.run == 'true'
         shell: bash
         run: |
-          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
-            number=$(sed -n 's/^version = "\([0-9]\+\.[0-9]\+\.[0-9]\+\)"$/\1/p' Cargo.toml | head -n 1)
-            if [[ -z "$number" ]]; then
-              echo "::error::Failed to read numeric workspace version from Cargo.toml"
+          number=$(sed -n 's/^version = "\([0-9]\+\.[0-9]\+\.[0-9]\+\)"$/\1/p' Cargo.toml | head -n 1)
+          if [[ -z "$number" ]]; then
+            echo "::error::Failed to read numeric workspace version from Cargo.toml"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ || "${BASH_REMATCH[1]}" != "$number" ]]; then
+              echo "::error::Expected a release tag matching workspace version $number"
               exit 1
             fi
-          elif [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+][[:alnum:].+-]+)?$ ]]; then
-            number="${BASH_REMATCH[1]}"
-          else
-            echo "::error::Expected a version tag such as v0.2.0"
-            exit 1
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
       - name: Validate native server address and port
@@ -122,36 +128,32 @@ jobs:
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
 
       - name: Install Rust toolchain
-        id: rustc
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
-          ver=$(rustc +stable --version | tr -d '\r\n' | tr -c 'A-Za-z0-9._-' '_')
-          echo "key=$ver" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/rust-cache
+        id: cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps
-            target/debug/build
-            target/debug/.fingerprint
-            target/.rustc_info.json
-          key: linux-client-test-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            linux-client-test-${{ steps.rustc.outputs.key }}-
+          profile: client-test
 
       - name: Lint and test client
+        shell: bash
         run: |
           cargo +stable fmt --all -- --check
-          cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings
-          cargo +stable test --locked -p game-core -p protocol -p swordman-simulation
-          cargo +stable test --locked -p client --lib
-          cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: login:: native_online:: tests::endgame tests::instances
+          cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p game-core -p protocol -p swordman-simulation 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p client --lib 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: login:: native_online:: tests::endgame tests::instances 2>&1 | tee -a "$BUILD_LOG"
 
-      - name: Clean workspace artifacts before caching
-        run: cargo +stable clean --offline --workspace
+      - uses: ./.github/actions/save-rust-cache
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.hit != 'true'
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
 
   windows-check:
     name: Check Windows x64 build
@@ -164,34 +166,30 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        id: rustc
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           if ($LASTEXITCODE) { throw 'Rust installation failed' }
-          $ver = ((rustc +stable --version) -join ' ').Trim() -replace '[^A-Za-z0-9._-]', '_'
-          "key=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/rust-cache
+        id: cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps
-            target/debug/build
-            target/debug/.fingerprint
-            target/.rustc_info.json
-          key: windows-client-check-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            windows-client-check-${{ steps.rustc.outputs.key }}-
+          profile: client-check
 
       - name: Check Windows binary
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
-        run: cargo +stable check --locked -p client --bin swordman
+        shell: bash
+        run: cargo +stable check --locked -p client --bin swordman 2>&1 | tee "$BUILD_LOG"
 
-      - name: Clean workspace artifacts before caching
-        run: cargo +stable clean --offline --workspace
+      - uses: ./.github/actions/save-rust-cache
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.hit != 'true'
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
 
   windows:
     name: Build Windows x64 installer
@@ -204,31 +202,20 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        id: rustc
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           if ($LASTEXITCODE) { throw 'Rust installation failed' }
-          $ver = ((rustc +stable --version) -join ' ').Trim() -replace '[^A-Za-z0-9._-]', '_'
-          "key=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/rust-cache
+        id: cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
-            target/.rustc_info.json
-          key: windows-client-release-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            windows-client-release-${{ steps.rustc.outputs.key }}-
+          profile: client-release
 
       - name: Build Windows binary with icon
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
-        run: ./packaging/windows/build.ps1
+        run: |
+          ./packaging/windows/build.ps1 2>&1 | Tee-Object -FilePath $env:BUILD_LOG
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Build Windows installer
         env:
@@ -236,16 +223,20 @@ jobs:
         run: |
           choco install nsis -y --no-progress
           if ($LASTEXITCODE) { throw 'NSIS installation failed' }
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" /DOUTPUT=SwordMan-windows-x86_64-setup.exe packaging/windows/installer.nsi
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" "/DOUTPUT=$env:WINDOWS_PACKAGE" packaging/windows/installer.nsi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/SwordMan-windows-x86_64-setup.exe
+          path: target/${{ env.WINDOWS_PACKAGE }}
           archive: false
           if-no-files-found: error
 
-      - name: Clean workspace artifacts before caching
-        run: cargo +stable clean --offline --workspace
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
 
   linux:
     name: Build Linux x86_64 DEB and RPM
@@ -265,53 +256,45 @@ jobs:
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 rpm rpm2cpio cpio binutils
 
       - name: Install Rust toolchain
-        id: rustc
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
-          ver=$(rustc +stable --version | tr -d '\r\n' | tr -c 'A-Za-z0-9._-' '_')
-          echo "key=$ver" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/rust-cache
+        id: cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
-            target/.rustc_info.json
-          key: linux-client-release-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            linux-client-release-${{ steps.rustc.outputs.key }}-
+          profile: client-release
 
       - name: Build Linux binary
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
-        run: cargo +stable build --release --locked --bin swordman
+        shell: bash
+        run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
 
       - name: Package and verify both installers
         env:
           PACKAGE_VERSION: ${{ needs.version.outputs.number }}
         run: |
           desktop-file-validate packaging/linux/swordman.desktop
-          bash packaging/linux/build.sh target/SwordMan-linux-amd64.deb
-          bash packaging/linux/build.sh target/SwordMan-linux-x86_64.rpm
+          bash packaging/linux/build.sh "target/$DEB_PACKAGE"
+          bash packaging/linux/build.sh "target/$RPM_PACKAGE"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/SwordMan-linux-amd64.deb
+          path: target/${{ env.DEB_PACKAGE }}
           archive: false
           if-no-files-found: error
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/SwordMan-linux-x86_64.rpm
+          path: target/${{ env.RPM_PACKAGE }}
           archive: false
           if-no-files-found: error
 
-      - name: Clean workspace artifacts before caching
-        run: cargo +stable clean --offline --workspace
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
 
   macos-check:
     name: Check macOS arm64 build
@@ -324,33 +307,29 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        id: rustc
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
-          ver=$(rustc +stable --version | tr -d '\r\n' | tr -c 'A-Za-z0-9._-' '_')
-          echo "key=$ver" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/rust-cache
+        id: cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/debug/deps
-            target/debug/build
-            target/debug/.fingerprint
-            target/.rustc_info.json
-          key: macos-client-check-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            macos-client-check-${{ steps.rustc.outputs.key }}-
+          profile: client-check
 
       - name: Check macOS binary
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
-        run: cargo +stable check --locked -p client --bin swordman
+        shell: bash
+        run: cargo +stable check --locked -p client --bin swordman 2>&1 | tee "$BUILD_LOG"
 
-      - name: Clean workspace artifacts before caching
-        run: cargo +stable clean --offline --workspace
+      - uses: ./.github/actions/save-rust-cache
+        if: >-
+          github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+          steps.cache.outputs.hit != 'true'
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
 
   macos:
     name: Build, sign and notarize macOS arm64
@@ -364,30 +343,18 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        id: rustc
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
-          ver=$(rustc +stable --version | tr -d '\r\n' | tr -c 'A-Za-z0-9._-' '_')
-          echo "key=$ver" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - uses: ./.github/actions/rust-cache
+        id: cache
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
-            target/.rustc_info.json
-          key: macos-client-release-${{ steps.rustc.outputs.key }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            macos-client-release-${{ steps.rustc.outputs.key }}-
+          profile: client-release
 
       - name: Build macOS binary
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
-        run: cargo +stable build --release --locked --bin swordman
+        shell: bash
+        run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
 
       # Keep credentials scoped to this step. Compilation and signing share a runner.
       - name: Sign, notarize and verify the macOS disk image
@@ -402,12 +369,16 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/SwordMan-macos-arm64.dmg
+          path: target/${{ env.MACOS_PACKAGE }}
           archive: false
           if-no-files-found: error
 
-      - name: Clean workspace artifacts before caching
-        run: cargo +stable clean --offline --workspace
+      - name: Build summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/build-summary.mjs
 
   release:
     name: Publish GitHub Release
@@ -417,9 +388,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: SwordMan-*
+          pattern: SwordMan-${{ github.ref_name }}-*
           path: dist
           merge-multiple: true
           skip-decompress: true
@@ -436,10 +411,10 @@ jobs:
             exit 1
           fi
           assets=(
-            dist/SwordMan-windows-x86_64-setup.exe
-            dist/SwordMan-linux-amd64.deb
-            dist/SwordMan-linux-x86_64.rpm
-            dist/SwordMan-macos-arm64.dmg
+            "dist/$WINDOWS_PACKAGE"
+            "dist/$DEB_PACKAGE"
+            "dist/$RPM_PACKAGE"
+            "dist/$MACOS_PACKAGE"
           )
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
@@ -454,6 +429,31 @@ jobs:
               gh release edit --draft=false -- "$GITHUB_REF_NAME"
             fi
           else
-            gh release create --verify-tag --generate-notes --title "SwordMan $GITHUB_REF_NAME" \
+            title="SwordMan $GITHUB_REF_NAME"
+            notes="docs/releases/$GITHUB_REF_NAME.md"
+            flags=(--generate-notes)
+            if [[ -s "$notes" ]]; then
+              heading=$(head -n 1 "$notes")
+              if [[ "$heading" == "# "*" $GITHUB_REF_NAME" ]]; then
+                name=${heading#\# }
+                name=${name% "$GITHUB_REF_NAME"}
+                title="《${name// · /·}》$GITHUB_REF_NAME"
+              fi
+              flags=(--notes-file "$notes")
+            fi
+            gh release create --verify-tag "${flags[@]}" --title "$title" \
               -- "$GITHUB_REF_NAME" "${assets[@]}"
           fi
+
+  pages:
+    name: Publish the official website
+    needs: release
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
+    permissions:
+      contents: write
+      pages: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      tag: ${{ github.ref_name }}

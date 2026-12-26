@@ -217,9 +217,11 @@ with sync_playwright() as pw:
     api(first, "characters", {"slot": 2, "name": role.upper()}, status=409)
     api(first, "characters", {"slot": 7, "name": role}, status=400)
     api(first, "characters", {"slot": 2, "name": role, "school": "Unknown"}, status=400)
-    for slot in range(2, 7):
-        api(first, "characters", {"slot": slot, "name": secrets.token_hex(4), "school": "Swordsman"})
-    assert [c["slot"] for c in api(first,"characters")] == list(range(1,7))
+    schools = ["Swordsman", "Archer"] * 3
+    for slot, school in enumerate(schools[1:], start=2):
+        api(first, "characters", {"slot": slot, "name": secrets.token_hex(4), "school": school})
+    roster = api(first, "characters")
+    assert [(c["slot"], c["school"]) for c in roster] == list(enumerate(schools, start=1))
     char = actor["id"]
     ticket = admission(first, char)
     stale = admission(first, char)

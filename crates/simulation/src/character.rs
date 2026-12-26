@@ -111,6 +111,5 @@ impl Character {
 
 #[cfg(not(headless))]
 pub fn archer_creation() -> bool {
-    std::env::var("SWORDMAN_ARCHER").as_deref() == Ok("1")
-        || std::env::args().any(|s| s == "--archer")
+    game_core::archer_creation_enabled(std::env::var("SWORDMAN_ARCHER").as_deref().ok())
 }
