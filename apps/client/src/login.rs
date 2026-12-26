@@ -1,7 +1,10 @@
 //! The local profile screen lives above both cameras used during chapter warmup.
+pub(crate) mod roster;
 pub(crate) mod ui;
-
-use crate::save::Session;
+use crate::{
+    character::{CharacterId, School, creation_schools},
+    save::Session,
+};
 use bevy::{
     input_focus::{FocusCause, InputFocus},
     prelude::*,
@@ -51,24 +54,19 @@ pub(crate) fn suggestion_excluding(current: &str, taken: &[&str], seed: usize) -
     choices.nth(seed % count).unwrap()
 }
 
-pub(crate) fn suggestion(current: &str, saved: Option<&str>, seed: usize) -> &'static str {
-    match saved {
-        Some(name) => suggestion_excluding(current, &[name], seed),
-        None => suggestion_excluding(current, &[], seed),
-    }
-}
-
 pub(crate) fn strip_controls(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_control()).collect()
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
-enum Mode {
+pub(crate) enum Mode {
     #[default]
     First,
     Returning,
     Rename,
     Recovery,
+    Delete,
+    Quit,
 }
 
 impl Mode {
@@ -81,25 +79,34 @@ impl Mode {
         match self {
             Self::First => &[Field, Secondary, Submit],
             Self::Rename => &[Field, Secondary, Submit, Cancel],
-            Self::Returning => &[Submit, Secondary],
+            Self::Returning => &[Submit, Secondary, Delete],
+            Self::Delete => &[Cancel, ConfirmDelete],
+            Self::Quit => &[Submit, Cancel],
             Self::Recovery => &[Submit],
         }
     }
 }
 
 #[derive(Component, Default, Clone, Copy, PartialEq, Eq, Debug)]
-enum Control {
+pub(crate) enum Control {
     #[default]
     Field,
     Secondary,
     Submit,
     Cancel,
     Exit,
+    Slot(u8),
+    Class(School),
+    Delete,
+    ConfirmDelete,
+    Refresh,
+    Logout,
 }
 
 #[derive(Resource, Default)]
 pub struct Login {
     mode: Mode,
+    cards: [roster::Card; 2],
     focus: Control,
     error: Option<String>,
     draft: String,
@@ -109,6 +116,20 @@ pub struct Login {
 
 impl Login {
     fn sync(&mut self, session: &Session) {
+        self.cards = [1, 2].map(|slot| match session.preview_slot(CharacterId(slot)) {
+            Ok(Some(p)) => roster::Card::Role {
+                name: if p.name.is_empty() {
+                    "尚未取名".into()
+                } else {
+                    p.name
+                },
+                school: Some(p.school),
+                level: p.progress.level,
+                status: "",
+            },
+            Ok(None) => roster::Card::Empty,
+            Err(_) => roster::Card::Broken,
+        });
         self.mode = if session.error.is_some() {
             Mode::Recovery
         } else if session.name.is_some() {
@@ -123,7 +144,7 @@ impl Login {
 
     fn controls(&self) -> &'static [Control] {
         if self.quit_from.is_some() {
-            &[Control::Submit, Control::Cancel]
+            Mode::Quit.controls()
         } else {
             self.mode.controls()
         }
@@ -149,7 +170,7 @@ impl Login {
             return None;
         }
         let escape = keys.just_pressed(Escape);
-        if escape && self.mode == Mode::Rename && self.quit_from.is_none() {
+        if escape && matches!(self.mode, Mode::Rename | Mode::Delete) && self.quit_from.is_none() {
             return Some(Control::Cancel);
         }
         if self.quit_from.is_none() && (escape || crate::settings::quit_shortcut(keys)) {
@@ -183,7 +204,14 @@ impl Login {
             }
             return None;
         }
-        Some(selected)
+        match selected {
+            Control::Slot(1 | 2) if self.mode != Mode::Delete => Some(selected),
+            Control::Class(s) if self.mode == Mode::First && creation_schools().contains(&s) => {
+                Some(selected)
+            }
+            _ if self.controls().contains(&selected) => Some(selected),
+            _ => None,
+        }
     }
 }
 
@@ -196,7 +224,15 @@ struct OnlineEntry;
 struct LoginInput<'w, 's> {
     focus: ResMut<'w, InputFocus>,
     field: Single<'w, 's, (Entity, &'static mut EditableText), With<ui::NameField>>,
-    controls: Query<'w, 's, (&'static Control, &'static RelativeCursorPosition)>,
+    controls: Query<
+        'w,
+        's,
+        (
+            &'static Control,
+            &'static RelativeCursorPosition,
+            &'static Node,
+        ),
+    >,
     ime: MessageReader<'w, 's, Ime>,
     keys: Res<'w, ButtonInput<KeyCode>>,
     online: Query<'w, 's, &'static RelativeCursorPosition, With<OnlineEntry>>,
@@ -228,6 +264,7 @@ fn interact(
         && input.online.iter().any(|c| c.cursor_over)
         && !composing
         && state.quit_from.is_none()
+        && state.mode != Mode::Delete
     {
         // Run the online client without the local profile and simulation plugins.
         match std::env::current_exe()
@@ -239,28 +276,6 @@ fn interact(
             Err(_) => state.error = Some("无法启动联网角色".into()),
         }
         return;
-    }
-    if !composing && state.quit_from.is_none() && state.mode != Mode::Rename {
-        use crate::character::CharacterId;
-        if input.keys.just_pressed(KeyCode::F2) {
-            let slot = CharacterId(3 - session.slot().0);
-            session.select_slot(slot);
-            text.clear();
-            state.sync(&session);
-            state.draft.clear();
-            state.error = None;
-        } else if state.mode == Mode::First
-            && input.keys.just_pressed(KeyCode::F3)
-            && crate::character::creation_schools().len() > 1
-        {
-            let choices = crate::character::creation_schools();
-            let i = choices
-                .iter()
-                .position(|s| *s == session.slot().1)
-                .unwrap_or(0);
-            let school = choices[(i + 1) % choices.len()];
-            session.select_school(school);
-        }
     }
     if state.mode.editing() && state.quit_from.is_none() {
         let value = text.value().to_string();
@@ -280,8 +295,20 @@ fn interact(
         input
             .controls
             .iter()
-            .find(|(c, pos)| pos.cursor_over && state.controls().contains(c))
-            .map(|(c, _)| *c)
+            .find(|(_, pos, node)| pos.cursor_over && node.display != Display::None)
+            .map(|(c, _, _)| *c)
+    } else if state.quit_from.is_none()
+        && matches!(state.mode, Mode::First | Mode::Returning | Mode::Recovery)
+        && input.keys.just_pressed(KeyCode::F2)
+    {
+        Some(Control::Slot(3 - session.slot().0 as u8))
+    } else if state.mode == Mode::First && input.keys.just_pressed(KeyCode::F3) {
+        let schools = creation_schools();
+        let index = schools
+            .iter()
+            .position(|&s| s == session.slot().1)
+            .unwrap_or_default();
+        Some(Control::Class(schools[(index + 1) % schools.len()]))
     } else {
         None
     };
@@ -290,6 +317,31 @@ fn interact(
         Some(Exit) => {
             exit.write(AppExit::Success);
             return;
+        }
+        Some(Slot(slot)) => {
+            if u64::from(slot) != session.slot().0 {
+                session.select_slot(CharacterId(slot.into()));
+                text.clear();
+                state.sync(&session);
+            } else if state.mode == Mode::Recovery {
+                session.reload();
+                state.sync(&session);
+            }
+        }
+        Some(Class(school)) => {
+            session.select_school(school);
+            state.focus = Field;
+        }
+        Some(Delete) => {
+            state.mode = Mode::Delete;
+            state.focus = Cancel;
+            state.error = None;
+        }
+        Some(ConfirmDelete) => {
+            let result = session.delete_selected();
+            text.clear();
+            state.sync(&session);
+            state.error = result.err();
         }
         Some(Field) => state.focus = Field,
         Some(Cancel) => {
@@ -301,11 +353,11 @@ fn interact(
                 state.mode = Mode::Rename;
                 session.name.as_deref().unwrap_or_default()
             } else {
-                suggestion(
-                    &state.draft,
-                    session.name.as_deref(),
-                    time.elapsed().subsec_nanos() as usize,
-                )
+                let taken = state.cards.each_ref().map(|card| match card {
+                    roster::Card::Role { name, .. } => name.as_str(),
+                    _ => "",
+                });
+                suggestion_excluding(&state.draft, &taken, time.elapsed().subsec_nanos() as usize)
             };
             state.error = None;
             state.draft = value.to_owned();
@@ -342,7 +394,7 @@ fn interact(
                 }
             }
         }
-        None => {}
+        None | Some(Refresh | Logout) => {}
     }
     if state.focus == Field {
         if input.focus.get() != Some(entity) {

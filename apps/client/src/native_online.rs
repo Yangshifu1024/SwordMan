@@ -1,6 +1,7 @@
 //! Native account controls overlay the original game until the first server frame.
 use crate::character::School;
 use crate::character::creation_schools as classes;
+use crate::login::{Control as RoleControl, roster};
 use bevy::{input::keyboard::KeyboardInput, prelude::*};
 use online::Link;
 fn class_count() -> usize {
@@ -68,6 +69,7 @@ pub fn install(app: &mut App) {
             name: String::new(),
             preedit: String::new(),
             roles: vec![],
+            selected: 0,
             class_index: 0,
             notice: if valid_origin(ORIGIN) {
                 String::new()
@@ -76,7 +78,10 @@ pub fn install(app: &mut App) {
             },
         })
         .add_systems(PostStartup, lobby::setup)
-        .add_systems(Update, lobby::draw)
+        .add_systems(
+            Update,
+            (lobby::draw, lobby::switch_page, lobby::draw_roster),
+        )
         .add_systems(
             PreUpdate,
             update
@@ -91,6 +96,8 @@ enum Command {
     Login(String, String, bool),
     Create(u8, String, School),
     Select(String, Option<i32>),
+    Delete { id: String, revision: String },
+    Refresh,
     Logout,
 }
 enum Event {
@@ -251,6 +258,13 @@ impl Api {
                     Some(json!({"slot":slot,"name":name,"school":school})),
                 )?;
             }
+            Command::Delete { id, revision } => {
+                self.request(
+                    "characters/delete",
+                    Some(json!({"id": id, "revision": revision})),
+                )?;
+            }
+            Command::Refresh => {}
             Command::Select(id, confirm) => {
                 let pass = self.request("play", Some(json!({"id":id,"confirm":confirm})))?;
                 if let Some(epoch) = pass["confirm"].as_i64() {
@@ -476,14 +490,17 @@ pub(super) fn ime_position(window_size: Vec2, name: &str, preedit: &str) -> Vec2
     let w = window_size.x.max(1.0);
     let h = window_size.y.max(1.0);
     let u = w.min(h) / 756.0;
-    let x0 = 0.08 * w;
-    let y0 = (h - 586.0 * u) * 0.5;
+    let x0 = 0.07 * w;
+    let y0 = (h - roster::ONLINE_HEIGHT * u) * 0.5;
     let cols: f32 = name
         .chars()
         .chain(preedit.chars())
         .map(|c| if c.is_ascii() { 0.55 } else { 1.0 })
         .sum();
-    Vec2::new(x0 + (100.0 + cols * 20.0).min(360.0) * u, y0 + 294.0 * u)
+    Vec2::new(
+        x0 + (20.0 + cols * 20.0).min(420.0) * u,
+        y0 + (roster::ONLINE_DETAIL + 98.) * u,
+    )
 }
 
 fn push_limited(target: &mut String, text: &str, max_chars: usize) -> bool {
@@ -560,6 +577,7 @@ enum Step {
     Password,
     Repeat,
     Pick,
+    Delete,
     Create(u8),
     Confirm(String, i32),
     Waiting,
@@ -578,6 +596,7 @@ struct Panel {
     name: String,
     preedit: String,
     roles: Vec<Value>,
+    selected: u8,
     class_index: usize,
     notice: String,
 }
@@ -589,6 +608,81 @@ impl Panel {
         self.notice.clear();
         if self.tx.send(cmd).is_err() {
             self.notice = "连接线程已退出，请重启客户端".into();
+        }
+    }
+
+    fn role(&self, slot: u8) -> Option<&Value> {
+        self.roles.iter().find(|r| r["slot"] == slot)
+    }
+
+    fn choose(&mut self, slot: u8) {
+        if !(1..=6).contains(&slot) {
+            return;
+        }
+        self.notice.clear();
+        self.preedit.clear();
+        if self.role(slot).is_some() {
+            self.selected = slot;
+            self.step = Step::Pick;
+        } else if self.step != Step::Create(slot) {
+            self.name.clear();
+            self.class_index = 0;
+            self.step = Step::Create(slot);
+        }
+    }
+
+    fn select_default(&mut self) {
+        let slot = if self.role(self.selected).is_some() {
+            self.selected
+        } else {
+            (1..=6).find(|&i| self.role(i).is_some()).unwrap_or(1)
+        };
+        self.choose(slot);
+    }
+
+    fn deletable(&self) -> Option<(&str, &str)> {
+        let r = self.role(self.selected)?;
+        if r["online"] != false || r["hosted"] != false {
+            return None;
+        }
+        Some((r["id"].as_str()?, r["revision"].as_str()?))
+    }
+
+    fn role_click(&mut self, control: RoleControl, seed: usize) {
+        use RoleControl::*;
+        match (&self.step, control) {
+            (Step::Pick | Step::Create(_), Slot(slot)) => self.choose(slot),
+            (Step::Create(_), Class(s)) => {
+                if let Some(index) = classes().iter().position(|&class| class == s) {
+                    self.class_index = index;
+                    self.notice.clear();
+                }
+            }
+            (Step::Create(_), Secondary) => {
+                let taken = self.taken_names();
+                self.name = crate::login::suggestion_excluding(&self.name, &taken, seed).to_owned();
+                self.preedit.clear();
+                self.notice.clear();
+            }
+            (Step::Pick | Step::Create(_), Submit) => {
+                self.input_with_mods(KeyCode::Enter, "", false, false)
+            }
+            (Step::Pick | Step::Create(_), Logout) => self.send(Command::Logout),
+            (Step::Pick, Refresh) => self.send(Command::Refresh),
+            (Step::Pick, Delete) if self.deletable().is_some() => {
+                self.notice.clear();
+                self.step = Step::Delete;
+            }
+            (Step::Delete, Cancel) => self.step = Step::Pick,
+            (Step::Delete, ConfirmDelete) => {
+                if let Some((id, revision)) = self.deletable() {
+                    self.send(Command::Delete {
+                        id: id.into(),
+                        revision: revision.into(),
+                    });
+                }
+            }
+            _ => {}
         }
     }
 
@@ -712,6 +806,8 @@ impl Panel {
                 self.repeat.clear();
                 self.preedit.clear();
                 self.roles.clear();
+                self.selected = 0;
+                self.name.clear();
             }
             Event::Connected => {
                 self.password.clear();
@@ -725,7 +821,7 @@ impl Panel {
                 self.repeat.clear();
                 self.preedit.clear();
                 self.roles = rows;
-                self.step = Step::Pick;
+                self.select_default();
             }
             Event::AuthFailed(e) => {
                 self.preedit.clear();
@@ -770,6 +866,7 @@ impl Panel {
                         Step::Password | Step::Repeat => self.submit_auth(),
                         Step::Create(slot) => match game_core::validate_name(&self.name) {
                             Ok(name) => {
+                                self.selected = slot;
                                 self.send(Command::Create(slot, name, classes()[self.class_index]))
                             }
                             Err(why) => self.notice = why,
@@ -785,7 +882,8 @@ impl Panel {
                     self.preedit.clear();
                     self.notice.clear();
                     if matches!(self.step, Step::Create(_)) {
-                        self.step = Step::Pick;
+                        self.name.clear();
+                        self.select_default();
                     } else {
                         self.step = Step::Account;
                         self.password.clear();
@@ -815,23 +913,23 @@ impl Panel {
                     Digit4 => 4,
                     Digit5 => 5,
                     Digit6 => 6,
+                    Enter | NumpadEnter => {
+                        if let Some(id) = self.role(self.selected).and_then(|r| r["id"].as_str()) {
+                            self.send(Command::Select(id.into(), None));
+                        }
+                        return;
+                    }
                     Escape => {
                         self.send(Command::Logout);
                         return;
                     }
                     _ => return,
                 };
-                if let Some(role) = self.roles.iter().find(|r| r["slot"] == slot) {
-                    self.send(Command::Select(
-                        role["id"].as_str().unwrap_or_default().into(),
-                        None,
-                    ))
-                } else {
-                    self.name.clear();
-                    self.preedit.clear();
-                    self.class_index = 0;
-                    self.notice.clear();
-                    self.step = Step::Create(slot);
+                self.choose(slot);
+            }
+            Step::Delete => {
+                if !repeat && matches!(key, Escape | Enter | NumpadEnter) {
+                    self.step = Step::Pick;
                 }
             }
             Step::Confirm(id, epoch) => {
@@ -863,13 +961,15 @@ fn update(
     mut keyboard: Keyboard,
     mut window: Single<&mut Window>,
     buttons: Query<(&lobby::Control, &bevy::ui::RelativeCursorPosition, &Node)>,
+    roles: Query<(&RoleControl, &bevy::ui::RelativeCursorPosition, &Node)>,
     (mut keys, mut mouse): (
         ResMut<ButtonInput<KeyCode>>,
         ResMut<ButtonInput<MouseButton>>,
     ),
     (time, mut exit): (Res<Time<Real>>, MessageWriter<AppExit>),
 ) {
-    let was_connected = panel.step == Step::Connected;
+    let displayed = panel.step.clone();
+    let was_connected = displayed == Step::Connected;
     let messages: Vec<_> = panel.inbox.lock().unwrap().try_iter().collect();
     for msg in messages {
         panel.apply_event(msg);
@@ -958,8 +1058,8 @@ fn update(
         panel.input_with_mods(ev.key_code, chars, mods.shift, ev.repeat);
     }
 
-    if !ime_busy
-        && mouse.just_pressed(MouseButton::Left)
+    let click = !ime_busy && displayed == panel.step && mouse.just_pressed(MouseButton::Left);
+    if click
         && let Some((control, _, _)) = buttons.iter().find(|(control, c, node)| {
             node.display != Display::None
                 && c.cursor_over
@@ -978,8 +1078,14 @@ fn update(
                 }
             }
         } else {
-            panel.click(*control, time.elapsed().subsec_nanos() as usize);
+            panel.click(*control);
         }
+    } else if click
+        && let Some((control, _, _)) = roles
+            .iter()
+            .find(|(_, cursor, node)| cursor.cursor_over && node.display != Display::None)
+    {
+        panel.role_click(*control, time.elapsed().subsec_nanos() as usize);
     }
     keys.reset_all();
     mouse.reset_all();

@@ -39,7 +39,7 @@ use tokio::{
 const SLOTS: usize = 2048;
 
 struct Hub {
-    world: world::Host,
+    world: Arc<world::Host>,
     encoders: encoding::Pool,
     renewals: Option<characters::Renewals>,
     db: Option<MySqlPool>,
@@ -107,7 +107,7 @@ pub async fn connect(url: &str) -> Result<MySqlPool, Box<dyn std::error::Error>>
 }
 
 pub async fn bootstrap(db: &MySqlPool, username: String, password: String) -> Result<(), String> {
-    auth::Accounts::new(db.clone())
+    auth::Accounts::new(db.clone(), Default::default())
         .bootstrap(auth::Credentials { username, password })
         .await
         .map_err(|e| e.1)
@@ -189,7 +189,10 @@ pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Rout
         .with_state(hub.clone());
     let accounts = db.clone();
     let app = if let Some(db) = db {
-        app.merge(routes::api(auth::Accounts::new(db), admin_path))
+        app.merge(routes::api(
+            auth::Accounts::new(db, hub.world.clone()),
+            admin_path,
+        ))
     } else {
         app
     };

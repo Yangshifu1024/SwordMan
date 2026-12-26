@@ -71,6 +71,7 @@ fn busy() -> Fault {
 #[derive(Clone)]
 pub struct Accounts {
     pub db: MySqlPool,
+    pub world: Arc<crate::world::Host>,
     workers: Arc<Semaphore>,
 }
 #[derive(Deserialize)]
@@ -105,9 +106,10 @@ pub async fn audit(
 }
 
 impl Accounts {
-    pub fn new(db: MySqlPool) -> Self {
+    pub fn new(db: MySqlPool, world: Arc<crate::world::Host>) -> Self {
         Self {
             db,
+            world,
             workers: Arc::new(Semaphore::new(4)),
         }
     }

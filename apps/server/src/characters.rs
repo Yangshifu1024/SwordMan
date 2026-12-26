@@ -72,18 +72,7 @@ pub async fn create(
     }
     let name = game_core::validate_name(&form.name).map_err(bad)?;
     let mut tx = state.db.begin().await?;
-    let valid: Option<i64> = sqlx::query_scalar(
-        "SELECT a.id FROM accounts a JOIN sessions s ON s.account=a.id
-        WHERE a.id=? AND a.enabled=1 AND s.digest=? AND s.expires>UTC_TIMESTAMP(6)
-        FOR SHARE",
-    )
-    .bind(user)
-    .bind(from_cookie(&headers, false))
-    .fetch_optional(&mut *tx)
-    .await?;
-    if valid.is_none() {
-        return Err(expired());
-    }
+    check_session(&mut tx, user, &headers).await?;
     let res = sqlx::query("INSERT INTO characters(account,slot,name,school) VALUES(?,?,?,?)")
         .bind(user)
         .bind(form.slot)
@@ -95,6 +84,107 @@ pub async fn create(
     auth::audit(&mut tx, user, "创建角色", user).await?;
     tx.commit().await?;
     Ok(Json(json!({"id":id.to_string()})))
+}
+
+async fn check_session(
+    tx: &mut sqlx::Transaction<'_, MySql>,
+    user: i64,
+    headers: &HeaderMap,
+) -> Result<()> {
+    let valid: Option<i64> = sqlx::query_scalar(
+        "SELECT a.id FROM accounts a JOIN sessions s ON s.account=a.id
+        WHERE a.id=? AND a.enabled=1 AND a.is_admin=0 AND s.digest=? AND s.expires>UTC_TIMESTAMP(6)
+        FOR SHARE",
+    )
+    .bind(user)
+    .bind(from_cookie(headers, false))
+    .fetch_optional(&mut **tx)
+    .await?;
+    if valid.is_none() {
+        return Err(expired());
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Delete {
+    id: String,
+    revision: String,
+}
+
+pub async fn delete(
+    State(state): State<Accounts>,
+    headers: HeaderMap,
+    Json(form): Json<Delete>,
+) -> Result<Json<Value>> {
+    let (user, _) = state.user(&headers, false).await?;
+    let id = form.id.parse::<i64>().map_err(|_| bad("角色无效"))?;
+    let expected = form
+        .revision
+        .parse::<i64>()
+        .map_err(|_| bad("存档修订号无效"))?;
+    let mut tx = state.db.begin().await?;
+    check_session(&mut tx, user, &headers).await?;
+
+    // 与入场、续租和存档互斥。仅凭栏号无法删除已重建的角色。
+    let (revision, active): (i64, bool) = sqlx::query_as(
+        "SELECT revision, COALESCE((controller IS NOT NULL AND lease_until > UTC_TIMESTAMP(6))
+         OR hosted_until > UTC_TIMESTAMP(6), 0)
+         FROM characters WHERE account=? AND id=? AND shard=1 FOR UPDATE",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| bad("未找到该角色"))?;
+    if active {
+        return Err(bad("在线或托管中的角色无法删除，请先下线"));
+    }
+    if revision != expected {
+        return Err(bad("存档已变更，请重新确认角色"));
+    }
+
+    let actor = id as u64;
+    let ledger: String = sqlx::query_scalar("SELECT ledger FROM economy WHERE shard=1 FOR SHARE")
+        .fetch_one(&mut *tx)
+        .await?;
+    let book: game_core::economy::Book =
+        serde_json::from_str(&ledger).map_err(|_| auth::unavailable())?;
+    if book
+        .lots
+        .values()
+        .any(|lot| lot.seller == actor || lot.bidder == Some(actor) || lot.recipient == Some(actor))
+        || book
+            .pending
+            .get(&actor)
+            .is_some_and(|parcels| !parcels.is_empty())
+    {
+        return Err(bad("请先完成交易并领取待收物品"));
+    }
+    let raw: String =
+        sqlx::query_scalar("SELECT directory FROM district_community WHERE shard=1 FOR SHARE")
+            .fetch_one(&mut *tx)
+            .await?;
+    let directory: game_core::community::Directory =
+        serde_json::from_str(&raw).map_err(|_| auth::unavailable())?;
+    if directory.is_leader(actor) {
+        return Err(bad("请先移交会长或解散公会"));
+    }
+
+    sqlx::query("DELETE FROM entries WHERE actor=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM characters WHERE id=? AND account=?")
+        .bind(id)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    auth::audit(&mut tx, user, &format!("删除角色 #{id}"), user).await?;
+    tx.commit().await?;
+    state.world.forget(actor);
+    Ok(Json(json!({"id":form.id})))
 }
 
 #[derive(Deserialize)]
@@ -397,3 +487,6 @@ async fn renew_batch(
     tx.commit().await?;
     Ok(matched)
 }
+
+#[cfg(test)]
+mod tests;

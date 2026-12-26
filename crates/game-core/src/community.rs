@@ -63,6 +63,34 @@ impl Directory {
     fn guild(&self, id: Id) -> Option<(&String, &Guild)> {
         self.guilds.iter().find(|(_, g)| g.members.contains(&id))
     }
+    pub fn is_leader(&self, id: Id) -> bool {
+        self.guilds.values().any(|g| g.leader == id)
+    }
+
+    /// 角色 ID 永不复用。同名新角色不能继承好友、屏蔽名单或公会身份。
+    pub fn forget(&mut self, id: Id) {
+        self.names.remove(&id);
+        self.contacts.remove(&id);
+        for c in self.contacts.values_mut() {
+            c.incoming.remove(&id);
+            c.friends.remove(&id);
+            c.blocked.remove(&id);
+        }
+        self.guilds.retain(|_, guild| {
+            guild.applicants.remove(&id);
+            guild.members.remove(&id);
+            guild.officers.remove(&id);
+            // 仅当另一名玩家同时移交会长、变更尚未落盘时需要补选。
+            if guild.leader == id
+                && let Some(&next) = guild.members.first()
+            {
+                guild.leader = next;
+                guild.officers.remove(&next);
+            }
+            !guild.members.is_empty()
+        });
+    }
+
     pub fn members(&self, id: Id) -> Option<&Set> {
         self.guild(id).map(|(_, g)| &g.members)
     }

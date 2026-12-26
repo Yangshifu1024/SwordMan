@@ -3,39 +3,19 @@ use super::*;
 use bevy::{
     asset::RenderAssetUsages,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    text::TextCursorStyle,
     ui::FocusPolicy,
-    ui_widgets::TextInput,
 };
 
-const PAPER: Color = Color::srgb_u8(255, 241, 212);
-const GOLD: Color = Color::srgb_u8(243, 197, 125);
-const JADE: Color = Color::srgb_u8(144, 234, 213);
-const MUTED: Color = Color::srgb_u8(189, 211, 203);
-const ALERT: Color = Color::srgb_u8(255, 183, 147);
-const INK: Color = Color::srgb_u8(15, 44, 48);
-
+pub(super) const PAPER: Color = Color::srgb_u8(255, 241, 212);
+pub(super) const GOLD: Color = Color::srgb_u8(243, 197, 125);
+pub(super) const JADE: Color = Color::srgb_u8(144, 234, 213);
+pub(super) const MUTED: Color = Color::srgb_u8(189, 211, 203);
 #[derive(Component)]
 pub(super) struct NameField;
 
 #[derive(Component)]
 pub(crate) enum Caption {
     Title,
-    Secondary,
-    Count,
-    Name,
-    Hint,
-    Submit,
-    Note,
-}
-
-#[derive(Component)]
-pub(super) enum Region {
-    FieldTitle,
-    Input,
-    Placeholder,
-    Identity,
-    Option,
 }
 
 pub(crate) fn unit(px: f32) -> Val {
@@ -54,7 +34,7 @@ pub(crate) fn at(x: f32, y: f32, w: f32, h: f32) -> Node {
     }
 }
 
-fn font(source: &FontSource, size: f32) -> TextFont {
+pub(super) fn font(source: &FontSource, size: f32) -> TextFont {
     TextFont {
         font: source.clone(),
         font_size: FontSize::VMin(size / 7.56),
@@ -134,7 +114,7 @@ pub(crate) fn diamond(
     ));
 }
 
-pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource) {
+pub(super) fn emblem(ui: &mut ChildSpawnerCommands, serif: &FontSource) {
     diamond(ui, 20., 20., 27., GOLD, Color::NONE);
     diamond(ui, 20., 20., 21., JADE, Color::srgb_u8(21, 88, 83));
     ui.spawn((at(18., 2., 4., 24.), BackgroundColor(PAPER)));
@@ -143,6 +123,10 @@ pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource) {
     diamond(ui, 20., 24., 6., GOLD, Color::srgb_u8(228, 89, 53));
     ui.spawn(at(52., 0., 340., 42.))
         .with_child(label("青 墨 行  ·  逐 月", serif, 19., GOLD));
+}
+
+pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource) {
+    emblem(ui, serif);
     ui.spawn(at(0., 59., 315., 99.)).with_child((
         Caption::Title,
         label("", serif, 72., PAPER),
@@ -187,11 +171,18 @@ pub(super) fn spawn(
     mut images: ResMut<Assets<Image>>,
     ink: Res<crate::hud::Ink>,
     mut login: ResMut<Login>,
-    session: Res<Session>,
+    mut session: ResMut<Session>,
     mut focus: ResMut<InputFocus>,
 ) {
     login.sync(&session);
-    let body = FontSource::Handle(ink.body.clone());
+    if matches!(
+        login.cards,
+        [roster::Card::Empty, roster::Card::Role { .. }]
+    ) {
+        session.select_slot(CharacterId(2));
+        login.sync(&session);
+    }
+
     let serif = FontSource::Handle(ink.serif.clone());
     let full = || Node {
         position_type: PositionType::Absolute,
@@ -217,9 +208,9 @@ pub(super) fn spawn(
             full(),
             BackgroundGradient(vec![
                 Gradient::Linear(LinearGradient::to_right(vec![
-                    ColorStop::percent(Color::srgba_u8(3, 19, 31, 143), 0.),
-                    ColorStop::percent(Color::srgba_u8(4, 22, 30, 62), 32.),
-                    ColorStop::percent(Color::srgba_u8(4, 22, 30, 0), 58.),
+                    ColorStop::percent(Color::srgba_u8(3, 19, 31, 195), 0.),
+                    ColorStop::percent(Color::srgba_u8(4, 22, 30, 160), 39.),
+                    ColorStop::percent(Color::srgba_u8(4, 22, 30, 0), 64.),
                 ])),
                 Gradient::Linear(LinearGradient::to_top(vec![
                     ColorStop::percent(Color::srgba_u8(3, 18, 26, 120), 0.),
@@ -245,154 +236,12 @@ pub(super) fn spawn(
             BorderColor::all(GOLD),
         ))
         .with_child(label("联网江湖　›", &serif, 20., GOLD));
-        root.spawn(Node {
-            width: unit(396.),
-            height: unit(516.),
-            margin: UiRect::left(vw(8)),
-            ..default()
-        })
-        .with_children(|panel| {
-            header(panel, &serif);
-            panel
-                .spawn((Region::FieldTitle, at(0., 213., 200., 38.)))
-                .with_child(label("江 湖 名 号", &serif, 20., PAPER));
-            panel
-                .spawn((
-                    Region::Option,
-                    Control::Secondary,
-                    RelativeCursorPosition::default(),
-                    Node {
-                        justify_content: JustifyContent::End,
-                        ..at(273., 213., 123., 38.)
-                    },
-                ))
-                .with_child((Caption::Secondary, label("", &body, 15., MUTED)));
-            panel
-                .spawn((
-                    Region::Input,
-                    Control::Field,
-                    RelativeCursorPosition::default(),
-                    Node {
-                        border: UiRect {
-                            left: unit(4.),
-                            ..UiRect::all(unit(1.))
-                        },
-                        padding: UiRect::horizontal(unit(14.)),
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..at(0., 260., 396., 63.)
-                    },
-                    BackgroundColor(Color::srgba_u8(7, 31, 40, 182)),
-                    BorderColor::all(JADE),
-                ))
-                .with_children(|field| {
-                    field
-                        .spawn((
-                            Region::Placeholder,
-                            at(16., 0., 260., 61.),
-                            Pickable::IGNORE,
-                        ))
-                        .with_child(label(
-                            "请写下你的名字",
-                            &body,
-                            17.,
-                            Color::srgb_u8(145, 170, 169),
-                        ));
-                    let input = field
-                        .spawn((
-                            NameField,
-                            TextInput,
-                            EditableText {
-                                cursor_width: 0.06,
-                                ..default()
-                            },
-                            TextLayout::no_wrap(),
-                            font(&body, 22.),
-                            TextColor(PAPER),
-                            TextCursorStyle {
-                                color: JADE,
-                                selection_color: JADE,
-                                selected_text_color: Some(INK),
-                                ..default()
-                            },
-                            Node {
-                                width: unit(280.),
-                                overflow: Overflow::clip(),
-                                ..default()
-                            },
-                        ))
-                        .id();
-                    if login.mode.editing() {
-                        focus.set(input, FocusCause::Auto);
-                    }
-                    field.spawn((Caption::Count, label("0 / 8", &body, 14., MUTED)));
-                });
-            panel
-                .spawn((
-                    Region::Identity,
-                    Node {
-                        border: UiRect::vertical(unit(1.)),
-                        ..at(0., 260., 396., 63.)
-                    },
-                    BorderColor::all(Color::srgba_u8(154, 187, 178, 106)),
-                ))
-                .with_child((Caption::Name, label("", &serif, 34., GOLD)));
-            panel
-                .spawn((Node {
-                    align_items: AlignItems::Start,
-                    ..at(0., 334., 396., 49.)
-                },))
-                .with_child((
-                    Caption::Hint,
-                    Text::default(),
-                    font(&body, 14.5),
-                    TextColor(MUTED),
-                ));
-            panel
-                .spawn((
-                    Control::Submit,
-                    RelativeCursorPosition::default(),
-                    ImageNode::new(images.add(button_face())).with_mode(NodeImageMode::Stretch),
-                    Node {
-                        justify_content: JustifyContent::Center,
-                        ..at(0., 385., 396., 62.)
-                    },
-                ))
-                .with_children(|button| {
-                    for x in [28., 368.] {
-                        diamond(button, x, 31., 7., Color::srgb_u8(129, 84, 43), Color::NONE);
-                    }
-                    button.spawn((
-                        Caption::Submit,
-                        label("", &serif, 22., INK),
-                        TextShadow {
-                            offset: vec2(0.55, 0.),
-                            color: INK,
-                        },
-                    ));
-                });
-            panel
-                .spawn((
-                    Control::Cancel,
-                    RelativeCursorPosition::default(),
-                    Node {
-                        justify_content: JustifyContent::Center,
-                        ..at(0., 461., 396., 36.)
-                    },
-                ))
-                .with_child((Caption::Note, label("", &body, 14., MUTED)));
-        });
-        root.spawn(Node {
-            position_type: PositionType::Absolute,
-            right: percent(4),
-            bottom: percent(5),
-            align_items: AlignItems::Center,
-            column_gap: unit(18.),
-            ..default()
-        })
-        .with_children(|footer| {
-            footer.spawn(label("第 一 章　 ◆", &serif, 14., GOLD));
-            footer.spawn(label("青 墨 镇", &serif, 19., PAPER));
-        });
+        roster::spawn(
+            root,
+            &ink,
+            &mut images,
+            Some((&mut focus, login.mode.editing())),
+        );
     });
 }
 
@@ -401,14 +250,8 @@ pub(super) fn draw(
     window: Single<&Window>,
     screen: Single<(&Screen, &mut ImageNode)>,
     field: Single<&EditableText, With<NameField>>,
-    mut controls: Query<
-        (&Control, &RelativeCursorPosition, Option<&mut ImageNode>),
-        Without<Screen>,
-    >,
-    mut sections: Query<(&Region, &mut Node, Option<&mut BorderColor>)>,
-    mut labels: Query<(&Caption, &mut Text, &mut TextColor)>,
+    mut ui: roster::Ui,
 ) {
-    // Match the prototype's cover crop, anchored slightly right of centre.
     let (screen, mut image) = screen.into_inner();
     let view = window.resolution.size().max(Vec2::ONE);
     let size = view * (screen.0 / view).min_element();
@@ -417,160 +260,30 @@ pub(super) fn draw(
     if image.rect != rect {
         image.rect = rect;
     }
-
-    let mode = login.mode;
-    let quitting = login.quit_from.is_some();
-    let mut hovered = None;
-    for (&control, cursor, image) in &mut controls {
-        if cursor.cursor_over && login.controls().contains(&control) {
-            hovered = Some(control);
-        }
-        if let Some(mut face) = image {
-            let bright = cursor.cursor_over || login.focus == control;
-            let tint = if bright {
-                Color::WHITE
-            } else {
-                Color::srgb_u8(245, 240, 230)
-            };
-            if face.color != tint {
-                face.color = tint;
-            }
-        }
-    }
-    let active = |control| {
-        if login.focus == control || hovered == Some(control) {
-            JADE
-        } else {
-            MUTED
-        }
-    };
     let (slot, school) = session.slot();
-    let chooser = if mode == First && crate::character::creation_schools().len() > 1 {
-        "  ·  F3 换职业"
+    let mode = if login.quit_from.is_some() {
+        Mode::Quit
     } else {
-        ""
+        login.mode
     };
-    let slots = format!(
-        "{} 栏  {}  ·  F2 换栏{chooser}  ·  Esc 退出",
-        slot,
-        school.definition().name
-    );
-    let arts = school.definition().slots.map(|s| s.base_name()).join(" · ");
     let input = field.value().to_string();
-    let n = input.trim().chars().count();
-    let error = session
-        .error
-        .clone()
-        .or_else(|| login.error.clone())
-        .or_else(|| {
-            (mode.editing() && !input.is_empty())
-                .then(|| validate_name(&input).err())
-                .flatten()
-        });
-
-    for (region, mut node, border) in &mut sections {
-        let show = match region {
-            Region::FieldTitle => !quitting,
-            Region::Input => {
-                let edge = if error.is_some() {
-                    ALERT
-                } else {
-                    active(Control::Field)
-                };
-                border.unwrap().set_if_neq(BorderColor::all(edge));
-                mode.editing() && !quitting
-            }
-            Region::Identity => quitting || !mode.editing(),
-            Region::Placeholder => input.is_empty() && !field.is_composing(),
-            Region::Option => !quitting && mode != Mode::Recovery,
-        };
-        let display = if show { Display::Flex } else { Display::None };
-        if node.display != display {
-            node.display = display;
-        }
-    }
-    let location = format!("{}　·　{}", session.chapter(), session.location_label());
-    use Mode::{First, Recovery, Rename, Returning};
-    for (label, mut text, mut color) in &mut labels {
-        let (value, tint) = match label {
-            Caption::Title if quitting => ("暂别江湖", PAPER),
-            Caption::Name if quitting => ("确定退出游戏？", GOLD),
-            Caption::Hint if quitting => {
-                if mode.editing() && !login.draft.trim().is_empty() {
-                    ("未保存的名号将被舍弃。", ALERT)
-                } else if mode == First {
-                    ("下次进入时可重新取名。", MUTED)
-                } else {
-                    ("本机存档将保留。", MUTED)
-                }
-            }
-            Caption::Submit if quitting => (
-                if login.focus == Control::Submit {
-                    "Enter    确认退出"
-                } else {
-                    "确认退出"
-                },
-                INK,
-            ),
-            Caption::Note if quitting => ("Esc    返回登录", active(Control::Cancel)),
-            Caption::Title => (
-                match mode {
-                    First => "初入江湖",
-                    Rename => "更改名号",
-                    _ => "重返江湖",
-                },
-                PAPER,
-            ),
-            Caption::Secondary => (
-                if mode == Returning {
-                    "◇  更改名号"
-                } else {
-                    "◇  随机取名"
-                },
-                active(Control::Secondary),
-            ),
-            Caption::Count => {
-                let value = format!("{n} / 8");
-                if text.0 != value {
-                    text.0 = value;
-                }
-                continue;
-            }
-            Caption::Name => (session.name.as_deref().unwrap_or("无法读取存档"), GOLD),
-            Caption::Submit => (
-                match mode {
-                    First => "踏 入 江 湖",
-                    Rename => "保 存 名 号",
-                    Returning => "继 续 闯 荡",
-                    Recovery => "重 新 读 取",
-                },
-                INK,
-            ),
-            Caption::Hint => {
-                if let Some(message) = &error {
-                    (message.as_str(), ALERT)
-                } else if mode == Returning {
-                    (location.as_str(), MUTED)
-                } else if mode == First
-                    && input.is_empty()
-                    && crate::character::creation_schools().len() > 1
-                {
-                    (arts.as_str(), MUTED)
-                } else {
-                    ("1–8 个字，可用汉字、英文字母或数字", MUTED)
-                }
-            }
-            Caption::Note => match mode {
-                First | Returning => (slots.as_str(), MUTED),
-                Rename => ("Esc    取消修改", active(Control::Cancel)),
-                Recovery => ("保留原档    ·    F2 换栏    ·    Esc 退出", MUTED),
-            },
-        };
-        if text.0 != value {
-            text.0 = value.to_owned();
-        }
-        if color.0 != tint {
-            color.0 = tint;
-        }
-    }
+    ui.draw(roster::View {
+        cards: &login.cards,
+        slot: slot as u8,
+        mode,
+        school: Some(school),
+        focus: Some(login.focus),
+        name: &input,
+        preedit: "",
+        composing: field.is_composing(),
+        detail: format!("{}　·　{}", session.chapter(), session.location_label()),
+        notice: session
+            .error
+            .as_deref()
+            .or(login.error.as_deref())
+            .unwrap_or_default(),
+        online: false,
+        can_delete: mode == Mode::Returning,
+        can_choose: session.revision() == 0,
+    });
 }

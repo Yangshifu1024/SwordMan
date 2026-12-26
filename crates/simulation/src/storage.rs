@@ -12,6 +12,7 @@ use std::{io, path::PathBuf};
 pub trait Store {
     fn load(&self, id: CharacterId) -> Result<Option<Record>, String>;
     fn commit(&self, id: CharacterId, expected: u64, data: &Profile) -> Result<u64, String>;
+    fn delete(&self, id: CharacterId, expected: u64) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,7 +102,17 @@ impl Store for FileStore {
         if current != expected {
             return Err("角色存档已变更，请重新读取".into());
         }
-        let revision = current.checked_add(1).ok_or("角色存档修订号已达上限")?;
+        // 栏位重用时继续递增，防止仍在运行的旧角色覆盖新档。
+        let last = if current == 0 {
+            match fs::read_to_string(path.with_extension("revision")) {
+                Ok(value) => value.parse().map_err(|_| "角色栏修订号损坏")?,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+                Err(e) => return Err(write_error(e)),
+            }
+        } else {
+            current
+        };
+        let revision = last.checked_add(1).ok_or("角色存档修订号已达上限")?;
         let bytes = serde_json::to_vec_pretty(&Envelope {
             version: if data.school == crate::character::School::Umbrella {
                 4
@@ -116,6 +127,20 @@ impl Store for FileStore {
         .map_err(|_| "无法编码角色资料")?;
         replace(&path, &bytes).map_err(write_error)?;
         Ok(revision)
+    }
+
+    fn delete(&self, id: CharacterId, expected: u64) -> Result<(), String> {
+        let path = self.path(id);
+        let _lock = lock(&path).map_err(write_error)?;
+        if expected == 0 || self.load(id)?.is_none_or(|r| r.revision != expected) {
+            return Err("存档已变更，请重新确认角色".into());
+        }
+        replace(
+            &path.with_extension("revision"),
+            expected.to_string().as_bytes(),
+        )
+        .map_err(write_error)?;
+        fs::remove_file(path).map_err(|e| format!("删除角色失败（{e}）"))
     }
 }
 
