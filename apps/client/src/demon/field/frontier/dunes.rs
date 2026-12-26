@@ -242,8 +242,5 @@ pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
     }
 }
 
-#[test]
-fn oasis_crew() {
-    assert!(beast(SandRam));
-    check(&[SandRam, Blowgun, DuneChief]);
-}
+#[cfg(test)]
+mod tests;

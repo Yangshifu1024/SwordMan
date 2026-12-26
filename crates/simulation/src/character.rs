@@ -109,23 +109,6 @@ impl Character {
     }
 }
 
-#[test]
-fn milestone_notice_lists_all_three_evolved_skills_and_the_awarded_points() {
-    use crate::progression::Progress;
-    let actor = Character::swordsman(CharacterId(1), "听澜", WeaponId(1));
-    let old = Progress {
-        level: 29,
-        ..default()
-    };
-    let mut current = old.clone();
-    assert!(actor.level_notice(&old, &current).is_none());
-    current.gain(old.needed());
-    let notice = actor.level_notice(&old, &current).unwrap();
-    for part in ["气功 +3", "拂柳三叠", "裂石斩", "追风步"] {
-        assert!(notice.contains(part));
-    }
-}
-
 #[cfg(not(headless))]
 pub fn archer_creation() -> bool {
     std::env::var("SWORDMAN_ARCHER").as_deref() == Ok("1")

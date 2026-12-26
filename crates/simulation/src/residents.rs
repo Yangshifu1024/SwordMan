@@ -74,3 +74,6 @@ pub fn nearby(hero: &Hero, visit: &Visit) -> Option<Npc> {
 
 #[cfg(not(headless))]
 include!("residents_desktop.rs");
+
+#[cfg(all(test, not(headless)))]
+mod tests;

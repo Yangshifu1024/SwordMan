@@ -846,52 +846,7 @@ impl SimulationHost {
     }
 }
 #[cfg(all(test, not(headless)))]
-pub(crate) struct TestAuthority(Realm);
-#[cfg(all(test, not(headless)))]
-impl TestAuthority {
-    pub(crate) fn new() -> Self {
-        Self(Realm::new())
-    }
-    pub(crate) fn join(&mut self, id: u64, epoch: u32, name: &str) {
-        self.0
-            .join(
-                id,
-                epoch,
-                name.into(),
-                Save {
-                    school: "Swordsman".into(),
-                    profile: String::new(),
-                    level: 1,
-                    xp: 0,
-                    gold: 0,
-                },
-            )
-            .unwrap();
-    }
-    pub(crate) fn place_in_town(&mut self, id: u64, pos: Vec2) {
-        let entity = self.0.players[&id].entity;
-        let mut e = self.0.app.world_mut().entity_mut(entity);
-        e.insert((Hero::in_town(pos), Visit::start()));
-    }
-    pub(crate) fn add_mob(&mut self, scene: Scene, mob: crate::enemy::Demon) {
-        self.0
-            .app
-            .world_mut()
-            .resource_mut::<Arenas>()
-            .get_mut(scene)
-            .mobs
-            .push(mob);
-    }
-    pub(crate) fn mob_hp(&self, scene: Scene, idx: usize) -> i32 {
-        self.0.app.world().resource::<Arenas>().get(scene).mobs[idx].hp
-    }
-    pub(crate) fn hero_feet(&self, id: u64) -> Vec3 {
-        let entity = self.0.players[&id].entity;
-        self.0.app.world().get::<Hero>(entity).unwrap().feet(1.)
-    }
-    pub(crate) fn step(&mut self, events: Vec<Event>) -> Vec<Report> {
-        self.0.step(events).unwrap()
-    }
-}
-#[cfg(all(test, not(headless)))]
 mod tests;
+
+#[cfg(all(test, not(headless)))]
+pub(crate) use tests::TestAuthority;

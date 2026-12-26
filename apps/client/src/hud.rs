@@ -192,18 +192,6 @@ fn frame_rate(
     }
 }
 
-#[test]
-fn fps_is_frames_over_elapsed_time_including_a_stall() {
-    let mut sample = FrameSample::default();
-    assert_eq!(sample.push(0.), None);
-    for _ in 0..19 {
-        assert_eq!(sample.push(1. / 60.), None);
-    }
-    assert!((sample.push(1. / 60.).unwrap() - 60.).abs() < 1e-6);
-    assert_eq!(sample.push(0.1), None);
-    assert_eq!(sample.push(0.4), Some(4.));
-}
-
 fn setup(
     mut cmd: Commands,
     mut fonts: ResMut<Assets<Font>>,
@@ -306,51 +294,6 @@ fn damage_numbers(cmd: &mut Commands, font: &Handle<Font>) {
     }
 }
 
-#[test]
-fn overhead_roots_pass_input_and_keep_ordered_viewport_slots() {
-    use bevy::ui::FocusPolicy;
-
-    let mut app = App::new();
-    app.add_systems(Startup, |mut cmd: Commands| {
-        crate::nameplates::setup(&mut cmd, default());
-        damage_numbers(&mut cmd, &Handle::default());
-    });
-    app.update();
-    let world = app.world_mut();
-    let mut roots = world.query_filtered::<Entity, (With<Node>, Without<ChildOf>)>();
-    let mut layers = Vec::new();
-    for root in roots.iter(world) {
-        assert_eq!(world.get::<Pickable>(root), Some(&Pickable::IGNORE));
-        assert!(matches!(
-            world.get::<FocusPolicy>(root),
-            Some(FocusPolicy::Pass)
-        ));
-        let z = world.get::<GlobalZIndex>(root).unwrap().0;
-        layers.push(z);
-        let slots = world.get::<Children>(root).unwrap();
-        assert_eq!(
-            slots.len(),
-            crate::demon::pool_size() + usize::from(z == -2)
-        );
-        for (index, slot) in slots.iter().enumerate() {
-            assert!(world.get::<FixedNode>(slot).is_some());
-            assert!(world.get::<GlobalZIndex>(slot).is_none());
-            let node = world.get::<Node>(slot).unwrap();
-            assert_eq!(node.position_type, PositionType::Absolute);
-            assert_eq!(node.display, Display::None);
-            if z == -2 {
-                assert_eq!(world.get::<Pickable>(slot), Some(&Pickable::IGNORE));
-                assert_eq!(world.get::<Children>(slot).unwrap().len(), 2);
-            } else {
-                assert_eq!(world.get::<Damage>(slot).unwrap().index, index);
-                assert!(world.get::<Text>(slot).is_some());
-            }
-        }
-    }
-    layers.sort_unstable();
-    assert_eq!(layers, [-2, 0]);
-}
-
 fn load_icons(images: &mut Assets<Image>) -> (Emblems, MedicineIcons) {
     let medicines = MedicineIcons(
         Item::MEDICINES
@@ -373,21 +316,6 @@ fn load_icons(images: &mut Assets<Image>) -> (Emblems, MedicineIcons) {
         })
     }));
     (icons, medicines)
-}
-
-#[test]
-fn action_art_is_cached_once_per_form_and_quick_item() {
-    let mut images = Assets::default();
-    let (icons, medicines) = load_icons(&mut images);
-    assert_eq!(images.len(), 7 * 11 + 2 + Item::MEDICINES.len());
-    for item in Item::MEDICINES {
-        assert!(images.contains(&medicines.0[&item]));
-    }
-    for tier in &icons.0 {
-        assert_eq!(tier[3], icons.0[0][3]);
-        assert_eq!(tier[4], medicines.0[&Item::default()]);
-        assert_eq!(tier[5], icons.0[0][5]);
-    }
 }
 
 fn mask(fraction: f32) -> BackgroundGradient {
@@ -883,3 +811,6 @@ fn sync_settings(settings: Res<crate::settings::Settings>, mut fps: Single<&mut 
         Display::None
     };
 }
+
+#[cfg(test)]
+mod tests;

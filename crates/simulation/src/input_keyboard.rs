@@ -265,26 +265,3 @@ pub fn read_keys(
         actions,
     });
 }
-
-#[test]
-fn hud_capture_follows_remaps_and_releases_only_after_both_inputs_lift() {
-    let mut k = Keyboard::default();
-    let mut prefs = Settings::default();
-    prefs.keys.swap(5, 6);
-    let mut keys = ButtonInput::default();
-    let start = k.sample(&keys, &prefs, None, Some(1));
-    assert!(start.slots[1].pressed && start.slots[1].held);
-    assert!(!k.sample(&keys, &prefs, None, Some(1)).slots[1].pressed);
-    keys.press(KeyCode::KeyJ);
-    assert!(!k.sample(&keys, &prefs, None, Some(1)).slots[1].pressed);
-    keys.clear();
-    assert_eq!(k.sample(&keys, &prefs, None, None).released, 0);
-    keys.release(KeyCode::KeyJ);
-    assert_eq!(k.sample(&keys, &prefs, None, None).released, 2);
-    keys.clear();
-    k.sample(&keys, &prefs, None, Some(1));
-    assert_eq!(k.sample(&keys, &prefs, None, None).released, 2);
-    assert_eq!(k.sample(&keys, &prefs, None, None).released, 0);
-    assert!(k.sample(&keys, &prefs, Some(prefs.keys[4]), None).jump);
-    assert!(k.sample(&keys, &prefs, Some(prefs.extra[0]), None).medicine);
-}

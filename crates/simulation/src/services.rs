@@ -39,3 +39,6 @@ pub enum Effect {
 
 #[cfg(not(headless))]
 include!("services_dialogue.rs");
+
+#[cfg(all(test, not(headless)))]
+mod tests;

@@ -76,6 +76,6 @@ python3 tools/capacity-report.py "$work/runs"
 python3 tools/test-capacity-report.py
 ```
 
-`cargo test --release --locked --offline capacity::compare_replay -- --ignored --nocapture` 单独写出 `target/perf/fight-state.bin`。比较前先备份基线文件。对 0、1、36、93、144、246 只的每个固定步检查玩家位置、气血、战斗时钟、停顿、连击、怪物位置、方向、气血与攻击状态。用 `cmp` 比较原始字节。
+`cargo test --release --locked --offline capacity::tests::compare_replay -- --ignored --nocapture` 单独写出 `target/perf/fight-state.bin`。比较前先备份基线文件。对 0、1、36、93、144、246 只的每个固定步检查玩家位置、气血、战斗时钟、停顿、连击、怪物位置、方向、气血与攻击状态。用 `cmp` 比较原始字节。
 
 归档中的 `standard` 使用以上默认参数。`no-vsync` 增加 `--no-vsync`，`free` 再加 `--unpaced`，`texture` 再加 `--texture`，`sync` 在前三个选项上再加 `--sync`。解压后可以对任意一组执行 `python3 tools/capacity-report.py 目录`。逐帧文件与运行参数可复查表中数字，首批采样未记录可执行文件摘要，最后一组开始记录。另有 `fixed-steps.csv`（basepilot 为基线，swordman 为保留版本，groundpilot 为舍弃的碰撞实验）、`micro.log` 和状态、截图摘要。日志与正式存档分离。

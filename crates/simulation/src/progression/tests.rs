@@ -1,0 +1,236 @@
+use super::*;
+
+fn at(level: u16) -> Progress {
+    Progress {
+        level,
+        ..Progress::default()
+    }
+}
+
+fn xp_to(level: u16) -> u64 {
+    (1..level).map(|l| at(l).needed()).sum()
+}
+
+#[test]
+fn ordinary_levels_increase_base_stats_and_unlock_milestones() {
+    let mut p = Progress::default();
+    let s = p.stats();
+    assert_eq!((s.max_life, s.attack, s.defense), (100, 20, 5));
+    assert_eq!((s.crit, s.crit_damage, s.dodge), (0.05, 1.5, 0.03));
+    assert_eq!((s.speed, s.regen), (5.4, 0));
+    for level in 2..=MAX_LEVEL {
+        let before = p.stats();
+        let (look, tier) = (p.look(), p.tier());
+        p.gain(p.needed() - 1);
+        assert_eq!(p.level, level - 1);
+        assert_eq!(p.gain(1), 1);
+        assert_eq!(p.look() > look, level % 5 == 0);
+        assert_eq!(p.tier() > tier, level % 30 == 0);
+        let s = p.stats();
+        assert!(
+            s.max_life > before.max_life && s.attack > before.attack && s.defense > before.defense
+        );
+    }
+}
+
+#[test]
+fn curve_preserves_the_first_route_and_reaches_the_design_time_at_reference_rates() {
+    for (level, total) in [
+        (15, 15_050),
+        (16, 17_250),
+        (50, 240_800),
+        (100, 1_094_550),
+        (150, 2_573_300),
+        (200, 4_677_050),
+    ] {
+        assert_eq!(xp_to(level), total);
+        let mut p = Progress::default();
+        p.gain(total - 1);
+        assert_eq!(p.level, level - 1);
+        assert_eq!(p.gain(1), 1);
+        assert_eq!((p.level, p.current_xp()), (level, 0));
+    }
+    // Pure hunt and mixed patrol, measured up to 15, plus the design's
+    // mixed scenario where ordinary kills contribute 70% of total XP.
+    let patrol = |ticks: f64| 15_055. * 3600. * 60. / ticks;
+    let ordinary = 10. * 20. * 60.;
+    for rate in [patrol(147_184.), patrol(146_129.), ordinary / 0.70] {
+        let hours = xp_to(MAX_LEVEL) as f64 / rate;
+        assert!((200.0..=300.0).contains(&hours));
+    }
+    // Slow route without quests or elites is a known outlier.
+    assert!(xp_to(MAX_LEVEL) as f64 / ordinary > 300.);
+}
+
+#[test]
+fn changing_future_thresholds_keeps_old_levels_awarded_points_and_xp() {
+    for level in 1..MAX_LEVEL {
+        let old_cost = 100 + 150 * u64::from(level - 1);
+        let mut old = at(level);
+        old.xp = old_cost - 1;
+        if old.points() > 0 {
+            old.train(0).unwrap();
+        }
+        let mut p: Progress = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+        p.validate().unwrap();
+        assert_eq!(p.gain(0), 0);
+        assert_eq!(p, old);
+        assert_eq!(p.needed() == old_cost, level <= 15);
+        assert_eq!(p.gain(p.needed() - p.xp), 1);
+        assert_eq!(p.points() + p.spent(), at(level + 1).points());
+    }
+}
+
+#[test]
+fn multi_level_rewards_carry_the_remainder_and_reloading_cannot_duplicate_points() {
+    for (level, points) in [
+        (1, 0),
+        (5, 4),
+        (10, 11),
+        (50, 59),
+        (100, 119),
+        (150, 179),
+        (199, 236),
+        (200, 239),
+    ] {
+        assert_eq!(at(level).points(), points);
+    }
+    let mut p = at(9);
+    p.train(0).unwrap();
+    let before = p.points();
+    assert_eq!(p.gain(at(9).needed() + at(10).needed() + 17), 2);
+    assert_eq!((p.level, p.xp, p.points()), (11, 17, before + 4));
+    let bytes = serde_json::to_vec(&p).unwrap();
+    let mut restored: Progress = serde_json::from_slice(&bytes).unwrap();
+    restored.validate().unwrap();
+    restored.gain(0);
+    assert_eq!(restored, p);
+    assert_eq!(restored.points() + restored.spent(), at(11).points());
+}
+
+#[test]
+fn overflow_enters_prestige_with_no_extra_ordinary_rewards() {
+    let mut p = Progress::default();
+    let cost = at(200).needed();
+    assert_eq!(p.gain(xp_to(200) + 2 * cost + 13), 199);
+    assert_eq!((p.level, p.xp, p.prestige, p.current_xp()), (200, 0, 2, 13));
+    assert_eq!(p.gain(cost - 13), 0);
+    assert_eq!((p.prestige, p.current_xp()), (3, 0));
+    p.gain(u64::MAX);
+    p.validate().unwrap();
+    assert_eq!(p.prestige, u32::MAX);
+    assert_eq!((p.points(), p.look(), p.tier()), (239, 40, 6));
+    assert_eq!(p.stats(), at(200).stats());
+}
+
+#[test]
+fn invalid_progress_is_rejected_before_play() {
+    for p in [
+        at(0),
+        at(201),
+        Progress {
+            xp: at(1).needed(),
+            ..at(1)
+        },
+        Progress { xp: 1, ..at(200) },
+        Progress {
+            prestige: 1,
+            ..at(199)
+        },
+        Progress {
+            prestige_xp: 1,
+            ..at(199)
+        },
+        Progress {
+            prestige_xp: at(200).needed(),
+            ..at(200)
+        },
+        Progress {
+            enhancement: 101,
+            ..at(1)
+        },
+        Progress {
+            qigong: [1; 16],
+            ..at(1)
+        },
+    ] {
+        assert!(p.validate().is_err(), "{p:?}");
+    }
+    let mut p = at(200);
+    p.qigong[0] = 21;
+    assert!(p.validate().is_err());
+}
+
+#[test]
+fn qigong_builds_change_their_intended_stats() {
+    let build = |indices: &[usize]| {
+        let mut p = at(50);
+        for &index in indices {
+            p.train(index).unwrap();
+        }
+        assert_eq!(p.points() + p.spent(), 59);
+        p.stats()
+    };
+    let base = build(&[]);
+    let crit = build(&[0, 1, 2, 3]);
+    assert!(crit.attack > base.attack && crit.penetration > 0.);
+    assert!(crit.crit > base.crit && crit.crit_damage > base.crit_damage);
+    let tank = build(&[4, 5, 6, 7]);
+    assert!(tank.max_life > base.max_life && tank.defense > base.defense);
+    assert!(tank.regen > 0 && tank.healing > 1.);
+    let agile = build(&[8, 9, 10]);
+    assert!(agile.speed > base.speed && agile.dodge > base.dodge && agile.air > 1.);
+    let wave = build(&[11, 12, 14]);
+    assert!(wave.dash > 1. && wave.reach > 1. && wave.wave > 1.);
+    let rapid = build(&[8, 13, 15]);
+    assert!(rapid.attack_speed > 1. && rapid.speed > base.speed);
+    assert_eq!(rapid.chain_multiplier(0), 1.);
+    assert!(rapid.chain_multiplier(5) > rapid.chain_multiplier(4));
+    assert_eq!(rapid.chain_multiplier(10), rapid.chain_multiplier(93));
+}
+
+#[test]
+fn training_and_respec_conserve_points_and_only_charge_on_success() {
+    assert!(at(1).train(0).is_err());
+    let mut p = at(50);
+    assert!(p.train(QIGONG.len()).is_err());
+    for _ in 0..20 {
+        p.train(4).unwrap();
+    }
+    assert!(p.train(4).is_err());
+    assert_eq!((p.points(), p.spent(), p.respec_cost()), (39, 20, 100));
+    let mut life = p.stats().max_life;
+    let mut gold = 99;
+    assert!(p.respec(&mut gold, &mut life).is_err());
+    assert_eq!((gold, p.spent(), life), (99, 20, p.stats().max_life));
+    gold = 110;
+    assert_eq!(p.respec(&mut gold, &mut life).unwrap(), 20);
+    assert_eq!((gold, p.points(), life), (10, 59, at(50).stats().max_life));
+    assert!(p.respec(&mut gold, &mut life).is_err());
+    assert_eq!(gold, 10);
+}
+
+#[test]
+fn enhancement_costs_and_appearance_progress_independently() {
+    let mut p = at(4);
+    let (mut gold, mut sand) = (20, 0);
+    assert!(p.enhance(&mut gold, &mut sand).is_err());
+    assert_eq!((gold, sand, p.enhancement), (20, 0, 0));
+    (gold, sand) = (101_000, 1_390);
+    for n in 1..=100 {
+        let attack = p.stats().attack;
+        p.enhance(&mut gold, &mut sand).unwrap();
+        assert!(p.stats().attack > attack);
+        assert_eq!((p.look(), p.glow()), (0, n / 5));
+        if n == 5 {
+            assert_eq!((gold, sand), (100_700, 1_385));
+        }
+    }
+    assert_eq!((gold, sand), (0, 0));
+    p.gain(p.needed());
+    assert_eq!((p.look(), p.glow()), (1, 20));
+    (gold, sand) = (5_000, 100);
+    assert_eq!(p.enhance_cost(), None);
+    assert!(p.enhance(&mut gold, &mut sand).is_err());
+    assert_eq!((gold, sand, p.enhancement), (5_000, 100, 100));
+}

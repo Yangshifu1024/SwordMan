@@ -1,0 +1,199 @@
+use super::*;
+
+fn history(s: &Community, offset: usize) -> String {
+    wrap_log(&s.messages, offset, 6, 42)
+}
+
+#[test]
+fn private_chat_leaves_room_for_a_full_party_on_resize() {
+    let h = Hall {
+        open: true,
+        channel: 3,
+        lines: Some(12),
+        ..default()
+    };
+    for view in [vec2(800., 600.), vec2(1000., 648.), vec2(1920., 1080.)] {
+        let layout = h.layout(view);
+        let rows = visible_rows(&h, &layout, 4);
+        let top = layout.height - layout.chat_bottom - chat_height(&h, rows);
+        assert!(rows >= 2 && top >= PARTY_TOP + 4. * PARTY_STEP);
+    }
+}
+#[test]
+fn chat_drag_limits_and_reflow_keep_the_original_sender() {
+    let mut h = Hall::default();
+    let view = vec2(1152., 648.);
+    h.resizing = Some((Vec2::ZERO, DEFAULT_CHAT, 3));
+    h.resize(view, vec2(1000., -1000.));
+    assert!(h.preferred_width() <= view.x * 0.36);
+    assert_eq!(line_count(&h), 12);
+    let wide = columns(h.preferred_width());
+    h.resize(view, vec2(-1000., 1000.));
+    assert_eq!(line_count(&h), 2);
+    let narrow = columns(h.preferred_width());
+    let messages = std::collections::VecDeque::from(["剑".repeat(24)]);
+    assert_eq!(logged_lines(&messages, 0, 6, wide).len(), 1);
+    let rows = logged_lines(&messages, 0, 6, narrow);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].1, messages[0]);
+}
+#[test]
+fn chat_history_keeps_newest_long_message_and_composes_an_operation() {
+    let mut s = Community::default();
+    let long = format!(
+        "〔私聊 → 甲乙丙丁戊己庚辛〕甲乙丙丁戊己庚辛  {}",
+        "剑".repeat(80)
+    );
+    s.messages.push_back("旧消息".into());
+    s.messages.push_back(long.clone());
+    // The full private message belongs next to the input field.
+    assert_eq!(history(&s, 0).replace('\n', ""), format!("旧消息{long}"));
+    assert_eq!(history(&s, 1), "旧消息");
+    assert_eq!(tail("甲乙丙", 2), "乙丙");
+    let mut hall = Hall {
+        target: "行者".into(),
+        text: "wasd".into(),
+        ..default()
+    };
+    let mut net = Network::default();
+    hall.act(3, &mut net);
+    hall.act(14, &mut net);
+    assert!(
+        matches!(&net.operations[..],[Operation::Social(Social::Say(Channel::Direct(to),msg))] if to=="行者"&&msg=="wasd")
+    );
+    assert!(hall.text.is_empty());
+}
+
+#[test]
+fn hall_ime_survives_text_input_plugin_and_handles_chinese_and_shortcuts() {
+    use bevy::{
+        input::{ButtonState, InputPlugin, keyboard::Key},
+        input_focus::{InputDispatchPlugin, InputFocusPlugin},
+        window::PrimaryWindow,
+    };
+    let mut app = App::new();
+    app.add_plugins((
+        bevy::time::TimePlugin,
+        InputPlugin,
+        InputFocusPlugin,
+        InputDispatchPlugin,
+        bevy::clipboard::ClipboardPlugin,
+        bevy::ui_widgets::TextInputPlugin,
+    ))
+    .init_resource::<bevy::ui::UiScale>()
+    .init_resource::<bevy::picking::events::PointerState>()
+    .init_resource::<crate::settings::Menu>()
+    .init_resource::<crate::panels::Panels>()
+    .add_message::<Ime>()
+    .add_message::<bevy::picking::events::PointerRelease>()
+    .configure_sets(
+        PreUpdate,
+        bevy::ui::UiSystems::Focus.after(bevy::input::InputSystems),
+    );
+    let mut net = Network {
+        epoch: 1,
+        ..default()
+    };
+    net.social.line = 1;
+    app.insert_resource(net);
+    app.insert_resource(Hall {
+        channel: 1,
+        open: true,
+        ..default()
+    });
+    let window = app
+        .world_mut()
+        .spawn((Window::default(), PrimaryWindow))
+        .id();
+    app.world_mut().spawn((LocalPlayer, Visit::default()));
+    app.add_systems(
+        PreUpdate,
+        input
+            .after(bevy::ui::UiSystems::Focus)
+            .after(bevy::ui_widgets::ImeSystems::HandleEvents),
+    );
+
+    app.update();
+    assert!(app.world().get::<Window>(window).unwrap().ime_enabled);
+
+    app.world_mut().write_message(Ime::Preedit {
+        window,
+        value: "qing".into(),
+        cursor: Some((4, 4)),
+    });
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    });
+    app.update();
+    assert!(app.world().resource::<Hall>().open);
+    assert_eq!(app.world().resource::<Hall>().preedit, "qing");
+
+    app.world_mut().write_message(Ime::Commit {
+        window,
+        value: "青墨剑客\r\n".into(),
+    });
+    app.update();
+    assert_eq!(app.world().resource::<Hall>().text, "青墨剑客");
+    assert!(app.world().resource::<Hall>().preedit.is_empty());
+
+    let clipboard_ok = app
+        .world_mut()
+        .resource_mut::<bevy::clipboard::Clipboard>()
+        .set_text("　萧晚照\r\n")
+        .is_ok();
+    let (mod_code, mod_key) = if cfg!(target_os = "macos") {
+        (KeyCode::SuperLeft, Key::Super)
+    } else {
+        (KeyCode::ControlLeft, Key::Control)
+    };
+    app.world_mut().write_message(KeyboardInput {
+        key_code: mod_code,
+        logical_key: mod_key.clone(),
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    });
+    app.update();
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::KeyV,
+        logical_key: Key::Character("v".into()),
+        state: ButtonState::Pressed,
+        text: Some("v".into()),
+        repeat: false,
+        window,
+    });
+    app.update();
+    let expected = if clipboard_ok {
+        "青墨剑客　萧晚照"
+    } else {
+        "青墨剑客"
+    };
+    assert_eq!(app.world().resource::<Hall>().text, expected);
+
+    app.world_mut().write_message(KeyboardInput {
+        key_code: mod_code,
+        logical_key: mod_key,
+        state: ButtonState::Released,
+        text: None,
+        repeat: false,
+        window,
+    });
+    app.update();
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        state: ButtonState::Pressed,
+        text: None,
+        repeat: false,
+        window,
+    });
+    app.update();
+    assert!(!app.world().resource::<Hall>().open);
+    assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
+}

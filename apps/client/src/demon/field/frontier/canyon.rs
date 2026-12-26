@@ -186,7 +186,5 @@ pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
     Some(shoulder(side, f, roll + f.flash * 0.11, yaw))
 }
 
-#[test]
-fn broken_cart_crew() {
-    check(&[CliffBlade, CliffDart, CliffChief]);
-}
+#[cfg(test)]
+mod tests;

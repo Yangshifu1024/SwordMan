@@ -484,11 +484,6 @@ impl Combat {
         }
     }
 
-    #[cfg(test)]
-    pub fn begin(&mut self, air: bool, progress: &Progress, field: bool) {
-        self.begin_for(School::Swordsman, air, progress, field)
-    }
-
     pub fn begin_for(&mut self, school: School, air: bool, progress: &Progress, field: bool) {
         self.tick += 1;
         self.stats = school.stats(progress);
@@ -705,3 +700,6 @@ impl Hero {
         self.combat.swing = (a.t < a.kind.data().length).then_some(a);
     }
 }
+
+#[cfg(test)]
+mod test_support;

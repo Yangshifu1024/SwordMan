@@ -265,7 +265,5 @@ pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
     Some(shoulder(side, f, roll, yaw))
 }
 
-#[test]
-fn sluice_machinery() {
-    check(&[BronzeGuard, SunMirror, SealKeeper, SunLord]);
-}
+#[cfg(test)]
+mod tests;

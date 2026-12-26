@@ -112,3 +112,11 @@ impl Community {
 }
 #[cfg(not(headless))]
 include!("multiplayer_history.rs");
+
+#[cfg(all(test, not(headless)))]
+mod prediction_tests;
+
+#[cfg(all(test, not(headless)))]
+mod tests;
+#[cfg(all(test, not(headless)))]
+pub(crate) use tests::peer_count;

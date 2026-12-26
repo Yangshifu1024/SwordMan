@@ -810,3 +810,6 @@ fn furnish(t: &mut Town) {
 
 #[cfg(not(headless))]
 include!("beiming_signals.rs");
+
+#[cfg(all(test, not(headless)))]
+mod tests;

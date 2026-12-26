@@ -1,0 +1,55 @@
+use super::{Action::*, *};
+fn book() -> Directory {
+    Directory {
+        names: (1..=5).map(|i| (i, format!("侠{i}"))).collect(),
+        ..Default::default()
+    }
+}
+#[test]
+fn mutual_requests_are_unique_and_blocking_is_bidirectional() {
+    let mut d = book();
+    assert!(d.act(1, Accept, "侠2").is_err());
+    d.act(1, Request, "侠2").unwrap();
+    assert!(d.act(1, Request, "侠2").is_err());
+    assert_eq!(d.roster(2, |_| false).contacts[0].1, "待确认");
+    d.act(2, Request, "侠1").unwrap();
+    assert_eq!(d.roster(1, |_| true).contacts[0].1, "在线");
+    assert_eq!(d.roster(2, |_| false).contacts[0].1, "离线");
+    d.act(1, Block, "侠2").unwrap();
+    assert!(d.roster(2, |_| true).contacts.is_empty());
+    assert!(d.act(2, Request, "侠1").is_err());
+    assert!(d.act(1, Request, "侠2").is_err());
+    d.act(1, Block, "侠2").unwrap();
+    d.act(1, Request, "侠2").unwrap();
+    d.act(2, Accept, "侠1").unwrap();
+    d.act(1, Remove, "侠2").unwrap();
+    assert!(d.roster(2, |_| true).contacts.is_empty());
+}
+#[test]
+fn guild_privileges_follow_membership_not_online_status() {
+    let mut d = book();
+    d.act(1, Found, "听雪").unwrap();
+    assert!(d.act(2, Found, "听雪").is_err());
+    for i in 2..=4 {
+        d.act(i, Apply, "听雪").unwrap();
+    }
+    assert!(d.act(2, Approve, "侠3").is_err());
+    d.act(1, Approve, "侠2").unwrap();
+    assert!(d.act(2, Notice, "越权").is_err());
+    d.act(1, Promote, "侠2").unwrap();
+    d.act(2, Approve, "侠3").unwrap();
+    assert!(d.act(1, Approve, "侠3").is_err());
+    d.act(2, Deny, "侠4").unwrap();
+    d.act(2, Notice, "风雷原见").unwrap();
+    assert_eq!(d.roster(3, |_| false).notice, "风雷原见");
+    assert!(d.act(2, Transfer, "侠3").is_err());
+    assert!(d.act(2, Expel, "侠1").is_err());
+    assert!(d.act(1, Leave, "").is_err());
+    d.act(1, Transfer, "侠2").unwrap();
+    d.act(1, Leave, "").unwrap();
+    d.act(2, Expel, "侠3").unwrap();
+    assert!(d.members(3).is_none());
+    assert!(d.act(2, Disband, "").is_err());
+    d.act(2, Disband, "听雪").unwrap();
+    assert!(d.members(2).is_none());
+}

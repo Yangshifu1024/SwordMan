@@ -33,7 +33,7 @@
 
 ```sh
 cargo test --release --locked terrain::index::tests::query_cost -- --ignored --nocapture
-cargo test --release --locked capacity::compare_replay -- --ignored --nocapture
+cargo test --release --locked capacity::tests::compare_replay -- --ignored --nocapture
 python3 -B tools/test-capacity-report.py
 python3 -B tools/metal/test_screen.py
 ```

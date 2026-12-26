@@ -418,29 +418,5 @@ pub(super) fn pose(m: &Demon, part: Part, f: Motion) -> Option<Transform> {
     ))
 }
 
-#[test]
-fn five_patrols_and_the_puppeteer() {
-    check(&[
-        FrostWolf,
-        Lumberjack,
-        Needler,
-        BoughAxe,
-        Otter,
-        IceThief,
-        Netter,
-        HookElder,
-        MineBeast,
-        Pickaxe,
-        Riveter,
-        ChainChief,
-        Ibex,
-        Pikeman,
-        FlagGuard,
-        BannerChief,
-        IceGuard,
-        Golem,
-        BellCaster,
-        BronzeGiant,
-        Puppeteer,
-    ]);
-}
+#[cfg(test)]
+mod tests;

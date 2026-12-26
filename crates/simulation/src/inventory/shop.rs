@@ -19,21 +19,6 @@ pub enum Product {
 }
 
 impl Product {
-    #[cfg(test)]
-    pub const ALL: [Self; 11] = [
-        Self::Cake,
-        Self::Jinchuang,
-        Self::SmallPill,
-        Self::LargePill,
-        Self::JadePill,
-        Self::RevivePill,
-        Self::TravelPack,
-        Self::JourneyPack,
-        Self::Tassel,
-        Self::FishSeal,
-        Self::PineSeal,
-    ];
-
     pub fn name(self) -> &'static str {
         match self {
             Self::Cake => Item::Cake.name(),
@@ -183,3 +168,6 @@ impl Bag {
         Ok(proceeds)
     }
 }
+
+#[cfg(test)]
+mod test_support;

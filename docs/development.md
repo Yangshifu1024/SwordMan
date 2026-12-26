@@ -27,12 +27,23 @@ cargo run --release --locked
 
 常规启动会读写正式存档。地图巡览、直达演武、录制、性能采样与预览入口不写正式角色文件。巡览沿用本机设置，操作和临时角色规则见[地图巡览](playing.md#地图巡览)。
 
+## Rust 测试文件
+
+[《Rust 程序设计语言》](https://doc.rust-lang.org/book/ch11-03-test-organization.html)允许单元测试和实现同文件。为避免在测试模块之后追加业务代码触发 Clippy 的 `items_after_test_module`，本项目将测试放在独立文件中。
+
+- **单元测试**在所属模块末尾声明 `#[cfg(test)] mod tests;`。按 [Rust 模块路径规则](https://doc.rust-lang.org/reference/items/modules.html#module-source-filenames)，`src/foo.rs` 和 `src/foo/mod.rs` 两种布局都对应 `src/foo/tests.rs`。测试可用 `use super::*;` 访问父模块的私有实现。示例见[箭矢碰撞](../crates/simulation/src/archery/tests.rs)。
+- **包内有多个入口**时要避免共用同一个文件。一般 `src/lib.rs` 或 `src/main.rs` 对应 `src/tests.rs`。客户端同时有两者，因此库入口使用 `mod lib_tests;` 加载 `src/lib_tests.rs`，可执行程序使用 `src/tests.rs`。
+- **共享模拟**由桌面和无界面目标分别编译。只依赖桌面的测试用 `#[cfg(all(test, not(headless)))]`，两端共用的测试保留 `#[cfg(test)]`。由 `include!` 拼入的代码在所属模块声明测试，测试辅助函数统一放入对应的测试文件或 `test_support.rs`。
+- **集成测试**放在各包根目录的 `tests/`，通过公开接口验证行为。Cargo 将每个顶层测试文件编译成独立的测试程序。示例见[服务端连接测试](../apps/server/tests/socket.rs)。
+
+拆分或重命名后，用 `cargo test --workspace --locked -- --list` 按编译目标比对用例，另加 `--ignored` 核对忽略项。同步更新带模块名的测试命令和 CI 过滤条件，避免筛选到零项仍显示成功。
+
 ## 测试与截图
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --tests -- -D warnings
-cargo test --release --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked --no-fail-fast
 ```
 
 [交接与回归命令](handoff.md)包括登录、场景预热、城内交易、居民、装备和野外测试。[四章回归](m17-report.md#复现)另列满级、巡猎与存档复测命令。运行预览时可使用 `cargo run --release --locked -- --preview`，或在构建后将下列参数传给 `target/release/swordman`。
