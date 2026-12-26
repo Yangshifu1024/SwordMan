@@ -1,97 +1,18 @@
-//! Articulated archer rig in local +X. Bowstring, nock and forearms share
-//! coordinates. The world uses the same pose as the character sheet.
+//! Flight arrows, flying parasol meshes, targeting cues, and archer stage labels.
 use crate::{
-    character::{LocalPlayer, School},
-    court::geometry::Stonework,
-    movement::Hero,
-    multiplayer::Other,
-    progression::Progress,
-    scene::Arenas,
-    town::Visit,
-    view::Kestrel,
+    character::LocalPlayer, court::geometry::Stonework, movement::Hero, multiplayer::Other,
+    progression::Progress, scene::Arenas, town::Visit,
 };
 use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
 
 const INK: u32 = 0x151833;
-const INDIGO: u32 = 0x364676;
 const WHITE: u32 = 0xe5fbff;
 const GOLD: u32 = 0xffc35c;
-const TEAL: u32 = 0x1196a3;
-const WOOD: u32 = 0x944728;
-const SKIN: u32 = 0xf8bc87;
 
 pub fn install(app: &mut App) {
-    app.add_systems(Update, (dress, flights));
+    app.add_systems(Update, flights);
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct BodyPoseKey {
-    school: School,
-    look: u16,
-    glow: u8,
-    tassel: bool,
-    grounded: bool,
-    running: bool,
-    stride_q: i32,
-    bow_draw: Option<(crate::combat::Strike, u8, bool, bool, u8)>,
-    bow_pitch_q: i8,
-    bow_flash_q: Option<u8>,
-    bow_aura_q: u8,
-}
-#[derive(Component)]
-struct ArticulatedBody {
-    pose: BodyPoseKey,
-}
-fn pose(h: &Hero, p: &Progress, tassel: bool) -> BodyPoseKey {
-    let running = h.running();
-    let combat = h.display_combat();
-    let bow = combat.bow;
-    let draw = bow.and_then(|b| b.draw);
-    let bow_flash_q = bow
-        .filter(|b| b.last_shot != 0)
-        .map(|b| (combat.tick - b.last_shot as f64).max(0.))
-        .filter(|&dt| dt < 9.)
-        .map(|dt| dt.floor() as u8);
-    let bow_pitch_q = if draw.is_some() {
-        bow.map_or(0, |b| {
-            (b.direction.y.clamp(-0.82, 0.82).asin() * 64.).round() as i8
-        })
-    } else {
-        0
-    };
-    let bow_aura_q = if p.school == School::Archer && p.glow() >= 14 {
-        (combat.tick.rem_euclid(42.) / 2.).floor() as u8
-    } else {
-        0
-    };
-    BodyPoseKey {
-        school: p.school,
-        look: p.look(),
-        glow: p.glow(),
-        tassel,
-        grounded: h.grounded,
-        running,
-        stride_q: if running {
-            (h.stride_at(1.) * 12.).round() as i32
-        } else {
-            0
-        },
-        bow_draw: draw.map(|d| {
-            (
-                d.kind,
-                d.segment,
-                d.fired,
-                d.full,
-                d.age(combat.tick).floor() as u8,
-            )
-        }),
-        bow_pitch_q,
-        bow_flash_q,
-        bow_aura_q,
-    }
-}
-#[derive(Component)]
-struct Replaced;
 #[derive(Component)]
 struct FlightMesh {
     hash: u64,
@@ -134,9 +55,7 @@ fn shaft(s: &mut Stonework, tip: Vec3, d: Vec3, color: u32) {
 }
 
 mod effects;
-mod livery;
 mod parasol;
-use livery::Livery;
 
 const ARMOR: [&str; 41] = [
     "青布短褂",
@@ -207,284 +126,16 @@ const AURA: [&str; 21] = [
 pub(crate) fn stage_names(p: &Progress) -> (&'static str, &'static str) {
     (ARMOR[usize::from(p.look())], AURA[usize::from(p.glow())])
 }
-pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
-    debug_assert_eq!(p.school, School::Archer);
-    let look = Livery::new(p);
-    let combat = h.display_combat();
-    let tick = combat.tick;
-    let bow = combat.bow;
-    let flash = bow.is_some_and(|b| {
-        let dt = tick - b.last_shot as f64;
-        b.last_shot != 0 && (0. ..4.).contains(&dt)
-    });
-    let mut s = Stonework::default();
-    let phase = h.stride_at(1.) * 4.;
-    let draw = bow.and_then(|b| b.draw);
-    let tension = draw.map_or(0., |d| {
-        if d.fired {
-            0.
-        } else {
-            let length = match d.kind.slot() {
-                1 => d.full_at(),
-                2 => 3,
-                _ => 5,
-            };
-            (d.age(tick) / f32::from(length)).min(1.)
-        }
-    });
-    let bob = if h.running() {
-        0.036 * phase.sin().abs()
-    } else {
-        0.
-    };
-    let retreat = draw
-        .filter(|d| d.kind.slot() == 2 && !d.kind.aerial())
-        .map_or(0., |d| {
-            let t = (d.age(tick) - 3.).clamp(0., 13.);
-            (std::f32::consts::PI * t / 13.).sin() * 0.16
-        });
-    let lift = Vec3::Y * retreat;
-    let hips = Vec3::Y * (0.71 + bob) + lift;
-    let chest = hips + Vec3::Y * 0.43;
-    for side in [-1., 1.] {
-        let leg = hips + Vec3::Z * side * 0.115;
-        let step = if h.running() {
-            phase.sin() * 0.25 * side
-        } else {
-            0.09 * side
-        };
-        let foot = lift
-            + vec3(
-                step,
-                0.1 + if h.running() {
-                    (phase.cos() * side).max(0.) * 0.18
-                } else {
-                    0.
-                },
-                0.16 * side,
-            );
-        let foot = if h.grounded {
-            foot
-        } else {
-            foot + vec3(0.15 * side, 0.16 + 0.06 * side, 0.)
-        };
-        let knee = foot.lerp(leg, 0.52) + Vec3::X * 0.055;
-        limb(&mut s, leg, knee, 0.13, 0.1, INDIGO);
-        limb(&mut s, knee, foot, 0.103, 0.078, INK);
-        s.block(foot + Vec3::X * 0.038, vec3(0.27, 0.15, 0.175), INK);
-        limb(
-            &mut s,
-            leg,
-            leg + vec3(-0.23, -0.29, 0.094 * side),
-            0.135,
-            0.095,
-            TEAL,
-        );
-    }
-    s.taper(hips, chest + Vec3::Y * 0.07, 0.175, 0.25, 8, look.cloth());
-    s.taper(hips - Vec3::Y * 0.12, hips, 0.28, 0.18, 8, look.cloth());
-    s.taper(hips, hips + Vec3::Y * 0.085, 0.2, 0.205, 8, 0xc4382e);
-    s.block(hips + vec3(0.2, 0.047, 0.), vec3(0.05, 0.075, 0.09), GOLD);
-    s.taper(chest, chest + Vec3::Y * 0.11, 0.265, 0.17, 8, look.collar());
-    let face = chest + Vec3::Y * 0.31;
-    s.taper(
-        face - Vec3::Y * 0.18,
-        face + Vec3::Y * 0.12,
-        0.152,
-        0.235,
-        8,
-        SKIN,
-    );
-    s.taper(
-        face + Vec3::Y * 0.045,
-        face + Vec3::Y * 0.24,
-        0.254,
-        0.144,
-        8,
-        INK,
-    );
-    s.taper(
-        face + Vec3::Y * 0.12,
-        face + Vec3::Y * 0.17,
-        0.23,
-        0.205,
-        8,
-        TEAL,
-    );
-    limb(
-        &mut s,
-        face + vec3(-0.13, 0.18, 0.),
-        face + vec3(-0.28, 0.31, 0.),
-        0.095,
-        0.085,
-        INK,
-    );
-    for side in [-1., 1.] {
-        s.block(
-            face + vec3(0.19, -0.018, side * 0.079),
-            vec3(0.024, 0.047, 0.036),
-            INK,
-        );
-    }
-    let quiver = chest + vec3(-0.24, 0.23, 0.24);
-    limb(
-        &mut s,
-        hips + vec3(-0.19, 0., -0.16),
-        quiver,
-        0.092,
-        0.14,
-        WOOD,
-    );
-    limb(&mut s, quiver - Vec3::Y * 0.045, quiver, 0.148, 0.148, GOLD);
-    for i in -1..=1 {
-        let tail = quiver + vec3(i as f32 * 0.08, 0.29 + i as f32 * 0.045, 0.16);
-        limb(&mut s, quiver, tail, 0.018, 0.018, WOOD);
-        limb(
-            &mut s,
-            tail - vec3(0., 0.15, 0.08),
-            tail,
-            0.03,
-            0.057,
-            WHITE,
-        );
-    }
-    look.dress(&mut s, face, chest, hips, quiver);
-    let charged = draw.is_some_and(|d| !d.fired && d.full);
-    let pitch = if draw.is_some() {
-        bow.map_or(0., |b| b.direction.y.clamp(-0.82, 0.82).asin())
-    } else {
-        0.
-    };
-    let axis = Quat::from_rotation_z(pitch);
-    let forward = axis * Vec3::X;
-    let grip = chest + axis * vec3(0.53, -0.05 + 0.08 * tension, -0.15);
-    let nock = grip - forward * (0.235 + 0.43 * tension) - Vec3::Z * 0.015;
-    for (side, hand) in [(-1., grip), (1., nock)] {
-        let shoulder = chest + Vec3::Z * 0.218 * side;
-        let elbow = shoulder.lerp(hand, 0.52)
-            + if side > 0. {
-                vec3(-0.15 * tension, -0.14 + 0.18 * tension, 0.195)
-            } else {
-                vec3(0., -0.11 + 0.08 * tension, -0.07)
-            };
-        limb(&mut s, shoulder, elbow, 0.11, 0.082, INDIGO);
-        limb(&mut s, elbow, hand, 0.088, 0.053, WOOD);
-        look.bracer(&mut s, elbow, hand, side);
-        s.block(hand, Vec3::splat(0.114), SKIN);
-        if side > 0. {
-            s.block(
-                hand + vec3(0.041, 0.04, 0.),
-                vec3(0.036, 0.045, 0.102),
-                GOLD,
-            );
-        }
-    }
-    for sign in [-1., 1.] {
-        let spread = (if sign < 0. { 0.004 } else { 0.011 }) * f32::from(p.look() / 4);
-        let a = grip + axis * vec3(0.095 + spread * 0.36, (0.36 + spread * 0.35) * sign, 0.);
-        let b = grip + axis * vec3(-0.115 - 0.12 * tension, (0.73 + spread) * sign, 0.);
-        let tip = b + axis * vec3(0.042, 0.105 * sign, 0.);
-        let spine = if p.look() >= 19 { look.cloth() } else { WOOD };
-        limb(&mut s, grip, a, 0.05, 0.044, spine);
-        limb(&mut s, a, b, 0.044, 0.027, spine);
-        limb(&mut s, b, tip, 0.038, 0.02, GOLD);
-        limb(&mut s, tip, nock, 0.009, 0.009, WHITE);
-        look.bow(&mut s, [grip, a, b, tip, nock], sign, tick, charged, flash);
-        if tassel && sign < 0. {
-            let p = a + Vec3::Z * 0.05;
-            let knot = p + vec3(-0.055, -0.12, 0.);
-            limb(&mut s, p, knot, 0.016, 0.01, GOLD);
-            limb(
-                &mut s,
-                knot,
-                knot + vec3(-0.045 + 0.026 * phase.sin(), -0.145, 0.),
-                0.023,
-                0.05,
-                0xb22524,
-            );
-        }
-    }
-    if draw.is_some_and(|d| !d.fired) {
-        shaft(
-            &mut s,
-            nock + forward * 0.85,
-            forward,
-            if charged { GOLD } else { WHITE },
-        );
-    }
 
-    effects::flourish(&mut s, h, p, grip, forward);
-    s.finish()
-}
-
-fn dress(
-    mut cmd: Commands,
-    local: Single<(&Hero, &Progress, &crate::inventory::Bag), With<LocalPlayer>>,
-    roots: Query<(Entity, &Children, Option<&Other>), With<Kestrel>>,
-    mut parts: Query<(&Mesh3d, &mut ArticulatedBody)>,
-    hidden: Query<(), With<Replaced>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    for (entity, children, other) in &roots {
-        let (h, p, tassel) = other.map_or_else(
-            || {
-                (
-                    local.0,
-                    local.1,
-                    local
-                        .2
-                        .unlocked
-                        .contains(&crate::inventory::Product::Tassel),
-                )
-            },
-            |o| (&o.hero, &o.progress, o.tassel),
-        );
-        let articulated = p.school == School::Archer;
-        let mut found = false;
-        for e in children.iter() {
-            if let Ok((mesh, mut current)) = parts.get_mut(e) {
-                found = true;
-                if !articulated {
-                    cmd.entity(e).despawn();
-                } else {
-                    let key = pose(h, p, tassel);
-                    if current.pose != key
-                        && let Some(mut asset) = meshes.get_mut(&mesh.0)
-                    {
-                        current.pose = key;
-                        *asset = body(h, p, tassel);
-                    }
-                }
-            } else if articulated && !hidden.contains(e) {
-                cmd.entity(e).insert((Replaced, Visibility::Hidden));
-            } else if !articulated && hidden.contains(e) {
-                cmd.entity(e)
-                    .remove::<Replaced>()
-                    .insert(Visibility::Inherited);
-            }
-        }
-        if articulated && !found {
-            cmd.spawn((
-                ArticulatedBody {
-                    pose: pose(h, p, tassel),
-                },
-                ChildOf(entity),
-                Mesh3d(meshes.add(body(h, p, tassel))),
-                MeshMaterial3d(materials.add(StandardMaterial {
-                    perceptual_roughness: 0.78,
-                    cull_mode: None,
-                    ..default()
-                })),
-            ));
-        }
-    }
-}
-
-type FlightQueries<'w, 's> = (
+type FlightMeshPair<'w, 's> = (
     Query<'w, 's, (Entity, &'static Mesh3d, &'static mut FlightMesh)>,
-    Query<'w, 's, (Entity, &'static Mesh3d, &'static mut ParasolFlightMesh)>,
-    Query<'w, 's, (Entity, &'static Mesh3d, &'static mut ParasolGlowMesh)>,
+    Query<'w, 's, (Entity, &'static Mesh3d, &'static mut ParasolFlightMesh), Without<FlightMesh>>,
+    Query<
+        'w,
+        's,
+        (Entity, &'static Mesh3d, &'static mut ParasolGlowMesh),
+        (Without<FlightMesh>, Without<ParasolFlightMesh>),
+    >,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -492,26 +143,25 @@ fn flights(
     mut cmd: Commands,
     local: Single<
         (
-            &Visit,
-            &Hero,
             &crate::character::Character,
+            &Hero,
             &Progress,
             &crate::inventory::Bag,
+            &Visit,
         ),
         With<LocalPlayer>,
     >,
+    fixed: Res<Time<Fixed>>,
+    settings: Res<crate::settings::Settings>,
+    arenas: Res<Arenas>,
     others: Query<&Other>,
-    (settings, arenas, fixed): (
-        Res<crate::settings::Settings>,
-        Res<Arenas>,
-        Res<Time<Fixed>>,
-    ),
-    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
-    (mut current, mut parasol_body, mut parasol_glow): FlightQueries,
+    (mut current, mut parasol_body, mut parasol_glow): FlightMeshPair,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut scratch: Local<FlightScratch>,
 ) {
-    let (v, h, actor, progress, bag) = *local;
-    let arena = arenas.get(v.scene);
+    let (actor, h, progress, bag, visit) = *local;
+    let arena = arenas.get(visit.scene);
     let alpha = if h.combat.stop > 0 {
         1.
     } else {

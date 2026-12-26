@@ -486,9 +486,12 @@ fn archer_kiting_360_multishot_and_tier_caps() {
 
 #[test]
 fn archer_peak_all_three_forms_have_distinct_finite_release_meshes() {
-    use crate::progression::Progress;
+    use crate::{
+        outfit::{ArcherSlot, archer, archer_light},
+        progression::Progress,
+    };
     use bevy::mesh::VertexAttributeValues;
-    let mut counts = std::collections::HashSet::new();
+    let mut forms = std::collections::HashSet::new();
     for (key, windup) in [(KeyJ, 5), (KeyK, 38), (KeyL, 3)] {
         let mut app = bow_world();
         arena_mut(&mut app).mobs.clear();
@@ -505,12 +508,41 @@ fn archer_peak_all_three_forms_have_distinct_finite_release_meshes() {
         assert_eq!(draw.tier, 6);
         assert!(!draw.fired);
         assert_eq!(draw.full, key == KeyK);
-        for frame in 0..=7 {
-            if frame > 0 {
-                advance(&mut app, 1, &[]);
-            }
-            let actor = hero(&app);
-            let mesh = crate::longbow::body(actor, &p, true);
+        forms.insert(draw.kind.slot());
+        for slot in [
+            ArcherSlot::AHead,
+            ArcherSlot::AChest,
+            ArcherSlot::ABracer(-1),
+            ArcherSlot::ABracer(1),
+            ArcherSlot::AQuiver,
+            ArcherSlot::ACoat(1),
+            ArcherSlot::ACoat(-1),
+            ArcherSlot::ABowRiser,
+            ArcherSlot::ABowLimb(1),
+            ArcherSlot::ABowLimb(-1),
+            ArcherSlot::ATassel,
+        ] {
+            let mesh = archer::gear(slot, p.look(), slot == ArcherSlot::ATassel);
+            assert!(mesh.count_vertices() > 0, "{slot:?}");
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!()
+            };
+            let Some(VertexAttributeValues::Float32x3(norms)) =
+                mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+            else {
+                panic!()
+            };
+            assert!(
+                points
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() < 3.5)
+            );
+            assert!(norms.iter().all(|&n| Vec3::from_array(n).is_normalized()));
+        }
+        for mesh in archer_light::light(p.glow()) {
             let Some(VertexAttributeValues::Float32x3(points)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -522,12 +554,11 @@ fn archer_peak_all_three_forms_have_distinct_finite_release_meshes() {
                     .flatten()
                     .all(|v| v.is_finite() && v.abs() < 3.5)
             );
-            if frame == 2 {
-                assert!(counts.insert(points.len()));
-            }
         }
+        advance(&mut app, 7, &[]);
         assert_eq!(arena_mut(&mut app).arrows.len(), 1);
     }
+    assert_eq!(forms.len(), 3);
 }
 
 fn rain_world(level: u16) -> App {

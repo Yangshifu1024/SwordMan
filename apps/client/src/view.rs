@@ -19,6 +19,7 @@ use std::{f32::consts::FRAC_PI_2, path::Path};
 
 pub(crate) const MODEL: &str = crate::character::School::Swordsman.definition().model;
 pub(crate) const RAINCALLER_MODEL: &str = crate::character::School::Umbrella.definition().model;
+pub(crate) const MOONCHASER_MODEL: &str = crate::character::School::Archer.definition().model;
 
 const RAIN_CLIPS: [&str; 19] = [
     "Idle",
@@ -42,16 +43,38 @@ const RAIN_CLIPS: [&str; 19] = [
     "Slide",
 ];
 
+const ARCHER_CLIPS: [&str; 17] = [
+    "Idle",
+    "Run",
+    "Jump",
+    "Jump",
+    "Land",
+    "Flip",
+    "Recall",
+    "Volley1",
+    "Volley2",
+    "Volley3",
+    "PierceDraw",
+    "PierceHold",
+    "PierceRelease",
+    "Retreat",
+    "AirVolley",
+    "AirPierce",
+    "AirRetreat",
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum AvatarKind {
     Kestrel,
     Raincaller,
+    Moonchaser,
 }
 
 impl AvatarKind {
     pub(crate) fn for_school(school: crate::character::School) -> Self {
         match school {
             crate::character::School::Umbrella => Self::Raincaller,
+            crate::character::School::Archer => Self::Moonchaser,
             _ => Self::Kestrel,
         }
     }
@@ -60,6 +83,7 @@ impl AvatarKind {
         match self {
             Self::Kestrel => MODEL,
             Self::Raincaller => RAINCALLER_MODEL,
+            Self::Moonchaser => MOONCHASER_MODEL,
         }
     }
 }
@@ -136,6 +160,11 @@ impl Plugin for Presentation {
             Path::new("swordman/raincaller.glb"),
             &include_bytes!("../../../assets/raincaller.glb")[..],
         );
+        registry.insert_asset(
+            "assets/moonchaser.glb".into(),
+            Path::new("swordman/moonchaser.glb"),
+            &include_bytes!("../../../assets/moonchaser.glb")[..],
+        );
         app.init_resource::<SharedGraph>()
             .insert_resource(GlobalAmbientLight {
                 brightness: 670.,
@@ -145,7 +174,15 @@ impl Plugin for Presentation {
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (sync_avatar, pose, toggle_umbrella_hand, follow, markers).chain(),
+                (
+                    sync_avatar,
+                    pose,
+                    toggle_umbrella_hand,
+                    sync_archer_parts,
+                    follow,
+                    markers,
+                )
+                    .chain(),
             );
     }
 }
@@ -179,10 +216,22 @@ struct UmbrellaSeal {
     owner: Entity,
 }
 
+#[derive(Component)]
+struct ArcherArrow {
+    owner: Entity,
+}
+
+#[derive(Component)]
+struct ArcherPitch {
+    owner: Entity,
+    angle: f32,
+}
+
 #[derive(Resource, Default)]
 struct SharedGraph {
     kestrel: Option<(Handle<AnimationGraph>, [Layer; 2])>,
     raincaller: Option<(Handle<AnimationGraph>, [Layer; 2])>,
+    moonchaser: Option<(Handle<AnimationGraph>, [Layer; 2])>,
 }
 #[derive(Clone)]
 struct Layer {
@@ -367,12 +416,14 @@ fn bind(
     let slot = match scene.kind {
         AvatarKind::Kestrel => &mut cache.kestrel,
         AvatarKind::Raincaller => &mut cache.raincaller,
+        AvatarKind::Moonchaser => &mut cache.moonchaser,
     };
     let need_graph = slot.is_none();
     let mut graph = AnimationGraph::new();
     let grip_name = match scene.kind {
         AvatarKind::Kestrel => crate::character::School::Swordsman.definition().mount.grip,
         AvatarKind::Raincaller => crate::character::School::Umbrella.definition().mount.grip,
+        AvatarKind::Moonchaser => crate::character::School::Archer.definition().mount.grip,
     };
     for id in children.iter_descendants(event.entity) {
         let Ok((name, joint)) = joints.get(id) else {
@@ -388,6 +439,18 @@ fn bind(
                 } else if label == "HandR_seal" {
                     cmd.entity(id)
                         .insert((UmbrellaSeal { owner: scene.owner }, Visibility::Hidden));
+                }
+            }
+            AvatarKind::Moonchaser => {
+                crate::outfit::bind_archer(&mut cmd, id, label);
+                if label == "NockArrow" {
+                    cmd.entity(id)
+                        .insert((ArcherArrow { owner: scene.owner }, Visibility::Hidden));
+                } else if label == "PitchRoot" {
+                    cmd.entity(id).insert(ArcherPitch {
+                        owner: scene.owner,
+                        angle: 0.,
+                    });
                 }
             }
         }
@@ -412,6 +475,7 @@ fn bind(
                     .chain(["Flip"])
                     .collect(),
                 AvatarKind::Raincaller => RAIN_CLIPS.into_iter().collect(),
+                AvatarKind::Moonchaser => ARCHER_CLIPS.into_iter().collect(),
             };
             let layers = [1, 2].map(|mask| {
                 let clips: Vec<_> = clip_names
@@ -476,6 +540,124 @@ fn toggle_umbrella_hand(
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+fn sync_archer_parts(
+    time: Res<Time>,
+    hero: Single<&Hero, With<LocalPlayer>>,
+    models: Query<Option<&crate::multiplayer::Other>, With<Kestrel>>,
+    mut arrows: Query<(&ArcherArrow, &mut Visibility)>,
+    mut pitches: Query<(&mut ArcherPitch, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    let bow_of = |owner| {
+        let Ok(remote) = models.get(owner) else {
+            return None;
+        };
+        remote.map_or(*hero, |o| &o.hero).display_bow()
+    };
+    for (item, mut vis) in &mut arrows {
+        let show = bow_of(item.owner)
+            .and_then(|b| b.draw)
+            .is_some_and(|d| !d.fired);
+        vis.set_if_neq(if show {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+    let blend = 1. - (-dt * 18.).exp();
+    for (mut pitch, mut tr) in &mut pitches {
+        let target = bow_of(pitch.owner)
+            .filter(|b| b.draw.is_some())
+            .map_or(0., |b| b.direction.y.clamp(-0.72, 0.72).asin() * 0.65);
+        pitch.angle += (target - pitch.angle) * blend;
+        if pitch.angle.abs() < 1e-4 && target == 0. {
+            pitch.angle = 0.;
+        }
+        tr.rotation = Quat::from_rotation_z(pitch.angle);
+    }
+}
+
+fn pose_moonchaser(
+    hero: &Hero,
+    time: &Time,
+    alpha: f32,
+    flip: Option<f32>,
+    rig: &mut Rig,
+    player: &mut AnimationPlayer,
+) {
+    let bow = hero.display_bow();
+    let draw = bow.and_then(|b| b.draw);
+    let tick = hero.display_tick();
+    let (base_clip, base_frame) = if hero.recall.ticks > 0 {
+        (6, ((hero.recall.ticks - 1) as f32) % 48.)
+    } else if let Some(frame) = flip {
+        (5, frame.clamp(0., 24.))
+    } else if !hero.grounded {
+        let index = if hero.jumps() <= 1 { 3 } else { 2 };
+        (
+            index,
+            ((JUMP_SPEED - hero.vertical_speed()) * 2.).clamp(0., 36.),
+        )
+    } else if hero.landing > 0 {
+        (4, (7 - hero.landing) as f32)
+    } else if hero.running() {
+        (1, (hero.stride_at(alpha) * 60. / 5.) % 28.)
+    } else {
+        (0, (time.elapsed_secs() * 60.) % 144.)
+    };
+    let action_pose = draw.map(|d| {
+        let age = d.age(tick);
+        let dur = f32::from(d.duration).max(1.);
+        match d.kind.slot() {
+            0 => {
+                if !hero.grounded {
+                    (14, (age * 20. / dur).clamp(0., 20.), true)
+                } else {
+                    let seg = (d.segment as usize).min(2);
+                    (7 + seg, (age * 20. / dur).clamp(0., 20.), !hero.running())
+                }
+            }
+            1 => {
+                if d.fired {
+                    let rel = bow
+                        .map_or(0., |b| (tick - b.last_shot as f64).max(0.) as f32)
+                        .clamp(0., 14.);
+                    (12, rel, hero.grounded && !hero.running())
+                } else if d.full {
+                    (
+                        11,
+                        (time.elapsed_secs() * 60.) % 24.,
+                        hero.grounded && !hero.running(),
+                    )
+                } else {
+                    let full = f32::from(d.full_at()).max(1.);
+                    if !hero.grounded {
+                        (15, (age * 36. / full).clamp(0., 36.), true)
+                    } else {
+                        (10, (age * 36. / full).clamp(0., 36.), !hero.running())
+                    }
+                }
+            }
+            _ => {
+                let clip = if hero.grounded { 13 } else { 16 };
+                (clip, (age * 24. / dur).clamp(0., 24.), true)
+            }
+        }
+    });
+    for (idx, layer) in rig.layers.iter_mut().enumerate() {
+        let (clip, frame) = match action_pose {
+            Some((c, f, full_body)) if idx == 0 || full_body => (c, f),
+            _ => (base_clip, base_frame),
+        };
+        let blend = if hero.combat.stop > 0 {
+            1.
+        } else {
+            1. - (-time.delta_secs() * if clip >= 4 { 65. } else { 26. }).exp()
+        };
+        apply_layer(layer, player, clip, frame, blend);
     }
 }
 
@@ -606,6 +788,12 @@ fn pose(
         let dir = hero.combat.face;
         let yaw = if let Some(a) = hero.display_rain().and_then(|r| r.action) {
             (-a.dir.y).atan2(a.dir.x)
+        } else if let Some(b) = hero.display_bow()
+            && b.draw.is_some()
+            && b.direction.xz().length_squared() > 1e-4
+        {
+            let xz = b.direction.xz();
+            (-xz.y).atan2(xz.x)
         } else if attack.is_some() {
             (-dir.y).atan2(dir.x)
         } else {
@@ -629,6 +817,10 @@ fn pose(
         model.set_if_neq(next);
         if rig.kind == AvatarKind::Raincaller {
             pose_raincaller(hero, &time, alpha, flip, &mut rig, &mut player);
+            continue;
+        }
+        if rig.kind == AvatarKind::Moonchaser {
+            pose_moonchaser(hero, &time, alpha, flip, &mut rig, &mut player);
             continue;
         }
         let (clip, frame) = if hero.recall.ticks > 0 {

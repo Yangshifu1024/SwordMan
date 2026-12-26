@@ -41,6 +41,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--umbrella-review") {
         return demon::gallery::umbrella::review();
     }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--archer-review") {
+        return demon::gallery::archer::review();
+    }
     let connected = std::env::args().nth(1).as_deref() == Some("--online");
     let launched = web_time::Instant::now();
     let flag = |name: &str| std::env::args().any(|arg| arg == name);

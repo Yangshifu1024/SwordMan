@@ -1,5 +1,7 @@
 //! Removable, joint-local armour and light for Kestrel. The exported grip,
 //! lacquered handle and two hands stay in their original coordinate system.
+pub(crate) mod archer;
+pub(crate) mod archer_light;
 mod gear;
 mod light;
 #[cfg(test)]
@@ -204,6 +206,7 @@ pub fn install(app: &mut App) {
         (
             (equip, drift).chain(),
             (equip_umbrella, drift_umbrella).chain(),
+            (equip_archer, drift_archer).chain(),
         ),
     );
 }
@@ -704,5 +707,248 @@ fn drift_umbrella(time: Res<Time>, mut lights: Query<(&UmbrellaDrift, &mut Trans
         let a = time.elapsed_secs() * (1.8 + f32::from(glow) * 0.14);
         tr.translation.y = a.sin() * 0.032;
         tr.rotation = Quat::from_rotation_y(a * 0.9);
+    }
+}
+
+#[allow(clippy::enum_variant_names)]
+#[derive(Component, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum ArcherSlot {
+    AHead,
+    AChest,
+    ABracer(i8),
+    AQuiver,
+    ACoat(i8),
+    ABowRiser,
+    ABowLimb(i8),
+    ATassel,
+    AAura,
+}
+
+pub fn bind_archer(cmd: &mut Commands, entity: Entity, name: &str) {
+    bind_archer_slot(cmd, entity, name, None);
+}
+
+pub(crate) fn bind_archer_preview(
+    cmd: &mut Commands,
+    entity: Entity,
+    name: &str,
+    layer: &RenderLayers,
+) {
+    bind_archer_slot(cmd, entity, name, Some(layer));
+}
+
+fn bind_archer_slot(cmd: &mut Commands, entity: Entity, name: &str, layer: Option<&RenderLayers>) {
+    use ArcherSlot::*;
+    let slot = match name {
+        "Head" => AHead,
+        "Chest" => AChest,
+        "WristL" => ABracer(-1),
+        "WristR" => ABracer(1),
+        "Quiver" => AQuiver,
+        "CoatR" => ACoat(1),
+        "CoatL" => ACoat(-1),
+        "BowLimbU" => ABowLimb(1),
+        "BowLimbL" => ABowLimb(-1),
+        "BowTassel" => ATassel,
+        "BowGrip" => {
+            let mut aura = cmd.spawn((
+                AAura,
+                Name::new(crate::character::School::Archer.definition().mount.tip),
+                ChildOf(entity),
+                Transform::default(),
+                Visibility::Inherited,
+            ));
+            if let Some(layer) = layer {
+                aura.insert(layer.clone());
+            }
+            ABowRiser
+        }
+        _ => return,
+    };
+    cmd.entity(entity).insert(slot);
+}
+
+#[derive(Default)]
+struct ArcherWardrobe {
+    pieces: HashMap<(ArcherSlot, u16, bool), Vec<Piece>>,
+    enamel: Option<Handle<StandardMaterial>>,
+    trophies: HashMap<(ArcherSlot, crate::endgame::Honor), Option<Handle<Mesh>>>,
+    trophy_surface: Option<Handle<StandardMaterial>>,
+}
+
+impl ArcherWardrobe {
+    fn parts(
+        &mut self,
+        slot: ArcherSlot,
+        step: u16,
+        tassel: bool,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> &[Piece] {
+        let Self { pieces, enamel, .. } = self;
+        pieces.entry((slot, step, tassel)).or_insert_with(|| {
+            let mut out = Vec::new();
+            if slot == ArcherSlot::AAura && step > 0 {
+                let glow = step as u8;
+                let mat = materials.add(StandardMaterial {
+                    base_color: Color::srgba(1., 1., 1., 0.44 + 0.022 * f32::from(glow)),
+                    unlit: true,
+                    cull_mode: None,
+                    alpha_mode: AlphaMode::Add,
+                    ..default()
+                });
+                for (i, mesh) in archer_light::light(glow).into_iter().enumerate() {
+                    if mesh.count_vertices() != 0 {
+                        out.push(Piece {
+                            mesh: meshes.add(mesh),
+                            material: mat.clone(),
+                            drift: (i == 1).then_some(glow),
+                        });
+                    }
+                }
+            } else if slot != ArcherSlot::AAura && (step > 0 || tassel) {
+                let mesh = archer::gear(slot, step, tassel);
+                if mesh.count_vertices() > 0 {
+                    let mat = enamel.get_or_insert_with(|| {
+                        materials.add(StandardMaterial {
+                            perceptual_roughness: 0.46,
+                            metallic: 0.18,
+                            cull_mode: None,
+                            ..default()
+                        })
+                    });
+                    out.push(Piece {
+                        mesh: meshes.add(mesh),
+                        material: mat.clone(),
+                        drift: None,
+                    });
+                }
+            }
+            out
+        })
+    }
+}
+
+#[derive(Component)]
+struct ArcherWorn {
+    peer: Option<Entity>,
+    honor: Option<crate::endgame::Honor>,
+    step: u16,
+    tassel: bool,
+    extras: Vec<Entity>,
+}
+
+#[derive(Component)]
+struct ArcherDrift(u8);
+
+type ArcherEquipmentSlot<'a> = (
+    Entity,
+    &'a ArcherSlot,
+    Option<&'a ArcherWorn>,
+    Option<&'a RenderLayers>,
+);
+
+fn equip_archer(
+    mut cmd: Commands,
+    player: Single<(&Progress, &Bag), With<LocalPlayer>>,
+    mut slots: Query<ArcherEquipmentSlot>,
+    (session, net): (
+        Option<Res<crate::save::Session>>,
+        Option<Res<crate::multiplayer::Network>>,
+    ),
+    (parents, peers): (Query<&ChildOf>, Query<&crate::multiplayer::Other>),
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    mut wardrobe: Local<ArcherWardrobe>,
+) {
+    let (local, bag) = player.into_inner();
+    let honor = session
+        .as_ref()
+        .and_then(|s| s.ledger().ornament)
+        .or_else(|| net.as_ref()?.ledger.ornament);
+    for (id, &slot, old, layer) in &mut slots {
+        let owner = match old {
+            Some(worn) => worn.peer,
+            None if !peers.is_empty() => parents
+                .iter_ancestors(id)
+                .find(|&root| peers.contains(root)),
+            None => None,
+        };
+        let peer = owner.and_then(|p| peers.get(p).ok());
+        let (progress, tassel, honor) = match peer {
+            Some(other) => (&other.progress, other.tassel, other.ornament),
+            None => (local, bag.unlocked.contains(&Product::Tassel), honor),
+        };
+        let step = if slot == ArcherSlot::AAura {
+            u16::from(progress.glow())
+        } else {
+            progress.look()
+        };
+        let tassel =
+            slot == ArcherSlot::ATassel && honor != Some(crate::endgame::Honor::Ink) && tassel;
+        if old.is_some_and(|o| (o.step, o.tassel, o.honor) == (step, tassel, honor)) {
+            continue;
+        }
+        if let Some(old) = old {
+            for &child in &old.extras {
+                cmd.entity(child).despawn();
+            }
+        }
+        let parts = wardrobe.parts(slot, step, tassel, &mut meshes, &mut materials);
+        let mut extras = Vec::with_capacity(parts.len() + 1);
+        for part in parts {
+            let mut entity = cmd.spawn((
+                ChildOf(id),
+                Mesh3d(part.mesh.clone()),
+                MeshMaterial3d(part.material.clone()),
+            ));
+            if slot == ArcherSlot::AAura {
+                entity.insert(NotShadowCaster);
+            }
+            if let Some(glow) = part.drift {
+                entity.insert(ArcherDrift(glow));
+            }
+            if let Some(layer) = layer {
+                entity.insert(layer.clone());
+            }
+            extras.push(entity.id());
+        }
+        if let Some(h) = honor
+            && let Some(mesh) = wardrobe
+                .trophies
+                .entry((slot, h))
+                .or_insert_with(|| archer::trophy(slot, h).map(|m| meshes.add(m)))
+                .clone()
+        {
+            let material = wardrobe
+                .trophy_surface
+                .get_or_insert_with(|| {
+                    materials.add(StandardMaterial {
+                        perceptual_roughness: 0.42,
+                        cull_mode: None,
+                        ..default()
+                    })
+                })
+                .clone();
+            let mut part = cmd.spawn((ChildOf(id), Mesh3d(mesh), MeshMaterial3d(material)));
+            if let Some(layer) = layer {
+                part.insert(layer.clone());
+            }
+            extras.push(part.id());
+        }
+        cmd.entity(id).insert(ArcherWorn {
+            peer: owner,
+            honor,
+            step,
+            tassel,
+            extras,
+        });
+    }
+}
+
+fn drift_archer(time: Res<Time>, mut lights: Query<(&ArcherDrift, &mut Transform)>) {
+    for (&ArcherDrift(glow), mut tr) in &mut lights {
+        let a = time.elapsed_secs() * (2.0 + f32::from(glow) * 0.14);
+        tr.translation.x = a.sin() * 0.025;
+        tr.rotation = Quat::from_rotation_x(a * 0.85);
     }
 }

@@ -1,5 +1,6 @@
 //! One transparent batch for reach cues, enemy warnings and combat effects.
 //! Every sword trail sample comes from the animated two-handed grip.
+mod archer;
 mod rain;
 mod sword;
 
@@ -554,6 +555,7 @@ fn draw(
     );
     rain_trails.begin_frame();
     brush.rain(None, hero, feet, progress, &mut rain_trails);
+    brush.archer(hero, feet, progress);
     for other in &others {
         let other_feet = other.hero.display_feet(1.);
         if other_feet.distance_squared(feet) < 28. * 28. {
@@ -564,6 +566,7 @@ fn draw(
                 &other.progress,
                 &mut rain_trails,
             );
+            brush.archer(&other.hero, other_feet, &other.progress);
         }
     }
     rain_trails.end_frame();

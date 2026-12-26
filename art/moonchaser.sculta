@@ -1,0 +1,158 @@
+# Moonchaser (逐月 / 弓手). Z up, +X forward, -Y toward camera (right side).
+# Mesh name prefix maps to joint in tools/bake-moonchaser.py.
+units("m")
+def ink(m)      = m | mat("Ink",      color=(0.09, 0.11, 0.18), roughness=0.90)
+def hair(m)     = m | mat("Hair",     color=(0.07, 0.08, 0.13), roughness=0.88)
+def indigo(m)   = m | mat("Indigo",   color=(0.14, 0.25, 0.42), roughness=0.84)
+def teal(m)     = m | mat("Teal",     color=(0.09, 0.44, 0.49), roughness=0.82)
+def moon(m)     = m | mat("Moon",     color=(0.91, 0.94, 0.96), roughness=0.88)
+def crimson(m)  = m | mat("Crimson",  color=(0.84, 0.19, 0.16), roughness=0.80)
+def leather(m)  = m | mat("Leather",  color=(0.38, 0.21, 0.13), roughness=0.76)
+def bamboo(m)   = m | mat("Bamboo",   color=(0.62, 0.45, 0.23), roughness=0.72)
+def brass(m)    = m | mat("Brass",    color=(0.91, 0.66, 0.22), emissive=(0.14, 0.06, 0.01), roughness=0.42, metallic=0.40)
+def skin(m)     = m | mat("Skin",     color=(0.97, 0.73, 0.56), roughness=0.86)
+def eyeglow(m)  = m | mat("EyeGlow",  color=(0.84, 0.96, 1.00), emissive=(0.52, 0.88, 0.98), roughness=0.28)
+
+def ring(r, s, h, z) = cone(r, s, h, segs=12) | move(0, 0, z)
+def panel(pts, t) = extrude2d(pts, -t, t) | rot(90, 0, 0)
+
+# ---- Torso: sleek athletic indigo-teal narrow tunic with moon-white crossed lapel & crimson collar ----
+Chest_tunic = indigo(ring(0.138, 0.205, 0.365, 0.242)) | scale(0.76, 0.96, 1.0)
+Chest_vest = teal(ring(0.148, 0.212, 0.265, 0.295)) | scale(0.74, 0.98, 1.0)
+Chest_inner = moon(ring(0.128, 0.178, 0.280, 0.352)) | scale(0.76, 0.92, 1.0) | move(0.024, 0, 0)
+Chest_lapelL = moon(box(0.044, 0.26, 0.30) | rot(22, 8, 0) | move(0.114, 0.022, 0.320))
+Chest_lapelR = teal(box(0.050, 0.28, 0.29) | rot(-22, 7, 0) | move(0.118, -0.024, 0.316))
+Chest_strap = leather(box(0.048, 0.36, 0.056) | rot(38, 10, 0) | move(0.124, 0.0, 0.310))
+Chest_strapBack = leather(box(0.046, 0.36, 0.056) | rot(-38, -8, 0) | move(-0.118, 0.0, 0.315))
+Chest_clasp = brass(box(0.028, 0.058, 0.046) | bevel(all, 0.008) | move(0.142, 0.0, 0.312))
+Chest_yoke = ink(ring(0.208, 0.136, 0.092, 0.458)) | scale(0.78, 0.96, 1.0)
+Chest_neck = skin(ring(0.084, 0.088, 0.148, 0.522))
+# Signature vermilion collar scarf echoing Qingmo town & archer portrait
+Chest_scarf = crimson(ring(0.188, 0.194, 0.084, 0.492)) | scale(0.92, 1.04, 1.0) | rot(0, -6, 0) | move(0.010, 0, 0)
+Chest_scarfFold = crimson(ring(0.204, 0.172, 0.052, 0.464)) | scale(0.88, 1.06, 1.0) | rot(0, -10, 0) | move(-0.012, 0, 0)
+Chest_scarfKnot = brass(cyl(0.024, 0.056, axis=y, segs=8, at=(-0.165, 0.0, 0.478)))
+
+# ---- Pelvis, leather belt, crimson side cord & brass buckle ----
+Pelvis_belt = leather(ring(0.168, 0.164, 0.105, 0.066)) | scale(0.88, 1.08, 1.0)
+Pelvis_sash = crimson(ring(0.172, 0.170, 0.036, 0.094)) | scale(0.89, 1.09, 1.0)
+Pelvis_trim = brass(ring(0.174, 0.172, 0.016, 0.044)) | scale(0.90, 1.09, 1.0)
+Pelvis_buckle = brass(box(0.048, 0.088, 0.064) | bevel(all, 0.008) | move(0.150, 0, 0.066))
+Pelvis_gem = moon(box(0.024, 0.038, 0.038) | rot(0, 45, 0) | move(0.168, 0, 0.066))
+Pelvis_hip = indigo(ring(0.214, 0.164, 0.145, -0.044)) | scale(0.88, 1.06, 1.0)
+Pelvis_hem = moon(ring(0.220, 0.214, 0.024, -0.114)) | scale(0.88, 1.06, 1.0)
+Pelvis_cord = crimson(panel([(-0.04, 0.06), (-0.12, 0.03), (-0.26, -0.26), (-0.19, -0.29), (-0.06, -0.08)], 0.018)) | move(0.0, -0.175, 0.02)
+
+# ---- Twin split swallow-tail short coat panels (distinct from Kestrel single coat & Raincaller triple robe) ----
+CoatR_main = indigo(panel([(0.02, 0.02), (-0.08, 0.03), (-0.28, -0.34), (-0.18, -0.44), (-0.02, -0.28), (0.06, -0.10)], 0.042)) | rot(0, 0, -10)
+CoatR_lining = teal(panel([(0.01, 0.0), (-0.06, 0.0), (-0.24, -0.31), (-0.16, -0.40), (-0.02, -0.25)], 0.030)) | move(0.012, 0.014, 0) | rot(0, 0, -10)
+CoatR_trim = brass(panel([(-0.28, -0.34), (-0.18, -0.44), (-0.02, -0.28), (-0.04, -0.25), (-0.17, -0.40), (-0.25, -0.32)], 0.045)) | rot(0, 0, -10)
+CoatL_main = indigo(panel([(0.02, 0.02), (-0.08, 0.03), (-0.28, -0.34), (-0.18, -0.44), (-0.02, -0.28), (0.06, -0.10)], 0.042)) | rot(0, 0, 10)
+CoatL_lining = teal(panel([(0.01, 0.0), (-0.06, 0.0), (-0.24, -0.31), (-0.16, -0.40), (-0.02, -0.25)], 0.030)) | move(0.012, -0.014, 0) | rot(0, 0, 10)
+CoatL_trim = brass(panel([(-0.28, -0.34), (-0.18, -0.44), (-0.02, -0.28), (-0.04, -0.25), (-0.17, -0.40), (-0.25, -0.32)], 0.045)) | rot(0, 0, 10)
+
+# ---- Trailing twin-segment crimson collar ribbons (anchored behind Chest scarf, drape down) ----
+RibbonA_cloth = crimson(panel([(0.03, 0.038), (-0.08, 0.056), (-0.28, -0.060), (-0.25, -0.130), (0.02, -0.032)], 0.016))
+RibbonA_trim = brass(panel([(-0.28, -0.060), (-0.25, -0.130), (-0.21, -0.118), (-0.24, -0.052)], 0.018))
+RibbonB_cloth = crimson(panel([(0.025, 0.034), (-0.14, 0.038), (-0.36, -0.048), (-0.26, -0.085), (-0.32, -0.128), (0.02, -0.038)], 0.014))
+
+# ---- Bamboo quiver with 5 crisp white-fletched arrows rising over RIGHT shoulder (Sculta -Y = glTF +Z) ----
+Quiver_tube = bamboo(ring(0.072, 0.098, 0.56, 0.02)) | rot(24, -18, 0)
+Quiver_rim = leather(ring(0.100, 0.104, 0.065, 0.275)) | rot(24, -18, 0)
+Quiver_bandA = brass(ring(0.088, 0.090, 0.022, 0.04)) | rot(24, -18, 0)
+Quiver_bandB = brass(ring(0.102, 0.104, 0.022, 0.245)) | rot(24, -18, 0)
+Quiver_base = leather(cone(0.062, 0.076, 0.052, segs=10) | move(0, 0, -0.275) | rot(24, -18, 0))
+# Five arrows fanning cleanly above the right shoulder
+def arrow_shaft(ox, oy, oz) = bamboo(cyl(0.009, 0.29, axis=z, segs=6, at=(ox, oy, oz)) | rot(24, -18, 0))
+def arrow_fletch(ox, oy, oz) = moon(panel([(-0.006, -0.09), (-0.042, -0.06), (-0.040, 0.06), (-0.006, 0.09)], 0.008) | move(ox, oy, oz) | rot(24, -18, 0))
+Quiver_sh1 = arrow_shaft(0.0, 0.0, 0.42)
+Quiver_sh2 = arrow_shaft(0.038, -0.028, 0.44)
+Quiver_sh3 = arrow_shaft(-0.038, -0.026, 0.43)
+Quiver_sh4 = arrow_shaft(0.024, 0.036, 0.41)
+Quiver_sh5 = arrow_shaft(-0.028, 0.032, 0.45)
+Quiver_fl1 = arrow_fletch(0.0, 0.0, 0.49)
+Quiver_fl2 = arrow_fletch(0.038, -0.028, 0.51)
+Quiver_fl3 = arrow_fletch(-0.038, -0.026, 0.50)
+Quiver_fl4 = arrow_fletch(0.024, 0.036, 0.48)
+Quiver_fl5 = arrow_fletch(-0.028, 0.032, 0.52)
+
+# ---- Head: unmasked sharp hero face, indigo headband, white feather hairpin, high ponytail ----
+Head_neck = skin(ring(0.080, 0.088, 0.082, 0.028))
+Head_face = skin(ring(0.128, 0.160, 0.200, 0.156)) | scale(0.95, 0.90, 1.0) | move(0.040, 0, 0)
+Head_chin = skin(cone(0.094, 0.128, 0.070, segs=10) | scale(0.92, 0.86, 1.0) | move(0.050, 0, 0.062))
+Head_crown = hair(ring(0.156, 0.204, 0.258, 0.212)) | scale(1.03, 0.95, 1.0) | move(-0.026, 0, 0)
+Head_top = hair(cone(0.188, 0.096, 0.092, segs=12) | move(-0.028, 0, 0.332))
+# Signature dark teal-indigo archer headband
+Head_band = teal(ring(0.194, 0.190, 0.052, 0.256)) | scale(1.05, 0.97, 1.0) | move(-0.008, 0, 0)
+Head_bandRim = brass(ring(0.198, 0.196, 0.014, 0.280)) | scale(1.05, 0.97, 1.0) | move(-0.008, 0, 0)
+# Crisp white feather hairpin rising beside high ponytail knot
+Head_feather = moon(panel([(0.0, 0.0), (-0.04, 0.08), (-0.11, 0.22), (-0.05, 0.20), (0.03, 0.08)], 0.012) | rot(-18, -10, 0) | move(-0.095, -0.055, 0.355))
+Head_featherQuill = brass(cyl(0.008, 0.18, axis=z, segs=6, at=(-0.092, -0.052, 0.40)) | rot(-18, -10, 0))
+_bangs = hair(panel([(0.02, 0.30), (0.142, 0.258), (0.154, 0.186), (0.110, 0.136), (0.054, 0.208)], 0.022)) | move(0, -0.144, 0)
+Head_bangs = _bangs | mirror(y)
+_cheek = hair(panel([(-0.02, 0.24), (0.090, 0.228), (0.076, 0.01), (0.036, -0.02), (-0.014, 0.09)], 0.019)) | move(0, -0.150, 0)
+Head_cheek = _cheek | mirror(y)
+_brow = hair(panel([(0.072, 0.224), (0.188, 0.210), (0.186, 0.194), (0.076, 0.210)], 0.012)) | rot(0, 0, 32) | move(0.055, -0.192, 0)
+_eye = eyeglow(panel([(0.105, 0.203), (0.172, 0.196), (0.162, 0.181), (0.112, 0.188)], 0.010)) | rot(0, 0, 32) | move(0.064, -0.197, 0)
+Head_brow = _brow | mirror(y)
+Head_eye = _eye | mirror(y)
+Head_nose = skin(box(0.044, 0.034, 0.058) | rot(0, 22, 0) | move(0.186, 0, 0.146))
+
+# High tied two-segment ink ponytail + headband tails
+PonytailA_tie = crimson(ring(0.066, 0.060, 0.036, 0.020))
+PonytailA_lock = hair(panel([(0.04, 0.06), (-0.09, 0.07), (-0.22, -0.14), (-0.11, -0.22), (0.02, -0.10)], 0.056))
+PonytailB_tip = hair(panel([(0.02, 0.02), (-0.12, 0.02), (-0.26, -0.22), (-0.16, -0.29), (-0.04, -0.12)], 0.042))
+
+# ---- Narrow martial sleeves, LEFT reinforced leather bowstring guard, hands + RIGHT brass thumb ring ----
+ArmR_cloth = indigo(ring(0.076, 0.088, 0.275, -0.145))
+ArmR_cap = teal(ring(0.114, 0.074, 0.084, 0.030))
+ArmR_band = brass(ring(0.082, 0.082, 0.018, -0.268))
+ArmL_cloth = ArmR_cloth
+ArmL_cap = ArmR_cap
+ArmL_band = ArmR_band
+
+# Right forearm (draw arm, sleek leather cuff)
+WristR_fore = indigo(ring(0.062, 0.074, 0.225, -0.112))
+WristR_cuff = leather(ring(0.060, 0.068, 0.135, -0.205))
+WristR_trim = brass(ring(0.069, 0.070, 0.016, -0.148))
+# Left forearm (bow arm, heavier protective string guard)
+WristL_fore = indigo(ring(0.062, 0.074, 0.225, -0.112))
+WristL_guard = leather(ring(0.068, 0.079, 0.190, -0.182)) | scale(1.06, 1.08, 1.0)
+WristL_plate = brass(box(0.028, 0.090, 0.165) | bevel(all, 0.008) | move(0.060, 0.0, -0.182))
+WristL_rim = brass(ring(0.078, 0.079, 0.018, -0.095))
+
+# Sculpted Hands: HandR (drawing fingers + gilded thumb ring), HandL (firm bow grip fist)
+HandR_palm = skin(box(0.088, 0.074, 0.092) | bevel(all, 0.022) | move(0.006, 0, -0.010))
+HandR_fingers = skin(box(0.062, 0.056, 0.080) | bevel(all, 0.016) | move(0.032, 0.010, -0.044))
+HandR_thumbRing = brass(ring(0.028, 0.028, 0.026, -0.016) | rot(0, 90, 0) | move(0.034, -0.032, -0.010))
+HandR_wrap = leather(ring(0.052, 0.058, 0.032, 0.046))
+
+HandL_palm = skin(box(0.094, 0.080, 0.096) | bevel(all, 0.022) | move(0.008, 0, -0.004))
+HandL_fingers = skin(box(0.062, 0.064, 0.090) | bevel(all, 0.016) | move(0.036, -0.020, 0.002))
+HandL_thumb = skin(box(0.048, 0.042, 0.058) | bevel(all, 0.013) | move(0.032, 0.032, 0.016))
+WristL_cuff = leather(ring(0.056, 0.064, 0.042, -0.288))
+
+# ---- Athletic martial trousers, ink shin wraps, brass rings & clean boots ----
+ThighR_cloth = indigo(ring(0.114, 0.136, 0.285, -0.175)) | scale(1.06, 0.92, 1.0)
+ThighR_knee = leather(ring(0.092, 0.114, 0.110, -0.340)) | scale(1.05, 0.90, 1.0)
+ThighR_trim = brass(ring(0.118, 0.116, 0.016, -0.275)) | scale(1.06, 0.92, 1.0)
+ThighL_cloth = ThighR_cloth
+ThighL_knee = ThighR_knee
+ThighL_trim = ThighR_trim
+
+ShinR_leg = moon(ring(0.064, 0.092, 0.390, -0.184))
+ShinR_wrap = ink(ring(0.070, 0.086, 0.228, -0.262))
+ShinR_strap = brass(ring(0.088, 0.089, 0.018, -0.160))
+ShinR_boot = leather(ring(0.076, 0.086, 0.138, -0.332))
+ShinR_edge = crimson(ring(0.084, 0.084, 0.015, -0.268))
+ShinL_leg = ShinR_leg
+ShinL_wrap = ShinR_wrap
+ShinL_strap = ShinR_strap
+ShinL_boot = ShinR_boot
+ShinL_edge = ShinR_edge
+
+FootR_shoe = ink(box(0.285, 0.152, 0.116) | bevel(all, 0.030) | move(0.062, 0, -0.028))
+FootR_sole = moon(box(0.296, 0.160, 0.030) | bevel(vertical, 0.032) | move(0.062, 0, -0.086))
+FootR_toe = brass(box(0.036, 0.128, 0.042) | bevel(vertical, 0.016) | move(0.188, 0, -0.044))
+FootL_shoe = FootR_shoe
+FootL_sole = FootR_sole
+FootL_toe = FootR_toe

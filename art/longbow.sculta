@@ -1,0 +1,48 @@
+# Moonchaser Recurve Longbow (逐月). Z up along bow, +X toward target, origin at BowGrip.
+# Total unbent height ~1.48 m (tips at z = ±0.74).
+# BowLimbU hinges at (0, 0, +0.12), BowLimbL hinges at (0, 0, -0.12).
+# StringU / StringL are unit 1.0 m segments extending down -Z from z=0, scaled dynamically in bake-moonchaser.py.
+# NockArrow points along +X, origin at nock z=0, x=0 (total length 0.88 m).
+units("m")
+def wood(m)     = m | mat("BowWood",  color=(0.48, 0.23, 0.12), roughness=0.64)
+def horn(m)     = m | mat("BowHorn",  color=(0.14, 0.16, 0.22), roughness=0.52)
+def leather(m)  = m | mat("GripSkin", color=(0.30, 0.16, 0.10), roughness=0.78)
+def brass(m)    = m | mat("BowBrass", color=(0.93, 0.68, 0.24), emissive=(0.16, 0.07, 0.01), roughness=0.38, metallic=0.45)
+def cord(m)     = m | mat("BowCord",  color=(0.92, 0.96, 0.98), emissive=(0.16, 0.20, 0.22), roughness=0.55)
+def fletch(m)   = m | mat("Fletch",   color=(0.95, 0.97, 0.99), emissive=(0.10, 0.16, 0.18), roughness=0.76)
+
+def limb_plate(pts, t) = extrude2d(pts, -t, t) | rot(90, 0, 0)
+
+# ---- Riser / Grip (origin at BowGrip z = 0) ----
+BowGrip_core = wood(box(0.056, 0.038, 0.250) | bevel(all, 0.010))
+BowGrip_wrap = leather(box(0.062, 0.044, 0.132) | bevel(all, 0.010))
+BowGrip_collarU = brass(box(0.068, 0.048, 0.028) | bevel(all, 0.006) | move(0.002, 0, 0.088))
+BowGrip_collarL = brass(box(0.068, 0.048, 0.028) | bevel(all, 0.006) | move(0.002, 0, -0.088))
+BowGrip_rest = brass(box(0.040, 0.026, 0.018) | bevel(all, 0.004) | move(0.034, -0.016, 0.046))
+
+# ---- Upper Recurve Limb (hinged at z = 0, curves smoothly upward +Z, back -X then recurve siyah) ----
+BowLimbU_base = horn(limb_plate([(-0.028, -0.01), (0.030, -0.01), (0.046, 0.18), (0.000, 0.20)], 0.026))
+BowLimbU_belly = wood(limb_plate([(0.000, 0.18), (0.046, 0.18), (-0.014, 0.44), (-0.056, 0.42)], 0.023))
+BowLimbU_siyah = horn(limb_plate([(-0.056, 0.42), (-0.014, 0.44), (-0.118, 0.625), (-0.152, 0.605)], 0.018))
+BowLimbU_tip = brass(limb_plate([(-0.152, 0.605), (-0.118, 0.625), (-0.160, 0.648), (-0.186, 0.628)], 0.020))
+BowLimbU_band = brass(box(0.056, 0.052, 0.028) | bevel(all, 0.005) | rot(0, -14, 0) | move(-0.034, 0, 0.425))
+
+# ---- Lower Recurve Limb (explicit vertical mirror of upper limb, no union duplicate) ----
+BowLimbL_base = horn(limb_plate([(-0.028, 0.01), (0.000, -0.20), (0.046, -0.18), (0.030, 0.01)], 0.026))
+BowLimbL_belly = wood(limb_plate([(0.000, -0.18), (-0.056, -0.42), (-0.014, -0.44), (0.046, -0.18)], 0.023))
+BowLimbL_siyah = horn(limb_plate([(-0.056, -0.42), (-0.152, -0.605), (-0.118, -0.625), (-0.014, -0.44)], 0.018))
+BowLimbL_tip = brass(limb_plate([(-0.152, -0.605), (-0.186, -0.628), (-0.160, -0.648), (-0.118, -0.625)], 0.020))
+BowLimbL_band = brass(box(0.056, 0.052, 0.028) | bevel(all, 0.005) | rot(0, 14, 0) | move(-0.034, 0, -0.425))
+
+# ---- Dynamic Bowstring Units (length 1.0 m down -Z from origin; scaled & aimed at HandR nock) ----
+StringU_cord = cord(cyl(0.0085, 1.0, axis=z, segs=6, at=(0, 0, -0.5)))
+StringL_cord = cord(cyl(0.0085, 1.0, axis=z, segs=6, at=(0, 0, -0.5)))
+
+# ---- Nocked Arrow (origin at nock x=0, pointing along +X, length 0.88 m) ----
+NockArrow_shaft = wood(cyl(0.010, 0.80, axis=x, segs=8, at=(0.40, 0, 0)))
+NockArrow_head = brass(cone(0.034, 0.004, 0.140, segs=6) | rot(0, 90, 0) | move(0.84, 0, 0))
+NockArrow_nock = brass(cyl(0.016, 0.030, axis=x, segs=8, at=(0.012, 0, 0)))
+NockArrow_flU = fletch(limb_plate([(0.02, 0.006), (0.16, 0.006), (0.11, 0.054), (0.01, 0.046)], 0.0045))
+NockArrow_flD = fletch(limb_plate([(0.02, -0.006), (0.16, -0.006), (0.11, -0.054), (0.01, -0.046)], 0.0045))
+_flSide = fletch(extrude2d([(0.02, 0.006), (0.16, 0.006), (0.11, 0.054), (0.01, 0.046)], -0.0045, 0.0045))
+NockArrow_flS = _flSide | mirror(y)
