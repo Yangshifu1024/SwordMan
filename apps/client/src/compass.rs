@@ -183,10 +183,12 @@ impl Refresh {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(
     player: Single<(&Hero, &Visit, &Progress, &Quests), With<LocalPlayer>>,
     (arenas, travel): (Res<Arenas>, Res<crate::waypoints::Travel>),
     (panels, menu, settings): (Res<Panels>, Res<Menu>, Res<Settings>),
+    net: Option<Res<crate::multiplayer::Network>>,
     (time, mut refresh): (Res<Time<Real>>, Local<Refresh>),
     mut visible: Single<&mut Visibility, With<Compass>>,
     (mut image_node, mut images): (Single<&mut ImageNode, With<Chart>>, ResMut<Assets<Image>>),
@@ -279,8 +281,16 @@ fn update(
         if travel.known(scene) {
             map.diamond(pos, 2, 0x60f4e9);
         }
-        map.player(hero.combat.face);
     }
+    if let Some(net) = net.as_deref() {
+        map.teammates(
+            net.party_mates()
+                .iter()
+                .filter(|m| m.line == net.line() && m.scene == scene)
+                .map(|m| (m.pos, m.leader)),
+        );
+    }
+    map.player(hero.combat.face);
     if let Some(handle) = &refresh.image {
         if images.get(handle).and_then(|i| i.data.as_ref()) != Some(&refresh.pixels)
             && let Some(mut image) = images.get_mut(handle)
@@ -388,6 +398,8 @@ fn annotation(
 const LANDMARK: u32 = 0xc8daa7;
 const BRASS: u32 = 0xffcf76;
 const DONE: u32 = 0x86ff8c;
+const TEAM: u32 = 0x56d2ff;
+const TEAM_CORE: u32 = 0xe8f9ff;
 const WATER: u32 = 0x15415b;
 const DARK: u32 = 0x08202b;
 const ROAD: u32 = 0x557063;
@@ -620,6 +632,49 @@ impl<'a> Map<'a> {
             Scene::Court(_) => {}
         }
         self.player(face);
+    }
+
+    fn teammates(&mut self, mates: impl IntoIterator<Item = (Vec2, bool)>) {
+        for (pos, leader) in mates {
+            let raw = self.point(pos);
+            let inside = (raw - CENTER).abs().cmple(CENTER - Vec2::splat(9.)).all();
+            if inside {
+                if leader {
+                    self.diamond(raw, 6, DARK);
+                    self.diamond(raw, 5, BRASS);
+                    self.diamond(raw, 3, TEAM);
+                    self.diamond(raw, 1, TEAM_CORE);
+                } else {
+                    self.diamond(raw, 5, DARK);
+                    self.diamond(raw, 4, TEAM);
+                    self.diamond(raw, 1, TEAM_CORE);
+                }
+            } else {
+                let edge = self.bearing(pos);
+                let dir = (raw - CENTER).normalize_or(Vec2::X);
+                let base = edge.round().as_ivec2();
+                for y in -9..=9 {
+                    for x in -9..=9 {
+                        let d = vec2(x as f32, y as f32);
+                        let z = d.dot(dir);
+                        let side = d.perp_dot(dir).abs();
+                        let shape = (side * 1.65 + z - 6.5).max(-z - 3.5 - side * 0.45);
+                        if shape <= 1.3 {
+                            let color = if shape > 0. {
+                                DARK
+                            } else if leader && shape > -1.0 {
+                                BRASS
+                            } else if side < 1.3 && z > -2. {
+                                TEAM_CORE
+                            } else {
+                                TEAM
+                            };
+                            self.put(base.x + x, base.y + y, color);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

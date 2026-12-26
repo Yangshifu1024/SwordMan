@@ -1,6 +1,9 @@
 use super::*;
 use paper::{ACTIVE, Canvas, DARK, GOLD, INK, JADE, LINE, MUTED, PAPER, RED};
 
+const TEAM: Color = Color::srgb_u8(94, 214, 255);
+const TEAM_BG: Color = Color::srgb_u8(16, 86, 120);
+
 fn name(scene: Scene) -> &'static str {
     match scene {
         Scene::Field(r) => r.name(),
@@ -16,6 +19,22 @@ fn button(ui: &mut Canvas, rect: [f32; 4], label: &str, selected: bool, action: 
     ui.frame(x, y, w, h, if selected { JADE } else { LINE });
     ui.center(rect, 14., if selected { PAPER } else { MUTED }, label);
     ui.hit(x, y, w, h, action);
+}
+
+fn warp_button(ui: &mut Canvas, y: f32, mate: &WorldMate, next: Option<u64>) {
+    let (width, label) = if let Some(id) = next {
+        button(ui, [774., y, 48., 36.], "换人", false, Action::NextMate(id));
+        (142., format!("传送 {}", mate.name))
+    } else {
+        (194., format!("传送至 {}", mate.name))
+    };
+    button(
+        ui,
+        [628., y, width, 36.],
+        &label,
+        true,
+        Action::Warp(mate.id),
+    );
 }
 
 impl View {
@@ -36,16 +55,19 @@ impl View {
             }
             self.details(ui, travel, &p);
             ui.text(28., 455., 14., RED, "◆ 当前位置");
-            ui.text(120., 455., 14., JADE, "已开通");
-            ui.text(188., 455., 14., GOLD, "驿站  ━  驿路");
-            ui.text(302., 455., 14., MUTED, "◇ 野外路标");
+            ui.text(114., 455., 14., JADE, "已开通");
+            ui.text(174., 455., 14., GOLD, "驿站  ━  驿路");
+            ui.text(284., 455., 14., MUTED, "◇ 野外路标");
+            if !self.mates.is_empty() {
+                ui.text(382., 455., 14., TEAM, "◆ 队友");
+            }
             let ok = if self.key == KeyCode::Enter {
                 "Space"
             } else {
                 "Enter"
             };
             ui.right(
-                [416., 449., 420., 30.],
+                [442., 449., 394., 30.],
                 14.,
                 PAPER,
                 format!("方向键 选点     {ok} 确认     Backspace 取消"),
@@ -99,6 +121,7 @@ impl View {
         let selected = self.page.target == Some(p.scene);
         let here = self.at == p.scene;
         let known = travel.known(p.scene);
+        let mate_count = self.mates.iter().filter(|m| m.scene == p.scene).count();
         let color = if here {
             RED
         } else if known {
@@ -116,6 +139,8 @@ impl View {
             h,
             if selected {
                 GOLD
+            } else if mate_count > 0 && !here {
+                TEAM
             } else if city {
                 GOLD.with_alpha(0.65)
             } else {
@@ -154,6 +179,19 @@ impl View {
                 name(p.scene),
             );
         }
+        if mate_count > 0 {
+            let bw = if mate_count > 1 { 38. } else { 32. };
+            let bx = (left + w - bw).min(602. - bw).max(30.);
+            let by = (top - 7.).max(81.);
+            ui.rect(bx, by, bw, 15., TEAM_BG);
+            ui.frame(bx, by, bw, 15., TEAM);
+            let badge = if mate_count > 1 {
+                format!("队×{mate_count}")
+            } else {
+                "队友".into()
+            };
+            ui.center([bx, by, bw, 15.], 10.5, PAPER, badge);
+        }
         ui.hit(left, top, w, h, Action::Select(p.scene));
     }
 
@@ -179,6 +217,11 @@ impl View {
         } else {
             "尚未探索"
         };
+        let here_mates: Vec<&WorldMate> =
+            self.mates.iter().filter(|m| m.scene == p.scene).collect();
+        let warp = (self.level >= gate && !locked)
+            .then(|| warp_choices(&here_mates, self.page.mate))
+            .flatten();
         ui.rect(614., 79., 222., 348., DARK);
         ui.text(628., 89., 13., MUTED, city.title());
         ui.text(628., 112., 23., PAPER, name(p.scene));
@@ -187,24 +230,24 @@ impl View {
         }
         ui.text(628., 151., 15., GOLD, p.name);
         ui.text(628., 175., 14., JADE, state);
-        ui.rect(628., 204., 194., 1., LINE);
+        ui.rect(628., 202., 194., 1., LINE);
         let (a, b) = p.grade;
         if let Some(territory) = self.territory {
             ui.right([628., 84., 194., 24.], 13., MUTED, format!("Lv.{a}–{b}"));
             ui.text(
                 628.,
-                215.,
+                211.,
                 14.,
                 GOLD,
                 format!("首领   {}", territory.label()),
             );
         } else {
-            ui.text(628., 215., 14., MUTED, format!("推荐   Lv.{a}–{b}"));
+            ui.text(628., 211., 14., MUTED, format!("推荐   Lv.{a}–{b}"));
         }
         if self.page.confirm || self.pending {
             ui.text(
                 628.,
-                243.,
+                238.,
                 15.,
                 GOLD,
                 if self.pending {
@@ -213,7 +256,7 @@ impl View {
                     "确认免费传送至此？"
                 },
             );
-            ui.text(628., 268., 14., PAPER, format!("安全点   {}", city.name()));
+            ui.text(628., 261., 14., PAPER, format!("安全点   {}", city.name()));
         } else {
             let from = if travel.is_tour() {
                 format!("巡览直达    {}", p.name)
@@ -226,7 +269,7 @@ impl View {
             } else {
                 format!("{}   ·   步行至据点", city.name())
             };
-            ui.text(628., 242., 14., PAPER, from);
+            ui.text(628., 237., 14., PAPER, from);
             let route = match p.scene {
                 Scene::Field(r) if self.at != p.scene && !travel.is_tour() => {
                     let gate = r.gate();
@@ -234,10 +277,28 @@ impl View {
                 }
                 _ => format!("据点坐标    {:.0}，{:.0}", p.pos.x, p.pos.y),
             };
-            ui.text(628., 267., 14., PAPER, route);
+            ui.text(628., 260., 14., PAPER, route);
         }
         let inn = self.inn.destination().map_or("未知", |(n, _)| n);
-        ui.text(628., 294., 14., MUTED, format!("归燕诀   ·   {inn}"));
+        if here_mates.is_empty() {
+            ui.text(628., 289., 14., MUTED, format!("归燕诀   ·   {inn}"));
+        } else {
+            let names = here_mates
+                .iter()
+                .map(|m| {
+                    if m.line != self.line {
+                        format!("{}({}线)", m.name, m.line)
+                    } else if !m.alive {
+                        format!("{}(败)", m.name)
+                    } else {
+                        m.name.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("、");
+            ui.text(628., 280., 12.5, TEAM, format!("队友  {names}"));
+            ui.text(628., 299., 12.5, MUTED, format!("归燕诀  ·  {inn}"));
+        }
         ui.rect(628., 320., 194., 1., LINE);
         if self.pending {
             ui.center(
@@ -247,26 +308,31 @@ impl View {
                 "准备期间可关闭地图取消",
             );
         } else if let Some(reason) = reason {
-            ui.center([615., 326., 220., 37.], 13., RED, reason);
-            if let Scene::Field(r) = p.scene
-                && self.at.home() == city
-                && self.at != p.scene
-                && !locked
-            {
-                let label = if self.mark == Some(r) {
-                    "取消入口标记"
-                } else {
-                    "在区域图标记入口"
-                };
-                button(ui, [628., 373., 194., 37.], label, true, Action::Mark(r));
+            if let Some((mate, next)) = warp {
+                ui.center([615., 326., 220., 32.], 12.5, MUTED, reason);
+                warp_button(ui, 364., mate, next);
             } else {
-                button(
-                    ui,
-                    [628., 373., 194., 37.],
-                    "查看当前区域",
-                    false,
-                    Action::Regional,
-                );
+                ui.center([615., 326., 220., 37.], 13., RED, reason);
+                if let Scene::Field(r) = p.scene
+                    && self.at.home() == city
+                    && self.at != p.scene
+                    && !locked
+                {
+                    let label = if self.mark == Some(r) {
+                        "取消入口标记"
+                    } else {
+                        "在区域图标记入口"
+                    };
+                    button(ui, [628., 373., 194., 37.], label, true, Action::Mark(r));
+                } else {
+                    button(
+                        ui,
+                        [628., 373., 194., 37.],
+                        "查看当前区域",
+                        false,
+                        Action::Regional,
+                    );
+                }
             }
         } else if self.page.confirm {
             ui.center([623., 328., 204., 34.], 14., MUTED, "保留原有客栈绑定");
@@ -278,6 +344,15 @@ impl View {
                 true,
                 Action::Confirm,
             );
+        } else if let Some((mate, next)) = warp {
+            button(
+                ui,
+                [628., 330., 194., 34.],
+                "免费传送",
+                false,
+                Action::Confirm,
+            );
+            warp_button(ui, 374., mate, next);
         } else {
             ui.center(
                 [623., 328., 204., 34.],

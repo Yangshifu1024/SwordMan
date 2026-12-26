@@ -9,6 +9,14 @@ fn ask_dir(op: Dir, name: &str, verb: &str) -> Click {
         Social::Directory(op, name.into()),
     )
 }
+pub(super) struct TeamInfo {
+    pub id: u64,
+    pub level: u16,
+    pub ratio: f32,
+    pub detail: String,
+    pub can_warp: bool,
+}
+
 impl PageView {
     pub(super) fn team(
         &mut self,
@@ -16,7 +24,7 @@ impl PageView {
         s: &Community,
         nearby: &[(String, u16, f32)],
         town: bool,
-        vitals: impl Fn(&str) -> Option<(u16, f32)>,
+        vitals: impl Fn(&str) -> Option<TeamInfo>,
     ) {
         let leader = s.party.first().is_none_or(|m| m.1 == s.name);
         self.modes(h, &["我的队伍", "附近玩家", "切换分线"]);
@@ -82,27 +90,50 @@ impl PageView {
                     if let Some(who) = name {
                         let me = who == s.name;
                         let role = if i == 0 { "队长" } else { "队员" };
+                        let info = vitals(who);
                         self.line(
                             172,
                             y,
-                            288,
-                            format!("{role}    {who}  {}", if me { "(我)" } else { "" }),
+                            184,
+                            format!("{role} {who}{}", if me { "(我)" } else { "" }),
                             if i == 0 { GOLD } else { PAPER },
                         );
-                        if let Some((level, ratio)) = vitals(who) {
-                            self.bar(172, y + 31, 283, ratio);
-                            self.line(393, y, 82, format!("Lv.{level}"), JADE);
+                        if let Some(info) = &info {
+                            self.bar(172, y + 31, 296, info.ratio);
+                            self.line(
+                                356,
+                                y,
+                                118,
+                                if me {
+                                    format!("Lv.{}", info.level)
+                                } else {
+                                    format!("Lv.{} {}", info.level, info.detail)
+                                },
+                                JADE,
+                            );
                         } else {
-                            self.line(393, y, 82, "远处", MUTED);
+                            self.line(356, y, 118, "远处", MUTED);
                         }
                         if !me {
-                            self.button(480, y, 80, "私聊", Chat(3, who.into()));
+                            self.button(478, y, 56, "私聊", Chat(3, who.into()));
+                            if let Some(info) = &info
+                                && info.can_warp
+                            {
+                                self.button(538, y, 64, "传送", Send(Social::Warp(info.id)));
+                                self.accent(ACTIVE);
+                            } else {
+                                self.button(538, y, 64, "不可", Chat(3, who.into()));
+                                let btn = self.0.last_mut().unwrap();
+                                btn.action = None;
+                                btn.bg = DARK;
+                                btn.fg = MUTED;
+                            }
                             if leader {
                                 self.button(
-                                    568,
+                                    606,
                                     y,
-                                    112,
-                                    "转让队长",
+                                    74,
+                                    "转队长",
                                     Ask(format!("将队长转让给 {who}？"), Social::Lead(who.into())),
                                 );
                             }

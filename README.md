@@ -4,9 +4,9 @@
 
 # 青墨行 · SwordMan
 
-东方武侠动作游戏 · 离线单机与联网多人 · **v0.7.0《听雨》**
+东方武侠动作游戏 · 离线单机与联网多人 · **v0.7.1《听雨》**
 
-[官方网站](https://swordman.io/) · [下载 v0.7.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.7.0) · [安装](#安装) · [游玩指南](docs/playing.md) · [联网部署](docs/online.md) · [更新说明](docs/releases/v0.7.0.md)
+[官方网站](https://swordman.io/) · [下载 v0.7.1](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.7.1) · [安装](#安装) · [游玩指南](docs/playing.md) · [联网部署](docs/online.md) · [更新说明](docs/releases/v0.7.1.md)
 
 </div>
 
@@ -30,14 +30,14 @@
 
 ## 安装
 
-> 升级前请先备份[单机角色与设置](#存档与备份)。已有剑客、弓手存档可继续使用；联网服请先升级服务端再更新客户端（自 v0.6.2 起使用 MySQL 8.0，详见[部署指南](docs/online.md#自建生产环境)）。
+> 升级前请先备份[单机角色与设置](#存档与备份)。已有角色存档可继续使用。联网服请先升级服务端再更新客户端（自 v0.6.2 起使用 MySQL 8.0，详见[部署指南](docs/online.md#自建生产环境)）。
 
-| 平台 | 下载（v0.7.0） | 安装说明 |
+| 平台 | 下载（v0.7.1） | 安装说明 |
 | --- | --- | --- |
-| Windows x64 | [setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.0/SwordMan-v0.7.0-windows-x86_64-setup.exe) | 运行向导后从开始菜单启动；未签名可能弹出发布者提示 |
-| macOS Apple Silicon | [arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.0/SwordMan-v0.7.0-macos-arm64.dmg) | 拖入「应用程序」后推出映像；升级前先退出旧版 |
-| Linux Ubuntu 24.04 | [amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.0/SwordMan-v0.7.0-linux-amd64.deb) | `sudo apt install ./SwordMan-v0.7.0-linux-amd64.deb` |
-| Linux Fedora | [x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.0/SwordMan-v0.7.0-linux-x86_64.rpm) | `sudo dnf install ./SwordMan-v0.7.0-linux-x86_64.rpm` |
+| Windows x64 | [setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.1/SwordMan-v0.7.1-windows-x86_64-setup.exe) | 运行向导后从开始菜单启动；未签名可能弹出发布者提示 |
+| macOS Apple Silicon | [arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.1/SwordMan-v0.7.1-macos-arm64.dmg) | 拖入「应用程序」后推出映像；升级前先退出旧版 |
+| Linux Ubuntu 24.04 | [amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.1/SwordMan-v0.7.1-linux-amd64.deb) | `sudo apt install ./SwordMan-v0.7.1-linux-amd64.deb` |
+| Linux Fedora | [x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.1/SwordMan-v0.7.1-linux-x86_64.rpm) | `sudo dnf install ./SwordMan-v0.7.1-linux-x86_64.rpm` |
 
 [其他版本与历史安装包](https://github.com/Yangshifu1024/SwordMan/releases)
 

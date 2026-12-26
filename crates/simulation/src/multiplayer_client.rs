@@ -58,6 +58,7 @@ pub(crate) struct Network {
     pub(crate) motion: motion::Tracks,
     pub ledger: crate::endgame::Ledger,
     social: Community,
+    mates: Vec<PartyMate>,
     show_host: bool,
     logs: [std::collections::VecDeque<String>; 6],
     arrivals: [u64; 6],
@@ -94,6 +95,7 @@ impl Default for Network {
             motion: default(),
             ledger: default(),
             social: default(),
+            mates: Vec::new(),
             show_host: false,
             logs: default(),
             arrivals: default(),
@@ -128,12 +130,111 @@ impl Default for Network {
 
 use crate::native_online::Bridge;
 
+#[derive(Clone, Debug)]
+pub(crate) struct PartyMate {
+    pub id: u64,
+    pub name: std::sync::Arc<str>,
+    pub leader: bool,
+    pub line: u16,
+    pub scene: crate::scene::Scene,
+    pub pos: Vec2,
+    pub world_feet: Option<Vec3>,
+    pub level: u16,
+    pub life: i32,
+    pub max_life: i32,
+}
+
+impl PartyMate {
+    pub(crate) fn can_warp(&self, line: u16, scene: crate::scene::Scene, pos: Vec2) -> bool {
+        self.life > 0
+            && crate::waypoints::Point::at(self.scene).is_some()
+            && !(self.line == line && self.scene == scene && self.pos.distance(pos) <= WARP_RADIUS)
+    }
+}
+
+// Sample the interpolated bodies once, after receive/animate. At most three
+// lookups are needed, even in a crowded scene. Keep the slots and names
+// between frames and use telemetry outside the visible neighbourhood.
+fn refresh_party(
+    mut net: ResMut<Network>,
+    local: Single<(&Character, &Visit), With<LocalPlayer>>,
+    peers: Query<&Other>,
+) {
+    let (actor, visit) = *local;
+    if net.party_len() < 2 {
+        net.mates.clear();
+        return;
+    }
+    let Network { social, mates, .. } = &mut *net;
+    let mut len = 0;
+    for (index, (id, name)) in social.party.iter().enumerate() {
+        if *id == actor.id.0 {
+            continue;
+        }
+        let telemetry = social.members.iter().find(|m| m.id == *id);
+        let live = telemetry
+            .is_none_or(|m| m.line == social.line && m.scene == visit.scene)
+            .then(|| peers.iter().find(|p| p.id.0 == *id))
+            .flatten();
+        let (line, scene, pos, world_feet, level, life, max_life) = if let Some(peer) = live {
+            let feet = peer.hero.display_feet(1.);
+            (
+                social.line,
+                visit.scene,
+                (feet - visit.scene.origin()).xz(),
+                Some(feet),
+                peer.progress.level,
+                peer.hero.combat.life,
+                telemetry.map_or_else(|| peer.progress.stats().max_life, |m| m.max_life),
+            )
+        } else if let Some(m) = telemetry {
+            let pos = Vec2::from(m.pos);
+            let feet = (m.line == social.line && m.scene == visit.scene).then(|| {
+                let y = match m.scene {
+                    crate::scene::Scene::Field(r) => crate::terrain::height(r, pos),
+                    _ => 0.,
+                };
+                m.scene.origin() + vec3(pos.x, y, pos.y)
+            });
+            (m.line, m.scene, pos, feet, m.level, m.life, m.max_life)
+        } else {
+            continue;
+        };
+        let name = mates
+            .get(len)
+            .filter(|m| m.name.as_ref() == name)
+            .map_or_else(|| std::sync::Arc::from(name.as_str()), |m| m.name.clone());
+        let mate = PartyMate {
+            id: *id,
+            name,
+            leader: index == 0,
+            line,
+            scene,
+            pos,
+            world_feet,
+            level,
+            life,
+            max_life: max_life.max(1),
+        };
+        if let Some(slot) = mates.get_mut(len) {
+            *slot = mate;
+        } else {
+            mates.push(mate);
+        }
+        len += 1;
+    }
+    mates.truncate(len);
+}
+
 #[path = "multiplayer/hall.rs"]
 pub(crate) mod hall;
+#[path = "multiplayer/indicator.rs"]
+pub(crate) mod indicator;
 #[path = "multiplayer/market.rs"]
 mod market;
 pub fn install(app: &mut App) {
     hall::install(app);
+    indicator::install(app);
     app.insert_resource(Time::<Fixed>::from_hz(game_core::TICK_HZ.into()))
         .init_resource::<Network>()
         .init_resource::<InputQueue>()
@@ -141,7 +242,7 @@ pub fn install(app: &mut App) {
         .add_systems(Startup, crate::endgame::colliders)
         .add_systems(
             PreUpdate,
-            (receive, animate)
+            (receive, animate, refresh_party)
                 .chain()
                 .before(crate::settings::MenuInput),
         )
@@ -652,6 +753,23 @@ impl Network {
     }
     pub(crate) fn line(&self) -> u16 {
         self.social.line
+    }
+    pub(crate) fn party_len(&self) -> usize {
+        if self.epoch == 0 || self.social.line == 0 {
+            0
+        } else {
+            self.social.party.len()
+        }
+    }
+    pub(crate) fn party_mates(&self) -> &[PartyMate] {
+        &self.mates
+    }
+    pub(crate) fn warp_to(&mut self, target_id: u64, pilot: &mut crate::auto::Pilot) {
+        if pilot.enabled() {
+            pilot.stop("传送至队友，已停止挂机");
+        }
+        self.operations
+            .push(Operation::Social(Social::Warp(target_id)));
     }
     fn sample_and_send_intent(
         &mut self,

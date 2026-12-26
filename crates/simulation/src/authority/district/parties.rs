@@ -108,6 +108,218 @@ impl District {
             }
         }
     }
+    pub(super) fn warp(&mut self, id: u64, target_id: u64) {
+        if target_id == id || !self.routes.contains_key(&target_id) {
+            self.edit(id).social.note("仅可传送至当前队伍中的在线队友");
+            return;
+        }
+        let caller_party = self.player(id).social.party.clone();
+        let Some((_, target_name)) = caller_party.iter().find(|(mid, _)| *mid == target_id) else {
+            self.edit(id).social.note("仅可传送至当前队伍中的在线队友");
+            return;
+        };
+        let target_name = target_name.clone();
+        let from_line = self.routes[&id];
+        let target_line = self.routes[&target_id];
+        let (caller_scene, caller_local, caller_level, caller_north, caller_err) = {
+            let realm = &self.lines[&from_line];
+            let p = &realm.players[&id];
+            let e = realm.app.world().entity(p.entity);
+            let v = e.get::<Visit>().unwrap();
+            let h = e.get::<Hero>().unwrap();
+            let progress = e.get::<Progress>().unwrap();
+            let quests = e.get::<Quests>().unwrap();
+            let err = if matches!(v.scene, Scene::Court(_) | Scene::Trial(..)) {
+                Some("当前场景无法传送至队友")
+            } else if h.combat.life <= 0 {
+                Some("败北后无法传送")
+            } else if !h.grounded {
+                Some("请在地面落稳后再传送")
+            } else if h.recall.ticks > 0 {
+                Some("归燕诀施展中")
+            } else if crate::recall::in_boss_fight(
+                h,
+                realm.app.world().resource::<Arenas>().get(v.scene),
+            ) {
+                Some("决战中无法传送")
+            } else if h.combat.stop > 0 || h.combat.busy() {
+                Some("请等待招式或硬直结束")
+            } else if from_line != target_line && p.travel.combat > 0 {
+                Some("跨线传送需连续脱战五秒")
+            } else {
+                None
+            };
+            (
+                v.scene,
+                v.position(h),
+                progress.level,
+                quests.north_open(),
+                err,
+            )
+        };
+        if let Some(msg) = caller_err {
+            self.edit(id).social.note(msg);
+            return;
+        }
+        let (target_scene, target_local, target_err) = {
+            let realm = &self.lines[&target_line];
+            let p = &realm.players[&target_id];
+            let e = realm.app.world().entity(p.entity);
+            let v = e.get::<Visit>().unwrap();
+            let h = e.get::<Hero>().unwrap();
+            let err = if crate::waypoints::Point::at(v.scene).is_none() {
+                Some("队友正在演武场或秘境中，无法传送")
+            } else if h.combat.life <= 0 {
+                Some("队友已败北，暂无法传送")
+            } else {
+                None
+            };
+            (v.scene, v.position(h), err)
+        };
+        if let Some(msg) = target_err {
+            self.edit(id).social.note(msg);
+            return;
+        }
+        let gate = target_scene.home().coach_level();
+        if caller_level < gate {
+            let msg = format!("需达到 Lv.{gate} 才可前往{}", target_scene.home().name());
+            self.edit(id).social.note(&msg);
+            return;
+        }
+        if target_scene == Scene::Field(crate::scene::Region::Gorge) && !caller_north {
+            self.edit(id).social.note("请先查明沉砚峡北闸的两条线索");
+            return;
+        }
+        if from_line == target_line
+            && caller_scene == target_scene
+            && caller_local.distance(target_local) <= crate::multiplayer::WARP_RADIUS
+        {
+            self.edit(id).social.note("已在队友身旁");
+            return;
+        }
+        if from_line != target_line && !self.available(target_line) {
+            self.edit(id).social.note("队友所在分线已满，暂无法前往");
+            return;
+        }
+        let (landing_pos, landing_y) = warp_landing(target_scene, target_local);
+        self.pending.remove(&id);
+        self.party_dirty = true;
+        if from_line != target_line {
+            self.transfer_line(id, from_line, target_line, target_scene);
+        } else if caller_scene != target_scene {
+            let world = self.lines.get_mut(&from_line).unwrap().app.world_mut();
+            let mut arenas = world.resource_mut::<Arenas>();
+            arenas
+                .get_mut(caller_scene)
+                .arrows
+                .retain(|a| a.owner.0 != id);
+            arenas.get_mut(target_scene);
+        }
+        let realm = self.lines.get_mut(&target_line).unwrap();
+        let entity = realm.players[&id].entity;
+        let mut dest = match target_scene {
+            Scene::Field(r) => Hero::field(r, landing_pos),
+            _ => Hero::in_city(target_scene, landing_pos),
+        };
+        if landing_y > 0. {
+            dest.lift_to(landing_y);
+        }
+        {
+            let world = realm.app.world_mut();
+            world.get_mut::<Hero>(entity).unwrap().relocate(dest);
+            *world.get_mut::<Visit>(entity).unwrap() = Visit {
+                scene: target_scene,
+                ..default()
+            };
+        }
+        let player = realm.players.get_mut(&id).unwrap();
+        player.travel.clear_source();
+        if target_scene.is_city() {
+            player.safe = landing_pos;
+        } else if caller_scene.home() != target_scene.home() {
+            player.safe = target_scene.home().arrival();
+        }
+        let note = if from_line != target_line {
+            format!(
+                "已前往 {} 线 · {} 队友 {} 身旁",
+                target_line,
+                target_scene.label(),
+                target_name
+            )
+        } else {
+            format!("已传送至队友 {} 身旁", target_name)
+        };
+        player.social.note(&note);
+        realm.force.insert(id);
+    }
+}
+fn warp_landing(scene: Scene, target_local: Vec2) -> (Vec2, f32) {
+    let d = std::f32::consts::FRAC_1_SQRT_2;
+    let dirs = [
+        vec2(1., 0.),
+        vec2(0., 1.),
+        vec2(-1., 0.),
+        vec2(0., -1.),
+        vec2(d, d),
+        vec2(-d, d),
+        vec2(-d, -d),
+        vec2(d, -d),
+    ];
+    match scene {
+        Scene::Field(r) => {
+            for radius in [1.6, 2.4, 3.2] {
+                for d in dirs {
+                    let p = target_local + d * radius;
+                    if r.walkable(p) && crate::auto::navigation::passable(scene, target_local, p) {
+                        return (p, crate::terrain::height(r, p));
+                    }
+                }
+            }
+            for radius in [0.0, 1.6, 2.4, 3.2, 4.5] {
+                if radius == 0.0 {
+                    if r.walkable(target_local) {
+                        return (target_local, crate::terrain::height(r, target_local));
+                    }
+                    continue;
+                }
+                for d in dirs {
+                    let p = target_local + d * radius;
+                    if r.walkable(p) {
+                        return (p, crate::terrain::height(r, p));
+                    }
+                }
+            }
+            (
+                crate::waypoints::Point::at(scene).map_or(r.entry(), |pt| pt.pos),
+                0.,
+            )
+        }
+        _ if scene.is_city() => {
+            for radius in [1.6, 2.4, 3.2] {
+                for d in dirs {
+                    let p = target_local + d * radius;
+                    if crate::town::arrivals_clear(scene, p)
+                        && crate::auto::navigation::passable(scene, target_local, p)
+                    {
+                        return (p, 0.);
+                    }
+                }
+            }
+            if crate::town::arrivals_clear(scene, target_local) {
+                return (target_local, 0.);
+            }
+            for radius in [1.6, 2.4, 3.2, 4.8] {
+                for d in dirs {
+                    let p = target_local + d * radius;
+                    if crate::town::arrivals_clear(scene, p) {
+                        return (p, 0.);
+                    }
+                }
+            }
+            (scene.home().arrival(), 0.)
+        }
+        _ => (target_local, 0.),
+    }
 }
 impl Realm {
     pub(in crate::authority) fn group_room(

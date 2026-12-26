@@ -14,9 +14,60 @@ fn private_chat_leaves_room_for_a_full_party_on_resize() {
     };
     for view in [vec2(800., 600.), vec2(1000., 648.), vec2(1920., 1080.)] {
         let layout = h.layout(view);
-        let rows = visible_rows(&h, &layout, 4);
+        let rows = visible_rows(&h, &layout, 4, 0.);
         let top = layout.height - layout.chat_bottom - chat_height(&h, rows);
         assert!(rows >= 2 && top >= PARTY_TOP + 4. * PARTY_STEP);
+    }
+    for view in [vec2(1152., 648.), vec2(1920., 1080.)] {
+        let layout = h.layout(view);
+        let field_rows = visible_rows(&h, &layout, 4, 54.);
+        let field_top = layout.height - layout.chat_bottom - chat_height(&h, field_rows);
+        assert!(field_rows >= 2);
+        assert!(field_top >= PARTY_TOP + 4. * PARTY_STEP + 60.);
+    }
+    let closed = Hall {
+        open: false,
+        ..default()
+    };
+    let narrow = closed.layout(vec2(1000., 648.));
+    let narrow_rows = visible_rows(&closed, &narrow, 4, 54.);
+    let narrow_top = narrow.height - narrow.chat_bottom - chat_height(&closed, narrow_rows);
+    assert!(narrow_rows >= 2);
+    assert!(narrow_top >= PARTY_TOP + 4. * PARTY_STEP + 60.);
+}
+
+#[test]
+fn cardinal_and_edge_indicators_avoid_hud_corners() {
+    assert_eq!(cardinal(vec2(10., 0.)), "东");
+    assert_eq!(cardinal(vec2(10., -10.)), "东北");
+    assert_eq!(cardinal(vec2(0., -10.)), "北");
+    assert_eq!(cardinal(vec2(-10., -10.)), "西北");
+    assert_eq!(cardinal(vec2(-10., 0.)), "西");
+    assert_eq!(cardinal(vec2(-10., 10.)), "西南");
+    assert_eq!(cardinal(vec2(0., 10.)), "南");
+    assert_eq!(cardinal(vec2(10., 10.)), "东南");
+
+    let screen = vec2(1152., 648.);
+    let unit = crate::hud::scale(screen);
+    let badge = vec2(96. * unit, 24. * unit);
+    let party_len = 4;
+    let auto_h = 54.;
+    let left_bottom = (crate::auto::overlay::top_for_party(party_len) + auto_h + 10.) * unit;
+    for dir in [
+        vec2(0., -1.),
+        vec2(1., -1.),
+        vec2(1., 0.),
+        vec2(1., 1.),
+        vec2(0., 1.),
+        vec2(-1., 1.),
+        vec2(-1., 0.),
+        vec2(-1., -1.),
+    ] {
+        let pos = indicator::edge_anchor(screen, unit, dir, badge, party_len, auto_h);
+        assert!(pos.x >= 0. && pos.x + badge.x <= screen.x);
+        assert!(pos.y >= 52. * unit - 0.1 && pos.y + badge.y <= screen.y - 180. * unit + 0.1);
+        assert!(!(pos.x < 286. * unit - 0.1 && pos.y < left_bottom - 0.1));
+        assert!(!(pos.x + badge.x > screen.x - 242. * unit + 0.1 && pos.y < 260. * unit - 0.1));
     }
 }
 #[test]
@@ -196,4 +247,28 @@ fn hall_ime_survives_text_input_plugin_and_handles_chinese_and_shortcuts() {
     app.update();
     assert!(!app.world().resource::<Hall>().open);
     assert!(!app.world().get::<Window>(window).unwrap().ime_enabled);
+}
+
+#[test]
+fn narrow_private_chat_owns_the_left_column_until_closed() {
+    let mut h = Hall {
+        open: true,
+        channel: 3,
+        ..default()
+    };
+    let layout = h.layout(vec2(1000., 648.));
+    let v = Visit {
+        scene: crate::scene::Scene::Field(crate::scene::Region::Pine),
+        ..default()
+    };
+    for open in [true, false] {
+        if !open {
+            h.close();
+        }
+        let height = h.overlay_height(&v, &crate::auto::Pilot::default(), false, 10);
+        assert_eq!(height, if open { 0. } else { 54. });
+        let rows = visible_rows(&h, &layout, 4, height);
+        let top = layout.height - layout.chat_bottom - chat_height(&h, rows);
+        assert!(top >= crate::auto::overlay::top_for_party(4) + height);
+    }
 }

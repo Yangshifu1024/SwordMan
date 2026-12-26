@@ -93,7 +93,7 @@ impl Hall {
     }
     pub(super) fn back(&mut self) {
         if self.hub.confirm.take().is_none() && self.hub.focus.take().is_none() {
-            self.open = false;
+            self.close();
         }
         self.preedit.clear();
         self.composing = false;
@@ -107,8 +107,8 @@ impl Hall {
             self.form = default();
             self.hub.mode = 0;
         }
-        if matches!(op, Social::Raid | Social::Host(true)) {
-            self.open = false;
+        if matches!(op, Social::Raid | Social::Host(true) | Social::Warp(_)) {
+            self.close();
         }
         net.operations.push(Operation::Social(op));
     }
@@ -126,7 +126,7 @@ impl Hall {
         }
         match c {
             Tab(i) => self.open_panel(i, net),
-            Close => self.open = false,
+            Close => self.close(),
             Back => self.back(),
             Mode(i) => {
                 self.hub.mode = i;
@@ -462,7 +462,7 @@ pub(super) fn draw(
     frame: Single<(&mut Node, &mut UiTransform), With<Frame>>,
     mut cells: Query<Element, Without<Frame>>,
     mut texts: Query<(&mut Text, &mut TextColor, &mut TextFont), Without<Label>>,
-    player: Single<(&Bag, &Visit, &Hero, &Progress), With<LocalPlayer>>,
+    player: Single<(&Character, &Bag, &Visit, &Hero, &Progress), With<LocalPlayer>>,
     names: Query<(&Label, &Text)>,
     peers: Query<&Other>,
 ) {
@@ -494,7 +494,7 @@ pub(super) fn draw(
     root.display = Display::Flex;
     root.left = px((size.x - width) * 0.5);
     root.top = px((size.y - height) * 0.5);
-    let (bag, v, hero, p) = *player;
+    let (actor, bag, v, hero, p) = *player;
     let s = &net.social;
     let mut view = PageView::default();
     for mut icon in &mut icons {
@@ -517,30 +517,40 @@ pub(super) fn draw(
         view.header(&h, s);
         match h.tab {
             0 => {
-                let mut nearby: Vec<_> = names
-                    .iter()
-                    .filter_map(|(l, t)| {
+                let mut nearby = Vec::new();
+                if h.hub.mode == 1 {
+                    nearby.extend(names.iter().filter_map(|(l, t)| {
                         let other = peers.get(l.0).ok()?;
                         Some((
                             t.0.clone(),
                             other.progress.level,
                             hero.feet(1.).distance(other.hero.feet(1.)),
                         ))
-                    })
-                    .collect();
-                nearby.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+                    }));
+                    nearby.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+                }
+                let local_pos = v.position(hero);
+                let mates = net.party_mates();
                 view.team(&h, s, &nearby, v.in_town(), |who| {
-                    let (actor, progress) = if who == s.name {
-                        (hero, p)
-                    } else {
-                        let (id, _) = s.party.iter().find(|(_, name)| name == who)?;
-                        let peer = peers.iter().find(|peer| peer.id.0 == *id)?;
-                        (&peer.hero, &peer.progress)
-                    };
-                    Some((
-                        progress.level,
-                        actor.combat.life as f32 / progress.stats().max_life.max(1) as f32,
-                    ))
+                    if who == s.name {
+                        return Some(social::TeamInfo {
+                            id: actor.id.0,
+                            level: p.level,
+                            ratio: hero.combat.life as f32 / p.stats().max_life.max(1) as f32,
+                            detail: String::new(),
+                            can_warp: false,
+                        });
+                    }
+                    let mate = mates.iter().find(|m| m.name.as_ref() == who)?;
+                    let detail = dock::mate_location(mate, net.line(), v.scene, local_pos);
+                    let can_warp = mate.can_warp(net.line(), v.scene, local_pos);
+                    Some(social::TeamInfo {
+                        id: mate.id,
+                        level: mate.level,
+                        ratio: mate.life as f32 / mate.max_life.max(1) as f32,
+                        detail,
+                        can_warp,
+                    })
                 });
             }
             1 => view.friends(&h, s),

@@ -39,6 +39,7 @@ pub(super) enum Action {
 #[derive(Component)]
 enum Part {
     Root,
+    Card,
     Body,
     Status,
 }
@@ -90,6 +91,24 @@ fn available(v: &Visit, pilot: &Pilot, halt: bool, life: i32) -> bool {
             || pilot.status() != "尚未开启")
 }
 
+pub(crate) fn top_for_party(party_len: usize) -> f32 {
+    if party_len == 0 {
+        116.
+    } else {
+        crate::multiplayer::hall::PARTY_TOP
+            + party_len.min(4) as f32 * crate::multiplayer::hall::PARTY_STEP
+            + 6.
+    }
+}
+
+pub(crate) fn collapsed_height(v: &Visit, pilot: &Pilot, halt: bool, life: i32) -> f32 {
+    if !available(v, pilot, halt, life) {
+        return 0.;
+    }
+    let has_status = halt || pilot.enabled() || pilot.status() != "尚未开启";
+    if has_status { 76. } else { 54. }
+}
+
 #[derive(bevy::ecs::system::SystemParam)]
 struct OverlayContext<'w, 's> {
     window: Single<'w, 's, &'static Window>,
@@ -97,6 +116,7 @@ struct OverlayContext<'w, 's> {
     menu: Res<'w, Menu>,
     halt: Res<'w, Halt>,
     arenas: Res<'w, Arenas>,
+    hall: Option<Res<'w, crate::multiplayer::hall::Hall>>,
     network: Option<Res<'w, crate::multiplayer::Network>>,
     loading: Option<Res<'w, crate::loading::Loading>>,
     login: Option<Res<'w, crate::login::Login>>,
@@ -108,6 +128,7 @@ impl OverlayContext<'_, '_> {
             || self.loading.is_some()
             || self.panels.blocks()
             || self.menu.blocks_game()
+            || self.hall.as_deref().is_some_and(|h| h.captures_input())
     }
 }
 
@@ -198,7 +219,7 @@ fn button(ui: &mut ChildSpawnerCommands, ink: &Ink, a: Action, w: f32, h: f32) {
 
 fn spawn(mut cmd: Commands, ink: Res<Ink>) {
     cmd.spawn((
-        GlobalZIndex(8),
+        GlobalZIndex(19),
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
@@ -223,6 +244,7 @@ fn spawn(mut cmd: Commands, ink: Res<Ink>) {
         ))
         .with_children(|ui| {
             ui.spawn((
+                Part::Card,
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(14),
@@ -301,6 +323,7 @@ type Hunter<'a> = (
     &'a Quests,
 );
 
+#[allow(clippy::too_many_arguments)]
 fn draw(
     actor: Single<Hunter<'_>, With<LocalPlayer>>,
     context: OverlayContext,
@@ -340,6 +363,9 @@ fn draw(
         ));
     }
     let has_status = context.halt.0 || pilot.enabled() || pilot.status() != "尚未开启";
+    let card_top = px(top_for_party(
+        context.network.as_deref().map_or(0, |n| n.party_len()),
+    ));
     for (part, mut node, mut transform) in &mut parts {
         let visible = match part {
             Part::Root => {
@@ -350,6 +376,12 @@ fn draw(
                         node.height = px(size.y);
                     }
                     transform.set_if_neq(UiTransform::from_scale(Vec2::splat(scale)));
+                }
+                show
+            }
+            Part::Card => {
+                if show && node.top != card_top {
+                    node.top = card_top;
                 }
                 show
             }

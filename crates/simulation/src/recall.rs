@@ -56,6 +56,16 @@ fn interrupted(h: &mut Hero) {
     h.recall.notice = Some("归燕诀已打断");
 }
 
+pub(crate) fn in_boss_fight(h: &Hero, arena: &crate::enemy::Arena) -> bool {
+    let Some(region) = arena.wild.as_ref().map(|pop| pop.region) else {
+        return false;
+    };
+    region
+        .boss_home()
+        .is_some_and(|center| (h.feet(1.) - region.origin()).xz().distance(center) < 14.)
+        && arena.mobs.iter().any(|m| m.kind.is_boss() && m.hp > 0)
+}
+
 pub fn unavailable(
     h: &Hero,
     v: &Visit,
@@ -68,11 +78,7 @@ pub fn unavailable(
     if matches!(v.scene, Scene::Court(_)) {
         return Some("演武中无法施展");
     }
-    if let Some(pop) = &arena.wild
-        && let Some(center) = pop.region.boss_home()
-        && (h.feet(1.) - pop.region.origin()).xz().distance(center) < 14.
-        && arena.mobs.iter().any(|m| m.kind.is_boss() && m.hp > 0)
-    {
+    if in_boss_fight(h, arena) {
         return Some("决战中无法施展");
     }
     if v.reading || v.map {

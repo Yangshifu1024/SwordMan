@@ -115,16 +115,16 @@ cargo run --release --locked -- --field-profile
 - **客户端**并行构建 Windows x86_64、Linux x86_64 和 macOS arm64 安装包。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 验证失败会阻止客户端 Release 发布。
 - **服务端**完成联机回归后，推送同标签 GHCR 镜像并自动部署至生产服务器（连接独立云 MySQL 8.0）。从旧 PostgreSQL 版本升级或迁至新服务器时请核对[独立云 MySQL 8.0 部署说明](online.md#自建生产环境)。
 
-四个安装包的文件名都包含完整标签。以 [v0.7.0](releases/v0.7.0.md) 为例，发布后在 **Releases → Assets** 下应看到以下文件。
+四个安装包的文件名都包含完整标签。以 [v0.7.1](releases/v0.7.1.md) 为例，发布后在 **Releases → Assets** 下应看到以下文件。
 
 | 平台 | 安装包 |
 | --- | --- |
-| Windows x64 | `SwordMan-v0.7.0-windows-x86_64-setup.exe` |
-| macOS Apple 芯片 | `SwordMan-v0.7.0-macos-arm64.dmg` |
-| Linux DEB | `SwordMan-v0.7.0-linux-amd64.deb` |
-| Linux RPM | `SwordMan-v0.7.0-linux-x86_64.rpm` |
+| Windows x64 | `SwordMan-v0.7.1-windows-x86_64-setup.exe` |
+| macOS Apple 芯片 | `SwordMan-v0.7.1-macos-arm64.dmg` |
+| Linux DEB | `SwordMan-v0.7.1-linux-amd64.deb` |
+| Linux RPM | `SwordMan-v0.7.1-linux-x86_64.rpm` |
 
-四个安装包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 听雨 v0.7.0` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
+四个安装包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 听雨 v0.7.1` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
 
 也可以在 **Actions → Build SwordMan client** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](../packaging/README.md)。
 
