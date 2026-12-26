@@ -1,0 +1,19 @@
+name: Verify Pages build request
+on:
+  push:
+    branches: [feat/ci-cache-and-pages]
+    paths: [.github/workflows/check-pages-build.yml]
+permissions:
+  pages: write
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Rebuild the already published v0.6.0 branch using the Pages API
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '[.build_type,.source.branch,.cname]|join(" ")')" = 'legacy gh-pages swordman.io'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/gh-pages" --jq .sha)" = '90c6ce29b7653a4c3cb56cfa3e16b62dc96e59ed'
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
