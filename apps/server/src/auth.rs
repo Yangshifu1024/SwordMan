@@ -30,6 +30,21 @@ impl From<sqlx::Error> for Fault {
         {
             return Fault(StatusCode::CONFLICT, "账号、角色名或栏位已被使用".into());
         }
+        match &error {
+            sqlx::Error::ColumnDecode { index, source } => {
+                eprintln!("database decode error at column {index}: {source}");
+            }
+            sqlx::Error::Database(db_err) => {
+                eprintln!(
+                    "database error code={:?} kind={:?}",
+                    db_err.code(),
+                    db_err.kind()
+                );
+            }
+            other => {
+                eprintln!("database error: {other}");
+            }
+        }
         // Keep connection strings, SQL details and supplied values out of HTTP.
         unavailable()
     }

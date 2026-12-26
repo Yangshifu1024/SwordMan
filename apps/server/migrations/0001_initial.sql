@@ -3,7 +3,7 @@
 
 CREATE TABLE accounts (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    username VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    username VARCHAR(32) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     is_admin TINYINT(1) NOT NULL DEFAULT 0,
     enabled TINYINT(1) NOT NULL DEFAULT 1,
