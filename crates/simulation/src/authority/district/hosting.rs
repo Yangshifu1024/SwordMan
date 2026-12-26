@@ -36,7 +36,9 @@ impl District {
             self.edit(id).social.note("托管额度不足或操作过快");
             return;
         }
-        world.get_mut::<Hero>(e).unwrap().release_input();
+        let mut hero = world.get_mut::<Hero>(e).unwrap();
+        hero.release_input();
+        hero.combat.silk = None;
         let mut bot = Pilot::default();
         bot.toggle();
         world.entity_mut(e).insert(bot);
@@ -80,7 +82,9 @@ impl District {
             .app
             .world_mut();
         world.entity_mut(e).remove::<Pilot>();
-        world.get_mut::<Hero>(e).unwrap().release_input();
+        let mut hero = world.get_mut::<Hero>(e).unwrap();
+        hero.release_input();
+        hero.combat.silk = None;
         world.get_mut::<InputCursor>(e).unwrap().0 = seq;
         self.edit(id).social.note(why);
     }

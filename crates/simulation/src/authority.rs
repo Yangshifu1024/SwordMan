@@ -102,7 +102,12 @@ impl LineWorld {
 }
 type Cell = (Scene, i32, i32);
 fn peer_view(hero: &Hero) -> std::borrow::Cow<'_, Hero> {
-    if let Some(r) = hero.combat.rain.as_ref() {
+    if let Some(s) = hero.combat.silk.as_ref() {
+        let mut peer = hero.clone();
+        peer.combat.silk = s.pose();
+        peer.combat.cooldown = [0; 3];
+        std::borrow::Cow::Owned(peer)
+    } else if let Some(r) = hero.combat.rain.as_ref() {
         let mut peer = hero.clone();
         peer.combat.rain = Some(Box::new(r.pose()));
         peer.combat.cooldown = [0; 3];
@@ -202,6 +207,7 @@ impl Realm {
         }
         let school = match saved.school.as_str() {
             "Swordsman" => crate::character::School::Swordsman,
+            "Embroiderer" => crate::character::School::Embroiderer,
             "Umbrella" => crate::character::School::Umbrella,
             "Archer" => crate::character::School::Archer,
             _ => return Err(io::Error::other("unknown school")),
@@ -638,6 +644,7 @@ impl Realm {
             let saved = Save {
                 school: match record.profile.school {
                     crate::character::School::Archer => "Archer",
+                    crate::character::School::Embroiderer => "Embroiderer",
                     crate::character::School::Umbrella => "Umbrella",
                     crate::character::School::Swordsman => "Swordsman",
                 }

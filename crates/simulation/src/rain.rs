@@ -209,7 +209,7 @@ impl Hit {
         m.critical = crit;
         m.hit(self.kind, self.origin, c.face, damage, true);
         c.credit(m, before, self.stats);
-        m.rain_control(control);
+        m.limited_control(control);
     }
 }
 impl Action {

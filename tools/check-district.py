@@ -47,7 +47,7 @@ async def run(port, compact):
             async with http.post(root+'/api/play', headers=headers, json=dict(id=actor)) as res:
                 ticket = (await res.json())['ticket']
             async with http.ws_connect(root+'/ws', headers=headers) as ws:
-                await ws.send_json(dict(kind='Join',version=3,ticket=ticket))
+                await ws.send_json(dict(kind='Join',version=4,ticket=ticket))
                 welcome = await ws.receive_json()
                 assert welcome['kind']=='Welcome', welcome
                 sockets[i] = ws, welcome['epoch']

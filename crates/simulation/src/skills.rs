@@ -42,6 +42,9 @@ impl Strike {
             Light | Return | Rising | Air1 | Air2 | Air3 => Technique::Chain,
             Heavy | Plunge => Technique::Cleave,
             Dash => Technique::Rush,
+            Needle | SkyNeedle => Technique::Needle,
+            Weave | SkyWeave => Technique::Weave,
+            Cinch | SkyCinch => Technique::Cinch,
             Ink | SkyInk => Technique::Ink,
             Vortex | SkyVortex => Technique::Vortex,
             Breeze | SkyBreeze => Technique::Breeze,
@@ -85,7 +88,7 @@ impl Strike {
         let (degrees, reach, distance) = match grade.range {
             Range::Arrow { reach, retreat } => (
                 grade.degrees,
-                if retreat > 0. {
+                if retreat > 0. || matches!(self, Self::Cinch | Self::SkyCinch) {
                     reach
                 } else {
                     reach * stats.reach

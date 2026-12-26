@@ -21,7 +21,7 @@ const WOOD: u32 = 0x944728;
 const SKIN: u32 = 0xf8bc87;
 
 pub fn install(app: &mut App) {
-    app.add_systems(Update, (dress, flights));
+    app.add_systems(Update, (dress, flights.after(crate::view::pose)));
 }
 
 #[derive(Component)]
@@ -42,7 +42,18 @@ fn pose(h: &Hero, p: &Progress, tassel: bool) -> (School, u16, u8, bool, u32, u6
         p.glow(),
         tassel,
         h.stride_at(1.).to_bits(),
-        if moving {
+        if p.school == School::Embroiderer {
+            if h.combat
+                .silk
+                .as_ref()
+                .is_some_and(|s| s.action.is_some() || s.flower.is_some())
+                || h.running()
+            {
+                h.combat.tick | (1 << 63)
+            } else {
+                h.combat.tick / 4
+            }
+        } else if moving {
             h.combat.tick / 2 + 3
         } else {
             u64::from(h.grounded)
@@ -78,6 +89,7 @@ fn shaft(s: &mut Stonework, tip: Vec3, d: Vec3, color: u32) {
 }
 
 mod effects;
+mod embroidery;
 mod livery;
 mod parasol;
 use livery::Livery;
@@ -152,6 +164,9 @@ pub(crate) fn stage_names(p: &Progress) -> (&'static str, &'static str) {
     (ARMOR[usize::from(p.look())], AURA[usize::from(p.glow())])
 }
 pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
+    if p.school == School::Embroiderer {
+        return embroidery::body(h, p, tassel);
+    }
     if p.school == School::Umbrella {
         return parasol::body(h, p, tassel);
     }
@@ -382,7 +397,10 @@ fn dress(
             },
             |o| (&o.hero, &o.progress, o.tassel),
         );
-        let articulated = matches!(p.school, School::Archer | School::Umbrella);
+        let articulated = matches!(
+            p.school,
+            School::Archer | School::Umbrella | School::Embroiderer
+        );
         let mut found = false;
         for e in children.iter() {
             if let Ok((mesh, mut current)) = parts.get_mut(e) {
@@ -420,6 +438,8 @@ fn dress(
     }
 }
 
+type ModelRoot<'w, 's> = Query<'w, 's, &'static Transform, (With<Kestrel>, Without<Other>)>;
+
 fn flights(
     mut cmd: Commands,
     local: Single<
@@ -432,10 +452,10 @@ fn flights(
         ),
         With<LocalPlayer>,
     >,
-    others: Query<&Other>,
+    (others, origin): (Query<&Other>, ModelRoot),
+    (fixed, network): (Res<Time<Fixed>>, Option<Res<crate::multiplayer::Network>>),
     (settings, arenas): (Res<crate::settings::Settings>, Res<Arenas>),
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     current: Query<(Entity, &Mesh3d), With<FlightMesh>>,
 ) {
     let (v, h, actor, progress, bag) = *local;
@@ -462,6 +482,28 @@ fn flights(
         bag.unlocked.contains(&crate::inventory::Product::Tassel),
         detail,
     );
+    if progress.school == School::Embroiderer
+        && let Ok(root) = origin.single()
+    {
+        let alpha = if h.combat.stop > 0 {
+            1.
+        } else {
+            fixed.overstep_fraction()
+        };
+        active |= embroidery::effects(
+            &mut s,
+            h,
+            root,
+            &arena.mobs,
+            v.camera_mode().pitch(),
+            detail,
+            |m| {
+                network
+                    .as_ref()
+                    .map_or_else(|| m.previous.lerp(m.pos, alpha), |n| n.motion.pose(m).0)
+            },
+        );
+    }
     for o in &others {
         active |= parasol::effects(&mut s, &o.hero, &o.progress, o.tassel, detail);
     }

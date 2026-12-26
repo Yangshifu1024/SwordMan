@@ -182,15 +182,27 @@ fn partial_ack_replays_movement_without_repeating_jump_at_120_hz() {
 
 #[test]
 fn archer_prediction_matrix_one_authoritative_release() {
-    projectile_matrix(false);
+    projectile_matrix(crate::character::School::Archer);
 }
 #[test]
 fn umbrella_prediction_matrix_one_authoritative_release() {
-    projectile_matrix(true);
+    projectile_matrix(crate::character::School::Umbrella);
 }
-fn projectile_matrix(umbrella: bool) {
+#[test]
+fn embroiderer_prediction_matrix_one_authoritative_slide() {
+    projectile_matrix(crate::character::School::Embroiderer);
+}
+fn projectile_matrix(school: crate::character::School) {
+    let embroidery = school == crate::character::School::Embroiderer;
+    let umbrella = school == crate::character::School::Umbrella;
     let launched = |c: &crate::combat::Combat| {
-        if umbrella {
+        if embroidery {
+            c.silk
+                .as_ref()
+                .and_then(|s| s.action)
+                .filter(|a| a.slot == 1 && a.age >= 3)
+                .map_or(0, |a| c.tick - u64::from(a.age) + 3)
+        } else if umbrella {
             c.rain
                 .as_ref()
                 .and_then(|r| r.flight.as_ref())
@@ -220,7 +232,7 @@ fn projectile_matrix(umbrella: bool) {
                         change: Change::Join {
                             name: "逐月".into(),
                             saved: Save {
-                                school: if umbrella { "Umbrella" } else { "Archer" }.into(),
+                                school: format!("{school:?}"),
                                 profile: String::new(),
                                 level: 1,
                                 xp: 0,
@@ -360,7 +372,13 @@ fn projectile_matrix(umbrella: bool) {
                             0
                         );
                     }
-                    let release = if umbrella { press + 8 } else { release };
+                    let release = if embroidery {
+                        press + 3
+                    } else if umbrella {
+                        press + 8
+                    } else {
+                        release
+                    };
                     assert!(press > 0 && release > press && ack >= release && local > 0);
                     assert_eq!(launches, BTreeSet::from([release]));
                     rows.push_str(&format!("{hz},{rtt},{jitter},{prediction},{press},{release},{release},{ack},{local}\n"));
@@ -368,7 +386,9 @@ fn projectile_matrix(umbrella: bool) {
             }
         }
     }
-    if let Ok(dir) = std::env::var(if umbrella {
+    if let Ok(dir) = std::env::var(if embroidery {
+        "SWORDMAN_RECORD_EMBROIDERER"
+    } else if umbrella {
         "SWORDMAN_RECORD_UMBRELLA"
     } else {
         "SWORDMAN_RECORD_ARCHER"

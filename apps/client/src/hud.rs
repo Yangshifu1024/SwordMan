@@ -55,6 +55,7 @@ impl Plugin for Hud {
                 (
                     update,
                     bar::fit,
+                    bar::face,
                     shortcuts::sync,
                     duel::sync,
                     sync_player_name,
@@ -98,7 +99,7 @@ struct Shade(usize);
 #[derive(Component)]
 struct Symbol(usize);
 #[derive(Resource)]
-pub(crate) struct Emblems(pub [[Handle<Image>; 20]; 7]);
+pub(crate) struct Emblems(pub [[Handle<Image>; 26]; 7]);
 #[derive(Resource)]
 struct MedicineIcons(BTreeMap<Item, Handle<Image>>);
 #[derive(Resource)]
@@ -302,7 +303,7 @@ fn load_icons(images: &mut Assets<Image>) -> (Emblems, MedicineIcons) {
             .collect(),
     );
     // Jump, quick item and recall share one texture each across all tiers.
-    let base: [_; 20] = std::array::from_fn(|i| match i {
+    let base: [_; 26] = std::array::from_fn(|i| match i {
         4 => medicines.0[&Item::default()].clone(),
         _ => images.add(icons::emblem(i, 0)),
     });
@@ -418,6 +419,9 @@ fn update(
     let disabled = |i: usize| {
         c.life == 0
             || match i {
+                2 if actor.school == crate::character::School::Embroiderer => {
+                    c.silk.as_ref().is_none_or(|s| s.pins.is_empty())
+                }
                 3 => jumps == 0 || c.diving(),
                 4 => stock == 0 || c.life >= max,
                 bar::PICKUP => !can_pickup,
@@ -502,6 +506,9 @@ fn update(
                     0..=2 => {
                         let skill = techniques[i].skill(p);
                         let input = match (actor.school, i) {
+                            (crate::character::School::Embroiderer, 0) => "按住分针，三针一轮",
+                            (crate::character::School::Embroiderer, 1) => "滑步绷线，交叉结花",
+                            (crate::character::School::Embroiderer, _) => "收线聚敌，成花增伤",
                             (crate::character::School::Umbrella, 0) => "按住三弄，持伞缓降",
                             (crate::character::School::Umbrella, 1) => "掷伞后走位引伞",
                             (crate::character::School::Umbrella, _) => "定向滑步",
@@ -731,6 +738,25 @@ fn update(
                         "满弦".into()
                     }
                     1 if let Some(f) = charge => format!("蓄力 {:.0}%", (f * 100.).floor()),
+                    2 if let Some(s) = &c.silk
+                        && !s.pins.is_empty() =>
+                    {
+                        let flower =
+                            crate::silk::knot(&s.points(h.feet(1.) + Vec3::Y * 0.9, &arena.mobs))
+                                .is_some();
+                        let mut text = if flower { "结" } else { "收" }.to_owned();
+                        for i in 0..3 {
+                            text.push(match s.pins.get(i) {
+                                None => '○',
+                                Some((_, t)) if t.saturating_sub(c.tick) < 36 => '·',
+                                _ => '●',
+                            });
+                        }
+                        text
+                    }
+                    0..=2 if air && actor.school == crate::character::School::Embroiderer => {
+                        ["穿云针", "掠燕", "垂绣"][i].into()
+                    }
                     0 if c.rain.as_ref().is_some_and(|r| r.flight.is_some()) => "指墨三弄".into(),
                     1 if let Some(f) = c.rain.as_ref().and_then(|r| r.flight.as_ref()) => {
                         if f.age < 22 {

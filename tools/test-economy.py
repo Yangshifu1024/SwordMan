@@ -59,7 +59,7 @@ class Player:
         if "confirm" in play:
             play = await self.post("play", dict(id=str(self.actor), confirm=play["confirm"]))
         self.ws = await self.http.ws_connect(BASE+"/ws",headers=self.headers)
-        await self.ws.send_json(dict(kind="Join", version=3, ticket=play["ticket"]))
+        await self.ws.send_json(dict(kind="Join", version=4, ticket=play["ticket"]))
         self.epoch = (await self.ws.receive_json())["epoch"]
         self.seq = 0
         await self.ws.send_json(dict(kind="Enter"))

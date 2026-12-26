@@ -25,10 +25,11 @@
 
 | 门派 / 专题 | 设计与数据入口 |
 | --- | --- |
-| 八大门派总纲与演进路线 | [八大门派总纲](classes/roadmap.md) · [八职业统一数值表](classes/balance.csv)（由 `tools/class-balance.py` 生成） |
+| 九门派总纲与演进路线 | [九门派总纲](classes/roadmap.md) · [九职业统一数值表](classes/balance.csv)（由 `tools/class-balance.py` 生成） |
 | 弓手 ·《逐月》（已正式开放） | [设计方案](classes/archer/design.md) · [验收与数值/移动靶报告](classes/archer/report.md) · [数值复算](classes/archer/report.md#balance) · [平衡表](classes/archer/balance.csv) · [建角与试玩](playing.md#逐月试玩) · [联网升级](online.md#逐月升级与建角) |
 | 伞客 ·《听雨》（已默认开放） | [设计方案](classes/umbrella/design.md) · [实装与百人验收](classes/umbrella/report.md) · [百人复测](classes/umbrella/report.md#acceptance) · [试玩](playing.md#听雨试玩) |
-| 后续五大新职业（按序规划） | [枪客·惊澜](classes/spear.md) · [刀盾·霜刃](classes/shieldblade.md) · [医侠·青囊](classes/physician.md) · [拳宗·撼山](classes/pugilist.md) · [琴客·清商](classes/zither.md) |
+| 绣娘 ·《千丝引》（已接入，默认关闭新建） | [职业设计与开发计划](classes/embroiderer/design.md) · [侧移与收线示意](classes/embroiderer/thread.svg) · [实装与验收](classes/embroiderer/report.md) · [试玩](playing.md#千丝引试玩) |
+| 原路线保留方案 | [枪客·惊澜](classes/spear.md) · [刀盾·霜刃](classes/shieldblade.md) · [医侠·青囊](classes/physician.md) · [拳宗·撼山](classes/pugilist.md) · [琴客·清商](classes/zither.md) |
 
 ## 美术规范与世界场景
 

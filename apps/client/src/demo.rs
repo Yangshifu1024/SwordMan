@@ -90,8 +90,47 @@ pub fn battle_keys(i: usize) -> ButtonInput<KeyCode> {
     keys
 }
 
+// The review diagram rotated onto the default +X heading. Keep the fourth guard
+// outside the needle cone until the third hit, then bring it onto the swept line.
+pub(crate) fn thread_targets() -> Vec<crate::enemy::Demon> {
+    [(0.4, 2.), (3.4, 2.), (0., 4.)]
+        .into_iter()
+        .map(|(x, z)| {
+            let k = std::f32::consts::FRAC_1_SQRT_2;
+            crate::enemy::Demon::new((x + z) * k, (x - z) * k, 24000, 255)
+        })
+        .collect()
+}
+pub(crate) fn fourth_guard() -> crate::enemy::Demon {
+    let k = std::f32::consts::FRAC_1_SQRT_2;
+    crate::enemy::Demon::new(3.25 * k, 1.25 * k, 24000, 255)
+}
+// In manual practice the fourth guard arrives after the third pin, independent
+// of the user's attack speed. F6 restarts just this isolated exercise.
+pub(crate) fn lesson(
+    mut arenas: ResMut<crate::scene::Arenas>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut player: Single<(&mut Hero, &crate::progression::Progress), With<LocalPlayer>>,
+) {
+    let arena = arenas.get_mut(default());
+    if keys.just_pressed(KeyCode::F6) {
+        *player.0 = Hero::default();
+        player.0.combat.life = player.1.stats().max_life;
+        arena.mobs = thread_targets();
+    } else if arena.mobs.len() == 3
+        && player
+            .0
+            .combat
+            .silk
+            .as_ref()
+            .is_some_and(|s| s.pins.len() == 3)
+    {
+        arena.mobs.push(fourth_guard());
+    }
+}
+
 fn record(
-    mode: Res<Recording>,
+    (mode, mut arenas): (Res<Recording>, ResMut<crate::scene::Arenas>),
     mut cmd: Commands,
     mut frame: Local<usize>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -112,6 +151,36 @@ fn record(
     }
     *keys = match *mode {
         Recording::Movement => keys_at(i),
+        Recording::Battle if player.1.school == crate::character::School::Embroiderer => {
+            use KeyCode::*;
+            let mut keys = ButtonInput::default();
+            if i == 24 {
+                arenas.get_mut(default()).mobs.push(fourth_guard());
+            }
+            if matches!(i,3..=22|68..=87|122..=141|177..=197) {
+                keys.press(KeyJ);
+                if !matches!(i, 3 | 68 | 122 | 177) {
+                    keys.clear_just_pressed(KeyJ);
+                }
+            }
+            match i {
+                29 => {
+                    keys.press(KeyD);
+                    keys.press(KeyS);
+                    keys.press(KeyK);
+                }
+                51 | 99 | 165 | 201 => keys.press(KeyL),
+                61..=66 => keys.press(KeyW),
+                112..=117 => keys.press(KeyA),
+                118 | 126 => keys.press(Space),
+                144 => {
+                    keys.press(KeyD);
+                    keys.press(KeyK);
+                }
+                _ => {}
+            }
+            keys
+        }
         Recording::Battle if player.1.school == crate::character::School::Umbrella => {
             use KeyCode::*;
             let mut keys = ButtonInput::default();

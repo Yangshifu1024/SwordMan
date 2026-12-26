@@ -341,6 +341,29 @@ pub(super) fn spawn(cmd: &mut Commands, ink: &Ink, icons: &Emblems, images: &mut
         .with_children(|ui| build(ui, ink, icons, images));
     });
 }
+#[derive(Component)]
+pub(super) struct Portrait {
+    original: Handle<Image>,
+    silk: Handle<Image>,
+}
+
+pub(super) fn face(
+    hero: Single<&Character, With<LocalPlayer>>,
+    mut images: Query<(&Portrait, &mut ImageNode)>,
+) {
+    for (art, mut node) in &mut images {
+        let (handle, rect) = if hero.school == crate::character::School::Embroiderer {
+            (&art.silk, None)
+        } else {
+            (&art.original, Some(Rect::new(1091., 186., 1409., 504.)))
+        };
+        if node.image != *handle {
+            node.image = handle.clone();
+            node.rect = rect;
+        }
+    }
+}
+
 fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut Assets<Image>) {
     crate::compass::setup(ui, ink.body.clone());
     super::duel::spawn(ui, ink);
@@ -377,6 +400,10 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
     .with_children(|ui| {
         ui.spawn((
             portrait,
+            Portrait {
+                original: ink.dawn.clone(),
+                silk: images.add(super::icons::embroiderer()),
+            },
             Node {
                 width: px(62),
                 height: px(62),

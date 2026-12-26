@@ -38,8 +38,14 @@ use bevy::prelude::*;
 
 fn main() {
     #[cfg(debug_assertions)]
-    if std::env::args().nth(1).as_deref() == Some("--umbrella-review") {
-        return demon::gallery::umbrella::review();
+    match std::env::args().nth(1).as_deref() {
+        Some("--umbrella-review") => {
+            return demon::gallery::umbrella::review(character::School::Umbrella);
+        }
+        Some("--embroiderer-review") => {
+            return demon::gallery::umbrella::review(character::School::Embroiderer);
+        }
+        _ => {}
     }
     let connected = std::env::args().nth(1).as_deref() == Some("--online");
     let launched = web_time::Instant::now();
@@ -78,6 +84,8 @@ fn main() {
                         && flag("--wide")
                     {
                         (1512, 648)
+                    } else if battle_demo && flag("--wide") {
+                        (1280, 720)
                     } else if demo || battle_demo {
                         (800, 450)
                     } else {
@@ -207,12 +215,12 @@ fn main() {
     longbow::install(&mut app);
     if !connected
         && (practice || battle || battle_demo || character || flag("--town-preview"))
-        && (flag("--archer") || flag("--umbrella"))
+        && (flag("--archer") || flag("--umbrella") || flag("--embroiderer"))
     {
         use character::{Character, LocalPlayer, School, WeaponId};
         let e = app.world().resource_entity::<LocalPlayer>().unwrap();
         let peak = (battle_demo || battle || practice)
-            && (flag("--archer-peak") || flag("--umbrella-peak"));
+            && (flag("--archer-peak") || flag("--umbrella-peak") || flag("--embroiderer-peak"));
         if battle_demo {
             let hp = if peak { 200 } else { 1 };
             app.world_mut()
@@ -224,7 +232,19 @@ fn main() {
                 enemy::Demon::new(7., 0., 240 * hp, 240),
             ];
         }
-        let school = if flag("--umbrella") {
+        let lesson = battle && flag("--lesson");
+        if (battle_demo || lesson) && flag("--embroiderer") {
+            if lesson {
+                app.add_systems(Update, demo::lesson);
+            }
+            app.world_mut()
+                .resource_mut::<scene::Arenas>()
+                .get_mut(default())
+                .mobs = demo::thread_targets();
+        }
+        let school = if flag("--embroiderer") {
+            School::Embroiderer
+        } else if flag("--umbrella") {
             School::Umbrella
         } else {
             School::Archer
@@ -245,7 +265,9 @@ fn main() {
             Character::new(
                 school,
                 id,
-                if school == School::Umbrella {
+                if school == School::Embroiderer {
+                    "千丝引"
+                } else if school == School::Umbrella {
                     "听雨"
                 } else {
                     "逐月"

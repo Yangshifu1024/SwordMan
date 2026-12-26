@@ -1,6 +1,7 @@
 mod auto;
 mod auto_long;
 mod campaign;
+mod embroidery;
 pub(crate) mod endgame;
 mod input;
 mod instances;

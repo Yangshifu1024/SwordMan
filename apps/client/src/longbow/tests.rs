@@ -8,6 +8,10 @@ fn archer_mesh_grid_is_finite_and_all_liveries_are_distinct() {
 fn umbrella_mesh_grid() {
     grid(School::Umbrella);
 }
+#[test]
+fn embroiderer_mesh_grid() {
+    grid(School::Embroiderer);
+}
 fn grid(school: School) {
     use bevy::mesh::VertexAttributeValues;
     use std::collections::HashSet;

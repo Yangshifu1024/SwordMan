@@ -44,3 +44,27 @@ fn guards_and_both_boss_ranks_are_never_patrol_targets() {
         assert!(!recommend::can_respawn(camp, 400., 1, &arena.mobs));
     }
 }
+
+#[test]
+fn embroiderer_avoids_an_ineligible_bystander_on_the_last_segment() {
+    let region = Region::Chama;
+    let pos = vec2(0., 14.);
+    let camp = Camp { region, pos };
+    let mut hero = Hero::field(region, pos);
+    hero.combat.silk = Some(default());
+    let mut pilot = Pilot::default();
+    pilot.toggle();
+    let origin = hero.feet(1.);
+    let mut mobs = [
+        Demon::new(origin.x, origin.z + 4., 500, 0),
+        Demon::new(origin.x, origin.z + 2., 500, 0),
+    ];
+    mobs[0].level = 20;
+    assert!(pilot.hunt(camp, pos, &hero, 20, &mobs[..1]).slots[0].held);
+    assert!(!pilot.hunt(camp, pos, &hero, 20, &mobs).slots[0].held);
+    hero.combat.silk.as_mut().unwrap().pins = vec![(mobs[0].id(), 180); 3];
+    hero.combat.cooldown[1] = 10;
+    assert!(!pilot.hunt(camp, pos, &hero, 20, &mobs).slots[2].pressed);
+    mobs[1].level = 20;
+    assert!(pilot.hunt(camp, pos, &hero, 20, &mobs).slots[2].pressed);
+}

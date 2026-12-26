@@ -623,14 +623,20 @@ fn blocked_escape_pauses_in_the_field_but_a_blocked_city_route_stops_safely() {
 }
 
 fn patrol(school: crate::character::School, minutes: usize) {
-    let (mut profile, anchor, _) = super::auto_long::setup(Region::Pine, 10);
+    patrol_at(school, minutes, Region::Pine);
+}
+
+fn patrol_at(school: crate::character::School, minutes: usize, region: Region) {
+    let (mut profile, anchor, _) = super::auto_long::setup(region, 10);
     profile.school = school;
     profile.progress.school = profile.school;
     profile.weapon = profile.school.starter(WeaponId(1));
     profile.life = profile.progress.stats().max_life;
-    let mut run = Hunt::from_profile(&format!("{school:?}-{minutes}"), profile, anchor);
+    let mut run = Hunt::from_profile(&format!("{region:?}-{school:?}-{minutes}"), profile, anchor);
     let (mut shots, mut last) = (0, 0);
     let mut damage = [0_i64; 3];
+    let (mut cuts, mut misses, mut broken, mut pinned) = (0, 0, 0, 0);
+    let mut previous: Vec<(crate::enemy::MobId, u64)> = Vec::new();
     let (mut throws, mut empty, mut current) = (0, 0, None);
     for minute in 1..=minutes {
         let mut costs = Vec::with_capacity(MINUTE);
@@ -643,6 +649,27 @@ fn patrol(school: crate::character::School, minutes: usize) {
             run.step();
             costs.push(start.elapsed().as_micros());
             let c = &run.get::<Hero>().combat;
+            if let Some(silk) = &c.silk {
+                let mut cut = false;
+                if let Some(a) = silk.action {
+                    let loss: i64 = c
+                        .damage_log
+                        .iter()
+                        .map(|(_, amount)| i64::from(*amount))
+                        .sum();
+                    damage[a.slot as usize] += loss;
+                    if a.slot == 2 && a.age == 7 {
+                        cut = true;
+                        cuts += 1;
+                        misses += u32::from(loss == 0);
+                    }
+                }
+                pinned += silk.pins.iter().filter(|p| !previous.contains(p)).count();
+                if !cut {
+                    broken += previous.iter().filter(|p| !silk.pins.contains(p)).count();
+                }
+                previous.clone_from(&silk.pins);
+            }
             if let Some(r) = &c.rain {
                 if let Some(f) = &r.flight
                     && current.is_none()
@@ -678,7 +705,7 @@ fn patrol(school: crate::character::School, minutes: usize) {
         costs.sort_unstable();
         let s = run.pilot().stats;
         eprintln!(
-            "school={school:?} minute={minute} kills={} xp={} gold={} spent={} alive={} active={} doses={} peak_arrows={peak} candidate_pairs={checks} p95_us={} shots={shots} hits={}",
+            "region={region:?} school={school:?} minute={minute} kills={} xp={} gold={} spent={} alive={} active={} doses={} peak_arrows={peak} candidate_pairs={checks} p95_us={} shots={shots} hits={}",
             s.kills,
             s.xp,
             s.gold,
@@ -689,6 +716,12 @@ fn patrol(school: crate::character::School, minutes: usize) {
             costs[MINUTE * 95 / 100],
             run.get::<Hero>().combat.bow.as_ref().map_or(0, |b| b.hits)
         );
+        if school == crate::character::School::Embroiderer {
+            eprintln!(
+                "region={region:?} cuts={cuts} misses={misses} removed_before_cut={broken}/{pinned} damage_JKL={damage:?} deaths={}",
+                s.deaths
+            );
+        }
         if school == crate::character::School::Umbrella {
             eprintln!(
                 "throws={throws} empty={empty} damage_JKL={damage:?} deaths={} sand={}",
@@ -700,6 +733,15 @@ fn patrol(school: crate::character::School, minutes: usize) {
     assert!(!run.halted());
     assert!(run.pilot().stats.kills > 0);
     assert!(run.get::<Hero>().combat.life > 0);
+}
+#[test]
+fn embroiderer_hunts_at_the_pine_camp() {
+    patrol(crate::character::School::Embroiderer, 1);
+}
+#[test]
+#[ignore = "三十分钟自动巡猎"]
+fn embroiderer_half_hour_patrol() {
+    patrol(crate::character::School::Embroiderer, 30);
 }
 #[test]
 fn umbrella_hunts_at_the_pine_camp() {
@@ -725,4 +767,51 @@ fn swordsman_half_hour_control() {
     patrol(crate::character::School::Swordsman, 30);
 }
 
+#[test]
+#[ignore = "四门派中后期各三十分钟自动巡猎"]
+fn embroiderer_mid_late_patrol() {
+    use crate::character::School::*;
+    for region in [Region::Sun, Region::Empyrean] {
+        for school in [Embroiderer, Swordsman, Archer, Umbrella] {
+            if school != Embroiderer && std::env::var_os("SWORDMAN_SILK_ONLY").is_some() {
+                continue;
+            }
+            patrol_at(school, 30, region);
+        }
+    }
+}
+
 mod comparison;
+
+#[test]
+#[ignore = "四章十七野各用绣娘打出第一次真实击杀并结算经验"]
+fn embroiderer_first_kill_in_each_field() {
+    for region in Region::ALL {
+        let (mut profile, anchor, _) = super::auto_long::setup(region, 10);
+        profile.school = crate::character::School::Embroiderer;
+        profile.progress.school = profile.school;
+        profile.weapon = profile.school.starter(WeaponId(1));
+        profile.life = profile.progress.stats().max_life;
+        let mut run = Hunt::from_profile(&format!("silk-first-{region:?}"), profile, anchor);
+        let mut flying = false;
+        for _ in 0..MINUTE {
+            run.step();
+            flying |= run
+                .get::<Hero>()
+                .combat
+                .silk
+                .as_ref()
+                .is_some_and(|s| s.action.is_some_and(|a| a.slot == 0));
+            if run.pilot().stats.kills > 0 {
+                break;
+            }
+        }
+        let stats = run.pilot().stats;
+        eprintln!(
+            "{region:?} steps={} kills={} xp={}",
+            stats.ticks, stats.kills, stats.xp
+        );
+        assert!(flying && stats.kills > 0 && stats.xp > 0, "{region:?}");
+        assert_eq!(run.scene(), Scene::Field(region));
+    }
+}

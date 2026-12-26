@@ -9,7 +9,10 @@ mysql_local() {
     mysql --no-defaults --protocol=TCP --host=127.0.0.1 --port="$MYSQL_TCP_PORT" --user="$MYSQL_USER" "$@"
 }
 export MYSQL_HOST=127.0.0.1 SWORDMAN_UMBRELLA=1
-root="$PWD/target/umbrella-soak"
+school=${1:-umbrella}
+[[ $school == umbrella || $school == embroiderer ]]
+if [[ $school == embroiderer ]]; then export SWORDMAN_EMBROIDERER=1; fi
+root="$PWD/target/$school-soak"
 mkdir -p "$root"
 out=$(mktemp -d "$root/run.XXXXXXXX")
 echo "$out"
@@ -24,12 +27,17 @@ sed -i 's/180_000,/18_000_000,/' "$boss"
 trial() (
     scene=$1 count=$2 label="$1$2_$3"
     args=()
+    if [[ $school == embroiderer && $count == 100 ]]; then args+=(--synchronized); fi
     if [[ $scene == raid ]]; then
         while (( $(date +%s) % 900 > 560 )); do sleep 2; done
-    elif [[ $count == 100 ]]; then
+    elif [[ $school == umbrella && $count == 100 ]]; then
         args+=(--synchronized)
     elif [[ $scene == field && $count == 50 ]]; then
-        args+=(--archers 50)
+        if [[ $school == embroiderer ]]; then
+            args+=(--archers 25 --umbrellas 25)
+        else
+            args+=(--archers 50)
+        fi
     fi
     db="soak_${BASHPID}_${label}_test"
     mysql_local -e "CREATE DATABASE $db CHARACTER SET utf8mb4"
@@ -48,7 +56,10 @@ trial() (
         done
     ) >>"$out/resources.log" &
     monitor=$!
-    python3 -u tools/test-scale.py 18110 300 100 --scenario "$scene" --umbrellas "$count" \
+    if [[ ${SWORDMAN_KEEP_STREAMS:-0} == 1 ]]; then
+        export SWORDMAN_RECORD_STREAM="$out/$label.stream"
+    fi
+    python3 -u tools/test-scale.py 18110 300 100 --scenario "$scene" "--${school}s" "$count" \
         --fixture-db "$db" "${args[@]}" >"$out/$label.run" 2>&1
     kill "$monitor" || true
     grep '100 acks' "$out/$label.run"
@@ -58,4 +69,4 @@ for run in 1 2 3; do
         for count in 0 20 50 100; do trial "$scene" "$count" "$run"; done
     done
 done
-python3 tools/umbrella-results.py "$out"
+python3 tools/umbrella-results.py "$out" "$school"

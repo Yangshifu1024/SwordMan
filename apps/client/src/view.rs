@@ -297,7 +297,7 @@ fn bind(
     ));
 }
 
-fn pose(
+pub(crate) fn pose(
     progress: Single<&crate::progression::Progress, With<LocalPlayer>>,
     hero: Single<&Hero, With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
@@ -327,7 +327,9 @@ fn pose(
         let flip = hero.flip_at(alpha);
         let attack = hero.visible_swing();
         let dir = hero.combat.face;
-        let yaw = if let Some(a) = hero.combat.rain.as_ref().and_then(|r| r.action) {
+        let yaw = if let Some(a) = hero.combat.silk.as_ref().and_then(|s| s.action) {
+            (-a.dir.y).atan2(a.dir.x)
+        } else if let Some(a) = hero.combat.rain.as_ref().and_then(|r| r.action) {
             (-a.dir.y).atan2(a.dir.x)
         } else if attack.is_some() {
             (-dir.y).atan2(dir.x)
