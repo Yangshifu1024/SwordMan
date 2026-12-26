@@ -410,3 +410,49 @@ fn archer_sweep_handles_93_mobs_and_never_credits_overkill() {
     assert_eq!(hero(&app).combat.stop, 0);
     assert_eq!(hero(&app).combat.hang, 0);
 }
+
+#[test]
+fn archer_peak_all_three_forms_have_distinct_finite_release_meshes() {
+    use crate::progression::Progress;
+    use bevy::mesh::VertexAttributeValues;
+    let mut counts = std::collections::HashSet::new();
+    for (key, windup) in [(KeyJ, 5), (KeyK, 38), (KeyL, 3)] {
+        let mut app = bow_world();
+        arena_mut(&mut app).mobs.clear();
+        let actor = local_entity(&app);
+        let p = Progress {
+            school: crate::character::School::Archer,
+            level: 200,
+            enhancement: 100,
+            ..default()
+        };
+        app.world_mut().entity_mut(actor).insert(p.clone());
+        advance(&mut app, windup, &[key]);
+        let draw = hero(&app).combat.bow.as_ref().unwrap().draw.unwrap();
+        assert_eq!(draw.tier, 6);
+        assert!(!draw.fired);
+        assert_eq!(draw.full, key == KeyK);
+        for frame in 0..=7 {
+            if frame > 0 {
+                advance(&mut app, 1, &[]);
+            }
+            let actor = hero(&app);
+            let mesh = crate::longbow::body(actor, &p, true);
+            let Some(VertexAttributeValues::Float32x3(points)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!()
+            };
+            assert!(
+                points
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() < 3.5)
+            );
+            if frame == 2 {
+                assert!(counts.insert(points.len()));
+            }
+        }
+        assert_eq!(arena_mut(&mut app).arrows.len(), 1);
+    }
+}

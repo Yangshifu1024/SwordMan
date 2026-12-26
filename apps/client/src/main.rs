@@ -202,19 +202,23 @@ fn main() {
     if !connected && (practice || battle || battle_demo || character) && flag("--archer") {
         use character::{Character, LocalPlayer, School, WeaponId};
         let e = app.world().resource_entity::<LocalPlayer>().unwrap();
+        let peak = (battle_demo || battle || practice) && flag("--archer-peak");
         if battle_demo {
+            let hp = if peak { 200 } else { 1 };
             app.world_mut()
                 .resource_mut::<scene::Arenas>()
                 .get_mut(default())
                 .mobs = vec![
-                enemy::Demon::new(5., 0., 180, 240),
-                enemy::Demon::new(6., 0., 200, 240),
-                enemy::Demon::new(7., 0., 240, 240),
+                enemy::Demon::new(5., 0., 180 * hp, 240),
+                enemy::Demon::new(6., 0., 200 * hp, 240),
+                enemy::Demon::new(7., 0., 240 * hp, 240),
             ];
         }
         let school = School::Archer;
         let p = progression::Progress {
             school,
+            level: if peak { 200 } else { 1 },
+            enhancement: if peak { 100 } else { 0 },
             ..default()
         };
         let id = app.world().get::<Character>(e).unwrap().id;

@@ -69,8 +69,79 @@ fn shaft(s: &mut Stonework, tip: Vec3, d: Vec3, color: u32) {
     limb(s, tip - d * 0.86, tip - d * 0.66, 0.058, 0.018, WHITE);
 }
 
+mod effects;
 mod livery;
 use livery::Livery;
+
+const ARMOR: [&str; 41] = [
+    "青布短褂",
+    "白羽发扣",
+    "加宽皮护臂",
+    "翻边箭囊",
+    "燕尾短褂",
+    "折巾",
+    "单肩皮甲",
+    "斜背筒盖",
+    "开衩皮裙",
+    "芦叶冠",
+    "叠羽腕甲",
+    "扇形白翎",
+    "浅青披肩",
+    "赤带",
+    "铜鳞肩",
+    "漆皮方囊",
+    "赭红双摆",
+    "雁翎簪",
+    "窄胸甲",
+    "铜环筒口",
+    "玄青骑装",
+    "白绒额带",
+    "左臂雪甲",
+    "束羽雪罩",
+    "短毛领",
+    "冰玉冠",
+    "蓝鳞臂铠",
+    "双筒箭囊",
+    "分叉短氅",
+    "云纹束冠",
+    "浮云肩片",
+    "云口箭匣",
+    "白底飞襟",
+    "星冠",
+    "星盘护臂",
+    "阶梯羽列",
+    "靛紫飞衣",
+    "弦月冠",
+    "月白肩甲",
+    "月轮箭匣",
+    "金边双燕氅",
+];
+const AURA: [&str; 21] = [
+    "素木",
+    "初照",
+    "勾弭",
+    "青痕",
+    "双溪",
+    "湖心",
+    "映水",
+    "凝弦",
+    "翎光",
+    "银梢",
+    "霜脊",
+    "流闪",
+    "月线",
+    "紫月",
+    "游光",
+    "双虹",
+    "碎星",
+    "鎏金",
+    "星河",
+    "归一",
+    "望舒月弧",
+];
+pub(crate) fn stage_names(p: &Progress) -> (&'static str, &'static str) {
+    (ARMOR[usize::from(p.look())], AURA[usize::from(p.glow())])
+}
 pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
     let look = Livery::new(p);
     let tick = h.combat.tick;
@@ -140,11 +211,11 @@ pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
             TEAL,
         );
     }
-    s.taper(hips, chest + Vec3::Y * 0.07, 0.175, 0.25, 8, INDIGO);
-    s.taper(hips - Vec3::Y * 0.12, hips, 0.28, 0.18, 8, INDIGO);
+    s.taper(hips, chest + Vec3::Y * 0.07, 0.175, 0.25, 8, look.cloth());
+    s.taper(hips - Vec3::Y * 0.12, hips, 0.28, 0.18, 8, look.cloth());
     s.taper(hips, hips + Vec3::Y * 0.085, 0.2, 0.205, 8, 0xc4382e);
     s.block(hips + vec3(0.2, 0.047, 0.), vec3(0.05, 0.075, 0.09), GOLD);
-    s.taper(chest, chest + Vec3::Y * 0.11, 0.265, 0.17, 8, TEAL);
+    s.taper(chest, chest + Vec3::Y * 0.11, 0.265, 0.17, 8, look.collar());
     let face = chest + Vec3::Y * 0.31;
     s.taper(
         face - Vec3::Y * 0.18,
@@ -216,7 +287,7 @@ pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
     };
     let axis = Quat::from_rotation_z(pitch);
     let forward = axis * Vec3::X;
-    let grip = chest + axis * vec3(0.53, -0.09 + 0.12 * tension, -0.15);
+    let grip = chest + axis * vec3(0.53, -0.05 + 0.08 * tension, -0.15);
     let nock = grip - forward * (0.235 + 0.43 * tension) - Vec3::Z * 0.015;
     for (side, hand) in [(-1., grip), (1., nock)] {
         let shoulder = chest + Vec3::Z * 0.218 * side;
@@ -228,6 +299,7 @@ pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
             };
         limb(&mut s, shoulder, elbow, 0.11, 0.082, INDIGO);
         limb(&mut s, elbow, hand, 0.088, 0.053, WOOD);
+        look.bracer(&mut s, elbow, hand, side);
         s.block(hand, Vec3::splat(0.114), SKIN);
         if side > 0. {
             s.block(
@@ -238,11 +310,13 @@ pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
         }
     }
     for sign in [-1., 1.] {
-        let a = grip + axis * vec3(0.095, 0.36 * sign, 0.);
-        let b = grip + axis * vec3(-0.115 - 0.12 * tension, 0.73 * sign, 0.);
+        let spread = (if sign < 0. { 0.004 } else { 0.011 }) * f32::from(p.look() / 4);
+        let a = grip + axis * vec3(0.095 + spread * 0.36, (0.36 + spread * 0.35) * sign, 0.);
+        let b = grip + axis * vec3(-0.115 - 0.12 * tension, (0.73 + spread) * sign, 0.);
         let tip = b + axis * vec3(0.042, 0.105 * sign, 0.);
-        limb(&mut s, grip, a, 0.05, 0.044, WOOD);
-        limb(&mut s, a, b, 0.044, 0.027, WOOD);
+        let spine = if p.look() >= 19 { look.cloth() } else { WOOD };
+        limb(&mut s, grip, a, 0.05, 0.044, spine);
+        limb(&mut s, a, b, 0.044, 0.027, spine);
         limb(&mut s, b, tip, 0.038, 0.02, GOLD);
         limb(&mut s, tip, nock, 0.009, 0.009, WHITE);
         look.bow(&mut s, [grip, a, b, tip, nock], sign, tick, charged, flash);
@@ -269,6 +343,7 @@ pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
         );
     }
 
+    effects::flourish(&mut s, h, p, grip, forward);
     s.finish()
 }
 
@@ -335,14 +410,29 @@ fn dress(
 
 fn flights(
     mut cmd: Commands,
-    local: Single<(&Visit, &Hero), With<LocalPlayer>>,
-    arenas: Res<Arenas>,
+    local: Single<(&Visit, &Hero, &crate::character::Character, &Progress), With<LocalPlayer>>,
+    others: Query<&Other>,
+    (settings, arenas): (Res<crate::settings::Settings>, Res<Arenas>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     current: Query<(Entity, &Mesh3d), With<FlightMesh>>,
 ) {
-    let (v, h) = *local;
+    let (v, h, actor, progress) = *local;
     let arena = arenas.get(v.scene);
+    let detail = !matches!(
+        settings.quality.shadows,
+        crate::settings::Shadows::Off | crate::settings::Shadows::Low
+    );
+    let gear = |owner| {
+        if actor.id == owner {
+            Some(progress)
+        } else {
+            others
+                .iter()
+                .find(|peer| peer.id == owner)
+                .map(|peer| &peer.progress)
+        }
+    };
     let mut s = Stonework::default();
     let mut active = false;
     // A short local tracer covers the uplink only. Authority takes over as
@@ -379,20 +469,17 @@ fn flights(
         }
     }
     for f in &arena.pictures {
-        shaft(
-            &mut s,
-            f.position(),
-            f.direction(),
-            if f.5 { 0x77ffff } else { WHITE },
-        );
+        effects::flight(&mut s, f.position(), f.direction(), f.5, gear(f.0), detail);
         active = true;
     }
     for arrow in &arena.arrows {
-        shaft(
+        effects::flight(
             &mut s,
             arrow.pos,
             arrow.direction,
-            if arrow.draw.full { 0x77ffff } else { WHITE },
+            arrow.draw.full,
+            gear(arrow.owner),
+            detail,
         );
         active = true;
     }
@@ -459,6 +546,8 @@ fn flights(
 fn archer_mesh_grid_is_finite_and_all_liveries_are_distinct() {
     use bevy::mesh::VertexAttributeValues;
     use std::collections::HashSet;
+    assert_eq!(ARMOR.into_iter().collect::<HashSet<_>>().len(), 41);
+    assert_eq!(AURA.into_iter().collect::<HashSet<_>>().len(), 21);
     let mut looks = HashSet::new();
     for l in 0..=40 {
         for g in 0..=20 {

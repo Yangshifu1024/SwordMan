@@ -16,7 +16,7 @@ use protocol::{Intent, Request};
 
 #[derive(Component)]
 pub(crate) struct Other {
-    id: CharacterId,
+    pub(crate) id: CharacterId,
     pub hero: Hero,
     pub progress: Progress,
     pub tassel: bool,

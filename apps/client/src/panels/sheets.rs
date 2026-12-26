@@ -131,27 +131,35 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
     );
     ui.text(x + 79., 335., 14., MUTED, p.weapon.kind_name());
     ui.rect(580., 306., 1., 44., LINE);
-    ui.text(
-        598.,
-        317.,
-        16.,
-        PAPER,
-        format!(
-            "{}  {}  档      {}  {}  档",
-            if p.school == crate::character::School::Archer {
-                "轻甲"
-            } else {
-                "甲胄"
-            },
-            progress.look(),
-            if p.school == crate::character::School::Archer {
-                "弓光"
-            } else {
-                "剑光"
-            },
-            progress.glow()
-        ),
-    );
+    if p.school == crate::character::School::Archer {
+        let (armor, aura) = crate::longbow::stage_names(progress);
+        ui.text(
+            598.,
+            301.,
+            15.,
+            PAPER,
+            format!("轻甲 {:02}   {armor}", progress.look()),
+        );
+        ui.text(
+            598.,
+            332.,
+            15.,
+            GOLD,
+            format!("弓光 {:02}   {aura}", progress.glow()),
+        );
+    } else {
+        ui.text(
+            598.,
+            317.,
+            16.,
+            PAPER,
+            format!(
+                "甲胄  {}  档      剑光  {}  档",
+                progress.look(),
+                progress.glow()
+            ),
+        );
+    }
     ui.text(x, 391., 16., MUTED, p.school.definition().scripture);
     ui.text(
         x + 100.,

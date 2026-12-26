@@ -1,6 +1,7 @@
+//! Four staggered slots per region. Each silhouette replaces its predecessor.
+//! X points along the arrow, Y up, Z towards the drawing arm.
 use super::*;
-// Heads and tips, guards and grips, quivers and ribs, tails and limbs
-// advance independently. Later themes replace the corresponding pieces.
+
 #[derive(Clone, Copy)]
 pub(super) struct Livery {
     head: usize,
@@ -10,145 +11,383 @@ pub(super) struct Livery {
     glow: u8,
     light: u32,
 }
+
 const DYE: [u32; 11] = [
-    WOOD, 0xbe8149, 0xc67b44, 0x50bba8, 0xc44935, 0x315684, 0xcce4ef, 0x5cbedd, 0xe8c682, 0x8058c6,
-    0xf1e2b3,
+    INDIGO, 0x236975, 0x803b2a, 0x109989, 0xb83523, 0x19325f, 0x94bddd, 0x326ace, 0xf7ebd2,
+    0x582cb1, 0x152d61,
 ];
+const EDGE: [u32; 11] = [
+    TEAL, 0xf6d8a1, 0xfba05a, 0x96f3cc, 0xff9847, 0xf0b459, 0xf7fdff, 0x77ffff, 0xffbf52, 0xd9a5ff,
+    0xffce5f,
+];
+const ICE: u32 = 0x67ffef;
+
+// An angular folded plate. Use a contrasting bevel on either side so the
+// silhouette survives the over-the-shoulder camera and the reverse view.
+pub(super) fn vane(s: &mut Stonework, a: Vec3, b: Vec3, span: Vec3, main: u32, trim: u32) {
+    let d = b - a;
+    let normal = d.cross(span).normalize_or(Vec3::Z) * span.length() * 0.31;
+    let spine = a.lerp(b, 0.39);
+    for side in [-1., 1.] {
+        let wing = span * side;
+        let rim = spine + wing;
+        let seed = a + wing * 0.4;
+        for face in [-1., 1.] {
+            let ridge = spine + normal * face;
+            let foot = a + normal * 0.45 * face;
+            s.quad([foot, seed, rim, ridge], side * face, main);
+            s.quad(
+                [ridge, rim, rim.lerp(b, 0.68), b],
+                side * face,
+                if side > 0. { trim } else { main },
+            );
+        }
+    }
+}
+
+pub(super) fn arc(
+    s: &mut Stonework,
+    c: Vec3,
+    u: Vec3,
+    v: Vec3,
+    angles: [f32; 2],
+    width: f32,
+    colors: [u32; 2],
+) {
+    let ring = |t: f32| {
+        let (sn, cs) = (angles[0] + (angles[1] - angles[0]) * t).sin_cos();
+        let radial = u * cs + v * sn;
+        let half =
+            radial.normalize_or(Vec3::Y) * width * (0.07 + 0.93 * (t * std::f32::consts::PI).sin());
+        let p = c + radial;
+        [p - half, p + half * 0.48, p + half]
+    };
+    let mut last = ring(0.);
+    for i in 1..=10 {
+        let next = ring(i as f32 / 10.);
+        for j in 0..2 {
+            s.quad([last[j], last[j + 1], next[j + 1], next[j]], 1., colors[j]);
+        }
+        last = next;
+    }
+}
+
+pub(super) fn star(s: &mut Stonework, c: Vec3, x: Vec3, y: Vec3, color: u32) {
+    for axis in [x, y] {
+        let side = if axis == x { y } else { x };
+        s.quad(
+            [c + axis, c + side * 0.24, c - axis, c - side * 0.24],
+            1.,
+            color,
+        );
+    }
+    s.block(c, Vec3::splat(x.length() * 0.37), WHITE);
+}
+
 impl Livery {
     pub(super) fn new(p: &Progress) -> Self {
         let n = usize::from(p.look());
         let glow = p.glow();
-        let light = [0x6cd8c9, 0x279ae5, 0xd5f1ff, 0x9b88ff, 0xffde88]
-            [usize::from(glow.saturating_sub(1) / 4)];
         Self {
             head: n.div_ceil(4),
             guard: (n + 2) / 4,
             quiver: (n + 1) / 4,
             coat: n / 4,
             glow,
-            light,
+            light: [0x64ffdd, 0x42bbff, 0xe6fdff, 0xc096ff, 0xffdb72]
+                [usize::from(glow.saturating_sub(1) / 4)],
+        }
+    }
+    pub(super) fn cloth(self) -> u32 {
+        DYE[self.coat]
+    }
+    pub(super) fn collar(self) -> u32 {
+        EDGE[self.coat]
+    }
+    pub(super) fn bracer(self, s: &mut Stonework, elbow: Vec3, hand: Vec3, side: f32) {
+        let n = self.guard;
+        if n == 0 {
+            return;
+        }
+        let d = hand - elbow;
+        limb(s, elbow + d * 0.19, hand - d * 0.12, 0.097, 0.076, DYE[n]);
+        limb(s, elbow + d * 0.66, elbow + d * 0.79, 0.089, 0.087, EDGE[n]);
+        let c = elbow + d * 0.55 + Vec3::Z * 0.075 * side;
+        if n >= 3 {
+            vane(
+                s,
+                c,
+                c - d * 0.6 + vec3(-0.03, 0.10, 0.065 * side),
+                Vec3::Y * 0.052,
+                EDGE[n],
+                WHITE,
+            );
+        }
+        if n >= 9 {
+            star(
+                s,
+                c + Vec3::Z * side * 0.022,
+                Vec3::X * 0.065,
+                Vec3::Y * 0.080,
+                if n == 9 { EDGE[n] } else { ICE },
+            );
         }
     }
     pub(super) fn dress(self, s: &mut Stonework, face: Vec3, chest: Vec3, hips: Vec3, tube: Vec3) {
         let (h, b, q, k) = (self.head, self.guard, self.quiver, self.coat);
-        let crown = face + Vec3::Y * 0.22;
+        let crown = face + Vec3::Y * 0.176;
         if h > 0 {
-            let feather = match h {
-                1 | 3 | 5 => 0.25,
-                6 => 0.05,
-                _ => 0.14,
-            };
-            for side in [-1., 1.] {
-                let root = crown + vec3(0., -0.024, side * 0.095);
-                let tip = root + vec3(-0.08, feather, side * if h >= 7 { 0.145 } else { 0.03 });
-                limb(
-                    s,
-                    root,
-                    tip,
-                    if h == 6 { 0.115 } else { 0.068 },
-                    0.009,
-                    if h == 1 { WHITE } else { DYE[h] },
-                );
-                if h >= 8 {
-                    limb(
-                        s,
-                        tip,
-                        tip + vec3(0.035, 0.056, -0.07 * side),
-                        0.026,
-                        0.006,
-                        GOLD,
-                    );
-                }
-                if matches!(h, 2 | 4 | 6) {
-                    limb(
-                        s,
-                        root,
-                        root + vec3(-0.34, -0.175, 0.),
-                        0.048,
-                        0.022,
-                        DYE[h],
-                    );
-                }
-            }
+            s.taper(crown - Vec3::Y * 0.082, crown, 0.247, 0.221, 8, DYE[h]);
+            s.taper(crown, crown + Vec3::Y * 0.025, 0.223, 0.217, 8, EDGE[h]);
+            let gem = crown + vec3(0.224, -0.027, 0.);
+            vane(
+                s,
+                gem - Vec3::Y * 0.061,
+                gem + Vec3::Y * 0.095,
+                Vec3::Z * 0.055,
+                EDGE[h],
+                WHITE,
+            );
         }
+        let cord = hips + vec3(0., 0.035, 0.21);
         limb(
             s,
-            hips + vec3(0., 0.024, 0.195),
-            hips + vec3(-0.22, -0.23, 0.255),
-            0.036,
-            0.02,
+            cord,
+            cord + vec3(-0.21, -0.22, 0.065),
+            0.038,
+            0.021,
             0xd23e29,
         );
         for side in [-1., 1.] {
-            if b > 0 && (side < 0. || b > 3) {
-                let plate = chest + vec3(0., 0.01, 0.23 * side);
-                for i in 0..=b % 3 {
-                    let p = plate + vec3(0., -0.044 * i as f32, 0.041 * side * i as f32);
-                    s.taper(p, p + Vec3::Y * 0.078, 0.143, 0.09, 6, DYE[b]);
+            let z = Vec3::Z * side;
+            let root = crown + z * 0.15;
+            let feather = |s: &mut Stonework, x, y, tint| {
+                vane(
+                    s,
+                    root,
+                    root + vec3(x, y, 0.091 * side),
+                    vec3(0.044, 0.044, 0.),
+                    tint,
+                    WHITE,
+                )
+            };
+            match h {
+                0 => {}
+                1 => feather(s, -0.21, 0.32, WHITE),
+                2 | 4 | 6 => {
+                    let knot = root - Vec3::X * 0.18;
+                    let end = knot
+                        + vec3(
+                            if h == 4 { -0.56 } else { -0.34 },
+                            if h == 6 { -0.28 } else { -0.12 },
+                            0.10 * side,
+                        );
+                    vane(s, knot, end, Vec3::Y * 0.093, DYE[h], EDGE[h]);
+                    if h == 4 {
+                        feather(s, -0.13, 0.25, GOLD);
+                    }
+                    if h == 6 {
+                        limb(
+                            s,
+                            root - Vec3::X * 0.15,
+                            root + Vec3::X * 0.10,
+                            0.103,
+                            0.083,
+                            WHITE,
+                        );
+                    }
+                }
+                3 | 5 | 7 | 8 | 9 => {
+                    let count = match h {
+                        3 | 7 => 3,
+                        5 => 1,
+                        8 => 2,
+                        _ => 4,
+                    };
+                    for i in 0..count {
+                        let j = i as f32;
+                        feather(
+                            s,
+                            -0.08 - 0.098 * j - if h == 5 { 0.43 } else { 0. },
+                            0.33 - 0.067 * j,
+                            if i % 2 == 0 { EDGE[h] } else { DYE[h] },
+                        );
+                    }
+                    if h == 8 || h == 9 {
+                        star(
+                            s,
+                            root + vec3(0.01, 0.30, 0.083 * side),
+                            Vec3::X * 0.065,
+                            Vec3::Y * 0.113,
+                            EDGE[h],
+                        );
+                    }
+                }
+                _ => {
+                    arc(
+                        s,
+                        root + vec3(-0.012, 0.24, 0.029 * side),
+                        Vec3::X * 0.224,
+                        Vec3::Y * 0.206,
+                        [1.12, 5.64],
+                        0.051,
+                        [GOLD, WHITE],
+                    );
+                    feather(s, -0.43, 0.16, WHITE);
+                    star(
+                        s,
+                        root + vec3(0.06, 0.234, 0.051 * side),
+                        Vec3::X * 0.084,
+                        Vec3::Y * 0.132,
+                        ICE,
+                    );
+                }
+            }
+            if b >= 2 && (side > 0. || b >= 4) {
+                let plate = chest + z * 0.208 + Vec3::Y * 0.014;
+                let layers = [0, 0, 1, 3, 3, 1, 2, 4, 2, 3, 3][b];
+                for i in 0..layers {
+                    let j = i as f32;
+                    let start = plate + vec3(0.02, -0.046 * j, 0.042 * side * j);
+                    let rise = [
+                        0., 0., -0.07, 0.115, 0.024, 0.0, 0.12, 0.19, 0.12, 0.25, 0.25,
+                    ][b];
+                    let end =
+                        start + vec3(-0.12 - 0.021 * b as f32, rise - j * 0.061, 0.154 * side);
+                    vane(
+                        s,
+                        start + Vec3::X * 0.056,
+                        end,
+                        vec3(0.042, 0.088, 0.015 * side),
+                        if b == 10 || b == 6 { WHITE } else { DYE[b] },
+                        EDGE[b],
+                    );
                 }
                 if b >= 5 {
-                    limb(s, plate, chest + vec3(0.2, -0.19, 0.), 0.075, 0.043, DYE[b]);
+                    vane(
+                        s,
+                        plate,
+                        chest + vec3(0.219, -0.198, 0.035 * side),
+                        Vec3::Y * 0.085,
+                        DYE[b],
+                        EDGE[b],
+                    );
                 }
             }
             if k > 0 {
-                let a = hips + vec3(-0.12, 0., 0.104 * side);
-                let end = a + vec3(
-                    -0.155 - 0.019 * k as f32,
-                    -0.29 - 0.06 * (k % 3) as f32,
-                    side * 0.118,
-                );
-                limb(s, a, end, 0.126, 0.089, DYE[k]);
-                limb(
-                    s,
-                    end,
-                    end + vec3(-0.06, -0.05, side * 0.028),
-                    0.091,
-                    0.012,
-                    if k >= 8 { GOLD } else { INDIGO },
-                );
-                if matches!(k, 3 | 6 | 7 | 9 | 10) {
-                    let collar = chest + vec3(-0.07, 0.068, 0.166 * side);
-                    limb(
-                        s,
-                        collar,
-                        a + vec3(-0.24, 0.09, side * 0.04),
-                        0.12,
-                        0.062,
-                        if k == 6 { WHITE } else { DYE[k] },
+                let a = hips + vec3(-0.105, 0.04, side * 0.142);
+                let length = [
+                    0., 0.27, 0.19, 0.39, 0.44, 0.27, 0.40, 0.52, 0.56, 0.63, 0.74,
+                ][k];
+                let drop = [
+                    0., 0.27, 0.43, 0.21, 0.40, 0.49, 0.37, 0.51, 0.30, 0.48, 0.27,
+                ][k];
+                let count = [0, 1, 2, 1, 2, 1, 2, 2, 3, 2, 3][k];
+                for i in 0..count {
+                    let j = i as f32;
+                    let tip = a + vec3(
+                        -length + 0.126 * j,
+                        -drop - j * 0.098,
+                        side * (0.146 + j * 0.065),
                     );
+                    let base = a + vec3(0.045 * j, 0., 0.033 * j * side);
+                    let edge = if k == 10 && i == 1 { ICE } else { EDGE[k] };
+                    vane(
+                        s,
+                        base,
+                        tip,
+                        vec3(-0.076, 0.101, 0.031 * side),
+                        if k == 10 && i == 0 { WHITE } else { DYE[k] },
+                        edge,
+                    );
+                    limb(s, base + z * 0.072, tip, 0.017, 0.005, edge);
                 }
-            }
-        }
-        if q > 0 {
-            let bottom = hips + vec3(-0.19, 0., -0.16);
-            let n = if q == 7 { 2 } else { 1 };
-            for i in 0..n {
-                let offset = Vec3::X * (i as f32 * -0.142);
-                s.taper(
-                    bottom + offset,
-                    tube + offset,
-                    0.108,
-                    0.154,
-                    if q == 4 || q >= 8 { 4 } else { 7 },
-                    DYE[q],
-                );
-            }
-            if matches!(q, 3 | 6 | 9 | 10) {
-                for i in -2..=2 {
-                    let root = tube + vec3(0., 0.05, i as f32 * 0.055);
-                    limb(
+                if matches!(k, 3 | 6 | 7 | 8 | 9 | 10) {
+                    let root = chest + vec3(-0.069, 0.06, 0.167 * side);
+                    let end = a + vec3(-length * 0.8, 0.13, 0.095 * side);
+                    vane(
                         s,
                         root,
-                        root + vec3(-0.06, 0.21 + (i + 2) as f32 * 0.032, i as f32 * 0.055),
-                        0.043,
-                        0.012,
-                        WHITE,
+                        end,
+                        vec3(-0.132, 0.076, 0.041 * side),
+                        if k == 6 || k == 10 { WHITE } else { DYE[k] },
+                        EDGE[k],
                     );
+                }
+                if k >= 8 {
+                    let p = a + vec3(-length * 0.86, -drop * 0.8, 0.175 * side);
+                    star(s, p, Vec3::X * 0.054, Vec3::Y * 0.082, EDGE[k]);
                 }
             }
         }
+        if q == 0 {
+            return;
+        }
+        let bottom = hips + vec3(-0.19, 0., -0.16);
+        let width = [
+            0., 0.17, 0.18, 0.19, 0.205, 0.18, 0.20, 0.15, 0.215, 0.22, 0.205,
+        ][q];
+        let shape = if matches!(q, 4 | 8 | 10) { 4 } else { 7 };
+        for i in 0..if q == 7 { 2 } else { 1 } {
+            let d = Vec3::X * (-0.192 * i as f32);
+            s.taper(bottom + d, tube + d, 0.112, width, shape, DYE[q]);
+            s.taper(
+                tube + d - Vec3::Y * 0.063,
+                tube + d + Vec3::Y * 0.015,
+                width + 0.014,
+                width + 0.026,
+                shape,
+                EDGE[q],
+            );
+            if q == 2 || q == 5 || q == 8 {
+                vane(
+                    s,
+                    tube + d,
+                    tube + d + vec3(-0.256, 0.144, 0.052),
+                    Vec3::Y * 0.088,
+                    EDGE[q],
+                    WHITE,
+                );
+            }
+        }
+        for i in -2..=2 {
+            let j = i as f32;
+            let root = tube + vec3(-0.045, 0.01, j * 0.032 + 0.064);
+            let x = [
+                0., 0.06, 0.12, 0.19, 0.03, 0.24, 0.094, 0.31, 0.20, 0.36, 0.43,
+            ][q];
+            let tip = root + vec3(-x - j * 0.064, 0.34 + 0.06 * j, 0.055 * j);
+            vane(
+                s,
+                root,
+                tip,
+                vec3(0.038, 0.026, 0.),
+                if i % 2 == 0 { WHITE } else { EDGE[q] },
+                DYE[q],
+            );
+        }
+        if q >= 9 {
+            let center = tube + vec3(-0.10, -0.068, 0.216);
+            for d in [0., std::f32::consts::PI] {
+                arc(
+                    s,
+                    center,
+                    Vec3::X * 0.364,
+                    Vec3::Y * 0.395,
+                    [d + 0.24, d + 2.80],
+                    0.041,
+                    [EDGE[q], WHITE],
+                );
+            }
+            star(
+                s,
+                center,
+                Vec3::X * 0.093,
+                Vec3::Y * 0.142,
+                if q == 10 { ICE } else { EDGE[q] },
+            );
+        }
     }
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn bow(
         self,
         s: &mut Stonework,
@@ -159,166 +398,287 @@ impl Livery {
         flash: bool,
     ) {
         let [grip, a, b, tip, nock] = points;
-        let h = self.head;
-        let bright = if charged { 0xfffbc8 } else { self.light };
+        let (h, k, q, r) = (self.head, self.coat, self.quiver, self.guard);
+        let x = (grip - nock).normalize_or(Vec3::X);
+        let y = vec3(-x.y, x.x, 0.).normalize_or(Vec3::Y) * sign;
+        let z = Vec3::Z;
         if h > 0 {
-            let hook = tip
-                + vec3(
-                    0.065 + 0.012 * (h % 4) as f32,
-                    sign * (0.02 + 0.008 * h as f32),
-                    0.,
-                );
-            limb(s, b, hook, 0.041, 0.012, DYE[h]);
-            if h >= 7 {
-                limb(
+            let flare = [
+                0., 0.102, 0.078, 0.18, 0.09, 0.23, 0.145, 0.20, 0.224, 0.16, 0.23,
+            ][h];
+            let end = tip + x * flare + y * if h.is_multiple_of(2) { 0.025 } else { 0.14 };
+            vane(s, b, end, x * 0.054, DYE[h], EDGE[h]);
+            if matches!(h, 2 | 4 | 6) {
+                limb(s, b, tip, 0.057, 0.048, EDGE[h]);
+            }
+            if matches!(h, 3 | 5 | 7 | 8 | 9) {
+                vane(
                     s,
-                    hook,
-                    hook + vec3(0.055, -0.068 * sign, 0.),
-                    0.023,
-                    0.004,
-                    GOLD,
+                    tip - x * 0.025,
+                    end - x * 0.096 + y * 0.06,
+                    x * 0.036,
+                    EDGE[h],
+                    WHITE,
+                );
+            }
+            if h == 9 {
+                star(s, end, x * 0.085, y * 0.132, EDGE[h]);
+            }
+            if h == 10 {
+                arc(
+                    s,
+                    tip + x * 0.127 - y * 0.018,
+                    x * 0.162,
+                    y * 0.148,
+                    [0.45, 4.60],
+                    0.049,
+                    [GOLD, WHITE],
+                );
+                star(s, tip + x * 0.18, x * 0.068, y * 0.083, ICE);
+            }
+        }
+        if r > 0 {
+            let rest = grip.lerp(a, 0.32);
+            limb(s, grip, rest, 0.055, 0.076, DYE[r]);
+            let end = rest + x * (0.052 + 0.015 * r as f32);
+            vane(s, rest, end + y * 0.069, y * 0.059, EDGE[r], WHITE);
+            if matches!(r, 5 | 8 | 9 | 10) {
+                arc(
+                    s,
+                    grip + x * 0.12,
+                    x * 0.153,
+                    y * 0.182,
+                    [-0.02, 2.1],
+                    0.026,
+                    [EDGE[r], DYE[r]],
+                );
+            }
+            if r >= 7 {
+                star(
+                    s,
+                    end,
+                    x * 0.062,
+                    y * 0.091,
+                    if r == 10 { ICE } else { EDGE[r] },
                 );
             }
         }
-        if self.guard > 0 {
-            let rest = grip.lerp(a, 0.24);
-            limb(s, grip, rest, 0.048, 0.068, DYE[self.guard]);
-            limb(
-                s,
-                rest,
-                rest + vec3(0.04 + 0.006 * self.guard as f32, 0., 0.),
-                0.043,
-                0.012,
-                GOLD,
-            );
+        let bend = [
+            0., 0.056, 0.096, 0.135, 0.17, 0.112, 0.15, 0.18, 0.21, 0.25, 0.30,
+        ][k];
+        let mid = a.lerp(b, 0.28) + x * bend;
+        if k > 0 {
+            let blade = if k >= 8 { WHITE } else { DYE[k] };
+            let base = grip.lerp(a, 0.27);
+            vane(s, base, mid, x * 0.059, blade, EDGE[k]);
+            vane(s, mid, b, x * 0.063, blade, EDGE[k]);
+            if k >= 3 {
+                let spur = mid + x * 0.04 - y * 0.17;
+                vane(s, mid, spur, x * 0.043, EDGE[k], WHITE);
+            }
+            if k >= 6 {
+                arc(
+                    s,
+                    mid - x * 0.19,
+                    x * 0.205,
+                    y * 0.273,
+                    [-1.55, 1.92],
+                    0.035,
+                    [EDGE[k], WHITE],
+                );
+            }
+            if k >= 9 {
+                arc(
+                    s,
+                    grip - x * 0.144,
+                    x * 0.59,
+                    y * 0.87,
+                    [0.13, 1.56],
+                    0.042,
+                    [DYE[k], EDGE[k]],
+                );
+            }
+            if k == 10 {
+                arc(
+                    s,
+                    grip - x * 0.161,
+                    x * 0.68,
+                    y * 0.92,
+                    [0.22, 1.74],
+                    0.029,
+                    [GOLD, WHITE],
+                );
+                vane(s, mid, mid + x * 0.10 + y * 0.284, x * 0.05, ICE, WHITE);
+            }
         }
-        if self.quiver > 0 {
-            for off in if self.quiver >= 7 {
-                &[-0.039, 0.039][..]
-            } else {
-                &[0.][..]
+        if q > 0 {
+            let rib = mid + x * 0.014 + z * 0.042;
+            let rails = if q >= 7 { 2 } else { 1 };
+            for i in 0..rails {
+                let off = x * (0.037 * i as f32);
+                let base = a + off + z * 0.039;
+                let ridge = rib + off;
+                limb(s, base, ridge, 0.025, 0.021, EDGE[q]);
+                limb(s, ridge, b + off, 0.021, 0.009, EDGE[q]);
+            }
+            for i in 0..match q {
+                1 | 5 | 9 => 3,
+                3 | 7 | 10 => 2,
+                _ => 1,
             } {
-                let v = vec3(0.047, 0., *off);
-                limb(s, a + v, b + v, 0.024, 0.011, DYE[self.quiver]);
-            }
-        }
-        if self.coat > 0 {
-            let off = vec3(0.045 + 0.018 * (self.coat % 4) as f32, 0., 0.);
-            let mid = grip.lerp(b, 0.64) + off + Vec3::X * 0.115;
-            limb(s, grip, mid, 0.04, 0.04, DYE[self.coat]);
-            limb(s, mid, b, 0.04, 0.02, DYE[self.coat]);
-        }
-        let g = self.glow;
-        if g > 0 || charged {
-            let offset = vec3(0.028, 0., 0.042);
-            let r = if charged { 0.032 } else { 0.016 };
-            limb(
-                s,
-                tip + offset,
-                tip.lerp(b, if g >= 2 { 1. } else { 0.35 }) + offset,
-                r * 1.4,
-                r,
-                bright,
-            );
-            if g >= 3 || charged {
-                limb(
-                    s,
-                    b + offset,
-                    b.lerp(a, if g >= 4 || charged { 1. } else { 0.5 }) + offset,
-                    r,
-                    r,
-                    bright,
-                );
-            }
-            if g >= 4 || charged {
-                limb(s, a + offset, grip + offset, r, r, bright);
-            }
-            if g >= 5 {
-                s.block(
-                    grip + vec3(0.069, sign * 0.09, 0.01),
-                    Vec3::splat(0.045),
-                    bright,
-                );
-            }
-            if g >= 6 {
-                limb(s, a + offset * 2., b, 0.013, 0.005, bright);
-            }
-            if g >= 7 || charged {
-                limb(s, tip, nock, 0.012, 0.009, bright);
-            }
-            if g >= 8 {
-                s.block(nock + Vec3::Y * sign * 0.024, Vec3::splat(0.041), bright);
-            }
-            if g >= 9 {
-                s.block(tip, Vec3::splat(0.047), WHITE);
-            }
-            if g >= 10 {
-                limb(s, a - offset, b - offset, r, r, bright);
-            }
-            if g >= 11 {
-                let p = grip.lerp(a, 0.45);
-                limb(
+                let t = i as f32;
+                let p = rib.lerp(b, 0.18 + t * 0.24);
+                vane(
                     s,
                     p,
-                    p + Vec3::X * if flash { 0.25 } else { 0.04 },
-                    0.023,
-                    0.006,
-                    bright,
+                    p + x * (0.067 + 0.009 * q as f32) + y * (0.105 - t * 0.018),
+                    x * 0.034,
+                    EDGE[q],
+                    DYE[q],
                 );
             }
-            if g >= 12 {
-                limb(s, nock, nock - Vec3::X * 0.098, r, 0.003, bright);
+        }
+
+        // The string stays on the physical limb. Light travels on a separate
+        // outer rail so it remains visible against every material and angle.
+        let g = self.glow;
+        if g == 0 && !charged {
+            return;
+        }
+        let lit = if charged { 0xfffbd5 } else { self.light };
+        let white = if charged { 0xffed86 } else { WHITE };
+        let outer = mid + x * (if k >= 9 { 0.157 } else { 0.11 }) + z * 0.024;
+        let point = tip + x * 0.05 + z * 0.039;
+        let width = if charged { 0.033 } else { 0.021 };
+        let flash_len = if flash { 0.32 } else { 0.095 };
+        let phase = (tick % 42) as f32 / 42.;
+        let jewel = point + y * 0.066;
+        star(s, jewel, x * 0.079, y * 0.113, lit);
+        if g >= 2 || charged {
+            limb(s, point, b + x * 0.036 + z * 0.045, width, width, lit);
+        }
+        if g >= 3 || charged {
+            limb(s, b + x * 0.036 + z * 0.045, outer, width, width, lit);
+        }
+        if g >= 4 || charged {
+            limb(s, outer, grip + z * 0.065, width, width, lit);
+        }
+        if g >= 5 {
+            star(
+                s,
+                grip + x * 0.112 + y * 0.092 + z * 0.065,
+                x * 0.093,
+                y * 0.075,
+                lit,
+            );
+        }
+        if g >= 6 {
+            vane(
+                s,
+                outer,
+                outer + x * 0.117 + y * 0.19,
+                x * 0.049,
+                lit,
+                white,
+            );
+        }
+        if g >= 7 || charged {
+            limb(s, tip, nock, 0.014, 0.012, lit);
+        }
+        if g >= 8 {
+            vane(s, nock, nock - x * 0.18 + y * 0.115, y * 0.05, lit, white);
+        }
+        if g >= 9 {
+            vane(
+                s,
+                jewel,
+                jewel - x * 0.166 + y * 0.081,
+                y * 0.046,
+                white,
+                lit,
+            );
+        }
+        if g >= 10 {
+            limb(s, a + z * 0.075, b + z * 0.075, width, 0.01, lit);
+        }
+        if g >= 11 {
+            vane(
+                s,
+                grip + x * 0.15,
+                grip + x * (0.26 + flash_len) + y * 0.15,
+                y * 0.037,
+                white,
+                lit,
+            );
+        }
+        if g >= 12 {
+            vane(s, nock, nock - x * 0.32 - y * 0.008, y * 0.03, lit, white);
+        }
+        if g >= 13 {
+            arc(
+                s,
+                jewel + x * 0.046,
+                x * 0.197,
+                y * 0.14,
+                [-0.8, 2.26],
+                0.042,
+                [lit, white],
+            );
+        }
+        if g >= 14 {
+            star(
+                s,
+                outer.lerp(point, phase) + z * 0.045,
+                x * 0.104,
+                y * 0.126,
+                white,
+            );
+        }
+        if g >= 15 {
+            limb(
+                s,
+                outer + y * 0.042,
+                outer + x * (0.123 + flash_len) + y * 0.006,
+                0.03,
+                0.004,
+                lit,
+            );
+        }
+        if g >= 16 {
+            star(s, outer + x * 0.13 + y * 0.203, x * 0.107, y * 0.136, white);
+        }
+        if g >= 17 {
+            arc(
+                s,
+                point + y * 0.01,
+                x * 0.244,
+                y * 0.21,
+                [0.18, 2.54],
+                0.022,
+                [GOLD, white],
+            );
+        }
+        if g >= 18 {
+            for i in 0..3 {
+                let t = (i as f32 + phase) * 0.32;
+                let p = outer.lerp(jewel, t) + x * 0.096;
+                vane(s, p, p + y * 0.10 - x * 0.036, x * 0.022, white, GOLD);
             }
-            if g >= 13 {
-                limb(s, b, tip + Vec3::X * 0.092, 0.033, 0.005, bright);
-            }
-            if g >= 14 {
-                let phase = (tick % 36) as f32 / 36.;
-                let p = a.lerp(b, phase) + offset;
-                limb(s, p, p + vec3(-0.018, 0.08 * sign, 0.), 0.029, 0.006, WHITE);
-            }
-            if g >= 15 {
-                limb(
-                    s,
-                    b + offset,
-                    b + vec3(if flash { 0.3 } else { 0.066 }, 0.036 * sign, 0.),
-                    0.018,
-                    0.004,
-                    bright,
-                );
-            }
-            if g >= 16 {
-                s.block(a + offset, Vec3::splat(0.056), WHITE);
-            }
-            if g >= 17 {
-                limb(s, tip, tip + vec3(0.125, -sign * 0.044, 0.), r, 0.005, GOLD);
-            }
-            if g >= 18 {
-                for i in 0..3 {
-                    let p = a.lerp(b, i as f32 / 3.) + 2. * offset;
-                    limb(s, p, p + Vec3::Y * sign * 0.055, r, r, WHITE);
-                }
-            }
-            if g >= 19 {
-                limb(
-                    s,
-                    nock,
-                    nock + vec3(0.1, sign * 0.044, 0.),
-                    0.018,
-                    0.005,
-                    bright,
-                );
-            }
-            if g >= 20 {
-                limb(
-                    s,
-                    grip.lerp(a, 0.5),
-                    b.lerp(nock, if flash { 0.43 } else { 0.22 }),
-                    r,
-                    0.008,
-                    bright,
-                );
-            }
+        }
+        if g >= 19 {
+            limb(s, nock - x * 0.31, nock + y * 0.237, 0.012, 0.005, lit);
+        }
+        if g == 20 || charged {
+            let a = if flash || charged { 0.13 } else { 0.43 };
+            arc(
+                s,
+                grip - x * 0.245 + z * 0.075,
+                x * 0.49,
+                y * 0.682,
+                [a, 1.95],
+                if charged { 0.041 } else { 0.023 },
+                [white, if charged { GOLD } else { ICE }],
+            );
         }
     }
 }
