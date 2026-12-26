@@ -93,9 +93,9 @@ pub fn umbrella_creation_enabled(setting: Option<&str>) -> bool {
     matches!(setting, None | Some("1"))
 }
 
-/// Opt in to new characters. Never gate reading an existing profile.
+/// Allow new embroiderers by default. Never gate reading an existing profile.
 pub fn embroiderer_creation_enabled(setting: Option<&str>) -> bool {
-    setting == Some("1")
+    matches!(setting, None | Some("1"))
 }
 
 #[cfg(test)]

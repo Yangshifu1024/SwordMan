@@ -1,4 +1,4 @@
-"""For 千丝引 use --embroiderer with SWORDMAN_EMBROIDERER=1, then =0 and --closed.
+"""For 千丝引 use --embroiderer with defaults, then SWORDMAN_EMBROIDERER=0 and --closed.
 For 听雨 use --umbrella in both runs and leave SWORDMAN_UMBRELLA unset, then set it to 0.
 Disposable loopback smoke test. Start the server with its default settings,
 then restart with SWORDMAN_ARCHER=0 and rerun with --closed in the same folder."""
