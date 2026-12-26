@@ -55,3 +55,22 @@ fn local_prediction_is_bounded_and_expires_on_a_stalled_connection() {
     h.animate_network(0.2, Some(Vec2::X));
     assert_eq!(h.display_feet(1.), h.feet(1.));
 }
+
+#[test]
+fn dense_peer_motion_keeps_position_and_running_threshold() {
+    for speed in [0.00199, 0.00201, 0.1213, 0.129] {
+        let mut hero = Hero::default();
+        hero.center.x += speed;
+        hero.velocity = vec3(0.0000015, 0., -3.74399);
+        hero.stride = 0.0183;
+        hero.support_y = 0.0030001;
+        let mut copy = hero.clone();
+        copy.compact_peer_motion();
+        assert_eq!(copy.feet(1.), hero.feet(1.));
+        assert_eq!(copy.running(), hero.running());
+        assert!((copy.velocity - hero.velocity).abs().max_element() <= 1. / 2048.);
+        assert!((copy.support_y - hero.support_y).abs() <= 1. / 8192.);
+        assert!((copy.stride - hero.stride).abs() <= 1. / 8192.);
+        assert!((copy.previous - hero.previous).abs().max_element() <= 1. / 8192.);
+    }
+}

@@ -11,6 +11,8 @@ fn client_app() -> (App, Entity) {
         bevy::asset::AssetPlugin::default(),
         avian3d::prelude::PhysicsPlugins::default(),
     ))
+    .init_asset::<bevy::gltf::Gltf>()
+    .init_asset::<WorldAsset>()
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / f64::from(game_core::TICK_HZ),
     )))
@@ -227,10 +229,14 @@ fn projectile_matrix(umbrella: bool) {
                         },
                     };
                     let mut batch = server.step(vec![cmd]);
-                    while batch.is_empty() {
+                    if umbrella {
+                        server.add_umbrella_observer();
+                        batch.clear();
+                    }
+                    while !batch.iter().any(|frame| frame.actor == 1) {
                         batch = server.step(vec![]);
                     }
-                    let init = &batch[0];
+                    let init = batch.iter().find(|frame| frame.actor == 1).unwrap();
                     app.world().resource::<Bridge>().inject(
                         1,
                         init.tick,
@@ -248,7 +254,10 @@ fn projectile_matrix(umbrella: bool) {
                     let mut launches = BTreeSet::new();
                     let (mut press, mut release, mut ack, mut local) = (0, 0, 0, 0);
                     let delay = |i: u64| (rtt * 60 + jitter * 120 * (i % 2) + 500) / 1000;
-                    for t in 0u64..=184 {
+                    let mut seen = [false; 3];
+                    let mut settled = false;
+                    let mut loot = false;
+                    for t in 0u64..=if umbrella { 282 } else { 184 } {
                         if t % (120 / hz) == 0 {
                             let mut latest = None;
                             while outgoing.front().is_some_and(|f| f.0 <= t) {
@@ -301,7 +310,30 @@ fn projectile_matrix(umbrella: bool) {
                                 }
                                 events.push(ev);
                             }
-                            for frame in server.step(events) {
+                            let frames = server.step(events);
+                            if umbrella && frames.len() == 2 {
+                                let [a, b] = [1, 2].map(|id| {
+                                    let f = frames.iter().find(|f| f.actor == id).unwrap();
+                                    serde_json::from_str::<serde_json::Value>(&f.data).unwrap()
+                                });
+                                let flight = &a[2]["combat"]["rain"]["flight"];
+                                assert_eq!(flight, &b[4][0][2]["combat"]["rain"]["flight"]);
+                                assert_eq!(a[5], b[5]);
+                                if let Some(age) = flight["age"].as_u64() {
+                                    seen[if age < 22 {
+                                        0
+                                    } else if age < 94 {
+                                        1
+                                    } else {
+                                        2
+                                    }] = true;
+                                } else if seen[2] {
+                                    settled = true;
+                                }
+                                loot |= a[3]["drops"].as_array().is_some_and(|v| !v.is_empty());
+                                assert!(b[3]["drops"].as_array().unwrap().is_empty());
+                            }
+                            for frame in frames.into_iter().filter(|f| f.actor == 1) {
                                 let snap: Snapshot = serde_json::from_str(&frame.data).unwrap();
                                 let shot = launched(&snap.2.combat);
                                 if shot != 0 {
@@ -315,6 +347,18 @@ fn projectile_matrix(umbrella: bool) {
                                 ));
                             }
                         }
+                    }
+                    if umbrella {
+                        assert_eq!(seen, [true; 3]);
+                        assert!(settled && loot, "return={settled}, drops={loot}");
+                        assert_eq!(
+                            server.mob_hp(Scene::Field(crate::scene::Region::Chama), 0),
+                            0
+                        );
+                        assert_eq!(
+                            launched(&app.world().get::<Hero>(entity).unwrap().combat),
+                            0
+                        );
                     }
                     let release = if umbrella { press + 8 } else { release };
                     assert!(press > 0 && release > press && ack >= release && local > 0);

@@ -276,7 +276,8 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                     acknowledged = i in sent and ack == seq and i not in timings
                     if acknowledged:
                         timings[i] = time.monotonic()-sent[i]
-                    if (workload and acknowledged) or i not in lines or (preparing and scenario != "town") or scenario == "crowd":
+                    if ((workload or scenario == "field") and acknowledged
+                            or i not in lines or (preparing and scenario != "town") or scenario == "crowd"):
                         state=json.loads(prev)
                         if workload:
                             if not preparing and scenario == "mixed":
@@ -399,7 +400,8 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 start_tick=ticks[0]
                 samples=[]
                 window_start, window_tick, window_bytes, offset = started, start_tick, first, 0
-                raid_active = 0
+                raid_active = raid_total = 0
+                first_input = seq + 1
                 room = placement[0][0] if scenario == "raid" else None
                 while time.monotonic()-started<hold or len(samples)<4*n:
                     seq+=1
@@ -410,6 +412,13 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                     for i,(ws,epoch,_) in enumerate(sockets):
                         axis = [(1,0,-1,0)[(seq-1)%4],
                                 int(scenario in ("mixed","field") and time.monotonic()-started<3)]
+                        # Attack movement slows alternating strides unequally.
+                        # Steer back before crossing the 48 m visibility cells,
+                        # preserving pauses, combat and the full-crowd assertion.
+                        if scenario == "field" and axis[0]:
+                            x = positions[i][0]
+                            if abs(x) > 14:
+                                axis[0] = -1 if x > 0 else 1
                         if scenario == "crowd":
                             # Walk to staggered positions around the inn. The native
                             # observer stays at spawn. Use ordinary inputs only.
@@ -431,8 +440,10 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                             message=workload.message(i,seq,len(samples)//n,message)
                         if (archers <= i < archers + umbrellas and message["kind"] == "Intent"
                                 and (scenario != "mixed" or i < 80)):
-                            cast = (seq + (0 if synchronized else i)) % 8 == 0
-                            message.update(held=0 if cast else 1, pressed=2 if cast else 0)
+                            # Start with K. Release J a round before each subsequent
+                            # throw, so the 45-step combo cannot phase-lock all bots.
+                            phase = (seq - first_input + (0 if synchronized else i)) % 8
+                            message.update(held=int(0 < phase < 7), pressed=2 if phase == 0 else 0)
                         if rtt_ms:
                             scheduled.append(delayed_send(ws,message,delay()))
                         else:
@@ -441,9 +452,13 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         await asyncio.gather(*scheduled)
                     await wait(timings,n)
                     samples.extend(timings.values())
+                    if scenario == "field":
+                        assert all(placement[i][0] == {"Field": "Chama"} for i in range(n)), "left the field"
                     if scenario == "raid":
                         assert all(placement[i][0] == room for i in range(n)), "left the raid"
-                        raid_active += int(any(m["hp"] > 0 for m in workload.states[0][5]))
+                        alive = any(m["hp"] > 0 for m in workload.states[0][5])
+                        raid_active += int(alive)
+                        raid_total += int(alive)
                     # At least 0.2 s idle and a 0.28 s round, so bot behaviour
                     # (and the raid contributor count) does not speed up when
                     # the server acknowledges sooner.
@@ -488,7 +503,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                           "full peer blocks",traffic["full"], "of", traffic["frames"])
                 if umbrellas:
                     print("first socket peak umbrellas", traffic["peak_umbrellas"])
-                    if not legacy and scenario in ("field","crowd"):
+                    if not legacy and scenario in ("field","crowd","raid"):
                         assert traffic["peak_umbrellas"] > 0, "no umbrellas observed"
                 if archers and scenario in ("crowd", "field"):
                     print("first socket peak arrows / frames with arrows", traffic["peak_arrows"], traffic["arrow_frames"])
@@ -500,6 +515,8 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                     if scenario == "raid" and umbrellas:
                         print("umbrella contributors", sum(i < umbrellas for i in workload.contributors),
                               "of", umbrellas)
+                    if scenario == "raid":
+                        print("live raid rounds", raid_total, "of", len(samples) // n)
                     workload.verify()
             if limit < 2000: return
             await connect(2000, overflow=True)

@@ -129,6 +129,22 @@ impl Hero {
         self.previous = self.center;
         self.grounded = false;
     }
+    // Smooth sub-millimetre contact jitter in the dense crowd animation
+    // copy only. The current position, orientation and combat data stay exact.
+    #[cfg(any(test, headless))]
+    pub(crate) fn compact_peer_motion(&mut self) {
+        let running = self.running();
+        let previous = self.previous;
+        let velocity = self.velocity;
+        self.velocity = (velocity * 1024.).round() / 1024.;
+        self.previous = self.center + ((previous - self.center) * 4096.).round() / 4096.;
+        if self.running() != running {
+            self.previous = previous;
+            self.velocity = velocity;
+        }
+        self.stride = (self.stride * 4096.).round() / 4096.;
+        self.support_y = (self.support_y * 4096.).round() / 4096.;
+    }
     pub fn feet(&self, alpha: f32) -> Vec3 {
         // Avoid a one-ULP wobble on distant maps when both poses coincide.
         let center = if self.previous == self.center {

@@ -403,7 +403,11 @@ fn stock_escrow_outbid_restart_and_exactly_once_delivery() {
 }
 #[test]
 fn online_pilot_stops_on_manual_input_and_disconnect() {
-    let mut d = roster(2, true);
+    for school in ["Archer", "Umbrella"] {
+        pilot_takeover(roster_with(2, school));
+    }
+}
+fn pilot_takeover(mut d: District) {
     d.owners.insert(2, 1);
     social(&mut d, 1, Social::Host(true));
     assert!(d.hosts.is_empty());

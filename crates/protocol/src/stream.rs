@@ -24,6 +24,7 @@ pub struct Block {
     prior_motion: Option<Arc<OnceLock<Option<Motion>>>>,
     motion_full: OnceLock<Vec<u8>>,
     motion_delta: OnceLock<Option<Vec<u8>>>,
+    repeated: OnceLock<Vec<u8>>,
     /// Motion patches from older blocks (skipped frames, other cells),
     /// keyed by the block the receiving connection last decoded.
     rebased: Mutex<Vec<(u64, Rebased)>>,
@@ -52,6 +53,7 @@ impl Block {
             prior_motion: old.map(|b| b.motion.clone()),
             motion_full: OnceLock::new(),
             motion_delta: OnceLock::new(),
+            repeated: OnceLock::new(),
             rebased: Mutex::default(),
             fields: OnceLock::new(),
             sparse: OnceLock::new(),
@@ -252,7 +254,21 @@ impl Encoder {
             if self.motion && b.projection().is_some() {
                 self.prior = Some((b.id, b.motion.clone()));
             }
-            if self.motion
+            // 20 Hz personal snapshots can reuse the same 10 Hz crowd block.
+            // Keep its no-op SM04 delta out of the shared rebase mutex and LRU.
+            if same
+                && self.motion
+                && let Some(current) = b.projection()
+            {
+                self.fallback = None;
+                (
+                    *pos,
+                    6,
+                    b.repeated
+                        .get_or_init(|| compress_to_vec(&current.repeat(), 4))
+                        .as_slice(),
+                )
+            } else if self.motion
                 && !consecutive
                 && let Some((from, cell)) = &prior
                 && let Some(Some(old)) = cell.get()
@@ -492,11 +508,25 @@ fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option
         return Some(vec![]);
     }
     let mut out = Vec::new();
-    let mut prior = old.as_bytes().split_inclusive(|&b| b == b',');
-    let mut current = new.as_bytes().split_inclusive(|&b| b == b',');
-    let (mut left, mut right) = (old.as_bytes(), new.as_bytes());
+    // Profiles and inventories usually form a long unchanged prefix. Compare
+    // whole chunks, then resume on a comma so field alignment is unchanged.
+    let equal = old
+        .as_bytes()
+        .as_chunks::<64>()
+        .0
+        .iter()
+        .zip(new.as_bytes().as_chunks::<64>().0)
+        .take_while(|(a, b)| a == b)
+        .count()
+        * 64;
+    let mut skip = old.as_bytes()[..equal]
+        .iter()
+        .rposition(|&b| b == b',')
+        .map_or(0, |i| i + 1);
+    let (mut left, mut right) = (&old.as_bytes()[skip..], &new.as_bytes()[skip..]);
+    let mut prior = left.split_inclusive(|&b| b == b',');
+    let mut current = right.split_inclusive(|&b| b == b',');
     let mut dict = None;
-    let mut skip = 0;
     while let Some(mut part) = current.next() {
         let Some(mut before) = prior.next() else {
             if !allow_tail {
@@ -710,17 +740,23 @@ impl Decoder {
         // Borrow unchanged peers. Commit both baselines only after all
         // boundaries and decompressed sizes have been validated.
         let mut projected = None;
+        let mut repeat = false;
         let changed = match packet[28] {
             mode @ (5 | 6) if motion => {
                 let data = inflate()?;
-                let next = if mode == 5 {
-                    Motion::read_full(&data)?
+                if mode == 6 && self.motion.as_ref()?.is_repeat(&data) {
+                    repeat = true;
+                    None
                 } else {
-                    self.motion.as_ref()?.apply(&data)?
-                };
-                let raw = next.restore()?;
-                projected = Some(next);
-                Some(raw)
+                    let next = if mode == 5 {
+                        Motion::read_full(&data)?
+                    } else {
+                        self.motion.as_ref()?.apply(&data)?
+                    };
+                    let raw = next.restore()?;
+                    projected = Some(next);
+                    Some(raw)
+                }
             }
             0 if tail.is_empty() => Some(String::new()),
             1 => Some(String::from_utf8(inflate()?).ok()?),
@@ -753,7 +789,9 @@ impl Decoder {
         if let Some(new) = changed {
             self.peers = new;
         }
-        self.motion = projected;
+        if !repeat {
+            self.motion = projected;
+        }
         self.tick = tick;
         self.ack = ack;
         self.personal = state;

@@ -27,7 +27,7 @@
 | --- | --- |
 | 八大门派总纲与演进路线 | [八大门派总纲](classes/roadmap.md) · [八职业统一数值表](classes/balance.csv)（由 `tools/class-balance.py` 生成） |
 | 弓手 ·《逐月》（已正式开放） | [设计方案](classes/archer/design.md) · [开发与验收记录](classes/archer/report.md) · [数值模拟](classes/archer/balance.md) · [平衡表](classes/archer/balance.csv) · [建角与试玩](playing.md#逐月试玩) · [联网升级](online.md#逐月升级与建角) |
-| 伞客 · 听雨 | [设计](classes/umbrella.md) · [开发计划](classes/umbrella/plan.md) · [实装与验收](classes/umbrella/report.md) |
+| 伞客 · 听雨 | [设计](classes/umbrella.md) · [开发计划](classes/umbrella/plan.md) · [实装记录](classes/umbrella/report.md) · [百人复测与开放](classes/umbrella/acceptance.md) |
 | 后续五大新职业（按序规划） | [枪客·惊澜](classes/spear.md) · [刀盾·霜刃](classes/shieldblade.md) · [医侠·青囊](classes/physician.md) · [拳宗·撼山](classes/pugilist.md) · [琴客·清商](classes/zither.md) |
 
 ## 美术规范与世界场景
@@ -43,7 +43,7 @@
 | 主题 | 文档入口 |
 | --- | --- |
 | 性能、渲染、Metal 呈现与同屏容量 | [性能专题导览](performance/README.md) · [第一轮帧时间](performance/overview.md) · [同屏容量](performance/capacity.md) · [前台容量](performance/foreground-capacity.md) · [Metal 预热](performance/metal-performance.md) · [Metal 时序](performance/metal-timing.md) · [上屏采样工具](../tools/metal/README.md) |
-| 正式版本说明 | [v0.6.2](releases/v0.6.2.md) · [v0.6.1](releases/v0.6.1.md) · [v0.6.0](releases/v0.6.0.md) · [v0.5.3](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [v0.3.0](releases/v0.3.0.md) · [v0.2.0](releases/v0.2.0.md) |
+| 正式版本说明 | [v0.7.0](releases/v0.7.0.md) · [v0.6.2](releases/v0.6.2.md) · [v0.6.1](releases/v0.6.1.md) · [v0.6.0](releases/v0.6.0.md) · [v0.5.3](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [v0.3.0](releases/v0.3.0.md) · [v0.2.0](releases/v0.2.0.md) |
 | 历史里程碑归档（M14～M18） | [里程碑归档索引](milestones/README.md) · [早期交接](milestones/handoff.md) · [M18.6 百人性能验收](milestones/m18/perf-i2-hij.md) · [M18.4～18.6 交接](milestones/m18/handoff.md) |
 
 后续开发以[游戏设计文档](design/game-design.md)中的已确认决策为依据。查当前可玩行为时看项目说明，查模型、武器和特效时看[美术规范](art/style-guide.md)。调整平衡数值时同步更新设计文档中的首轮参数和对应验收案例。

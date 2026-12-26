@@ -1,4 +1,4 @@
-"""For 听雨 use --umbrella in both runs and set SWORDMAN_UMBRELLA=1 then 0.
+"""For 听雨 use --umbrella in both runs and leave SWORDMAN_UMBRELLA unset, then set it to 0.
 Disposable loopback smoke test. Start the server with its default settings,
 then restart with SWORDMAN_ARCHER=0 and rerun with --closed in the same folder."""
 import asyncio
@@ -67,6 +67,22 @@ async def run(http):
                        school=school if slot % 2 == 0 else "Swordsman")
         await post("characters", first, True, slot=2, school=school, name=secrets.token_hex(4))
         await post("characters", second, slot=1, name=secrets.token_hex(4))
+        if umbrella:
+            duplicate = (await roster(first))[1]["name"]
+            await post("characters", second, True, slot=2, school=school, name=duplicate)
+
+            async def compete(name):
+                async with http.post(root + "/api/characters", headers=second, json={
+                    "slot": 2, "school": school, "name": name
+                }) as response:
+                    return response.status
+
+            names = [secrets.token_hex(4) for _ in range(2)]
+            ok, conflict = sorted(await asyncio.gather(*(compete(name) for name in names)))
+            assert ok == 200 and 400 <= conflict < 500, (ok, conflict)
+            created = await roster(second)
+            assert len(created) == 2 and created[1]["name"] in names
+            print("PASS duplicate name rejected and one winner for concurrent slot")
     rows = await roster(first)
     assert [r["school"] for r in rows] == ["Swordsman", school] * 3
     await join(first, rows[0]["id"], True)

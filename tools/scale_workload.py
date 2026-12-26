@@ -8,9 +8,9 @@ import subprocess
 
 class Workload:
     def __init__(self, scenario, database):
-        host = os.getenv("PGHOST", "")
-        if not (host.startswith("/") or host == "127.0.0.1") or os.getenv("PGHOSTADDR") or os.getenv("PGSERVICE"):
-            raise ValueError("use a local PostgreSQL socket or 127.0.0.1")
+        if os.getenv("MYSQL_HOST") not in (None, "127.0.0.1"):
+            raise ValueError("use a disposable local MySQL server")
+        self.port = int(os.environ.get("MYSQL_TCP_PORT", "3306"))
         if not re.fullmatch(r"[a-z0-9_]+_test", database or ""):
             raise ValueError("use --fixture-db NAME_test with a fresh local shard")
         self.database = database
@@ -24,8 +24,11 @@ class Workload:
             raise ValueError("requires a fresh, empty shard")
 
     def sql(self, query):
-        return subprocess.check_output(["psql", "-XAtq", "-d", self.database, "-v", "ON_ERROR_STOP=1"],
-                                       input=query, text=True).strip()
+        return subprocess.check_output([
+            "mysql", "--no-defaults", "--protocol=TCP", "--host=127.0.0.1",
+            f"--port={self.port}", "--user=" + os.environ["MYSQL_USER"],
+            "--default-character-set=utf8mb4", "--batch", "--skip-column-names", self.database,
+        ], input=query, text=True).strip()
 
     async def seed(self, users, run):
         # Only the newly registered, disconnected characters, before timing.
@@ -39,12 +42,13 @@ class Workload:
             await asyncio.sleep(.1)
         else:
             raise RuntimeError("check fixture database and player leases")
-        count = self.sql(f"""WITH seeded AS (
-            UPDATE characters SET level=200, gold=100, world_state=jsonb_set(jsonb_set(jsonb_set(
-                world_state::jsonb,'{{profile,progress,level}}','200'),
-                '{{profile,bag,gold}}','100'),'{{profile,bag,slots}}','[{{"item":"Sand","count":4}}]')::text
-            WHERE {condition} AND (SELECT count(*) FROM characters)=100 RETURNING id)
-            SELECT count(*) FROM seeded""")
+        count = self.sql(f"""START TRANSACTION;
+            UPDATE characters SET level=200, gold=100, world_state=JSON_SET(
+                world_state, '$.profile.progress.level', 200, '$.profile.bag.gold', 100,
+                '$.profile.bag.slots', JSON_ARRAY(JSON_OBJECT('item','Sand','count',4)))
+            WHERE {condition} AND (SELECT n FROM (SELECT COUNT(*) n FROM characters) totals)=100;
+            SELECT ROW_COUNT();
+            COMMIT;""")
         assert count == "100"
 
     def observe(self, i, state):

@@ -5,7 +5,7 @@ v0.5.0 起桌面客户端同时包含单机与联网模式。联网进度保存�
 ## 听雨升级与建角
 
 1. 先备份，升级服务端并确认历史迁移 `0008_umbrella.sql` 约束已生效（现已并入 MySQL 8.0 基线迁移 [0001_initial.sql](../apps/server/migrations/0001_initial.sql)）。仍为六栏，剑客、弓手与原有武器标识保持不变。新客户端以 Join v3 声明具备伞客解码能力，Welcome、Intent 仍为 v2，场景继续使用 SM04。
-2. 服务端和客户端启动时设置 `SWORDMAN_UMBRELLA=1` 开放新建。Compose 在部署目录的 `.env` 设置该变量并重建 server。默认关闭。服务端开放或已有伞客时，旧版 Join v2 会在入场前收到 Version，需配套更新客户端。
+2. v0.7.0 起，客户端、服务端和 Compose 均默认开放伞客新建。原先显式设为 `0` 的部署仍会关闭新建。要恢复默认，可删除部署目录 `.env` 的 `SWORDMAN_UMBRELLA` 设置或改为 `1`，再重建 server。服务端开放或已有伞客时，旧版 Join v2 会在入场前收到 Version，需配套更新客户端。
 3. 要暂停新建，设为 `0` 后重启。已有伞客仍可登录、换线、托管和保存。不得收窄数据库白名单或回退到不识别伞客的二进制。仅在隔离数据库用 `python3 tools/check-archer.py 18095 --umbrella` 演练，关闭后用同一目录、同一库追加 `--closed` 复验。
 
 <a id="逐月测试服"></a>

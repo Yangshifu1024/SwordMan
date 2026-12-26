@@ -122,6 +122,17 @@ impl Motion {
     fn value(&self, r: usize, c: usize) -> u32 {
         self.rows.get(r).map_or(0, |row| row[c])
     }
+    // A zero-length text patch and one zero varint per column and row.
+    pub(super) fn repeat(&self) -> Vec<u8> {
+        let mut bytes = vec![0; 5 + self.rows.len() * WIDTH];
+        bytes[0] = self.rows.len() as u8;
+        bytes
+    }
+    pub(super) fn is_repeat(&self, bytes: &[u8]) -> bool {
+        bytes.len() == 5 + self.rows.len() * WIDTH
+            && usize::from(bytes[0]) == self.rows.len()
+            && bytes[1..].iter().all(|&v| v == 0)
+    }
     pub(super) fn patch(&self, old: &Self) -> Option<Vec<u8>> {
         let text = changes(&old.text, &self.text, true)?;
         let mut out = Vec::with_capacity(text.len() + 5 + self.rows.len() * WIDTH);

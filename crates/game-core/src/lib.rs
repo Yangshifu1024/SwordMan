@@ -87,9 +87,11 @@ pub fn validate_name(name: &str) -> Result<String, String> {
 pub mod community;
 pub mod economy;
 
+/// Shared by the local roster, online roster and server. Existing saves
+/// remain playable even when operators suspend new registrations.
+pub fn umbrella_creation_enabled(setting: Option<&str>) -> bool {
+    matches!(setting, None | Some("1"))
+}
+
 #[cfg(test)]
 mod tests;
-
-pub fn umbrella_creation_enabled(setting: Option<&str>) -> bool {
-    matches!(setting, Some("1"))
-}

@@ -703,3 +703,100 @@ fn umbrella_return_follows_the_new_position_once() {
         assert!(hero(&app).combat.rain.as_ref().unwrap().flight.is_none());
     }
 }
+
+#[test]
+fn umbrella_missed_pulses_and_return_do_not_make_up_damage() {
+    let mut app = rain_world(1);
+    advance(&mut app, 1, &[KeyK]);
+    advance(&mut app, 38, &[]);
+    arena_mut(&mut app).mobs = vec![Demon::new(4.8, 0., 500, 240)];
+    let mut hits = vec![];
+    for tick in 39..=106 {
+        if tick == 50 || tick == 85 {
+            arena_mut(&mut app).mobs[0].pos.z = 6.;
+        } else if tick == 70 {
+            arena_mut(&mut app).mobs[0].pos.z = 0.;
+        }
+        advance(&mut app, 1, &[]);
+        if !hero(&app).combat.damage_log.is_empty() {
+            hits.push(tick);
+        }
+    }
+    assert_eq!(hits, [40, 76]);
+}
+
+#[test]
+fn umbrella_boss_takes_damage_without_pull_slow_or_weaken() {
+    let mut app = rain_world(180);
+    let mut boss = Demon::new(4., 0., 100_000, 240);
+    boss.kind = crate::wild::Kind::Arbiter;
+    assert!(boss.elite());
+    arena_mut(&mut app).mobs = vec![boss];
+    advance(&mut app, 1, &[KeyK]);
+    advance(&mut app, 76, &[]);
+    let m = &mobs(&app)[0];
+    assert!(m.hp < 100_000);
+    assert_eq!((m.slow, m.weaken), (0, 0));
+    assert!((m.pos.x - 4.).abs() < 0.05);
+}
+
+#[test]
+fn umbrella_normal_recovery_grants_guard_but_timeout_does_not() {
+    for timeout in [false, true] {
+        let mut app = rain_world(180);
+        advance(&mut app, 1, &[KeyK]);
+        advance(&mut app, 93, &[]);
+        if timeout {
+            let e = local_entity(&app);
+            let mut h = app.world_mut().get_mut::<Hero>(e).unwrap();
+            let f = h.combat.rain.as_mut().unwrap().flight.as_mut().unwrap();
+            f.pos.x = 60.;
+            advance(&mut app, 89, &[]);
+            assert!(hero(&app).combat.rain.as_ref().unwrap().flight.is_some());
+            advance(&mut app, 1, &[]);
+        } else {
+            advance(&mut app, 12, &[]);
+        }
+        let r = hero(&app).combat.rain.as_ref().unwrap();
+        assert!(r.flight.is_none());
+        assert_eq!(r.guard, if timeout { 0 } else { 60 });
+    }
+}
+
+#[test]
+fn umbrella_slide_checks_angle_and_hover_end_on_the_trigger_tick() {
+    for (angle, tick, extended) in [
+        (44_f32, 31, true),
+        (46., 31, false),
+        (0., 93, true),
+        (0., 94, false),
+    ] {
+        let mut app = rain_world(90);
+        advance(&mut app, tick - 3, &[KeyK]);
+        advance(&mut app, 3, &[KeyL]);
+        let e = local_entity(&app);
+        {
+            let mut h = app.world_mut().get_mut::<Hero>(e).unwrap();
+            let (z, x) = angle.to_radians().sin_cos();
+            let r = h.combat.rain.as_mut().unwrap();
+            let dir = r.action.unwrap().dir;
+            // The sweep runs before the angle check on L step 3.
+            let mut trigger = r.clone();
+            trigger.action.as_mut().unwrap().age = 3;
+            let offset = (dir * x + vec2(-dir.y, dir.x) * z) * 4. + trigger.slide().unwrap();
+            let point = vec3(offset.x, 0.9, offset.y);
+            r.flight.as_mut().unwrap().pos = point;
+        }
+        advance(&mut app, 1, &[]);
+        let r = hero(&app).combat.rain.as_ref().unwrap();
+        assert_eq!(
+            r.flight.as_ref().unwrap().extended,
+            extended,
+            "{angle}° at {tick}"
+        );
+        assert_eq!(
+            usize::from(r.recast) + tick,
+            if extended { 124 } else { 106 }
+        );
+    }
+}

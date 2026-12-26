@@ -1,14 +1,14 @@
-# <img src="assets/icon.png" alt="" width="48" height="48" align="absmiddle"> 青墨行 · 逐月
+# <img src="assets/icon.png" alt="" width="48" height="48" align="absmiddle"> 青墨行 · 听雨
 
-**《青墨行》**（英文名 **SwordMan**，当前版本 **v0.6.2《逐月》**）是一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」或挽起长弓「逐月」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
+**《青墨行》**（英文名 **SwordMan**，当前版本 **v0.7.0《听雨》**）是一款支持离线单机与联网多人的武侠动作游戏。背上重剑「破晓」、挽起长弓「逐月」或撑开墨伞「听雨」，从青墨镇的听雨客栈出发，沿失踪商队的线索一路追到天阙城。四座城镇、十七张野外地图和二十八项委托可供探索，普通等级上限为 Lv.200，满级后可继续修炼巅峰并开启问鼎挑战。
 
-**[下载 v0.6.2](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.6.2)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.6.2.md)
+**[下载 v0.7.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.7.0)** · [安装](#安装) · [第一次游玩](#初次入镇) · [默认按键](#默认按键) · [游玩指南](docs/playing.md) · [更新说明](docs/releases/v0.7.0.md)
 
 [官方网站](https://swordman.io/) · 默认进入离线单机模式，登录页右上角可切换「联网江湖」，支持账号登录、六个角色栏位、组队秘境、公会与城内交易，详见[联网指南](docs/online.md)。
 
 联网时，鼠标悬停在左上角可查看延迟和网络抖动。按 Enter 聊天，右键玩家名牌邀请组队，点击右下角图标打开好友、公会、首领、交易和托管面板。
 
-> **弓手正式开放。** 单机和联网都可在「江湖名册」点选空栏，取名后点击「弓手」建角。选中已有角色可查看详情、进入江湖或[删除角色](docs/playing.md#初次入镇)。
+> **伞客正式开放。** 在单机或联网的「江湖名册」点选空栏，取名后选择「伞客」。先用 **K** 掷伞聚敌，再用 **J** 施展指诀、**L** 滑步调整归伞路线。[听雨上手](docs/playing.md#听雨试玩) · [角色管理](docs/playing.md#初次入镇)
 >
 > [逐月上手](docs/playing.md#逐月试玩) · [41 档外观与 21 档弓光](docs/classes/archer/gallery.mp4) · [满级演武](docs/classes/archer/peak.mp4) · [新版界面与聊天](docs/design/ui-upgrade.md)
 
@@ -16,18 +16,18 @@
 
 ## 安装
 
-**从 v0.6.0 升级可无缝沿用单机存档**（推荐客户端与服务器同步更新以完整显示多目标齐射）；自建服务端自 v0.6.2 起切换为独立云 MySQL 8.0，请参考[部署指南](docs/online.md#自建生产环境)。从 v0.5.3 升级请先退出游戏并备份[角色与设置](#存档与备份)，旧版无法读取弓手的 v3 存档。
+**升级前请备份[单机角色与设置](#存档与备份)。** 已有剑客和弓手可继续使用。请先升级服务端，再更新客户端。自 v0.6.2 起使用 MySQL 8.0，详见[部署指南](docs/online.md#自建生产环境)。
 
 | 平台 | 下载 |
 | --- | --- |
-| Windows x64 | [SwordMan-v0.6.2-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.2/SwordMan-v0.6.2-windows-x86_64-setup.exe) |
-| macOS Apple Silicon | [SwordMan-v0.6.2-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.2/SwordMan-v0.6.2-macos-arm64.dmg) |
-| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-v0.6.2-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.2/SwordMan-v0.6.2-linux-amd64.deb) |
-| Linux x86_64 · Fedora（RPM） | [SwordMan-v0.6.2-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.6.2/SwordMan-v0.6.2-linux-x86_64.rpm) |
+| Windows x64 | [SwordMan-v0.7.0-windows-x86_64-setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.0/SwordMan-v0.7.0-windows-x86_64-setup.exe) |
+| macOS Apple Silicon | [SwordMan-v0.7.0-macos-arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.0/SwordMan-v0.7.0-macos-arm64.dmg) |
+| Linux x86_64 · Ubuntu 24.04（DEB） | [SwordMan-v0.7.0-linux-amd64.deb](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.0/SwordMan-v0.7.0-linux-amd64.deb) |
+| Linux x86_64 · Fedora（RPM） | [SwordMan-v0.7.0-linux-x86_64.rpm](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.7.0/SwordMan-v0.7.0-linux-x86_64.rpm) |
 
 - **Windows**　运行安装程序，按向导完成安装，从开始菜单启动。安装程序尚未签名，系统可能提示无法验证发布者。可在系统的“已安装的应用”中卸载。
 - **macOS**　打开 DMG，将 `SwordMan.app` 拖到“应用程序”，推出磁盘映像后启动。升级时先退出旧版，再替换原应用。
-- **Linux**　在下载目录运行 `sudo apt install ./SwordMan-v0.6.2-linux-amd64.deb` 或 `sudo dnf install ./SwordMan-v0.6.2-linux-x86_64.rpm`，安装后从应用菜单启动。
+- **Linux**　在下载目录运行 `sudo apt install ./SwordMan-v0.7.0-linux-amd64.deb` 或 `sudo dnf install ./SwordMan-v0.7.0-linux-x86_64.rpm`，安装后从应用菜单启动。
 
 [其他版本与下载文件](https://github.com/Yangshifu1024/SwordMan/releases)
 
@@ -46,6 +46,7 @@
 | W / A / S / D | 移动，组合两个方向可斜跑 |
 | 空格 | 依次起跳、二段跳、空中前翻，每段单独按一次 |
 | J / K / L（剑客） | 连斩、重劈、突进。空中按 K 震地 |
+| J / K / L（伞客） | 近身三弄、掷伞、滑步。离手时 J 改为指诀，持伞时在空中按住 J 缓降。 |
 | J / K / L（弓手） | 连珠箭、贯云箭、退燕射。周身 360° 自动索敌多目标齐射（5～11 人），按住 J 连射，按住 K 蓄力松开离弦，L 背离主目标后撤 |
 | E / F | 交互、手动拾取。在演武场门口分别为挑战、练习 |
 | Q / R | 使用快捷药、施展归燕诀回登记客栈。回城需站定 5 秒 |

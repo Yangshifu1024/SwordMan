@@ -630,6 +630,8 @@ fn patrol(school: crate::character::School, minutes: usize) {
     profile.life = profile.progress.stats().max_life;
     let mut run = Hunt::from_profile(&format!("{school:?}-{minutes}"), profile, anchor);
     let (mut shots, mut last) = (0, 0);
+    let mut damage = [0_i64; 3];
+    let (mut throws, mut empty, mut current) = (0, 0, None);
     for minute in 1..=minutes {
         let mut costs = Vec::with_capacity(MINUTE);
         let (mut peak, mut checks) = (0, 0);
@@ -640,6 +642,32 @@ fn patrol(school: crate::character::School, minutes: usize) {
             let start = std::time::Instant::now();
             run.step();
             costs.push(start.elapsed().as_micros());
+            let c = &run.get::<Hero>().combat;
+            if let Some(r) = &c.rain {
+                if let Some(f) = &r.flight
+                    && current.is_none()
+                {
+                    throws += 1;
+                    current = Some((f.start, false));
+                }
+                if let Some((start, hit)) = &mut current {
+                    *hit |= r.flight_hits > 0;
+                    if let Some(f) = &r.flight {
+                        assert_eq!(*start, f.start, "overlapping throws");
+                    } else {
+                        empty += u32::from(!*hit);
+                        current = None;
+                    }
+                }
+                for (i, (_, amount)) in c.damage_log.iter().enumerate() {
+                    let slot = if i < r.flight_hits {
+                        1
+                    } else {
+                        r.action.unwrap().slot as usize
+                    };
+                    damage[slot] += i64::from(*amount);
+                }
+            }
             if let Some(b) = &run.get::<Hero>().combat.bow
                 && last != b.last_shot
             {
@@ -661,6 +689,12 @@ fn patrol(school: crate::character::School, minutes: usize) {
             costs[MINUTE * 95 / 100],
             run.get::<Hero>().combat.bow.as_ref().map_or(0, |b| b.hits)
         );
+        if school == crate::character::School::Umbrella {
+            eprintln!(
+                "throws={throws} empty={empty} damage_JKL={damage:?} deaths={} sand={}",
+                s.deaths, s.sand
+            );
+        }
         assert!(run.pilot().enabled(), "{school:?} minute {minute}");
     }
     assert!(!run.halted());

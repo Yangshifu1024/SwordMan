@@ -406,6 +406,24 @@ fn connection_badge_uses_measured_rtt_and_expires_stale_frames() {
 }
 
 #[test]
+fn creation_cycles_through_every_enabled_school_and_wraps() {
+    let (mut panel, _, _) = test_panel();
+    panel.step = Step::Create(1);
+    let mut expected = vec![School::Swordsman];
+    if game_core::archer_creation_enabled(std::env::var("SWORDMAN_ARCHER").as_deref().ok()) {
+        expected.push(School::Archer);
+    }
+    if game_core::umbrella_creation_enabled(std::env::var("SWORDMAN_UMBRELLA").as_deref().ok()) {
+        expected.push(School::Umbrella);
+    }
+    for school in expected {
+        assert_eq!(classes()[panel.class_index], school);
+        panel.input_with_mods(KeyCode::Tab, "", false, false);
+    }
+    assert_eq!(panel.class_index, 0);
+}
+
+#[test]
 fn roster_clicks_only_select_until_an_explicit_action() {
     use RoleControl::*;
     let (mut p, rx, _events) = test_panel();
