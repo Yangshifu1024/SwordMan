@@ -42,6 +42,16 @@ impl TestAuthority {
     pub(crate) fn mob_hp(&self, scene: Scene, idx: usize) -> i32 {
         self.0.app.world().resource::<Arenas>().get(scene).mobs[idx].hp
     }
+    pub(crate) fn prepare_hunt(&mut self, id: u64) {
+        field(&mut self.0, id);
+        let pos = self.hero_feet(id);
+        let mut fox = Demon::new(pos.x + 6., pos.z, 500, 240);
+        fox.kind = Kind::Fox;
+        let mut arenas = self.0.app.world_mut().resource_mut::<Arenas>();
+        let arena = arenas.get_mut(FIELD);
+        arena.wild = None;
+        arena.mobs = vec![fox];
+    }
     pub(crate) fn add_umbrella_observer(&mut self) {
         self.join(2, 1, "旁观");
         let realm = &mut self.0;

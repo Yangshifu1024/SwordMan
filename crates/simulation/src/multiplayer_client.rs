@@ -58,6 +58,7 @@ pub(crate) struct Network {
     pub(crate) motion: motion::Tracks,
     pub ledger: crate::endgame::Ledger,
     social: Community,
+    mates: Vec<PartyMate>,
     show_host: bool,
     logs: [std::collections::VecDeque<String>; 6],
     arrivals: [u64; 6],
@@ -94,6 +95,7 @@ impl Default for Network {
             motion: default(),
             ledger: default(),
             social: default(),
+            mates: Vec::new(),
             show_host: false,
             logs: default(),
             arrivals: default(),
@@ -131,7 +133,7 @@ use crate::native_online::Bridge;
 #[derive(Clone, Debug)]
 pub(crate) struct PartyMate {
     pub id: u64,
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub leader: bool,
     pub line: u16,
     pub scene: crate::scene::Scene,
@@ -140,6 +142,88 @@ pub(crate) struct PartyMate {
     pub level: u16,
     pub life: i32,
     pub max_life: i32,
+}
+
+impl PartyMate {
+    pub(crate) fn can_warp(&self, line: u16, scene: crate::scene::Scene, pos: Vec2) -> bool {
+        self.life > 0
+            && crate::waypoints::Point::at(self.scene).is_some()
+            && !(self.line == line && self.scene == scene && self.pos.distance(pos) <= WARP_RADIUS)
+    }
+}
+
+// Sample the interpolated bodies once, after receive/animate. At most three
+// lookups are needed, even in a crowded scene. Keep the slots and names
+// between frames and use telemetry outside the visible neighbourhood.
+fn refresh_party(
+    mut net: ResMut<Network>,
+    local: Single<(&Character, &Visit), With<LocalPlayer>>,
+    peers: Query<&Other>,
+) {
+    let (actor, visit) = *local;
+    if net.party_len() < 2 {
+        net.mates.clear();
+        return;
+    }
+    let Network { social, mates, .. } = &mut *net;
+    let mut len = 0;
+    for (index, (id, name)) in social.party.iter().enumerate() {
+        if *id == actor.id.0 {
+            continue;
+        }
+        let telemetry = social.members.iter().find(|m| m.id == *id);
+        let live = telemetry
+            .is_none_or(|m| m.line == social.line && m.scene == visit.scene)
+            .then(|| peers.iter().find(|p| p.id.0 == *id))
+            .flatten();
+        let (line, scene, pos, world_feet, level, life, max_life) = if let Some(peer) = live {
+            let feet = peer.hero.display_feet(1.);
+            (
+                social.line,
+                visit.scene,
+                (feet - visit.scene.origin()).xz(),
+                Some(feet),
+                peer.progress.level,
+                peer.hero.combat.life,
+                telemetry.map_or_else(|| peer.progress.stats().max_life, |m| m.max_life),
+            )
+        } else if let Some(m) = telemetry {
+            let pos = Vec2::from(m.pos);
+            let feet = (m.line == social.line && m.scene == visit.scene).then(|| {
+                let y = match m.scene {
+                    crate::scene::Scene::Field(r) => crate::terrain::height(r, pos),
+                    _ => 0.,
+                };
+                m.scene.origin() + vec3(pos.x, y, pos.y)
+            });
+            (m.line, m.scene, pos, feet, m.level, m.life, m.max_life)
+        } else {
+            continue;
+        };
+        let name = mates
+            .get(len)
+            .filter(|m| m.name.as_ref() == name)
+            .map_or_else(|| std::sync::Arc::from(name.as_str()), |m| m.name.clone());
+        let mate = PartyMate {
+            id: *id,
+            name,
+            leader: index == 0,
+            line,
+            scene,
+            pos,
+            world_feet,
+            level,
+            life,
+            max_life: max_life.max(1),
+        };
+        if let Some(slot) = mates.get_mut(len) {
+            *slot = mate;
+        } else {
+            mates.push(mate);
+        }
+        len += 1;
+    }
+    mates.truncate(len);
 }
 
 #[path = "multiplayer/hall.rs"]
@@ -158,7 +242,7 @@ pub fn install(app: &mut App) {
         .add_systems(Startup, crate::endgame::colliders)
         .add_systems(
             PreUpdate,
-            (receive, animate)
+            (receive, animate, refresh_party)
                 .chain()
                 .before(crate::settings::MenuInput),
         )
@@ -335,14 +419,10 @@ fn receive(
         visit.map = v.map;
         visit.reading &= !v.map && !panels.blocks();
     }
-    let can_predict = net.predict
-        && net.synced
-        && same_actor_scene
-        && same_line
-        && hero.placement == net.server_placement
-        && hero.combat.life > 0
-        && !hosting
-        && !pilot.enabled();
+    let continuous =
+        net.synced && same_actor_scene && same_line && hero.placement == net.server_placement;
+    let autoplay = hosting || pilot.enabled();
+    let can_predict = net.predict && continuous && hero.combat.life > 0 && !autoplay;
     travel.discovery = profile.discovery;
     *c = Character {
         id: profile.id,
@@ -385,12 +465,15 @@ fn receive(
     let scene = v.scene;
     {
         let arena = arenas.get_mut(scene);
-        net.motion.push(
-            &mobs,
-            tick,
-            env.real.elapsed_secs_f64(),
-            same_line && same_actor_scene,
-        );
+        if continuous && autoplay && h.combat.life > 0 {
+            net.motion.begin_local(&h);
+        }
+        net.motion.push(&mobs, tick, now, continuous);
+        if autoplay && hero.combat.life > 0 {
+            net.motion.push_local(&hero);
+        } else {
+            net.motion.clear_local();
+        }
         arena.mobs = mobs;
         arena.pictures = std::mem::take(&mut net.social.flights);
         arena.salvos = std::mem::take(&mut net.social.salvos);
@@ -412,7 +495,7 @@ fn receive(
             if err >= crate::movement::SNAP_DISTANCE {
                 net.corrections += 1;
             }
-        } else if !net.predict && same_actor_scene && same_line {
+        } else if !autoplay && !net.predict && continuous {
             hero.reconcile(&h);
         }
         *h = hero;
@@ -678,69 +761,8 @@ impl Network {
             self.social.party.len()
         }
     }
-    pub(crate) fn party_mates<'a>(
-        &self,
-        self_id: u64,
-        local_scene: crate::scene::Scene,
-        peers: impl IntoIterator<Item = &'a Other>,
-    ) -> Vec<PartyMate> {
-        if self.epoch == 0 || self.social.line == 0 || self.social.party.is_empty() {
-            return Vec::new();
-        }
-        let peer_map: std::collections::HashMap<u64, &Other> =
-            peers.into_iter().map(|p| (p.id.0, p)).collect();
-        let mut out = Vec::with_capacity(self.social.party.len().saturating_sub(1));
-        for (i, (id, name)) in self.social.party.iter().enumerate() {
-            if *id == self_id {
-                continue;
-            }
-            let leader = i == 0;
-            let live = peer_map.get(id).copied();
-            let telemetry = self.social.members.iter().find(|m| m.id == *id);
-            if let Some(peer) = live {
-                let feet = peer.hero.display_feet(1.);
-                let local = (feet - local_scene.origin()).xz();
-                let max_life = telemetry
-                    .map(|m| m.max_life)
-                    .unwrap_or_else(|| peer.progress.stats().max_life);
-                out.push(PartyMate {
-                    id: *id,
-                    name: name.clone(),
-                    leader,
-                    line: self.social.line,
-                    scene: local_scene,
-                    pos: local,
-                    world_feet: Some(feet),
-                    level: peer.progress.level,
-                    life: peer.hero.combat.life,
-                    max_life: max_life.max(1),
-                });
-            } else if let Some(m) = telemetry {
-                let pos = Vec2::from(m.pos);
-                let world_feet = if m.line == self.social.line && m.scene == local_scene {
-                    let y = match m.scene {
-                        crate::scene::Scene::Field(r) => crate::terrain::height(r, pos),
-                        _ => 0.,
-                    };
-                    Some(m.scene.origin() + vec3(pos.x, y, pos.y))
-                } else {
-                    None
-                };
-                out.push(PartyMate {
-                    id: *id,
-                    name: name.clone(),
-                    leader,
-                    line: m.line,
-                    scene: m.scene,
-                    pos,
-                    world_feet,
-                    level: m.level,
-                    life: m.life,
-                    max_life: m.max_life.max(1),
-                });
-            }
-        }
-        out
+    pub(crate) fn party_mates(&self) -> &[PartyMate] {
+        &self.mates
     }
     pub(crate) fn warp_to(&mut self, target_id: u64, pilot: &mut crate::auto::Pilot) {
         if pilot.enabled() {
@@ -842,6 +864,7 @@ fn predict_step(
         return;
     }
     let now = real_time.elapsed_secs_f64();
+    hero.resume_prediction();
     let staged = std::mem::take(&mut net.staged_inputs);
     let mut state_changed = staged.iter().any(|(_, _, changed)| *changed);
     let mut tick_actions: Vec<SequencedAction> =

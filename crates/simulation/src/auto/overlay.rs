@@ -117,6 +117,7 @@ struct OverlayContext<'w, 's> {
     halt: Res<'w, Halt>,
     arenas: Res<'w, Arenas>,
     hall: Option<Res<'w, crate::multiplayer::hall::Hall>>,
+    network: Option<Res<'w, crate::multiplayer::Network>>,
     loading: Option<Res<'w, crate::loading::Loading>>,
     login: Option<Res<'w, crate::login::Login>>,
 }
@@ -127,7 +128,7 @@ impl OverlayContext<'_, '_> {
             || self.loading.is_some()
             || self.panels.blocks()
             || self.menu.blocks_game()
-            || self.hall.as_deref().is_some_and(|h| h.blocks_overlay())
+            || self.hall.as_deref().is_some_and(|h| h.captures_input())
     }
 }
 
@@ -326,7 +327,6 @@ type Hunter<'a> = (
 fn draw(
     actor: Single<Hunter<'_>, With<LocalPlayer>>,
     context: OverlayContext,
-    network: Option<Res<crate::multiplayer::Network>>,
     settings: Res<Settings>,
     mut state: ResMut<State>,
     mut parts: Query<(&Part, &mut Node, &mut UiTransform)>,
@@ -363,7 +363,9 @@ fn draw(
         ));
     }
     let has_status = context.halt.0 || pilot.enabled() || pilot.status() != "尚未开启";
-    let card_top = px(top_for_party(network.as_deref().map_or(0, |n| n.party_len())));
+    let card_top = px(top_for_party(
+        context.network.as_deref().map_or(0, |n| n.party_len()),
+    ));
     for (part, mut node, mut transform) in &mut parts {
         let visible = match part {
             Part::Root => {
@@ -398,13 +400,14 @@ fn draw(
     if !show {
         return;
     }
+    let hosting = context.network.as_ref().is_some_and(|net| net.hosting());
     for (&a, cursor, mut background, mut outline) in &mut buttons {
         let (selected, locked) = match a {
             Action::Radius(m) => (pilot.radius == m, pilot.enabled()),
             Action::Limit(n) => (pilot.limit == n, pilot.enabled()),
             Action::Details => (state.expanded, false),
             Action::Toggle => (
-                pilot.enabled(),
+                hosting || pilot.enabled(),
                 !context.halt.0
                     && !pilot.enabled()
                     && (h.combat.life == 0 || !matches!(v.scene, Scene::Field(_))),
@@ -432,12 +435,16 @@ fn draw(
     for (&cap, mut label, mut font, mut tint) in &mut labels {
         let (size, width, value) = match cap {
             Caption::Toggle => {
-                let (caption, color) = if context.halt.0 {
+                let (caption, color) = if hosting {
+                    ("托管中", PAPER)
+                } else if context.halt.0 {
                     ("解除暂停", RED)
                 } else if pilot.enabled() {
                     ("停止挂机", PAPER)
                 } else if h.combat.life == 0 || !matches!(v.scene, Scene::Field(_)) {
                     ("野外开启", MUTED)
+                } else if context.network.is_some() {
+                    ("开启托管", JADE)
                 } else {
                     ("开启挂机", JADE)
                 };

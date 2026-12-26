@@ -805,7 +805,8 @@ fn numbers(
             && m.number_time > 0
             && let Ok(p) = camera.world_to_viewport(
                 transform,
-                network.as_ref().map_or(m.pos, |n| n.motion.pose(m).0) + Vec3::Y * 1.86 * m.scale(),
+                network.as_ref().map_or(m.pos, |n| n.motion.position(m))
+                    + Vec3::Y * 1.86 * m.scale(),
             )
         {
             let phase = 1. - m.number_time as f32 / 20.;

@@ -19,6 +19,8 @@ pub(super) struct District {
     votes: BTreeMap<u64, parties::Vote>,
     lines: BTreeMap<u16, Realm>,
     routes: BTreeMap<u64, u16>,
+    remote_mates: PartyPositions,
+    party_dirty: bool,
     tick: u64,
     pending: BTreeMap<u64, u16>,
 }
@@ -132,6 +134,7 @@ impl District {
         p.social.line = to;
         target.players.insert(id, p);
         self.routes.insert(id, to);
+        self.party_dirty = true;
     }
     fn dispatch(&mut self, event: Event) -> io::Result<()> {
         let id = event.actor;
@@ -162,6 +165,7 @@ impl District {
             self.directory.names.insert(id, name.clone());
             self.refresh = true;
             self.routes.insert(id, line);
+            self.party_dirty |= old.is_some();
             self.edit(id).social = Community {
                 line,
                 name,
@@ -265,7 +269,6 @@ impl District {
                 r.force.insert(*id);
             }
         }
-        self.sync_party_telemetry();
         for r in self.lines.values_mut() {
             r.force_frame = self.meter_dirty;
             for (&id, p) in &mut r.players {
@@ -285,12 +288,13 @@ impl District {
             }
         }
         self.lines.retain(|_, r| !r.players.is_empty());
+        self.sync_remote_mates();
+        let remote_mates = &self.remote_mates;
         if self.lines.len() < 2 {
-            return self
-                .lines
-                .values_mut()
-                .next()
-                .map_or_else(|| Ok(Vec::new()), |r| r.step(vec![]));
+            return self.lines.values_mut().next().map_or_else(
+                || Ok(Vec::new()),
+                |r| r.step_with_parties(vec![], remote_mates),
+            );
         }
         // Finish roster changes and cross-line transfers before lending each
         // world exclusively. No worker accesses the directory or escrow book.
@@ -304,7 +308,7 @@ impl District {
         });
         let mut batches = pool.scope(|scope| {
             for (&line, realm) in &mut self.lines {
-                scope.spawn(async move { (line, realm.step(vec![])) });
+                scope.spawn(async move { (line, realm.step_with_parties(vec![], remote_mates)) });
             }
         });
         batches.sort_unstable_by_key(|b| b.0);
@@ -323,58 +327,47 @@ impl District {
             .copied()
             .find(|&i| self.player(i).social.name.eq_ignore_ascii_case(name))
     }
-    fn sync_party_telemetry(&mut self) {
-        let mut telemetry = BTreeMap::<u64, crate::multiplayer::Teammate>::new();
-        for (&line, r) in &self.lines {
-            let world = r.app.world();
-            for (&id, p) in &r.players {
-                if p.social.party.is_empty() {
-                    continue;
-                }
-                let e = world.entity(p.entity);
-                let h = e.get::<Hero>().unwrap();
-                let v = e.get::<Visit>().unwrap();
-                let progress = e.get::<Progress>().unwrap();
-                telemetry.insert(
-                    id,
-                    crate::multiplayer::Teammate {
-                        id,
-                        line,
-                        scene: v.scene,
-                        pos: quantize_pos(v.position(h)),
-                        level: progress.level,
-                        life: h.combat.life,
-                        max_life: progress.stats().max_life,
-                    },
-                );
-            }
+    // Only split parties need a pre-step copy across worker boundaries.
+    // Same-line data comes from the current post-step snapshot. A route or
+    // roster change must be reflected even in a forced off-cadence frame.
+    fn sync_remote_mates(&mut self) {
+        let dirty = std::mem::take(&mut self.party_dirty);
+        if !dirty && !self.meter_dirty && !self.tick.is_multiple_of(3) {
+            return;
         }
-        for r in self.lines.values_mut() {
-            for (&id, p) in &mut r.players {
-                if p.social.party.is_empty() {
-                    p.social.members.clear();
-                    continue;
-                }
-                p.social.members = p
-                    .social
+        self.remote_mates.clear();
+        if self.lines.len() < 2 {
+            return;
+        }
+        for (&line, r) in &self.lines {
+            for (&id, p) in &r.players {
+                if p.social
                     .party
                     .iter()
-                    .filter(|(mid, _)| *mid != id)
-                    .filter_map(|(mid, _)| telemetry.get(mid).cloned())
-                    .collect();
+                    .any(|(mid, _)| !r.players.contains_key(mid))
+                {
+                    self.remote_mates
+                        .insert(id, teammate(id, line, r.app.world().entity(p.entity)));
+                }
             }
         }
     }
     fn team(&mut self, team: Vec<(u64, String)>) {
+        self.party_dirty = true;
         if team.len() == 1 {
-            self.edit(team[0].0).social.party.clear();
+            let s = &mut self.edit(team[0].0).social;
+            s.party.clear();
+            s.members.clear();
             return;
         }
         for &(id, _) in &team {
-            self.edit(id).social.party.clone_from(&team);
+            let s = &mut self.edit(id).social;
+            s.party.clone_from(&team);
+            s.members.retain(|m| team.iter().any(|x| x.0 == m.id));
         }
     }
     fn depart(&mut self, id: u64) {
+        self.edit(id).social.members.clear();
         let mut group = std::mem::take(&mut self.edit(id).social.party);
         group.retain(|x| x.0 != id);
         self.team(group);
@@ -496,7 +489,9 @@ impl District {
             }
             Disband if leader => {
                 for (actor, _) in group {
-                    self.edit(actor).social.party.clear();
+                    let s = &mut self.edit(actor).social;
+                    s.party.clear();
+                    s.members.clear();
                 }
                 self.depart(id);
             }

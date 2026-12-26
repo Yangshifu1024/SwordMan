@@ -237,6 +237,45 @@ fn party_telemetry_syncs_across_scenes_and_lines_and_clears_on_leave() {
 }
 
 #[test]
+fn cross_line_positions_follow_snapshot_cadence_and_forced_transfers() {
+    use Social::*;
+    let mut d = District::default();
+    d.step((1..=3).map(join).collect()).unwrap();
+    d.transfer_line(3, 1, 2, Scene::Town);
+    d.step(vec![act(1, 1, Invite("侠2".into())), act(2, 1, Accept)])
+        .unwrap();
+    d.step(vec![]).unwrap();
+    assert!(d.remote_mates.is_empty());
+    assert_eq!(d.player(1).social.members[0].line, 1);
+
+    // Transfer just after a scheduled snapshot, then request a forced frame.
+    d.transfer_line(2, 1, 2, Scene::Town);
+    d.lines.get_mut(&1).unwrap().force.insert(1);
+    d.step(vec![]).unwrap();
+    assert_eq!(d.player(1).social.members[0].line, 2);
+    assert_eq!(d.remote_mates.len(), 2);
+    let last = d.remote_mates[&2].pos;
+    let r = d.lines.get_mut(&2).unwrap();
+    let e = r.players[&2].entity;
+    r.app
+        .world_mut()
+        .get_mut::<Hero>(e)
+        .unwrap()
+        .reset_to(Hero::in_city(Scene::Town, vec2(6., 3.)));
+    d.step(vec![]).unwrap();
+    assert_eq!(d.remote_mates[&2].pos, last);
+    d.step(vec![]).unwrap();
+    assert_ne!(d.remote_mates[&2].pos, last);
+    assert_eq!(d.player(1).social.members[0].pos, d.remote_mates[&2].pos);
+
+    d.transfer_line(2, 2, 1, Scene::Town);
+    d.lines.get_mut(&1).unwrap().force.insert(1);
+    d.step(vec![]).unwrap();
+    assert!(d.remote_mates.is_empty());
+    assert_eq!(d.player(1).social.members[0].line, 1);
+}
+
+#[test]
 fn portable_warp_moves_to_safe_spot_across_maps_and_lines_with_gates() {
     use Social::*;
     let mut d = District::default();
@@ -285,7 +324,7 @@ fn portable_warp_moves_to_safe_spot_across_maps_and_lines_with_gates() {
         assert!(Region::Pine.walkable(p1));
         assert!(p1.distance(p2) <= 4.0);
     }
-    // Too close (< 4m) is rejected with helpful note.
+    // Too close (≤ 4m) is rejected with helpful note.
     d.step(vec![act(1, 4, Warp(2))]).unwrap();
     assert!(d.player(1).social.messages.back().unwrap().contains("身旁"));
     // Non-teammate rejected.
@@ -335,7 +374,14 @@ fn portable_warp_moves_to_safe_spot_across_maps_and_lines_with_gates() {
     }
     d.step(vec![act(1, 8, Warp(3))]).unwrap();
     assert_eq!(d.scene(1), Scene::Town);
-    assert!(d.player(1).social.messages.back().unwrap().contains("Lv.50"));
+    assert!(
+        d.player(1)
+            .social
+            .messages
+            .back()
+            .unwrap()
+            .contains("Lv.50")
+    );
     // Gorge north gate blocks caller without clues.
     {
         let r = d.lines.get_mut(&2).unwrap();
@@ -396,7 +442,14 @@ fn portable_warp_moves_to_safe_spot_across_maps_and_lines_with_gates() {
     }
     d.step(vec![act(1, 12, Warp(3))]).unwrap();
     assert_eq!(d.scene(1), Scene::Town);
-    assert!(d.player(1).social.messages.back().unwrap().contains("演武场"));
+    assert!(
+        d.player(1)
+            .social
+            .messages
+            .back()
+            .unwrap()
+            .contains("演武场")
+    );
     // Full line rejects cross-line warp.
     let mut d_full = District::default();
     d_full.step((1..=101).map(join).collect()).unwrap();
@@ -414,4 +467,78 @@ fn portable_warp_moves_to_safe_spot_across_maps_and_lines_with_gates() {
             .unwrap()
             .contains("已满")
     );
+}
+
+#[test]
+fn party_warp_respects_duels_hit_stop_and_cross_line_combat() {
+    let mut d = District::default();
+    d.step((1..=2).map(join).collect()).unwrap();
+    d.step(vec![
+        act(1, 1, Social::Invite("侠2".into())),
+        act(2, 1, Social::Accept),
+    ])
+    .unwrap();
+    d.transfer_line(2, 1, 2, Scene::Town);
+    let scene = Scene::Field(Region::Sun);
+    {
+        let r = d.lines.get_mut(&1).unwrap();
+        let e = r.players[&1].entity;
+        let w = r.app.world_mut();
+        w.resource_mut::<Arenas>().get_mut(scene);
+        *w.get_mut::<Visit>(e).unwrap() = Visit { scene, ..default() };
+        w.get_mut::<Progress>(e).unwrap().level = 100;
+        let center = Region::Sun.boss_home().unwrap();
+        w.get_mut::<Hero>(e)
+            .unwrap()
+            .reset_to(Hero::field(Region::Sun, center));
+        let h = w.get::<Hero>(e).unwrap();
+        assert_eq!(
+            crate::recall::unavailable(
+                h,
+                w.get::<Visit>(e).unwrap(),
+                crate::character::InnId::RAIN,
+                w.resource::<Arenas>().get(scene)
+            ),
+            Some("决战中无法施展")
+        );
+    }
+    d.edit(1).travel.combat = 300;
+    d.step(vec![act(1, 2, Social::Warp(2))]).unwrap();
+    assert_eq!(d.scene(1), scene);
+    assert_eq!(d.routes[&1], 1);
+    assert!(d.player(1).social.messages.back().unwrap().contains("决战"));
+    let r = d.lines.get_mut(&1).unwrap();
+    let e = r.players[&1].entity;
+    r.app
+        .world_mut()
+        .get_mut::<Hero>(e)
+        .unwrap()
+        .reset_to(Hero::field(Region::Sun, Region::Sun.entry()));
+    d.dispatch(act(1, 3, Social::Warp(2))).unwrap();
+    assert_eq!(d.routes[&1], 1);
+    assert!(d.player(1).social.messages.back().unwrap().contains("脱战"));
+    d.edit(1).travel.combat = 0;
+    d.lines
+        .get_mut(&1)
+        .unwrap()
+        .app
+        .world_mut()
+        .get_mut::<Hero>(e)
+        .unwrap()
+        .combat
+        .stop = 1;
+    d.dispatch(act(1, 4, Social::Warp(2))).unwrap();
+    assert_eq!(d.routes[&1], 1);
+    assert!(d.player(1).social.messages.back().unwrap().contains("硬直"));
+    d.lines
+        .get_mut(&1)
+        .unwrap()
+        .app
+        .world_mut()
+        .get_mut::<Hero>(e)
+        .unwrap()
+        .combat
+        .stop = 0;
+    d.dispatch(act(1, 5, Social::Warp(2))).unwrap();
+    assert_eq!(d.routes[&1], 2);
 }

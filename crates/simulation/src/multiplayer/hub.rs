@@ -93,7 +93,7 @@ impl Hall {
     }
     pub(super) fn back(&mut self) {
         if self.hub.confirm.take().is_none() && self.hub.focus.take().is_none() {
-            self.open = false;
+            self.close();
         }
         self.preedit.clear();
         self.composing = false;
@@ -108,7 +108,7 @@ impl Hall {
             self.hub.mode = 0;
         }
         if matches!(op, Social::Raid | Social::Host(true) | Social::Warp(_)) {
-            self.open = false;
+            self.close();
         }
         net.operations.push(Operation::Social(op));
     }
@@ -126,7 +126,7 @@ impl Hall {
         }
         match c {
             Tab(i) => self.open_panel(i, net),
-            Close => self.open = false,
+            Close => self.close(),
             Back => self.back(),
             Mode(i) => {
                 self.hub.mode = i;
@@ -517,20 +517,20 @@ pub(super) fn draw(
         view.header(&h, s);
         match h.tab {
             0 => {
-                let mut nearby: Vec<_> = names
-                    .iter()
-                    .filter_map(|(l, t)| {
+                let mut nearby = Vec::new();
+                if h.hub.mode == 1 {
+                    nearby.extend(names.iter().filter_map(|(l, t)| {
                         let other = peers.get(l.0).ok()?;
                         Some((
                             t.0.clone(),
                             other.progress.level,
                             hero.feet(1.).distance(other.hero.feet(1.)),
                         ))
-                    })
-                    .collect();
-                nearby.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+                    }));
+                    nearby.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+                }
                 let local_pos = v.position(hero);
-                let mates = net.party_mates(actor.id.0, v.scene, peers.iter());
+                let mates = net.party_mates();
                 view.team(&h, s, &nearby, v.in_town(), |who| {
                     if who == s.name {
                         return Some(social::TeamInfo {
@@ -541,27 +541,9 @@ pub(super) fn draw(
                             can_warp: false,
                         });
                     }
-                    let mate = mates.iter().find(|m| m.name == who)?;
-                    let detail = if mate.life <= 0 {
-                        "已败北".into()
-                    } else if mate.line != net.line() {
-                        format!("{}线·{}", mate.line, mate.scene.label())
-                    } else if mate.scene != v.scene {
-                        mate.scene.label().into()
-                    } else {
-                        let delta = mate.pos - local_pos;
-                        let dist = delta.length();
-                        if dist < 5. {
-                            "身旁".into()
-                        } else {
-                            format!("{dist:.0}米{}", cardinal(delta))
-                        }
-                    };
-                    let can_warp = mate.life > 0
-                        && crate::waypoints::Point::at(mate.scene).is_some()
-                        && !(mate.line == net.line()
-                            && mate.scene == v.scene
-                            && mate.pos.distance(local_pos) <= 4.0);
+                    let mate = mates.iter().find(|m| m.name.as_ref() == who)?;
+                    let detail = dock::mate_location(mate, net.line(), v.scene, local_pos);
+                    let can_warp = mate.can_warp(net.line(), v.scene, local_pos);
                     Some(social::TeamInfo {
                         id: mate.id,
                         level: mate.level,

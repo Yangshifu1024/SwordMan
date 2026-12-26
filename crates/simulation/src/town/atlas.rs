@@ -307,11 +307,38 @@ impl FieldLabels {
     }
 }
 
-type StemFilter = (With<Stem>, Without<Stop>, Without<Border>, Without<Mate>, Without<MateStem>);
-type MateStemFilter = (With<MateStem>, Without<Stop>, Without<Border>, Without<Mate>, Without<Stem>);
-type MateFilter = (Without<Stop>, Without<Border>, Without<Stem>, Without<MateStem>);
-type StopFilter = (Without<Border>, Without<Stem>, Without<Mate>, Without<MateStem>);
-type BorderFilter = (Without<Stop>, Without<Stem>, Without<Mate>, Without<MateStem>);
+type StemFilter = (
+    With<Stem>,
+    Without<Stop>,
+    Without<Border>,
+    Without<Mate>,
+    Without<MateStem>,
+);
+type MateStemFilter = (
+    With<MateStem>,
+    Without<Stop>,
+    Without<Border>,
+    Without<Mate>,
+    Without<Stem>,
+);
+type MateFilter = (
+    Without<Stop>,
+    Without<Border>,
+    Without<Stem>,
+    Without<MateStem>,
+);
+type StopFilter = (
+    Without<Border>,
+    Without<Stem>,
+    Without<Mate>,
+    Without<MateStem>,
+);
+type BorderFilter = (
+    Without<Stop>,
+    Without<Stem>,
+    Without<Mate>,
+    Without<MateStem>,
+);
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn landscape(
@@ -324,7 +351,6 @@ pub(super) fn landscape(
         Res<crate::scene::Arenas>,
     ),
     net: Option<Res<crate::multiplayer::Network>>,
-    peers: Query<&crate::multiplayer::Other>,
     mut labels: Query<(&Stop, &mut Text, &mut Node, &mut BackgroundColor), StopFilter>,
     mut mates: Query<(&Mate, &mut Text, &mut Node, &mut BorderColor), MateFilter>,
     mut sides: Query<(&Border, &mut Node), BorderFilter>,
@@ -342,22 +368,21 @@ pub(super) fn landscape(
         let anchor = cam.world_to_viewport(tr, hero.feet(1.)).unwrap_or_default();
         layout.begin(screen, player_tag(anchor, screen, &actor.name));
     }
-    let party_entries: Vec<_> = if player.map
-        && let Some(net) = net.as_deref()
-    {
-        net.party_mates(actor.id.0, player.scene, peers.iter())
-            .into_iter()
-            .filter(|m| m.line == net.line() && m.scene == player.scene)
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let party_entries = net
+        .as_deref()
+        .filter(|_| player.map)
+        .into_iter()
+        .flat_map(|net| {
+            net.party_mates()
+                .iter()
+                .filter(|m| m.line == net.line() && m.scene == player.scene)
+        });
     for (Mate(i, stem), mut label, mut node, mut border) in &mut mates {
         let (mut stem, mut rotation) = mate_stems.get_mut(*stem).unwrap();
         if stem.display != Display::None {
             stem.display = Display::None;
         }
-        let Some(mate) = party_entries.get(*i) else {
+        let Some(mate) = party_entries.clone().nth(*i) else {
             if node.display != Display::None {
                 node.display = Display::None;
             }
@@ -375,11 +400,7 @@ pub(super) fn landscape(
             }
             continue;
         };
-        let text = format!(
-            "{}{}",
-            if mate.leader { "★ " } else { "◆ " },
-            mate.name
-        );
+        let text = format!("{}{}", if mate.leader { "★ " } else { "◆ " }, mate.name);
         let size = vec2(
             18. + text
                 .chars()

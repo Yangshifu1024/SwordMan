@@ -1071,3 +1071,170 @@ fn online_panels_settings_and_map_never_pause_world_or_autopilot() {
         "autopilot should keep ticking while settings open"
     );
 }
+
+#[test]
+fn autopilot_and_hosting_follow_the_same_motion_as_mobs() {
+    // 20 Hz snapshots, 120 Hz display. Stop both actors and miss the
+    // first two stationary packets, then receive the authoritative stop.
+    for hosting in [false, true] {
+        let (mut app, entity) = client_app();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1. / 120.,
+        )));
+        app.world_mut().resource_mut::<Network>().predict = true;
+        if !hosting {
+            app.world_mut()
+                .entity_mut(entity)
+                .insert(crate::input::InputCursor::default());
+        }
+        let region = crate::scene::Region::Chama;
+        let scene = Scene::Field(region);
+        let origin = region.origin();
+        let mob_data = serde_json::to_vec(&Demon::new(0., 0., 100, 0)).unwrap();
+        let mut path = Vec::new();
+        let mut confirmed = Vec3::ZERO;
+        for frame in 0..=144 {
+            if frame % 6 == 0 && !matches!(frame, 84 | 90) {
+                let x = frame.min(78) as f32 * 0.04;
+                let mut hero = Hero::field(region, vec2(x, 5.));
+                hero.stride = x;
+                confirmed = hero.feet(1.);
+                let mut mob: Demon = serde_json::from_slice(&mob_data).unwrap();
+                mob.pos = confirmed + Vec3::X * 4.;
+                mob.stride = x * crate::enemy::STRIDE_RATE;
+                app.world().resource::<Bridge>().inject(
+                    1,
+                    100 + frame / 2,
+                    0,
+                    make_snapshot(hero, Visit { scene, ..default() }, vec![mob], hosting, 0),
+                );
+            }
+            app.update();
+            if frame == 0 && !hosting {
+                app.world_mut()
+                    .get_mut::<crate::auto::Pilot>(entity)
+                    .unwrap()
+                    .toggle();
+            }
+            let w = app.world();
+            let hero = w.get::<Hero>(entity).unwrap();
+            let net = w.resource::<Network>();
+            let mob = &w.resource::<Arenas>().get(scene).mobs[0];
+            let alpha = w.resource::<Time<Fixed>>().overstep_fraction();
+            assert_eq!(hero.feet(1.), confirmed);
+            assert_eq!(mob.pos, confirmed + Vec3::X * 4.);
+            assert!(hosting || w.get::<crate::auto::Pilot>(entity).unwrap().enabled());
+            path.push((
+                hero.display_feet(alpha).x - origin.x,
+                net.motion.pose(mob).0.x - origin.x - 4.,
+            ));
+        }
+        let steps: Vec<_> = path[24..=78].windows(2).map(|p| p[1].0 - p[0].0).collect();
+        let peak = steps.iter().copied().fold(0f32, f32::max);
+        let stalled = steps.iter().filter(|&&d| d < 0.001).count();
+        let reverse = path
+            .windows(2)
+            .map(|p| p[0].1 - p[1].1)
+            .fold(0f32, f32::max);
+        let drift = path[24..]
+            .iter()
+            .map(|(h, m)| (h - m).abs())
+            .fold(0f32, f32::max);
+        eprintln!(
+            "hosting={hosting} peak={peak:.5} stalls={stalled}/{} mob_reverse={reverse:.5} relative_error={drift:.5}",
+            steps.len()
+        );
+        assert!(peak < 0.055 && stalled == 0);
+        assert!(reverse < 0.001 && drift < 0.002);
+        assert!((path.last().unwrap().0 - 3.12).abs() < 0.001);
+    }
+}
+
+#[test]
+fn online_hunt_moves_and_hits_with_delayed_batched_snapshots() {
+    use protocol::world::{Change, Command};
+    use std::collections::VecDeque;
+    let mut server = crate::authority::TestAuthority::new();
+    server.join(1, 1, "行者1");
+    server.prepare_hunt(1);
+    let scene = Scene::Field(crate::scene::Region::Chama);
+    let start = server.hero_feet(1);
+    let (mut app, entity) = client_app();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(crate::input::InputCursor::default());
+    let first = (0..3).find_map(|_| server.step(vec![]).pop()).unwrap();
+    app.world().resource::<Bridge>().inject(
+        first.epoch,
+        first.tick,
+        first.ack,
+        serde_json::from_str(&first.data).unwrap(),
+    );
+    app.update();
+    app.world_mut()
+        .get_mut::<crate::auto::Pilot>(entity)
+        .unwrap()
+        .toggle();
+    let mut uplink = VecDeque::new();
+    let mut downlink: VecDeque<(usize, protocol::world::Update)> = VecDeque::new();
+    let mut last = start;
+    let mut peak = Vec2::ZERO;
+    let mut server_peak = Vec2::ZERO;
+    let mut server_last = start;
+    let magnitudes = |d: Vec3| vec2(d.xz().length(), d.y.abs());
+    let mut confirmed = start;
+    let mut batched = 0;
+    for step in 0..150 {
+        let mut arrivals = 0;
+        while downlink.front().is_some_and(|(when, _)| *when <= step) {
+            let (_, frame) = downlink.pop_front().unwrap();
+            let snapshot: Snapshot = serde_json::from_str(&frame.data).unwrap();
+            confirmed = snapshot.2.feet(1.);
+            app.world()
+                .resource::<Bridge>()
+                .inject(frame.epoch, frame.tick, frame.ack, snapshot);
+            arrivals += 1;
+        }
+        batched += usize::from(arrivals > 1);
+        app.update();
+        let w = app.world();
+        let h = w.get::<Hero>(entity).unwrap();
+        assert_eq!(h.feet(1.), confirmed);
+        assert!(w.get::<crate::auto::Pilot>(entity).unwrap().enabled());
+        let visible = h.display_feet(w.resource::<Time<Fixed>>().overstep_fraction());
+        peak = peak.max(magnitudes(visible - last));
+        last = visible;
+        for raw in w.resource::<Bridge>().take_pending() {
+            if let Request::Intent(i) = serde_json::from_str(&raw).unwrap() {
+                uplink.push_back((
+                    step + 2,
+                    Command {
+                        actor: 1,
+                        epoch: i.epoch,
+                        change: Change::Keys(i),
+                    },
+                ));
+            }
+        }
+        let mut events = Vec::new();
+        while uplink.front().is_some_and(|(when, _)| *when <= step) {
+            events.push(uplink.pop_front().unwrap().1);
+        }
+        for frame in server.step(events) {
+            let delay = [2, 6, 2, 3][(frame.tick / 3) as usize % 4];
+            downlink.push_back((step + delay, frame));
+        }
+        let pos = server.hero_feet(1);
+        server_peak = server_peak.max(magnitudes(pos - server_last));
+        server_last = pos;
+    }
+    let moved = server.hero_feet(1).distance(start);
+    let hp = server.mob_hp(scene, 0);
+    eprintln!(
+        "hunt moved={moved:.3} display_peak={peak:?} server_peak={server_peak:?} hp={hp} batched={batched}"
+    );
+    assert!(batched > 0 && moved > 0.8 && hp < 500);
+    // The aerial plunge travels at 20 m/s. Compare both axes against
+    // the actual simulation, allowing at most the 15% catch-up rate.
+    assert!(peak.cmple(server_peak * 1.15 + Vec2::splat(0.001)).all());
+}

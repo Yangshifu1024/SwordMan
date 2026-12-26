@@ -21,6 +21,22 @@ fn button(ui: &mut Canvas, rect: [f32; 4], label: &str, selected: bool, action: 
     ui.hit(x, y, w, h, action);
 }
 
+fn warp_button(ui: &mut Canvas, y: f32, mate: &WorldMate, next: Option<u64>) {
+    let (width, label) = if let Some(id) = next {
+        button(ui, [774., y, 48., 36.], "换人", false, Action::NextMate(id));
+        (142., format!("传送 {}", mate.name))
+    } else {
+        (194., format!("传送至 {}", mate.name))
+    };
+    button(
+        ui,
+        [628., y, width, 36.],
+        &label,
+        true,
+        Action::Warp(mate.id),
+    );
+}
+
 impl View {
     pub(super) fn show(&self, ui: &mut Canvas, travel: &Travel, relief: &Relief) {
         let world = self.page.target.is_some();
@@ -203,14 +219,8 @@ impl View {
         };
         let here_mates: Vec<&WorldMate> =
             self.mates.iter().filter(|m| m.scene == p.scene).collect();
-        let warp_mate = (self.level >= gate && !locked)
-            .then(|| {
-                here_mates
-                    .iter()
-                    .copied()
-                    .filter(|m| m.alive)
-                    .min_by_key(|m| !m.leader)
-            })
+        let warp = (self.level >= gate && !locked)
+            .then(|| warp_choices(&here_mates, self.page.mate))
             .flatten();
         ui.rect(614., 79., 222., 348., DARK);
         ui.text(628., 89., 13., MUTED, city.title());
@@ -281,7 +291,7 @@ impl View {
                     } else if !m.alive {
                         format!("{}(败)", m.name)
                     } else {
-                        m.name.clone()
+                        m.name.to_string()
                     }
                 })
                 .collect::<Vec<_>>()
@@ -298,15 +308,9 @@ impl View {
                 "准备期间可关闭地图取消",
             );
         } else if let Some(reason) = reason {
-            if let Some(mate) = warp_mate {
+            if let Some((mate, next)) = warp {
                 ui.center([615., 326., 220., 32.], 12.5, MUTED, reason);
-                button(
-                    ui,
-                    [628., 364., 194., 40.],
-                    &format!("传送至 {}", mate.name),
-                    true,
-                    Action::Warp(mate.id),
-                );
+                warp_button(ui, 364., mate, next);
             } else {
                 ui.center([615., 326., 220., 37.], 13., RED, reason);
                 if let Scene::Field(r) = p.scene
@@ -340,7 +344,7 @@ impl View {
                 true,
                 Action::Confirm,
             );
-        } else if let Some(mate) = warp_mate {
+        } else if let Some((mate, next)) = warp {
             button(
                 ui,
                 [628., 330., 194., 34.],
@@ -348,13 +352,7 @@ impl View {
                 false,
                 Action::Confirm,
             );
-            button(
-                ui,
-                [628., 374., 194., 36.],
-                &format!("传送至 {}", mate.name),
-                true,
-                Action::Warp(mate.id),
-            );
+            warp_button(ui, 374., mate, next);
         } else {
             ui.center(
                 [623., 328., 204., 34.],

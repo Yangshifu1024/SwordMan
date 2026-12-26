@@ -89,7 +89,7 @@ impl Profile {
         if !self.endgame.valid()
             || !self.discovery.valid()
             || !self.auto.valid()
-            || !matches!(self.id.0, 1 | 2)
+            || !(1..=u64::from(super::LOCAL_SLOTS)).contains(&self.id.0)
             || self.inn.destination().is_none()
             || self.region.is_some_and(|r| r.city() != self.city.scene())
             || self.progress.level < self.city.coach_level().max(self.inn.city().coach_level())

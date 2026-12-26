@@ -32,3 +32,38 @@ fn every_real_destination_is_keyboard_accessible_in_both_directions() {
     page.act(Action::Step(-1), Scene::Town, |_| false);
     assert_eq!(page.target, Point::all().last().map(|p| p.scene));
 }
+
+#[test]
+fn warp_skips_nearby_leader_and_cycles_only_valid_targets() {
+    use crate::multiplayer::PartyMate;
+    let mate = |id, line, x| {
+        let p = PartyMate {
+            id,
+            line,
+            name: "行者".into(),
+            leader: id == 1,
+            scene: Scene::Town,
+            pos: vec2(x, 0.),
+            world_feet: None,
+            level: 1,
+            life: 10,
+            max_life: 10,
+        };
+        WorldMate {
+            id,
+            line,
+            can_warp: p.can_warp(1, Scene::Town, Vec2::ZERO),
+            name: p.name,
+            scene: p.scene,
+            alive: true,
+        }
+    };
+    let leader = mate(1, 1, 4.);
+    let far = mate(2, 1, 100.);
+    let other_line = mate(3, 2, 1.);
+    let mates = [&leader, &far, &other_line];
+    assert_eq!(warp_choices(&mates, None), Some((&far, Some(3))));
+    assert_eq!(warp_choices(&mates, Some(3)), Some((&other_line, Some(2))));
+    assert_eq!(warp_choices(&mates[..2], Some(3)), Some((&far, None)));
+    assert_eq!(warp_choices(&mates[..1], None), None);
+}

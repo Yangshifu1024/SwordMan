@@ -110,16 +110,12 @@ impl District {
     }
     pub(super) fn warp(&mut self, id: u64, target_id: u64) {
         if target_id == id || !self.routes.contains_key(&target_id) {
-            self.edit(id)
-                .social
-                .note("仅可传送至当前队伍中的在线队友");
+            self.edit(id).social.note("仅可传送至当前队伍中的在线队友");
             return;
         }
         let caller_party = self.player(id).social.party.clone();
         let Some((_, target_name)) = caller_party.iter().find(|(mid, _)| *mid == target_id) else {
-            self.edit(id)
-                .social
-                .note("仅可传送至当前队伍中的在线队友");
+            self.edit(id).social.note("仅可传送至当前队伍中的在线队友");
             return;
         };
         let target_name = target_name.clone();
@@ -141,6 +137,15 @@ impl District {
                 Some("请在地面落稳后再传送")
             } else if h.recall.ticks > 0 {
                 Some("归燕诀施展中")
+            } else if crate::recall::in_boss_fight(
+                h,
+                realm.app.world().resource::<Arenas>().get(v.scene),
+            ) {
+                Some("决战中无法传送")
+            } else if h.combat.stop > 0 || h.combat.busy() {
+                Some("请等待招式或硬直结束")
+            } else if from_line != target_line && p.travel.combat > 0 {
+                Some("跨线传送需连续脱战五秒")
             } else {
                 None
             };
@@ -187,7 +192,7 @@ impl District {
         }
         if from_line == target_line
             && caller_scene == target_scene
-            && caller_local.distance(target_local) <= 4.0
+            && caller_local.distance(target_local) <= crate::multiplayer::WARP_RADIUS
         {
             self.edit(id).social.note("已在队友身旁");
             return;
@@ -198,6 +203,7 @@ impl District {
         }
         let (landing_pos, landing_y) = warp_landing(target_scene, target_local);
         self.pending.remove(&id);
+        self.party_dirty = true;
         if from_line != target_line {
             self.transfer_line(id, from_line, target_line, target_scene);
         } else if caller_scene != target_scene {

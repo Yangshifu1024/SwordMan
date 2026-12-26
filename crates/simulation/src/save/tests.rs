@@ -91,3 +91,77 @@ fn unreadable_slot_is_not_empty_or_deletable() {
     assert_eq!(std::fs::read(&file).unwrap(), b"{");
     std::fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn all_six_local_slots_persist_independently_and_reject_out_of_range() {
+    use crate::character::School;
+    let path = std::env::temp_dir().join(format!(
+        "six-local-slots-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut s = Session::open(path.clone());
+    s.select_slot(CharacterId(0));
+    assert_eq!(s.slot().0, 1);
+    s.select_slot(CharacterId(7));
+    assert_eq!(s.slot().0, 1);
+
+    let fixtures = [
+        (1, School::Swordsman, "剑一"),
+        (2, School::Archer, "弓二"),
+        (3, School::Umbrella, "伞三"),
+        (4, School::Swordsman, "剑四"),
+        (5, School::Archer, "弓五"),
+        (6, School::Umbrella, "伞六"),
+    ];
+    for (slot, school, name) in fixtures {
+        s.select_slot(CharacterId(slot));
+        assert_eq!(s.slot().0, slot);
+        s.select_school(school);
+        s.enter(name).unwrap();
+        assert!(path.join(format!("character-{slot}.json")).exists());
+        assert_eq!(s.data.weapon, school.starter(WeaponId(slot)));
+    }
+    let snapshots: Vec<_> = (2..=u64::from(LOCAL_SLOTS))
+        .map(|slot| std::fs::read(path.join(format!("character-{slot}.json"))).unwrap())
+        .collect();
+    for (slot, school, name) in fixtures {
+        let preview = s.preview_slot(CharacterId(slot)).unwrap().unwrap();
+        assert_eq!(preview.name, name);
+        assert_eq!(preview.school, school);
+        assert_eq!(preview.weapon, school.starter(WeaponId(slot)));
+    }
+
+    let mut invalid: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("character-6.json")).unwrap()).unwrap();
+    invalid["data"]["id"] = serde_json::json!(7);
+    std::fs::write(
+        path.join("character-7.json"),
+        serde_json::to_vec(&invalid).unwrap(),
+    )
+    .unwrap();
+    assert!(s.preview_slot(CharacterId(7)).is_err());
+
+    s.select_slot(CharacterId(1));
+    s.delete_selected().unwrap();
+    assert!(!path.join("character-1.json").exists());
+    for (offset, bytes) in snapshots.iter().enumerate() {
+        let slot = offset as u64 + 2;
+        assert_eq!(
+            std::fs::read(path.join(format!("character-{slot}.json"))).unwrap(),
+            *bytes
+        );
+    }
+    let reopened = Session::open(path.clone());
+    assert!(reopened.preview_slot(CharacterId(1)).unwrap().is_none());
+    for (slot, _, name) in &fixtures[1..] {
+        assert_eq!(
+            reopened.preview_slot(CharacterId(*slot)).unwrap().unwrap().name,
+            *name
+        );
+    }
+    std::fs::remove_dir_all(path).unwrap();
+}

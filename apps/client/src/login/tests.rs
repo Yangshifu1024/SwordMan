@@ -145,3 +145,98 @@ fn delete_confirmation_defaults_to_cancel_and_locks_slot_and_class() {
         None
     );
 }
+
+#[test]
+fn six_slots_support_range_checks_shortcuts_and_initial_selection() {
+    use Control::*;
+    use KeyCode::*;
+    for mode in [Mode::First, Mode::Returning, Mode::Recovery] {
+        let mut state = Login {
+            mode,
+            focus: mode.controls()[0],
+            ..default()
+        };
+        for slot in 1..=LOCAL_SLOTS {
+            assert_eq!(
+                state.action(&keys(&[]), false, Some(Slot(slot))),
+                Some(Slot(slot))
+            );
+        }
+        assert_eq!(state.action(&keys(&[]), false, Some(Slot(0))), None);
+        assert_eq!(
+            state.action(&keys(&[]), false, Some(Slot(LOCAL_SLOTS + 1))),
+            None
+        );
+        for slot in 1..=LOCAL_SLOTS {
+            let expected = (slot % LOCAL_SLOTS) + 1;
+            assert_eq!(
+                state.slot_shortcut(&keys(&[F2]), slot),
+                Some(Slot(expected))
+            );
+        }
+    }
+    let mut delete = Login {
+        mode: Mode::Delete,
+        focus: Cancel,
+        ..default()
+    };
+    for slot in 1..=LOCAL_SLOTS {
+        assert_eq!(delete.action(&keys(&[]), false, Some(Slot(slot))), None);
+        assert_eq!(delete.slot_shortcut(&keys(&[F2]), slot), None);
+    }
+
+    let digit_pairs = [
+        (1, [Digit1, Numpad1]),
+        (2, [Digit2, Numpad2]),
+        (3, [Digit3, Numpad3]),
+        (4, [Digit4, Numpad4]),
+        (5, [Digit5, Numpad5]),
+        (6, [Digit6, Numpad6]),
+    ];
+    for mode in [Mode::Returning, Mode::Recovery] {
+        let state = Login { mode, ..default() };
+        for (slot, pair) in digit_pairs {
+            for key in pair {
+                assert_eq!(state.slot_shortcut(&keys(&[key]), 1), Some(Slot(slot)));
+                for modifier in [ControlLeft, AltLeft, SuperLeft] {
+                    assert_eq!(state.slot_shortcut(&keys(&[modifier, key]), 1), None);
+                }
+            }
+        }
+        let quitting = Login {
+            mode,
+            quit_from: Some(Submit),
+            ..default()
+        };
+        assert_eq!(quitting.slot_shortcut(&keys(&[F2]), 1), None);
+        assert_eq!(quitting.slot_shortcut(&keys(&[Digit2]), 1), None);
+    }
+    for mode in [Mode::First, Mode::Rename, Mode::Delete] {
+        let state = Login { mode, ..default() };
+        for (_, pair) in digit_pairs {
+            for key in pair {
+                assert_eq!(state.slot_shortcut(&keys(&[key]), 1), None);
+            }
+        }
+    }
+
+    let role = || roster::Card::Role {
+        name: "听雨".into(),
+        school: Some(School::Umbrella),
+        level: 1,
+        status: "",
+    };
+    let mut cards = std::array::from_fn::<_, 6, _>(|_| roster::Card::Empty);
+    assert_eq!(ui::initial_slot(&cards), None);
+    cards[3] = role();
+    assert_eq!(ui::initial_slot(&cards), Some(CharacterId(4)));
+    cards[1] = roster::Card::Broken;
+    assert_eq!(ui::initial_slot(&cards), Some(CharacterId(4)));
+    cards[3] = roster::Card::Empty;
+    assert_eq!(ui::initial_slot(&cards), None);
+    cards[3] = role();
+    cards[0] = roster::Card::Broken;
+    assert_eq!(ui::initial_slot(&cards), None);
+    cards[0] = role();
+    assert_eq!(ui::initial_slot(&cards), None);
+}

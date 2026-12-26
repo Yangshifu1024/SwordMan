@@ -185,26 +185,16 @@ impl Refresh {
 
 #[allow(clippy::too_many_arguments)]
 fn update(
-    player: Single<
-        (
-            &crate::character::Character,
-            &Hero,
-            &Visit,
-            &Progress,
-            &Quests,
-        ),
-        With<LocalPlayer>,
-    >,
+    player: Single<(&Hero, &Visit, &Progress, &Quests), With<LocalPlayer>>,
     (arenas, travel): (Res<Arenas>, Res<crate::waypoints::Travel>),
     (panels, menu, settings): (Res<Panels>, Res<Menu>, Res<Settings>),
     net: Option<Res<crate::multiplayer::Network>>,
-    peers: Query<&crate::multiplayer::Other>,
     (time, mut refresh): (Res<Time<Real>>, Local<Refresh>),
     mut visible: Single<&mut Visibility, With<Compass>>,
     (mut image_node, mut images): (Single<&mut ImageNode, With<Chart>>, ResMut<Assets<Image>>),
     mut labels: Query<(&Line, &mut Text, &mut TextColor)>,
 ) {
-    let (actor, hero, visit, progress, quests) = player.into_inner();
+    let (hero, visit, progress, quests) = player.into_inner();
     if visit.map || menu.blocks_game() || panels.blocks() {
         visible.set_if_neq(Visibility::Hidden);
         refresh.scene = None;
@@ -293,15 +283,12 @@ fn update(
         }
     }
     if let Some(net) = net.as_deref() {
-        let mates: Vec<(Vec2, bool)> = net
-            .party_mates(actor.id.0, scene, peers.iter())
-            .into_iter()
-            .filter(|m| m.line == net.line() && m.scene == scene)
-            .map(|m| (m.pos, m.leader))
-            .collect();
-        if !mates.is_empty() {
-            map.teammates(&mates);
-        }
+        map.teammates(
+            net.party_mates()
+                .iter()
+                .filter(|m| m.line == net.line() && m.scene == scene)
+                .map(|m| (m.pos, m.leader)),
+        );
     }
     map.player(hero.combat.face);
     if let Some(handle) = &refresh.image {
@@ -647,8 +634,8 @@ impl<'a> Map<'a> {
         self.player(face);
     }
 
-    fn teammates(&mut self, mates: &[(Vec2, bool)]) {
-        for &(pos, leader) in mates {
+    fn teammates(&mut self, mates: impl IntoIterator<Item = (Vec2, bool)>) {
+        for (pos, leader) in mates {
             let raw = self.point(pos);
             let inside = (raw - CENTER).abs().cmple(CENTER - Vec2::splat(9.)).all();
             if inside {

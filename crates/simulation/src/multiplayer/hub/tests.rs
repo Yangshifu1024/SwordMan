@@ -213,4 +213,6 @@ fn team_panel_warp_button_sends_warp_and_closes_panel() {
         [Operation::Social(Social::Warp(2))]
     ));
     assert!(!h.open);
+    assert!(!h.team);
+    assert!(!h.captures_input());
 }

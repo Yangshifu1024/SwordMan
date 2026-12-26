@@ -19,6 +19,7 @@ use bevy::{prelude::*, ui::RelativeCursorPosition};
 pub(crate) struct Page {
     target: Option<Scene>, // None denotes the regional tab.
     confirm: bool,
+    mate: Option<u64>,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,16 +34,33 @@ pub(crate) enum Action {
     Confirm,
     Cancel,
     Warp(u64),
+    NextMate(u64),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct WorldMate {
     id: u64,
-    name: String,
-    leader: bool,
+    name: std::sync::Arc<str>,
     line: u16,
     scene: Scene,
     alive: bool,
+    can_warp: bool,
+}
+
+// Keep the selected player by ID across roster reorders. The party
+// already lists the leader first, so an invalid selection falls back safely.
+fn warp_choices<'a>(
+    mates: &[&'a WorldMate],
+    selected: Option<u64>,
+) -> Option<(&'a WorldMate, Option<u64>)> {
+    let mut eligible = mates.iter().copied().filter(|m| m.can_warp);
+    let first = eligible.next()?;
+    let mut rest = eligible.clone();
+    if let Some(current) = rest.find(|m| Some(m.id) == selected) {
+        Some((current, Some(rest.next().unwrap_or(first).id)))
+    } else {
+        Some((first, eligible.next().map(|m| m.id)))
+    }
 }
 
 #[derive(Resource)]
@@ -121,6 +139,7 @@ impl Page {
     ) -> Option<Scene> {
         let confirming = std::mem::take(&mut self.confirm);
         match action {
+            Action::NextMate(id) => self.mate = Some(id),
             Action::World => self.target = Some(origin),
             Action::Open | Action::Regional | Action::Close | Action::Mark(_) | Action::Warp(_) => {
                 self.target = None
@@ -156,7 +175,10 @@ type Hits<'a> = (
 #[allow(clippy::too_many_arguments)] // Independent input and UI system parameters.
 pub(crate) fn navigate(
     mut page: ResMut<Page>,
-    player: Single<(&mut Visit, &mut crate::auto::Pilot), With<LocalPlayer>>,
+    player: Single<
+        (&mut Visit, &crate::movement::Hero, &mut crate::auto::Pilot),
+        With<LocalPlayer>,
+    >,
     mut travel: ResMut<Travel>,
     mut panels: ResMut<Panels>,
     mut net: Option<ResMut<crate::multiplayer::Network>>,
@@ -169,7 +191,7 @@ pub(crate) fn navigate(
     (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     mut hits: Query<Hits>,
 ) {
-    let (mut visit, mut pilot) = player.into_inner();
+    let (mut visit, hero, mut pilot) = player.into_inner();
     if recording.is_none() && !window.focused
         || menu.blocks_game()
         || panels.blocks()
@@ -237,7 +259,13 @@ pub(crate) fn navigate(
             };
         }
         Action::Warp(target_id) => {
-            if let Some(net) = net.as_deref_mut() {
+            if let Some(net) = net.as_deref_mut()
+                && net.party_mates().iter().any(|m| {
+                    m.id == target_id
+                        && Some(m.scene) == page.target
+                        && m.can_warp(net.line(), visit.scene, visit.position(hero))
+                })
+            {
                 net.warp_to(target_id, &mut pilot);
                 visit.map = false;
                 *page = Page::default();
@@ -267,7 +295,13 @@ struct View {
     mates: Vec<WorldMate>,
 }
 
-type Actor<'a> = (&'a Visit, &'a Character, &'a Progress, &'a Quests);
+type Actor<'a> = (
+    &'a Visit,
+    &'a crate::movement::Hero,
+    &'a Character,
+    &'a Progress,
+    &'a Quests,
+);
 type Root<'a> = (Entity, &'a mut Node, &'a mut BackgroundColor);
 
 #[allow(clippy::too_many_arguments)]
@@ -284,11 +318,10 @@ fn draw(
         Res<crate::scene::Arenas>,
     ),
     net: Option<Res<crate::multiplayer::Network>>,
-    peers: Query<&crate::multiplayer::Other>,
     mut last: Local<Option<View>>,
 ) {
     let (entity, mut node, mut tint) = overlay.into_inner();
-    let (visit, actor, progress, quests) = *player;
+    let (visit, hero, actor, progress, quests) = *player;
     if !visit.map || menu.blocks_game() {
         if last.take().is_some() {
             node.display = Display::None;
@@ -306,18 +339,18 @@ fn draw(
         // Courts have no regional atlas or point of their own.
         page.target = Some(visit.home().scene());
     }
-    let (line, mates) = if let Some(net) = net.as_deref() {
+    let (line, mates) = if let Some(net) = net.as_deref().filter(|_| page.target.is_some()) {
         (
             net.line(),
-            net.party_mates(actor.id.0, visit.scene, peers.iter())
-                .into_iter()
+            net.party_mates()
+                .iter()
                 .map(|m| WorldMate {
                     id: m.id,
-                    name: m.name,
-                    leader: m.leader,
+                    name: m.name.clone(),
                     line: m.line,
                     scene: m.scene,
                     alive: m.life > 0,
+                    can_warp: m.can_warp(net.line(), visit.scene, visit.position(hero)),
                 })
                 .collect(),
         )

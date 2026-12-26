@@ -193,10 +193,16 @@ impl Hero {
 
     // Sample the same point between physics poses as the rendered root.
     pub fn stride_at(&self, alpha: f32) -> f32 {
+        if let Some(pose) = self.presentation.and_then(|m| m.autoplay) {
+            return pose.stride;
+        }
         self.stride - (1. - alpha) * (self.center - self.previous).xz().length()
     }
 
     pub fn running(&self) -> bool {
+        if let Some(pose) = self.presentation.and_then(|m| m.autoplay) {
+            return self.grounded && pose.moving;
+        }
         self.grounded
             && ((self.center - self.previous).xz().length_squared() > 0.000004
                 || self.combat.stop > 0 && self.velocity.xz().length() > 0.12)
@@ -651,6 +657,14 @@ struct Motion {
     visible: Vec3,
     age: f32,
     span: f32,
+    autoplay: Option<WalkPose>,
+}
+
+#[derive(Clone, Copy)]
+struct WalkPose {
+    yaw: f32,
+    stride: f32,
+    moving: bool,
 }
 impl Hero {
     pub(crate) fn step_predicted(
@@ -755,6 +769,37 @@ impl Hero {
             self.visual_offset = Vec3::ZERO;
         }
     }
+    pub(crate) fn show_autoplay(&mut self, visible: Vec3, yaw: f32, stride: f32, moving: bool) {
+        // Unlike a remote peer, this Hero also drives local targeting and
+        // navigation. Leave its simulation state, including previous, intact.
+        self.visual_offset = Vec3::ZERO;
+        self.presentation = Some(Motion {
+            from: visible,
+            visible,
+            age: 0.,
+            span: 0.05,
+            autoplay: Some(WalkPose {
+                yaw,
+                stride,
+                moving,
+            }),
+        });
+    }
+    pub(crate) fn display_yaw(&self) -> f32 {
+        self.presentation
+            .and_then(|m| m.autoplay)
+            .map_or(self.yaw, |pose| pose.yaw)
+    }
+    pub(crate) fn resume_prediction(&mut self) {
+        if let Some(m) = self.presentation.take() {
+            let offset = m.visible - self.feet(1.);
+            self.visual_offset = if offset.length_squared() < SNAP_DISTANCE * SNAP_DISTANCE {
+                offset
+            } else {
+                Vec3::ZERO
+            };
+        }
+    }
     pub(crate) fn set_remote_feet(&mut self, visible: Vec3, moving_dir: Option<Vec2>) {
         self.visual_offset = Vec3::ZERO;
         self.presentation = Some(Motion {
@@ -762,6 +807,7 @@ impl Hero {
             visible,
             age: 0.,
             span: 0.05,
+            autoplay: None,
         });
         // Keep Hero::running() and stride_at(alpha) aligned with the interpolated
         // timeline rather than the raw 20 Hz snapshot pair.
@@ -782,6 +828,7 @@ impl Hero {
                 visible: from,
                 age: 0.,
                 span: 0.05,
+                autoplay: None,
             });
         }
     }

@@ -31,7 +31,7 @@ fn both_rosters_show_all_slots_and_separate_confirmation_from_entry() {
                 });
             })
             .unwrap();
-        let total = if online { 6 } else { 2 };
+        let total = crate::save::LOCAL_SLOTS;
         for mode in [
             Mode::First,
             Mode::Returning,
@@ -76,12 +76,11 @@ fn both_rosters_show_all_slots_and_separate_confirmation_from_entry() {
                 }
                 let x = units(node.left);
                 let mut y = units(node.top);
-                let detail = if online { ONLINE_DETAIL } else { 244. };
                 if !matches!(action, Control::Slot(_)) {
-                    y += detail;
+                    y += DETAIL;
                 }
                 let rect = Rect::new(x, y, x + units(node.width), y + units(node.height));
-                assert!(rect.max.x <= WIDTH + 0.01 && rect.max.y <= detail + 312.01);
+                assert!(rect.max.x <= WIDTH + 0.01 && rect.max.y <= HEIGHT + 0.01);
                 for previous in &bounds {
                     assert!(rect.intersect(*previous).is_empty(), "{mode:?} {action:?}");
                 }

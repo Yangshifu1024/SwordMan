@@ -7,6 +7,11 @@ use bevy::{
 
 const ARROW_SIZE: usize = 16;
 const BADGE_HEIGHT: f32 = 24.;
+// The interaction prompt sits above the skill bar at the bottom of the HUD.
+const BOTTOM_CLEAR: f32 = 180.;
+const LEFT_CLEAR: f32 = 286.;
+const RIGHT_CLEAR: f32 = 242.;
+const MAP_BOTTOM: f32 = 260.;
 const TEAM_COLOR: Color = Color::srgb_u8(94, 214, 255);
 const LEADER_COLOR: Color = Color::srgb_u8(255, 214, 132);
 const DOWN_COLOR: Color = Color::srgb_u8(255, 114, 96);
@@ -156,18 +161,12 @@ pub(crate) fn edge_anchor(
     // Keep badges clear of top title band, bottom action bar, top-left party/auto stack,
     // and top-right minimap.
     let top_min = 52. * unit;
-    let bottom_max = (screen.y - 144. * unit - badge.y).max(top_min);
+    let bottom_max = (screen.y - BOTTOM_CLEAR * unit - badge.y).max(top_min);
     pos.x = pos.x.clamp(pad, (screen.x - badge.x - pad).max(pad));
     pos.y = pos.y.clamp(top_min, bottom_max);
 
-    let left_clear = 286. * unit;
-    let left_bottom = (crate::auto::overlay::top_for_party(party_len)
-        + if auto_height > 0. {
-            auto_height + 10.
-        } else {
-            6.
-        })
-        * unit;
+    let left_clear = LEFT_CLEAR * unit;
+    let left_bottom = (crate::auto::overlay::top_for_party(party_len) + auto_height + 10.) * unit;
     if pos.x < left_clear && pos.y < left_bottom {
         if dir.x < -0.5 && left_bottom <= bottom_max {
             pos.y = left_bottom;
@@ -176,8 +175,8 @@ pub(crate) fn edge_anchor(
         }
     }
 
-    let right_clear = screen.x - 242. * unit;
-    let right_bottom = 260. * unit;
+    let right_clear = screen.x - RIGHT_CLEAR * unit;
+    let right_bottom = MAP_BOTTOM * unit;
     if pos.x + badge.x > right_clear && pos.y < right_bottom {
         if dir.x > 0.5 && right_bottom <= bottom_max {
             pos.y = right_bottom;
@@ -197,11 +196,19 @@ fn estimate_badge_width(label: &str, unit: f32) -> f32 {
     (16. + 14. + 4. + text_w + 4.) * unit
 }
 
+struct Badge {
+    rect: Rect,
+    dir: Vec2,
+    label: String,
+    leader: bool,
+    down: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update(
+    mut entries: Local<Vec<Badge>>,
     net: Res<Network>,
-    local: Single<(&Character, &Visit, &Hero), With<LocalPlayer>>,
-    peers: Query<&Other>,
+    local: Single<(&Visit, &Hero), With<LocalPlayer>>,
     camera: Single<(&Camera, &GlobalTransform), With<crate::view::WorldCamera>>,
     (menu, panels, halt): (
         Res<crate::settings::Menu>,
@@ -213,8 +220,9 @@ fn update(
     mut arrows: Query<(&mut ImageNode, &mut UiTransform), With<ArrowIcon>>,
     mut texts: Query<(&mut Text, &mut TextColor), With<BadgeText>>,
 ) {
-    let (actor, visit, hero) = *local;
-    let hidden = net.epoch == 0
+    let (visit, hero) = *local;
+    let hidden = net.party_mates().is_empty()
+        || net.epoch == 0
         || net.social.line == 0
         || visit.map
         || menu.blocks_game()
@@ -245,9 +253,8 @@ fn update(
     let party_len = net.party_len();
     let inner = Rect::from_corners(rect.min + Vec2::splat(12.), rect.max - Vec2::splat(12.));
 
-    let mut placed = Vec::<Rect>::new();
-    let mut entries = Vec::new();
-    for mate in net.party_mates(actor.id.0, visit.scene, peers.iter()) {
+    entries.clear();
+    for mate in net.party_mates() {
         if mate.line != net.line() || mate.scene != visit.scene {
             continue;
         }
@@ -266,7 +273,6 @@ fn update(
         }
         let delta = mate.pos - local_pos;
         let dir = (screen_pos - rect.center())
-            .normalize_or_zero()
             .try_normalize()
             .unwrap_or_else(|| delta.normalize_or(Vec2::X));
         let dist = delta.length();
@@ -279,30 +285,52 @@ fn update(
         };
         let badge = vec2(estimate_badge_width(&label, unit), BADGE_HEIGHT * unit);
         let mut pos = edge_anchor(screen, unit, dir, badge, party_len, auto_h);
-        let bottom_max = (screen.y - 144. * unit - badge.y).max(52. * unit);
-        for _ in 0..3 {
-            let candidate = Rect::from_corners(pos, pos + badge);
-            if placed.iter().all(|r| r.intersect(candidate).is_empty()) {
+        let bottom_max = (screen.y - BOTTOM_CLEAR * unit - badge.y).max(52. * unit);
+        // Search from the original anchor. At the bottom, moving a
+        // previously shifted candidate back down would revisit the same slot.
+        let step = badge.y + 4. * unit;
+        let min_y = if pos.x < LEFT_CLEAR * unit {
+            (crate::auto::overlay::top_for_party(party_len) + auto_h + 10.) * unit
+        } else if pos.x + badge.x > screen.x - RIGHT_CLEAR * unit {
+            MAP_BOTTOM * unit
+        } else {
+            52. * unit
+        };
+        for offset in [0., 1., -1., 2., -2., 3., -3., 4., -4.] {
+            let candidate = pos + Vec2::Y * (offset * step);
+            if !(min_y..=bottom_max).contains(&candidate.y) {
+                continue;
+            }
+            let rect = Rect::from_corners(candidate, candidate + badge);
+            if entries.iter().all(|b| b.rect.intersect(rect).is_empty()) {
+                pos = candidate;
                 break;
             }
-            let shifted = pos.y + badge.y + 4. * unit;
-            if shifted <= bottom_max {
-                pos.y = shifted;
-            } else {
-                pos.y = (pos.y - badge.y - 4. * unit).max(52. * unit);
-            }
         }
-        placed.push(Rect::from_corners(pos, pos + badge));
-        entries.push((pos + rect.min, dir, label, mate.leader, down));
+        entries.push(Badge {
+            rect: Rect::from_corners(pos, pos + badge),
+            dir,
+            label,
+            leader: mate.leader,
+            down,
+        });
     }
 
     for (EdgeIndicator(slot), mut node, mut border, kids) in &mut badges {
-        let Some((pos, dir, label, leader, down)) = entries.get(*slot) else {
+        let Some(Badge {
+            rect: bounds,
+            dir,
+            label,
+            leader,
+            down,
+        }) = entries.get(*slot)
+        else {
             if node.display != Display::None {
                 node.display = Display::None;
             }
             continue;
         };
+        let pos = bounds.min + rect.min;
         let (frame_color, arrow_color, text_color) = if *down {
             (DOWN_COLOR, DOWN_COLOR, DOWN_COLOR)
         } else if *leader {
@@ -329,3 +357,7 @@ fn update(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "indicator/tests.rs"]
+mod tests;

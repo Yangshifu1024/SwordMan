@@ -60,7 +60,7 @@ pub(super) fn install(app: &mut App) {
     .add_systems(
         PreUpdate,
         dock::pointer
-            .after(receive)
+            .after(refresh_party)
             .after(bevy::ui::UiSystems::Focus)
             .before(input),
     )
@@ -231,10 +231,23 @@ fn setup(mut cmd: Commands, ink: Res<crate::hud::Ink>) {
 }
 impl Hall {
     pub(crate) fn captures_input(&self) -> bool {
-        self.open || self.team || self.context.is_some()
+        self.open || self.context.is_some()
     }
-    pub(crate) fn blocks_overlay(&self) -> bool {
-        self.open && !self.chat() || self.context.is_some()
+    fn close(&mut self) {
+        self.open = false;
+        self.team = false;
+        self.context = None;
+        self.preedit.clear();
+        self.composing = false;
+    }
+    // An active chat owns the left column. The hunting card is hidden
+    // while typing, so it cannot cover the header or consume a click.
+    fn overlay_height(&self, v: &Visit, pilot: &crate::auto::Pilot, halt: bool, life: i32) -> f32 {
+        if self.captures_input() {
+            0.
+        } else {
+            crate::auto::overlay::collapsed_height(v, pilot, halt, life)
+        }
     }
 
     pub(crate) fn preferred_width(&self) -> f32 {
@@ -296,7 +309,7 @@ impl Hall {
                 Say(channel, std::mem::take(&mut self.text))
             }
             _ => {
-                self.open = false;
+                self.close();
                 return;
             }
         };
@@ -351,9 +364,7 @@ fn input(
     let hidden = menu.blocks_game() || panels.blocks() || v.map || v.reading;
     hall.track(&net, !hidden);
     if hidden {
-        hall.open = false;
-        hall.preedit.clear();
-        hall.composing = false;
+        hall.close();
         window.ime_enabled = false;
         keyboard.events.clear();
         keyboard.ime.clear();
@@ -390,7 +401,7 @@ fn input(
             Part::Feed(channel) if !hall.composing => hall.switch_feed(channel),
             Part::Fold => {
                 hall.folded = !hall.folded;
-                hall.open = false;
+                hall.close();
             }
             Part::Title if hall.folded => hall.folded = false,
             Part::Title if hall.history > 0 => hall.history = 0,
@@ -412,7 +423,7 @@ fn input(
             Part::Action(i) if was && !hall.composing => {
                 hall.act(i, &mut net);
                 if i == 14 && hall.chat() && hall.text.is_empty() {
-                    hall.open = false;
+                    hall.close();
                 }
             }
             _ => (),
@@ -530,7 +541,7 @@ fn input(
                     } else if hall.chat() {
                         hall.act(14, &mut net);
                         if hall.chat() && hall.text.is_empty() {
-                            hall.open = false;
+                            hall.close();
                             break;
                         }
                     }
@@ -609,7 +620,7 @@ fn draw(
     let layout = hall.layout(size);
     let width = layout.chat;
     let inner = width - 18.;
-    let auto_h = crate::auto::overlay::collapsed_height(v, pilot, halt.0, hero.combat.life);
+    let auto_h = hall.overlay_height(v, pilot, halt.0, hero.combat.life);
     let rows = visible_rows(&hall, &layout, s.party.len(), auto_h);
     for (part, mut node, kids, interaction, bg) in &mut nodes {
         if *part == Part::Root {

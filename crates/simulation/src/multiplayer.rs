@@ -50,7 +50,9 @@ pub(crate) enum Social {
     Warp(u64),
     Say(Channel, String),
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) const WARP_RADIUS: f32 = 4.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Teammate {
     pub id: u64,
     pub line: u16,

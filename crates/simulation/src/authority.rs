@@ -6,7 +6,7 @@ use crate::{
     inventory::Bag,
     loot::Journal,
     movement::Hero,
-    multiplayer::Operation,
+    multiplayer::{Operation, Teammate},
     progression::Progress,
     quests::Quests,
     save::Profile,
@@ -27,8 +27,21 @@ use std::{collections::BTreeMap, io, time::Duration};
 fn metres(value: f32) -> f32 {
     (value * 1000.).round() as i32 as f32 / 1000.
 }
-fn quantize_pos(p: Vec2) -> [f32; 2] {
-    [(p.x * 4.).round() * 0.25, (p.y * 4.).round() * 0.25]
+type PartyPositions = std::collections::HashMap<u64, Teammate>;
+
+fn teammate(id: u64, line: u16, entity: EntityRef<'_>) -> Teammate {
+    let h = entity.get::<Hero>().unwrap();
+    let v = entity.get::<Visit>().unwrap();
+    let p = entity.get::<Progress>().unwrap();
+    Teammate {
+        id,
+        line,
+        scene: v.scene,
+        pos: ((v.position(h) * 4.).round() * 0.25).to_array(),
+        level: p.level,
+        life: h.combat.life,
+        max_life: p.stats().max_life,
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,6 +122,7 @@ fn cell(h: &Hero) -> (i32, i32) {
     ((pos.x / 48.).floor() as i32, (pos.z / 48.).floor() as i32)
 }
 struct Realm {
+    local_mates: PartyPositions,
     blocks: BTreeMap<Cell, std::sync::Arc<protocol::stream::Block>>,
     /// Snapshot every player this step, regardless of cadence.
     force_frame: bool,
@@ -168,6 +182,7 @@ impl Realm {
         Self {
             app: LineWorld(std::mem::take(app.world_mut())),
             blocks: default(),
+            local_mates: default(),
             force_frame: false,
             force: default(),
             raid: default(),
@@ -371,7 +386,16 @@ impl Realm {
         }
         Ok(())
     }
+    #[cfg(all(test, not(headless)))]
     fn step(&mut self, events: Vec<Event>) -> io::Result<Vec<Report>> {
+        self.step_with_parties(events, &PartyPositions::default())
+    }
+
+    fn step_with_parties(
+        &mut self,
+        events: Vec<Event>,
+        remote_mates: &PartyPositions,
+    ) -> io::Result<Vec<Report>> {
         let start = std::time::Instant::now();
         self.app.world_mut().resource_mut::<Costs>().0 = [0; 6];
         self.tick += 1;
@@ -468,9 +492,14 @@ impl Realm {
         let world = self.app.world();
         // Encode the crowd once per occupied scene, independent of viewer count.
         let mut groups = BTreeMap::<Scene, Vec<_>>::new();
+        self.local_mates.clear();
         for p in self.players.values() {
             let e = world.entity(p.entity);
             let c = e.get::<Character>().unwrap();
+            if !p.social.party.is_empty() {
+                self.local_mates
+                    .insert(c.id.0, teammate(c.id.0, self.line, e));
+            }
             groups
                 .entry(e.get::<Visit>().unwrap().scene)
                 .or_default()
@@ -552,49 +581,24 @@ impl Realm {
         // All recipients see the same monster state for this tick. Lazily
         // serialize each visible monster once, preserving per-observer culling.
         let mut mob_cache = BTreeMap::<Scene, Vec<Option<String>>>::new();
-        let mut local_mates = BTreeMap::<u64, crate::multiplayer::Teammate>::new();
-        for (&actor, player) in &self.players {
-            if player.social.party.is_empty() {
-                continue;
-            }
-            let e = world.entity(player.entity);
-            let h = e.get::<Hero>().unwrap();
-            let v = e.get::<Visit>().unwrap();
-            let p = e.get::<Progress>().unwrap();
-            local_mates.insert(
-                actor,
-                crate::multiplayer::Teammate {
-                    id: actor,
-                    line: self.line,
-                    scene: v.scene,
-                    pos: quantize_pos(v.position(h)),
-                    level: p.level,
-                    life: h.combat.life,
-                    max_life: p.stats().max_life,
-                },
-            );
-        }
         let mut frames = Vec::with_capacity(self.players.len());
         for (&actor, player) in &mut self.players {
             if !due(&actor) {
                 continue;
             }
-            if player.social.party.is_empty() {
-                player.social.members.clear();
-            } else {
-                let mut next = Vec::with_capacity(player.social.party.len().saturating_sub(1));
-                for &(mid, _) in &player.social.party {
-                    if mid == actor {
-                        continue;
+            let social = &mut player.social;
+            social.members.clear();
+            social
+                .members
+                .extend(social.party.iter().filter_map(|(id, _)| {
+                    if *id == actor {
+                        return None;
                     }
-                    if let Some(mate) = local_mates.get(&mid) {
-                        next.push(mate.clone());
-                    } else if let Some(mate) = player.social.members.iter().find(|m| m.id == mid) {
-                        next.push(mate.clone());
-                    }
-                }
-                player.social.members = next;
-            }
+                    self.local_mates
+                        .get(id)
+                        .or_else(|| remote_mates.get(id))
+                        .copied()
+                }));
             let e = world.entity(player.entity);
             let c = e.get::<Character>().unwrap();
             let h = e.get::<Hero>().unwrap();

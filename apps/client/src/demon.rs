@@ -388,30 +388,30 @@ fn animate(
 ) {
     let (hero, visit) = player.into_inner();
     let arena = arenas.get(visit.scene);
-    let feet = hero.feet(1.);
+    let feet = hero.display_feet(1.);
     let alpha = if hero.combat.stop > 0 {
         1.
     } else {
         fixed.overstep_fraction()
     };
     for (guard, children, mut last, mut root, mut vis) in &mut roots {
-        let mob = arena
-            .mobs
-            .get(guard.0)
-            .filter(|m| visit.map || m.pos.distance_squared(feet) < 19. * 19.);
-        let Some(m) = mob else {
+        let Some(m) = arena.mobs.get(guard.0) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
-        if m.hp == 0 && m.fallen == 0 {
+        let online_pose = network.as_ref().map(|n| n.motion.pose(m));
+        let position = online_pose.map_or(m.pos, |pose| pose.0);
+        if (m.hp == 0 && m.fallen == 0)
+            || (!visit.map && position.distance_squared(feet) >= 19. * 19.)
+        {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
         vis.set_if_neq(Visibility::Visible);
         let age = network.as_ref().map_or(0., |n| n.motion.age());
         let timer = |v: u8| (v as f32 - age).max(0.);
-        let (position, face, walk) = if let Some(n) = &network {
-            n.motion.pose(m)
+        let (position, face, walk) = if let Some(pose) = online_pose {
+            pose
         } else {
             let distance = (m.pos - m.previous).xz().length();
             let walk = if m.grounded && distance > 0.002 {

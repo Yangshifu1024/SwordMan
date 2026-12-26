@@ -23,15 +23,12 @@ const MENU: [&str; 7] = [
     "传送至身边",
 ];
 
-fn mate_can_warp(mate: &PartyMate, local_line: u16, local_scene: Scene, local_pos: Vec2) -> bool {
-    mate.life > 0
-        && crate::waypoints::Point::at(mate.scene).is_some()
-        && !(mate.line == local_line
-            && mate.scene == local_scene
-            && mate.pos.distance(local_pos) <= 4.0)
-}
-
-fn mate_location(mate: &PartyMate, local_line: u16, local_scene: Scene, local_pos: Vec2) -> String {
+pub(super) fn mate_location(
+    mate: &PartyMate,
+    local_line: u16,
+    local_scene: Scene,
+    local_pos: Vec2,
+) -> String {
     if mate.life <= 0 {
         return "已败北".into();
     }
@@ -43,7 +40,7 @@ fn mate_location(mate: &PartyMate, local_line: u16, local_scene: Scene, local_po
     }
     let delta = mate.pos - local_pos;
     let dist = delta.length();
-    if dist < 5. {
+    if dist <= WARP_RADIUS {
         "身旁".into()
     } else {
         format!("{dist:.0}米{}", cardinal(delta))
@@ -130,7 +127,7 @@ pub(super) fn setup(
 fn context(h: &mut Hall, n: &mut Network, i: usize, name: String) {
     h.select(0);
     h.preedit.clear();
-    h.open = false;
+    h.close();
     match i {
         1 => {
             h.address(3, name);
@@ -178,11 +175,7 @@ pub(super) fn pointer(
     menu: Res<crate::settings::Menu>,
     panels: Res<crate::panels::Panels>,
     halt: Res<crate::auto::Halt>,
-    local: Single<
-        (&Character, &Visit, &Hero, &mut crate::auto::Pilot),
-        With<LocalPlayer>,
-    >,
-    peers: Query<&Other>,
+    local: Single<(&Character, &Visit, &Hero, &mut crate::auto::Pilot), With<LocalPlayer>>,
 ) {
     let scroll = wheel.read().map(|m| m.y.signum() as i32).sum::<i32>();
     let (actor, v, hero, mut pilot) = local.into_inner();
@@ -207,7 +200,7 @@ pub(super) fn pointer(
     let right = mouse.just_pressed(MouseButton::Right);
     let view = window.resolution.size();
     let layout = hall.layout(view);
-    let auto_h = crate::auto::overlay::collapsed_height(v, &pilot, halt.0, hero.combat.life);
+    let auto_h = hall.overlay_height(v, &pilot, halt.0, hero.combat.life);
     if !mouse.pressed(MouseButton::Left) || hall.open && !hall.chat() {
         hall.resizing = None;
     }
@@ -287,7 +280,7 @@ pub(super) fn pointer(
                 App(i) => {
                     let close = hall.open && !hall.chat() && hall.tab == i;
                     if close {
-                        hall.open = false;
+                        hall.close();
                     } else {
                         hall.open_panel(i, &mut net);
                     }
@@ -326,9 +319,9 @@ pub(super) fn pointer(
                     {
                         let local_pos = v.position(hero);
                         let can_warp = net
-                            .party_mates(actor.id.0, v.scene, peers.iter())
+                            .party_mates()
                             .iter()
-                            .any(|m| m.id == id && mate_can_warp(m, net.line(), v.scene, local_pos));
+                            .any(|m| m.id == id && m.can_warp(net.line(), v.scene, local_pos));
                         if can_warp {
                             net.warp_to(id, &mut pilot);
                         }
@@ -395,7 +388,6 @@ pub(super) fn draw(
     mut text: Query<(&mut Text, &mut TextFont)>,
     mut bars: Query<&mut Node, Without<Tile>>,
     local: Single<(&Visit, &Hero, &Progress, &Character), With<LocalPlayer>>,
-    peers: Query<&Other>,
     menu: Res<crate::settings::Menu>,
     panels: Res<crate::panels::Panels>,
 ) {
@@ -406,7 +398,7 @@ pub(super) fn draw(
     let k = layout.unit;
     let view = (size / k.max(0.001)).max(vec2(150., 226.));
     let local_pos = v.position(hero);
-    let mates = net.party_mates(actor.id.0, v.scene, peers.iter());
+    let mates = net.party_mates();
     let invite = if hall.open && hall.team && hall.hub.mode == 0 {
         None
     } else if let Some((_, trial, ready)) = s.proposal {
@@ -488,10 +480,7 @@ pub(super) fn draw(
                     ("演武", false)
                 } else if matches!(mate.scene, Scene::Trial(..)) {
                     ("秘境", false)
-                } else if mate.line == net.line()
-                    && mate.scene == v.scene
-                    && mate.pos.distance(local_pos) <= 4.0
-                {
+                } else if !mate.can_warp(net.line(), v.scene, local_pos) {
                     ("身旁", false)
                 } else {
                     ("传送", true)
