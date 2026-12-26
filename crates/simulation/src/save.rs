@@ -16,6 +16,7 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use game_core::validate_name;
 use std::path::PathBuf;
 
+pub const LOCAL_SLOTS: u8 = 6;
 const LOCAL: CharacterId = CharacterId(1);
 mod profile;
 pub use profile::Profile;
@@ -41,7 +42,7 @@ impl Session {
         s
     }
     pub fn select_slot(&mut self, id: CharacterId) {
-        if self.active || !matches!(id.0, 1 | 2) || self.data.id == id {
+        if self.active || !(1..=u64::from(LOCAL_SLOTS)).contains(&id.0) || self.data.id == id {
             return;
         }
         self.data = Profile::fresh(id, default());

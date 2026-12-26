@@ -14,8 +14,9 @@ const INK: Color = Color::srgb_u8(15, 44, 48);
 const FIELD: Color = Color::srgba_u8(5, 28, 38, 222);
 const EDGE: Color = Color::srgb_u8(93, 137, 135);
 const WIDTH: f32 = 520.;
-pub(crate) const ONLINE_DETAIL: f32 = 358.;
-pub(crate) const ONLINE_HEIGHT: f32 = ONLINE_DETAIL + 312.;
+pub(crate) const DETAIL: f32 = 358.;
+pub(crate) const HEIGHT: f32 = DETAIL + 312.;
+const CARD_HEIGHT: f32 = 60.;
 
 #[derive(Default, Debug)]
 pub(crate) enum Card {
@@ -117,13 +118,12 @@ pub(crate) fn spawn(
     let online = local.is_none();
     let body = FontSource::Handle(ink.body.clone());
     let serif = FontSource::Handle(ink.serif.clone());
-    let detail = if online { ONLINE_DETAIL } else { 244. };
-    let total = if online { 6 } else { 2 };
+    let total = crate::save::LOCAL_SLOTS;
     root.spawn((
         Roster,
         Node {
             width: unit(WIDTH),
-            height: unit(detail + 312.),
+            height: unit(HEIGHT),
             margin: UiRect::left(vw(7.)),
             display: if online { Display::None } else { Display::Flex },
             ..default()
@@ -163,7 +163,7 @@ pub(crate) fn spawn(
         panel.spawn((at(0., 123., WIDTH, 1.), BackgroundColor(GOLD)));
         diamond(panel, 19., 123., 8., GOLD, INK);
 
-        let height = if online { 60. } else { 80. };
+        let height = CARD_HEIGHT;
         for slot in 1..=total {
             let x = f32::from((slot - 1) % 2) * 266.;
             let y = 140. + f32::from((slot - 1) / 2) * (height + 8.);
@@ -197,7 +197,7 @@ pub(crate) fn spawn(
                 });
         }
 
-        panel.spawn(at(0., detail, WIDTH, 312.)).with_children(|p| {
+        panel.spawn(at(0., DETAIL, WIDTH, 312.)).with_children(|p| {
             use Control::*;
             p.spawn(at(0., 0., 374., 36.))
                 .with_child((Part::Heading, label("", &serif, 21., GOLD)));
@@ -490,7 +490,7 @@ impl Ui<'_, '_> {
                 Part::Number(i) => (format!("{i:02}"), if i == v.slot { GOLD } else { MUTED }),
                 Part::Name(i) => {
                     let card = &v.cards[usize::from(i - 1)];
-                    let h = if v.online { 60. } else { 80. };
+                    let h = CARD_HEIGHT;
                     let top = unit(if matches!(card, Card::Empty) {
                         h / 2. - 12.
                     } else {

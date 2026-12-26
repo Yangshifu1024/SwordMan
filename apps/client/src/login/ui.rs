@@ -166,6 +166,18 @@ pub(crate) fn header(ui: &mut ChildSpawnerCommands, serif: &FontSource) {
     ));
 }
 
+pub(super) fn initial_slot(cards: &[roster::Card]) -> Option<CharacterId> {
+    if !matches!(cards.first(), Some(roster::Card::Empty)) {
+        return None;
+    }
+    cards
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, card)| matches!(card, roster::Card::Role { .. }))
+        .map(|(index, _)| CharacterId(index as u64 + 1))
+}
+
 pub(super) fn spawn(
     mut cmd: Commands,
     mut images: ResMut<Assets<Image>>,
@@ -175,11 +187,8 @@ pub(super) fn spawn(
     mut focus: ResMut<InputFocus>,
 ) {
     login.sync(&session);
-    if matches!(
-        login.cards,
-        [roster::Card::Empty, roster::Card::Role { .. }]
-    ) {
-        session.select_slot(CharacterId(2));
+    if let Some(id) = initial_slot(&login.cards) {
+        session.select_slot(id);
         login.sync(&session);
     }
 

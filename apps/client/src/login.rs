@@ -3,7 +3,7 @@ pub(crate) mod roster;
 pub(crate) mod ui;
 use crate::{
     character::{CharacterId, School, creation_schools},
-    save::Session,
+    save::{LOCAL_SLOTS, Session},
 };
 use bevy::{
     input_focus::{FocusCause, InputFocus},
@@ -106,7 +106,7 @@ pub(crate) enum Control {
 #[derive(Resource, Default)]
 pub struct Login {
     mode: Mode,
-    cards: [roster::Card; 2],
+    cards: [roster::Card; LOCAL_SLOTS as usize],
     focus: Control,
     error: Option<String>,
     draft: String,
@@ -116,20 +116,21 @@ pub struct Login {
 
 impl Login {
     fn sync(&mut self, session: &Session) {
-        self.cards = [1, 2].map(|slot| match session.preview_slot(CharacterId(slot)) {
-            Ok(Some(p)) => roster::Card::Role {
-                name: if p.name.is_empty() {
-                    "尚未取名".into()
-                } else {
-                    p.name
+        self.cards =
+            std::array::from_fn(|i| match session.preview_slot(CharacterId(i as u64 + 1)) {
+                Ok(Some(p)) => roster::Card::Role {
+                    name: if p.name.is_empty() {
+                        "尚未取名".into()
+                    } else {
+                        p.name
+                    },
+                    school: Some(p.school),
+                    level: p.progress.level,
+                    status: "",
                 },
-                school: Some(p.school),
-                level: p.progress.level,
-                status: "",
-            },
-            Ok(None) => roster::Card::Empty,
-            Err(_) => roster::Card::Broken,
-        });
+                Ok(None) => roster::Card::Empty,
+                Err(_) => roster::Card::Broken,
+            });
         self.mode = if session.error.is_some() {
             Mode::Recovery
         } else if session.name.is_some() {
@@ -157,6 +158,42 @@ impl Login {
             .position(|control| self.focus == *control)
             .unwrap_or_default();
         self.focus = order[(index + if back { order.len() - 1 } else { 1 }) % order.len()];
+    }
+
+    fn slot_shortcut(&self, keys: &ButtonInput<KeyCode>, current: u8) -> Option<Control> {
+        use KeyCode::*;
+        if self.quit_from.is_some()
+            || keys.any_pressed([
+                ControlLeft,
+                ControlRight,
+                AltLeft,
+                AltRight,
+                SuperLeft,
+                SuperRight,
+            ])
+        {
+            return None;
+        }
+        if matches!(self.mode, Mode::First | Mode::Returning | Mode::Recovery)
+            && keys.just_pressed(F2)
+        {
+            return Some(Control::Slot((current % LOCAL_SLOTS) + 1));
+        }
+        if matches!(self.mode, Mode::Returning | Mode::Recovery) {
+            for (slot, pair) in [
+                (1, [Digit1, Numpad1]),
+                (2, [Digit2, Numpad2]),
+                (3, [Digit3, Numpad3]),
+                (4, [Digit4, Numpad4]),
+                (5, [Digit5, Numpad5]),
+                (6, [Digit6, Numpad6]),
+            ] {
+                if pair.into_iter().any(|key| keys.just_pressed(key)) {
+                    return Some(Control::Slot(slot));
+                }
+            }
+        }
+        None
     }
 
     fn action(
@@ -205,7 +242,7 @@ impl Login {
             return None;
         }
         match selected {
-            Control::Slot(1 | 2) if self.mode != Mode::Delete => Some(selected),
+            Control::Slot(1..=LOCAL_SLOTS) if self.mode != Mode::Delete => Some(selected),
             Control::Class(s) if self.mode == Mode::First && creation_schools().contains(&s) => {
                 Some(selected)
             }
@@ -297,11 +334,8 @@ fn interact(
             .iter()
             .find(|(_, pos, node)| pos.cursor_over && node.display != Display::None)
             .map(|(c, _, _)| *c)
-    } else if state.quit_from.is_none()
-        && matches!(state.mode, Mode::First | Mode::Returning | Mode::Recovery)
-        && input.keys.just_pressed(KeyCode::F2)
-    {
-        Some(Control::Slot(3 - session.slot().0 as u8))
+    } else if let Some(shortcut) = state.slot_shortcut(&input.keys, session.slot().0 as u8) {
+        Some(shortcut)
     } else if state.mode == Mode::First && input.keys.just_pressed(KeyCode::F3) {
         let schools = creation_schools();
         let index = schools
