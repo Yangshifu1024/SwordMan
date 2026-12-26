@@ -2,11 +2,11 @@
 //! same armour, blade and particles to both rigs using the same local profile.
 use super::{Page, Panels, paper::Library, spin::Spin};
 use crate::{
-    character::LocalPlayer,
+    character::{LocalPlayer, School},
     court::geometry::Stonework,
     loading::Loading,
     progression::Progress,
-    view::{MODEL, WorldCamera},
+    view::{AvatarKind, WorldCamera},
 };
 use bevy::{
     camera::{RenderTarget, ScalingMode, visibility::RenderLayers},
@@ -21,7 +21,12 @@ const STAGE: RenderLayers = RenderLayers::layer(1);
 const START_ANGLE: f32 = -0.64;
 
 #[derive(Component)]
-struct DisplayModel(Handle<Gltf>);
+struct DisplayModel;
+#[derive(Component)]
+struct PreviewRig {
+    handle: Handle<Gltf>,
+    kind: AvatarKind,
+}
 #[derive(Component)]
 pub(super) struct Viewport;
 #[derive(Component)]
@@ -31,7 +36,7 @@ pub(crate) struct PreviewPart;
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(PostStartup, setup)
-        .add_systems(Update, (display, bow_preview));
+        .add_systems(Update, (sync_preview_rig, display, bow_preview).chain());
 }
 
 pub(super) fn target() -> Image {
@@ -42,6 +47,7 @@ fn setup(
     mut cmd: Commands,
     library: Res<Library>,
     assets: Res<AssetServer>,
+    progress: Single<&Progress, With<LocalPlayer>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -92,19 +98,60 @@ fn setup(
         MeshMaterial3d(matte.clone()),
         Transform::from_xyz(0., 0.95, -2.8),
     ));
+    let root = cmd
+        .spawn((DisplayModel, Visibility::Hidden, Transform::default()))
+        .with_child((
+            Plinth,
+            STAGE,
+            Mesh3d(meshes.add(plinth())),
+            MeshMaterial3d(matte),
+        ))
+        .id();
+    let kind = AvatarKind::for_school(progress.school);
+    let model = kind.model();
     cmd.spawn((
-        DisplayModel(assets.load(MODEL)),
-        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
-        Visibility::Hidden,
+        PreviewRig {
+            handle: assets.load(model),
+            kind,
+        },
+        ChildOf(root),
         Transform::default(),
+        Visibility::Inherited,
+        WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(model))),
     ))
-    .observe(bind)
-    .with_child((
-        Plinth,
-        STAGE,
-        Mesh3d(meshes.add(plinth())),
-        MeshMaterial3d(matte),
-    ));
+    .observe(bind);
+}
+
+fn sync_preview_rig(
+    mut cmd: Commands,
+    assets: Res<AssetServer>,
+    progress: Single<&Progress, With<LocalPlayer>>,
+    root: Single<Entity, With<DisplayModel>>,
+    rigs: Query<(Entity, &PreviewRig)>,
+) {
+    let desired = AvatarKind::for_school(progress.school);
+    let mut matches = false;
+    for (id, rig) in &rigs {
+        if rig.kind == desired && !matches {
+            matches = true;
+        } else {
+            cmd.entity(id).despawn();
+        }
+    }
+    if !matches {
+        let model = desired.model();
+        cmd.spawn((
+            PreviewRig {
+                handle: assets.load(model),
+                kind: desired,
+            },
+            ChildOf(*root),
+            Transform::default(),
+            Visibility::Inherited,
+            WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(model))),
+        ))
+        .observe(bind);
+    }
 }
 
 // A shallow pool of turquoise light behind the silhouette. Vertex colour
@@ -146,16 +193,30 @@ fn bind(
     event: On<WorldInstanceReady>,
     mut cmd: Commands,
     children: Query<&Children>,
-    roots: Query<&DisplayModel>,
+    roots: Query<&PreviewRig>,
     (gltfs, mut graphs): (Res<Assets<Gltf>>, ResMut<Assets<AnimationGraph>>),
     players: Query<(), With<AnimationPlayer>>,
     names: Query<&Name>,
 ) {
-    let model = gltfs.get(&roots.get(event.entity).unwrap().0).unwrap();
+    let Ok(rig) = roots.get(event.entity) else {
+        return;
+    };
+    let Some(model) = gltfs.get(&rig.handle) else {
+        return;
+    };
     for part in children.iter_descendants(event.entity) {
         cmd.entity(part).insert((PreviewPart, STAGE));
         if let Ok(name) = names.get(part) {
-            crate::outfit::bind_preview(&mut cmd, part, name.as_str(), &STAGE);
+            let label = name.as_str();
+            match rig.kind {
+                AvatarKind::Kestrel => crate::outfit::bind_preview(&mut cmd, part, label, &STAGE),
+                AvatarKind::Raincaller => {
+                    crate::outfit::bind_umbrella_preview(&mut cmd, part, label, &STAGE);
+                    if label == "HandR_seal" {
+                        cmd.entity(part).insert(Visibility::Hidden);
+                    }
+                }
+            }
         }
         if players.contains(part) {
             let (graph, clip) = AnimationGraph::from_clip(model.named_animations["Idle"].clone());
@@ -200,16 +261,25 @@ fn display(
     if !active {
         return;
     }
-    // Frame the entire resting blade, including the longest level-200 tip.
-    // Rotate about the hero's feet, with a small framing offset toward the sword.
+    // Frame the entire resting weapon, including the longest level-200 tip.
+    // Rotate about the hero's feet, with a small framing offset toward the weapon.
     let look = f32::from(progress.look()) / 40.;
     let rotation = Quat::from_rotation_y(START_ANGLE + spin.radians);
     root.set_if_neq(Transform::from_rotation(rotation));
-    let center = rotation * Vec3::X * (0.15 + look * 0.17) + Vec3::Y * (1.23 + 0.26 * look);
+    let (center, height) = if progress.school == School::Umbrella {
+        (
+            rotation * Vec3::X * 0.08 + Vec3::Y * 1.12,
+            2.72 + 0.14 * look,
+        )
+    } else {
+        (
+            rotation * Vec3::X * (0.15 + look * 0.17) + Vec3::Y * (1.23 + 0.26 * look),
+            2.94 + 0.62 * look,
+        )
+    };
     let camera_pose =
         Transform::from_translation(center + vec3(0., 1.6, 10.)).looking_at(center, Vec3::Y);
     eye.set_if_neq(camera_pose);
-    let height = 2.94 + 0.62 * look;
     if let Projection::Orthographic(lens) = projection.as_ref()
         && lens.scale != height
         && let Projection::Orthographic(lens) = &mut *projection
@@ -231,10 +301,10 @@ fn bow_preview(
     parts: Query<(Has<Plinth>, Has<BowPreview>, Has<HiddenForBow>)>,
     mut assets: ResMut<Assets<Mesh>>,
     mut paints: ResMut<Assets<StandardMaterial>>,
-    mut cache: Local<Option<(u16, u8, bool, crate::character::School)>>,
+    mut cache: Local<Option<(u16, u8, bool, School)>>,
 ) {
     let (p, bag) = *local;
-    let bow = p.school != crate::character::School::Swordsman;
+    let bow = p.school == School::Archer;
     let tassel = bag.unlocked.contains(&crate::inventory::Product::Tassel);
     let key = (p.look(), p.glow(), tassel, p.school);
     let (id, children) = *root;

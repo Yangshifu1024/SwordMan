@@ -4,6 +4,8 @@ mod gear;
 mod light;
 #[cfg(test)]
 mod tests;
+pub(crate) mod umbrella;
+pub(crate) mod umbrella_light;
 
 use crate::{
     character::LocalPlayer,
@@ -197,7 +199,13 @@ struct Worn {
 }
 
 pub fn install(app: &mut App) {
-    app.add_systems(Update, (equip, drift).chain());
+    app.add_systems(
+        Update,
+        (
+            (equip, drift).chain(),
+            (equip_umbrella, drift_umbrella).chain(),
+        ),
+    );
 }
 
 type EquipmentSlot<'a> = (
@@ -452,4 +460,249 @@ fn trophy(slot: Slot, h: crate::endgame::Honor) -> Option<Mesh> {
         _ => return None,
     }
     Some(m.finish())
+}
+
+#[allow(clippy::enum_variant_names)]
+#[derive(Component, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum UmbrellaSlot {
+    UHead,
+    UChest,
+    USleeve(i8),
+    UWaist,
+    UCoat,
+    UShaft,
+    UCanopy,
+    UTassel,
+    UAura,
+}
+
+pub fn bind_umbrella(cmd: &mut Commands, entity: Entity, name: &str) {
+    bind_umbrella_slot(cmd, entity, name, None);
+}
+
+pub(crate) fn bind_umbrella_preview(
+    cmd: &mut Commands,
+    entity: Entity,
+    name: &str,
+    layer: &RenderLayers,
+) {
+    bind_umbrella_slot(cmd, entity, name, Some(layer));
+}
+
+fn bind_umbrella_slot(
+    cmd: &mut Commands,
+    entity: Entity,
+    name: &str,
+    layer: Option<&RenderLayers>,
+) {
+    use UmbrellaSlot::*;
+    let slot = match name {
+        "Head" => UHead,
+        "Chest" => UChest,
+        "WristL" => USleeve(-1),
+        "WristR" => USleeve(1),
+        "Pelvis" => UWaist,
+        "CoatBack" => UCoat,
+        "CanopyOpen" => UCanopy,
+        "UmbrellaTassel" => UTassel,
+        "Umbrella" => {
+            let mut aura = cmd.spawn((
+                UAura,
+                ChildOf(entity),
+                Transform::default(),
+                Visibility::Inherited,
+            ));
+            if let Some(layer) = layer {
+                aura.insert(layer.clone());
+            }
+            UShaft
+        }
+        _ => return,
+    };
+    cmd.entity(entity).insert(slot);
+}
+
+#[derive(Default)]
+struct UmbrellaWardrobe {
+    pieces: HashMap<(UmbrellaSlot, u16, bool), Vec<Piece>>,
+    enamel: Option<Handle<StandardMaterial>>,
+    trophies: HashMap<(UmbrellaSlot, crate::endgame::Honor), Option<Handle<Mesh>>>,
+    trophy_surface: Option<Handle<StandardMaterial>>,
+}
+
+impl UmbrellaWardrobe {
+    fn parts(
+        &mut self,
+        slot: UmbrellaSlot,
+        step: u16,
+        tassel: bool,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> &[Piece] {
+        let Self { pieces, enamel, .. } = self;
+        pieces.entry((slot, step, tassel)).or_insert_with(|| {
+            let mut out = Vec::new();
+            if slot == UmbrellaSlot::UAura && step > 0 {
+                let glow = step as u8;
+                let mat = materials.add(StandardMaterial {
+                    base_color: Color::srgba(1., 1., 1., 0.46 + 0.022 * f32::from(glow)),
+                    unlit: true,
+                    cull_mode: None,
+                    alpha_mode: AlphaMode::Add,
+                    ..default()
+                });
+                for (i, mesh) in umbrella_light::light(glow).into_iter().enumerate() {
+                    if mesh.count_vertices() != 0 {
+                        out.push(Piece {
+                            mesh: meshes.add(mesh),
+                            material: mat.clone(),
+                            drift: (i == 1).then_some(glow),
+                        });
+                    }
+                }
+            } else if slot != UmbrellaSlot::UAura && (step > 0 || tassel) {
+                let mesh = umbrella::gear(slot, step, tassel);
+                if mesh.count_vertices() > 0 {
+                    let mat = enamel.get_or_insert_with(|| {
+                        materials.add(StandardMaterial {
+                            perceptual_roughness: 0.48,
+                            metallic: 0.16,
+                            cull_mode: None,
+                            ..default()
+                        })
+                    });
+                    out.push(Piece {
+                        mesh: meshes.add(mesh),
+                        material: mat.clone(),
+                        drift: None,
+                    });
+                }
+            }
+            out
+        })
+    }
+}
+
+#[derive(Component)]
+struct UmbrellaWorn {
+    peer: Option<Entity>,
+    honor: Option<crate::endgame::Honor>,
+    step: u16,
+    tassel: bool,
+    extras: Vec<Entity>,
+}
+
+#[derive(Component)]
+struct UmbrellaDrift(u8);
+
+type UmbrellaEquipmentSlot<'a> = (
+    Entity,
+    &'a UmbrellaSlot,
+    Option<&'a UmbrellaWorn>,
+    Option<&'a RenderLayers>,
+);
+
+fn equip_umbrella(
+    mut cmd: Commands,
+    player: Single<(&Progress, &Bag), With<LocalPlayer>>,
+    mut slots: Query<UmbrellaEquipmentSlot>,
+    (session, net): (
+        Option<Res<crate::save::Session>>,
+        Option<Res<crate::multiplayer::Network>>,
+    ),
+    (parents, peers): (Query<&ChildOf>, Query<&crate::multiplayer::Other>),
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    mut wardrobe: Local<UmbrellaWardrobe>,
+) {
+    let (local, bag) = player.into_inner();
+    let honor = session
+        .as_ref()
+        .and_then(|s| s.ledger().ornament)
+        .or_else(|| net.as_ref()?.ledger.ornament);
+    for (id, &slot, old, layer) in &mut slots {
+        let owner = match old {
+            Some(worn) => worn.peer,
+            None if !peers.is_empty() => parents
+                .iter_ancestors(id)
+                .find(|&root| peers.contains(root)),
+            None => None,
+        };
+        let peer = owner.and_then(|p| peers.get(p).ok());
+        let (progress, tassel, honor) = match peer {
+            Some(other) => (&other.progress, other.tassel, other.ornament),
+            None => (local, bag.unlocked.contains(&Product::Tassel), honor),
+        };
+        let step = if slot == UmbrellaSlot::UAura {
+            u16::from(progress.glow())
+        } else {
+            progress.look()
+        };
+        let tassel =
+            slot == UmbrellaSlot::UTassel && honor != Some(crate::endgame::Honor::Ink) && tassel;
+        if old.is_some_and(|o| (o.step, o.tassel, o.honor) == (step, tassel, honor)) {
+            continue;
+        }
+        if let Some(old) = old {
+            for &child in &old.extras {
+                cmd.entity(child).despawn();
+            }
+        }
+        let parts = wardrobe.parts(slot, step, tassel, &mut meshes, &mut materials);
+        let mut extras = Vec::with_capacity(parts.len() + 1);
+        for part in parts {
+            let mut entity = cmd.spawn((
+                ChildOf(id),
+                Mesh3d(part.mesh.clone()),
+                MeshMaterial3d(part.material.clone()),
+            ));
+            if slot == UmbrellaSlot::UAura {
+                entity.insert(NotShadowCaster);
+            }
+            if let Some(glow) = part.drift {
+                entity.insert(UmbrellaDrift(glow));
+            }
+            if let Some(layer) = layer {
+                entity.insert(layer.clone());
+            }
+            extras.push(entity.id());
+        }
+        if let Some(h) = honor
+            && let Some(mesh) = wardrobe
+                .trophies
+                .entry((slot, h))
+                .or_insert_with(|| umbrella::trophy(slot, h).map(|m| meshes.add(m)))
+                .clone()
+        {
+            let material = wardrobe
+                .trophy_surface
+                .get_or_insert_with(|| {
+                    materials.add(StandardMaterial {
+                        perceptual_roughness: 0.42,
+                        cull_mode: None,
+                        ..default()
+                    })
+                })
+                .clone();
+            let mut part = cmd.spawn((ChildOf(id), Mesh3d(mesh), MeshMaterial3d(material)));
+            if let Some(layer) = layer {
+                part.insert(layer.clone());
+            }
+            extras.push(part.id());
+        }
+        cmd.entity(id).insert(UmbrellaWorn {
+            peer: owner,
+            honor,
+            step,
+            tassel,
+            extras,
+        });
+    }
+}
+
+fn drift_umbrella(time: Res<Time>, mut lights: Query<(&UmbrellaDrift, &mut Transform)>) {
+    for (&UmbrellaDrift(glow), mut tr) in &mut lights {
+        let a = time.elapsed_secs() * (1.8 + f32::from(glow) * 0.14);
+        tr.translation.y = a.sin() * 0.032;
+        tr.rotation = Quat::from_rotation_y(a * 0.9);
+    }
 }

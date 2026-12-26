@@ -2,13 +2,6 @@ use super::*;
 
 #[test]
 fn archer_mesh_grid_is_finite_and_all_liveries_are_distinct() {
-    grid(School::Archer);
-}
-#[test]
-fn umbrella_mesh_grid() {
-    grid(School::Umbrella);
-}
-fn grid(school: School) {
     use bevy::mesh::VertexAttributeValues;
     use std::collections::HashSet;
     assert_eq!(ARMOR.into_iter().collect::<HashSet<_>>().len(), 41);
@@ -17,7 +10,7 @@ fn grid(school: School) {
     for l in 0..=40 {
         for g in 0..=20 {
             let p = Progress {
-                school,
+                school: School::Archer,
                 level: (l * 5).max(1),
                 enhancement: g * 5,
                 ..default()
@@ -51,42 +44,24 @@ fn grid(school: School) {
 }
 
 #[test]
-fn body_pose_key_and_display_effects_and_fingerprint() {
+fn parasol_flight_builds_lit_and_additive_meshes_and_tracks_display_pos() {
     use bevy::mesh::VertexAttributeValues;
 
-    let p = Progress {
-        school: School::Umbrella,
-        level: 1,
-        enhancement: 0,
-        ..default()
-    };
-    let make_hero = |action_age: u8, flight: bool, tick: u64, stride: f32| {
+    let make_flight = |age: u8, pos: Vec3| {
         let mut h = Hero::default();
-        h.combat.tick = tick;
-        h.stride = stride;
         let rain: crate::rain::Rain = serde_json::from_value(serde_json::json!({
-            "action": (!flight).then_some(serde_json::json!({
-                "slot": 0,
-                "age": action_age,
-                "duration": 13,
-                "index": 0,
-                "air": false,
-                "dir": [1.0, 0.0],
-                "distance": 0.0,
-                "reach": 2.6,
-                "tier": 0
-            })),
-            "flight": flight.then_some(serde_json::json!({
+            "action": null,
+            "flight": {
                 "start": 10,
-                "pos": [4.0, 0.9, 0.0],
-                "age": 96,
+                "pos": [pos.x, pos.y, pos.z],
+                "age": age,
                 "extended": false,
                 "radius": 2.6,
-                "target": [4.0, 0.9, 0.0],
+                "target": [pos.x, pos.y, pos.z],
                 "tier": 0,
                 "air": false
-            })),
-            "guard": 20,
+            },
+            "guard": 0,
             "recast": 0,
             "haste": 0,
             "held": false,
@@ -98,22 +73,107 @@ fn body_pose_key_and_display_effects_and_fingerprint() {
         h.combat.rain = Some(Box::new(rain));
         h
     };
+    let h = make_flight(40, vec3(4., 0.9, 0.));
+    let h_shifted = make_flight(40, vec3(9., 0.9, 0.));
+    let mut body_buf = Stonework::default();
+    let mut glow_buf = Stonework::default();
+    for level in [1, 50, 100, 150, 200] {
+        for enhancement in [0, 50, 100] {
+            for tassel in [false, true] {
+                let p = Progress {
+                    school: School::Umbrella,
+                    level,
+                    enhancement,
+                    ..default()
+                };
+                body_buf.clear();
+                glow_buf.clear();
+                assert!(parasol::flight(
+                    &mut body_buf,
+                    &mut glow_buf,
+                    &h,
+                    Vec3::ZERO,
+                    &p,
+                    tassel,
+                    true,
+                ));
+                let mesh = body_buf.to_mesh();
+                let Some(VertexAttributeValues::Float32x3(pos)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                else {
+                    panic!()
+                };
+                assert!(!pos.is_empty());
+                assert!(pos.iter().flatten().all(|v| v.is_finite()));
+                let glow_mesh = glow_buf.to_mesh();
+                assert_eq!(glow_mesh.count_vertices() > 0, enhancement > 0);
+            }
+        }
+    }
+    let p = Progress {
+        school: School::Umbrella,
+        level: 100,
+        enhancement: 50,
+        ..default()
+    };
+    body_buf.clear();
+    glow_buf.clear();
+    assert!(parasol::flight(
+        &mut body_buf,
+        &mut glow_buf,
+        &h,
+        Vec3::ZERO,
+        &p,
+        true,
+        true,
+    ));
+    let fp_origin = body_buf.fingerprint();
+    let mean_x = |s: &Stonework| {
+        let m = s.to_mesh();
+        let Some(VertexAttributeValues::Float32x3(pos)) = m.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!()
+        };
+        pos.iter().map(|v| v[0]).sum::<f32>() / pos.len() as f32
+    };
+    let x0 = mean_x(&body_buf);
+    body_buf.clear();
+    glow_buf.clear();
+    assert!(parasol::flight(
+        &mut body_buf,
+        &mut glow_buf,
+        &h_shifted,
+        Vec3::X * 5.,
+        &p,
+        true,
+        true,
+    ));
+    assert_ne!(body_buf.fingerprint(), fp_origin);
+    assert!((mean_x(&body_buf) - x0 - 5.).abs() < 0.01);
 
-    // 插值后的 action.age 跨越整数帧时，BodyPoseKey 必须变化。
-    let mut h = make_hero(2, false, 100, 0.);
-    let k0 = pose(&h, &p, false);
-    let mut c = h.display_combat();
-    c.rain.as_mut().unwrap().action.as_mut().unwrap().age = 3.2;
-    h.show_autoplay(Vec3::ZERO, 0., 0., false, c);
-    let k1 = pose(&h, &p, false);
-    assert_ne!(k0, k1);
+    // Clear and rebuild matches exact fingerprint
+    body_buf.clear();
+    glow_buf.clear();
+    assert!(parasol::flight(
+        &mut body_buf,
+        &mut glow_buf,
+        &h,
+        Vec3::ZERO,
+        &p,
+        true,
+        true,
+    ));
+    assert_eq!(body_buf.fingerprint(), fp_origin);
+}
 
-    // 静止掷伞期间，仅 combat.tick 推进不应触发角色本体网格重建。
-    let away_a = make_hero(0, true, 120, 0.);
-    let away_b = make_hero(0, true, 125, 0.);
-    assert_eq!(pose(&away_a, &p, false), pose(&away_b, &p, false));
-
-    // 跑动步幅按 1/12 米量化，细微变化不重建，大变化触发重建。
+#[test]
+fn archer_body_pose_key_quantizes_stride() {
+    let p = Progress {
+        school: School::Archer,
+        level: 50,
+        enhancement: 25,
+        ..default()
+    };
     let mut run_a = Hero::default();
     run_a.lift_to(0.);
     run_a.stride = 1.00;
@@ -124,49 +184,4 @@ fn body_pose_key_and_display_effects_and_fingerprint() {
     run_c.stride = 1.12;
     assert_eq!(pose(&run_a, &p, false), pose(&run_b, &p, false));
     assert_ne!(pose(&run_a, &p, false), pose(&run_c, &p, false));
-
-    // parasol::effects 必须使用传入的显示脚底而非 h.feet(1.)。
-    let eff_hero = make_hero(4, false, 100, 0.);
-    let mut s_origin = Stonework::default();
-    assert!(parasol::effects(
-        &mut s_origin,
-        &eff_hero,
-        Vec3::ZERO,
-        &p,
-        false,
-        true
-    ));
-    let mut s_shifted = Stonework::default();
-    assert!(parasol::effects(
-        &mut s_shifted,
-        &eff_hero,
-        Vec3::X * 5.,
-        &p,
-        false,
-        true
-    ));
-    let mean_x = |s: &Stonework| {
-        let mesh = s.to_mesh();
-        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            panic!()
-        };
-        pos.iter().map(|v| v[0]).sum::<f32>() / pos.len() as f32
-    };
-    assert!((mean_x(&s_shifted) - mean_x(&s_origin) - 5.).abs() < 0.01);
-
-    // Stonework::fingerprint 对内容敏感，clear 后重建指纹一致。
-    let h_origin = s_origin.fingerprint();
-    let h_shifted = s_shifted.fingerprint();
-    assert_ne!(h_origin, h_shifted);
-    s_shifted.clear();
-    assert!(parasol::effects(
-        &mut s_shifted,
-        &eff_hero,
-        Vec3::ZERO,
-        &p,
-        false,
-        true
-    ));
-    assert_eq!(s_shifted.fingerprint(), h_origin);
 }

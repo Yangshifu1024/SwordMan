@@ -1,5 +1,6 @@
 //! One transparent batch for reach cues, enemy warnings and combat effects.
 //! Every sword trail sample comes from the animated two-handed grip.
+mod rain;
 mod sword;
 
 use crate::{
@@ -341,10 +342,14 @@ fn draw(
     >,
     prefs: Res<crate::settings::Settings>,
     (arenas, network): (Res<Arenas>, Option<Res<crate::multiplayer::Network>>),
-    time: Res<Time<Fixed>>,
+    (time, others): (Res<Time<Fixed>>, Query<&crate::multiplayer::Other>),
     grips: Query<&GlobalTransform, With<Grip>>,
     batch: Single<(&Mesh3d, &mut Visibility, &mut Trail)>,
-    (mut meshes, mut brush): (ResMut<Assets<Mesh>>, Local<Paint>),
+    (mut meshes, mut brush, mut rain_trails): (
+        ResMut<Assets<Mesh>>,
+        Local<Paint>,
+        Local<rain::RainTrails>,
+    ),
 ) {
     let (mesh, mut vis, mut trail) = batch.into_inner();
     let (hero, visit, journal, progress) = player.into_inner();
@@ -547,6 +552,21 @@ fn draw(
         grips.iter().next(),
         progress,
     );
+    rain_trails.begin_frame();
+    brush.rain(None, hero, feet, progress, &mut rain_trails);
+    for other in &others {
+        let other_feet = other.hero.display_feet(1.);
+        if other_feet.distance_squared(feet) < 28. * 28. {
+            brush.rain(
+                Some(other.id),
+                &other.hero,
+                other_feet,
+                &other.progress,
+                &mut rain_trails,
+            );
+        }
+    }
+    rain_trails.end_frame();
     if c.invulnerable > 0 {
         let p = feet + Vec3::Y * 0.05;
         if c.invulnerable > 36 {

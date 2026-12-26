@@ -98,3 +98,138 @@ fn indexed_batch_tracks_order_only_changes_growth_and_clear() {
     assert_eq!(mesh.count_vertices(), 3);
     assert_eq!(mesh.indices(), Some(&Indices::U32(vec![0, 1, 2])));
 }
+
+#[test]
+fn rain_vfx_draws_finite_geometry_for_all_states_and_tracks_display_feet() {
+    let make = |action: Option<(u8, u8, f32)>,
+                flight: Option<(f32, bool, Vec3)>,
+                mist: bool,
+                guard: u8,
+                glide: bool| {
+        let mut h = Hero::default();
+        let rain: crate::rain::Rain = serde_json::from_value(serde_json::json!({
+            "action": action.map(|(slot, index, age)| serde_json::json!({
+                "slot": slot,
+                "age": age.floor() as u8,
+                "duration": match (slot, index) { (0, 2) => 18, (1, _) => 24, (2, _) => 22, _ => 13 },
+                "index": index,
+                "air": glide,
+                "dir": [1.0, 0.0],
+                "distance": 0.0,
+                "reach": 2.6,
+                "tier": 0
+            })),
+            "flight": flight.map(|(age, ext, pos)| serde_json::json!({
+                "start": 10,
+                "pos": [pos.x, pos.y, pos.z],
+                "age": age.floor() as u8,
+                "extended": ext,
+                "radius": 2.6,
+                "target": [pos.x, pos.y, pos.z],
+                "tier": 0,
+                "air": false
+            })),
+            "guard": guard,
+            "recast": 0,
+            "haste": 0,
+            "held": false,
+            "request": null,
+            "air_hits": 0,
+            "mist": mist.then(|| serde_json::json!([[2.0, 0.85, 0.0], 18]))
+        }))
+        .unwrap();
+        h.combat.rain = Some(Box::new(rain));
+        let mut c = h.display_combat();
+        if let Some((_, _, age)) = action {
+            c.rain.as_mut().unwrap().action.as_mut().unwrap().age = age;
+        }
+        if let Some((age, _, _)) = flight {
+            c.rain.as_mut().unwrap().flight.as_mut().unwrap().age = age;
+        }
+        if glide {
+            c.rain.as_mut().unwrap().glide = true;
+        }
+        h.show_autoplay(Vec3::ZERO, 0., 0., false, c);
+        h
+    };
+    let progress = crate::progression::Progress {
+        school: crate::character::School::Umbrella,
+        level: 180,
+        enhancement: 100,
+        ..default()
+    };
+    let cases = [
+        make(Some((0, 0, 5.5)), None, false, 0, false),
+        make(Some((0, 1, 7.2)), None, false, 0, false),
+        make(Some((0, 2, 11.4)), None, false, 0, false),
+        make(
+            Some((0, 2, 11.4)),
+            Some((40., false, vec3(4., 0.9, 0.))),
+            false,
+            0,
+            false,
+        ),
+        make(None, Some((14., false, vec3(2., 0.9, 0.))), false, 0, false),
+        make(
+            None,
+            Some((45., false, vec3(4.5, 0.9, 0.))),
+            true,
+            60,
+            false,
+        ),
+        make(Some((2, 0, 8.0)), None, false, 0, true),
+    ];
+    for hero in &cases {
+        let mut paint = Paint {
+            up: Vec3::Y,
+            detail: true,
+            ..default()
+        };
+        let mut trails = rain::RainTrails::default();
+        trails.begin_frame();
+        paint.rain(None, hero, Vec3::ZERO, &progress, &mut trails);
+        trails.end_frame();
+        assert!(!paint.positions.is_empty());
+        assert!(paint.positions.iter().all(|p| p.is_finite()));
+        assert!(paint.colors.iter().flatten().all(|c| c.is_finite()));
+    }
+    // Multi-sample curved return trail and display_feet tracking
+    let mut trails = rain::RainTrails::default();
+    let mut shifted_last = Paint {
+        up: Vec3::Y,
+        detail: true,
+        ..default()
+    };
+    let mut origin_last = Paint {
+        up: Vec3::Y,
+        detail: true,
+        ..default()
+    };
+    for (i, pos) in [
+        vec3(4.0, 0.9, 0.0),
+        vec3(3.2, 1.1, 0.4),
+        vec3(2.1, 1.0, 0.2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let h = make(
+            None,
+            Some((95. + i as f32 * 2., false, pos)),
+            false,
+            0,
+            false,
+        );
+        origin_last.clear();
+        trails.begin_frame();
+        origin_last.rain(None, &h, Vec3::ZERO, &progress, &mut trails);
+        trails.end_frame();
+    }
+    let h_action = make(Some((0, 0, 5.0)), None, false, 0, false);
+    origin_last.clear();
+    origin_last.rain(None, &h_action, Vec3::ZERO, &progress, &mut trails);
+    shifted_last.rain(None, &h_action, Vec3::X * 5., &progress, &mut trails);
+    let mean_x =
+        |p: &Paint| p.positions.iter().map(|v| v.x).sum::<f32>() / p.positions.len() as f32;
+    assert!((mean_x(&shifted_last) - mean_x(&origin_last) - 5.).abs() < 0.01);
+}
