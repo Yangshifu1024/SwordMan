@@ -8,7 +8,7 @@
 
 联网时，鼠标悬停在左上角可查看延迟和网络抖动。按 Enter 聊天，右键玩家名牌邀请组队，点击右下角图标打开好友、公会、首领、交易和托管面板。
 
-> 开发分支试用　[弓手逐月与满级演武](docs/archer-report.md) · [战斗界面、动作条和聊天操作](docs/ui-upgrade.md)。以上功能需使用本分支构建的客户端。
+> 开发分支试用　[弓手逐月与满级演武](docs/classes/archer/report.md) · [战斗界面、动作条和聊天操作](docs/design/ui-upgrade.md)。以上功能需使用本分支构建的客户端。
 
 ![天阙城迎云驿，剑客与驿正苏澄](docs/world/m17/sky-town.png)
 
