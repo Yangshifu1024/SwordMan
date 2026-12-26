@@ -30,7 +30,7 @@
 
 - 36 个首帧有 15 个超时，最长 26.204 ms。36 个第二帧有 5 个超时，最长 20.780 ms。其余 13,513 帧最长 14.597 ms，包含 36 次转阶段。单看整段 P95 会遗漏这组尖峰。
 - 第二帧的主线程耗时最大 4.310 ms。36 对首帧和第二帧的 `render_seq` 全部相同，[采样器](../../apps/client/src/demon/leader_trace.rs)读的是最近完成的异步快照。即使管线计数没有变化，也不能把剩余等待直接认定为 GPU 绘制、资源上传或显示合成。
-- [同机交替实战](../world/p7/pair.csv)的新版 246 只档，三轮应用 P95 中位 12.448 ms、上屏 P95 中位 13.889 ms，逐轮 420 次对敌命中和 2 次受击。重读同批 `pair/candidate-246-*/frames.csv`，排除预热后模拟耗时 P95 中位 0.958 ms，主线程 P95 中位 2.796 ms。该测法验证了场地的 246 个常规站位，无法推断性能上限。空场上屏在[两批回放](../world/field-report.md#performance)中共通过 5/6 轮，需单独跟踪。
+- [同机交替实战](https://github.com/Yangshifu1024/SwordMan/blob/57ceda0d70e5a3e756547fa4681cbd760d02fd92/docs/world/p7/pair.csv)的新版 246 只档，三轮应用 P95 中位 12.448 ms、上屏 P95 中位 13.889 ms，逐轮 420 次对敌命中和 2 次受击。重读同批 `pair/candidate-246-*/frames.csv`，排除预热后模拟耗时 P95 中位 0.958 ms，主线程 P95 中位 2.796 ms。该测法验证了场地的 246 个常规站位，无法推断性能上限。空场上屏在[两批回放](https://github.com/Yangshifu1024/SwordMan/blob/57ceda0d70e5a3e756547fa4681cbd760d02fd92/docs/world/field-report.md#performance)中共通过 5/6 轮，需单独跟踪。
 
 ## 本次改动
 
@@ -76,7 +76,7 @@ Linux x86-64，AMD EPYC 9V74，Rust 1.100.1，锁定依赖。A 为仅补入计�
 
 ## 具体实施顺序
 
-以下预算是建议的首轮验收标准，项目已有的[容量门槛](capacity.md)继续独立执行。
+以下预算是建议的首轮验收标准，项目已有的[容量门槛](README.md#client)继续独立执行。
 
 | 顺序与预估人日 | 工作项 | 复测与决策 |
 | --- | --- | --- |
