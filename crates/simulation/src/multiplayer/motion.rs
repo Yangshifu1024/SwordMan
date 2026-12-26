@@ -3,6 +3,9 @@ use super::*;
 use crate::enemy::MobId;
 use std::collections::{HashMap, VecDeque};
 
+const MAX_GAP: u64 = 24;
+const MAX_SAMPLES: usize = 16;
+
 #[derive(Clone, Copy)]
 struct Sample {
     tick: u64,
@@ -10,79 +13,162 @@ struct Sample {
     face: Vec2,
     stride: f32,
 }
+
+#[derive(Default)]
+struct Path {
+    samples: VecDeque<Sample>,
+    displayed: Option<(Sample, bool)>,
+}
+
+impl Path {
+    fn push(&mut self, sample: Sample, snap_distance: f32) {
+        if self.samples.back().is_some_and(|last| {
+            last.pos.distance_squared(sample.pos) > snap_distance * snap_distance
+        }) {
+            self.samples.clear();
+        }
+        if self.samples.len() == MAX_SAMPLES {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
+        self.displayed = Some((sample, false));
+    }
+
+    fn sample(&self, time: f64) -> Option<(Sample, bool)> {
+        let first = *self.samples.front()?;
+        if self.samples.len() == 1 || time <= first.tick as f64 {
+            return Some((first, false));
+        }
+        let i = self
+            .samples
+            .partition_point(|s| (s.tick as f64) < time)
+            .min(self.samples.len() - 1);
+        let (a, b) = (self.samples[i - 1], self.samples[i]);
+        let t = ((time - a.tick as f64) / (b.tick - a.tick) as f64).min(1.) as f32;
+        let moving = (b.stride - a.stride).abs() > 0.001;
+        // Subtract first so stationary actors on distant maps stay bit-stable.
+        Some((
+            Sample {
+                tick: b.tick,
+                pos: a.pos + (b.pos - a.pos) * t,
+                face: a.face.lerp(b.face, t).normalize_or(b.face),
+                stride: a.stride + (b.stride - a.stride) * t,
+            },
+            moving,
+        ))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Tracks {
     clock: PeerClock,
     time: f64,
+    latest: u64,
     age: f32,
-    paths: HashMap<MobId, VecDeque<Sample>>,
+    local: Path,
+    paths: HashMap<MobId, Path>,
 }
 impl Tracks {
     pub(super) fn push(&mut self, mobs: &[Demon], tick: u64, now: f64, continuous: bool) {
-        if !continuous || (self.clock.est_tick - tick as f64).abs() > 30. {
+        if !continuous
+            || tick.saturating_sub(self.latest) > MAX_GAP
+            || (self.clock.est_tick - tick as f64).abs() > 30.
+        {
             *self = Self::default();
         }
         self.clock.observe(tick, now, true, continuous);
+        if self.latest == 0 {
+            self.time = self.clock.render_tick();
+        }
+        self.latest = tick;
         self.age = 0.;
         for m in mobs {
-            let path = self.paths.entry(m.id()).or_default();
-            if m.hp <= 0
-                || path.back().is_some_and(|s| {
-                    tick.saturating_sub(s.tick) > 24 || s.pos.distance_squared(m.pos) > 4.
-                })
-            {
-                path.clear();
+            if m.hp <= 0 {
+                continue;
             }
-            if path.len() == 16 {
-                path.pop_front();
-            }
-            path.push_back(Sample {
-                tick,
-                pos: m.pos,
-                face: m.face,
-                stride: m.stride,
-            });
+            self.paths.entry(m.id()).or_default().push(
+                Sample {
+                    tick,
+                    pos: m.pos,
+                    face: m.face,
+                    stride: m.stride,
+                },
+                2.,
+            );
         }
         self.paths
-            .retain(|_, path| path.back().is_some_and(|s| s.tick == tick));
+            .retain(|_, path| path.samples.back().is_some_and(|s| s.tick == tick));
+    }
+    pub(super) fn begin_local(&mut self, hero: &Hero) {
+        if self.local.samples.is_empty() && self.latest != 0 {
+            // Seed a manual-to-auto handoff from the last displayed pose.
+            self.local.push(
+                Sample {
+                    tick: self.latest,
+                    pos: hero.display_feet(1.),
+                    face: Vec2::from_angle(hero.display_yaw()),
+                    stride: hero.stride_at(1.),
+                },
+                crate::movement::SNAP_DISTANCE,
+            );
+        }
+    }
+    pub(super) fn push_local(&mut self, hero: &Hero) {
+        self.local.push(
+            Sample {
+                tick: self.latest,
+                pos: hero.feet(1.),
+                face: Vec2::from_angle(hero.yaw),
+                stride: hero.stride,
+            },
+            crate::movement::SNAP_DISTANCE,
+        );
+    }
+    pub(super) fn clear_local(&mut self) {
+        self.local.samples.clear();
+        self.local.displayed = None;
+    }
+    pub(super) fn show_local(&self, hero: &mut Hero) {
+        if let Some((pose, moving)) = self.local.displayed {
+            hero.show_autoplay(pose.pos, pose.face.to_angle(), pose.stride, moving);
+        }
     }
     pub(super) fn advance(&mut self, dt: f32) {
         self.clock.advance(dt);
-        self.time = self.time.max(self.clock.render_tick());
+        // Slew toward the adaptive delay. Never rewind, jump forward on a
+        // burst, or predict through an unseen stop at the end of a gap.
+        let step = f64::from(dt) * f64::from(game_core::TICK_HZ);
+        let delta = (self.clock.render_tick() - self.time).clamp(0.85 * step, 1.15 * step);
+        self.time = (self.time + delta).min(self.latest as f64);
+        // Models, shadows, health bars and damage numbers share a single
+        // sample per actor per frame, including the distance used for culling.
+        self.local.displayed = self.local.sample(self.time);
+        for path in self.paths.values_mut() {
+            path.displayed = path.sample(self.time);
+        }
         self.age = (self.age + dt * game_core::TICK_HZ as f32).min(3.);
     }
-    // For a short gap, continue at most three ticks, then hold.
+    pub(crate) fn position(&self, m: &Demon) -> Vec3 {
+        self.paths
+            .get(&m.id())
+            .and_then(|p| p.displayed)
+            .map_or(m.pos, |(s, _)| s.pos)
+    }
     pub(crate) fn pose(&self, m: &Demon) -> (Vec3, Vec2, f32) {
-        let Some(path) = self.paths.get(&m.id()) else {
+        let Some((pose, moving)) = self.paths.get(&m.id()).and_then(|path| path.displayed) else {
             return (m.pos, m.face, 0.);
         };
-        if path.len() < 2 {
-            return (m.pos, m.face, 0.);
-        }
-        let i = path
-            .partition_point(|s| (s.tick as f64) < self.time)
-            .clamp(1, path.len() - 1);
-        let (a, b) = (path[i - 1], path[i]);
-        let span = (b.tick - a.tick).max(1) as f32;
-        let dt = ((self.time - a.tick as f64) as f32).max(0.);
-        let moving = m.grounded && (b.stride - a.stride).abs() > 0.001;
-        let extra = if moving && m.windup == 0 && m.slash == 0 {
-            3.
-        } else {
-            0.
-        };
-        let t = dt.min(span + extra) / span;
-        let walk = if moving && dt <= span + extra {
-            (a.stride + (b.stride - a.stride) * t).sin()
+        let walk = if moving && m.grounded {
+            pose.stride.sin()
         } else {
             0.
         };
         let face = if m.windup > 0 || m.slash > 0 {
             m.face
         } else {
-            a.face.lerp(b.face, t.min(1.)).normalize_or(b.face)
+            pose.face
         };
-        (a.pos.lerp(b.pos, t), face, walk)
+        (pose.pos, face, walk)
     }
     pub(super) fn buffer_ms(&self) -> f32 {
         self.clock.buffer_secs * 1000.

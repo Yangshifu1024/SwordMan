@@ -318,14 +318,10 @@ fn receive(
         visit.map = v.map;
         visit.reading &= !v.map && !panels.blocks();
     }
-    let can_predict = net.predict
-        && net.synced
-        && same_actor_scene
-        && same_line
-        && hero.placement == net.server_placement
-        && hero.combat.life > 0
-        && !hosting
-        && !pilot.enabled();
+    let continuous =
+        net.synced && same_actor_scene && same_line && hero.placement == net.server_placement;
+    let autoplay = hosting || pilot.enabled();
+    let can_predict = net.predict && continuous && hero.combat.life > 0 && !autoplay;
     travel.discovery = profile.discovery;
     *c = Character {
         id: profile.id,
@@ -368,12 +364,15 @@ fn receive(
     let scene = v.scene;
     {
         let arena = arenas.get_mut(scene);
-        net.motion.push(
-            &mobs,
-            tick,
-            env.real.elapsed_secs_f64(),
-            same_line && same_actor_scene,
-        );
+        if continuous && autoplay && h.combat.life > 0 {
+            net.motion.begin_local(&h);
+        }
+        net.motion.push(&mobs, tick, now, continuous);
+        if autoplay && hero.combat.life > 0 {
+            net.motion.push_local(&hero);
+        } else {
+            net.motion.clear_local();
+        }
         arena.mobs = mobs;
         arena.pictures = std::mem::take(&mut net.social.flights);
         arena.salvos = std::mem::take(&mut net.social.salvos);
@@ -395,7 +394,7 @@ fn receive(
             if err >= crate::movement::SNAP_DISTANCE {
                 net.corrections += 1;
             }
-        } else if !net.predict && same_actor_scene && same_line {
+        } else if !autoplay && !net.predict && continuous {
             hero.reconcile(&h);
         }
         *h = hero;
@@ -747,6 +746,7 @@ fn predict_step(
         return;
     }
     let now = real_time.elapsed_secs_f64();
+    hero.resume_prediction();
     let staged = std::mem::take(&mut net.staged_inputs);
     let mut state_changed = staged.iter().any(|(_, _, changed)| *changed);
     let mut tick_actions: Vec<SequencedAction> =

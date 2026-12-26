@@ -42,6 +42,7 @@
 
 | 主题 | 文档入口 |
 | --- | --- |
+| 联网巡猎和托管时的角色、怪物跳动 | [定位、位移对照与回归方法](performance/online-motion.md) |
 | 十二野区地形生成基准（v0.3.0） | [切图耗时与网格内存](performance/field-performance.md) |
 | 性能、渲染、Metal 呈现与同屏容量 | [性能专题导览](performance/README.md) · [第一轮帧时间](performance/overview.md) · [同屏容量](performance/capacity.md) · [前台容量](performance/foreground-capacity.md) · [Metal 预热](performance/metal-performance.md) · [Metal 时序](performance/metal-timing.md) · [上屏采样工具](../tools/metal/README.md) |
 | 正式版本说明 | [v0.7.0](releases/v0.7.0.md) · [v0.6.2](releases/v0.6.2.md) · [v0.6.1](releases/v0.6.1.md) · [v0.6.0](releases/v0.6.0.md) · [v0.5.3](releases/v0.5.3.md) · [v0.5.2](releases/v0.5.2.md) · [v0.5.1](releases/v0.5.1.md) · [v0.5.0](releases/v0.5.0.md) · [v0.4.0](releases/v0.4.0.md) · [v0.3.0](releases/v0.3.0.md) · [v0.2.0](releases/v0.2.0.md) |

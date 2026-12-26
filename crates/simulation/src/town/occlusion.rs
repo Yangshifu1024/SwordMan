@@ -211,7 +211,7 @@ fn reveal(
     let (hero, visit) = local.into_inner();
     let camera = (visit.scene, visit.map, hero.placement);
     let cut = previous.replace(camera) != Some(camera);
-    let feet = hero.feet(1.);
+    let feet = hero.display_feet(1.);
     let slope = visit.camera_mode().pitch().tan();
     for (entity, mut c, mesh, mut mat) in &mut covers {
         let blocked = !visit.map && c.scene == visit.scene && c.blocks(feet, slope);

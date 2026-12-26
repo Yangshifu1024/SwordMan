@@ -268,7 +268,9 @@ fn animate(
     }
     let dt = time.delta_secs();
     net.motion.advance(dt);
-    if net.predict && net.synced && !net.social.hosting && !pilot.enabled() {
+    if net.social.hosting || pilot.enabled() {
+        net.motion.show_local(&mut local);
+    } else if net.predict && net.synced {
         local.decay_visual_offset(dt);
     } else {
         let [x, z] = net.previous.0;
