@@ -300,7 +300,9 @@ jobs:
     name: Check macOS arm64 build
     if: needs.version.outputs.run == 'true' && (github.event_name != 'push' || github.ref_type != 'tag')
     needs: version
-    runs-on: macos-latest
+    # Pin macos-15 to bypass the saturated macos-latest (macos-26) arm64 pool.
+    # Cache keys use RUNNER_OS=macOS + RUNNER_ARCH=ARM64 and remain compatible.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
