@@ -927,6 +927,7 @@ fn archer_chama_two_view_recording() {
     shooter.combat.life = 80;
     let mut views = [vec![], vec![]];
     let mut seen = std::collections::BTreeSet::new();
+    let mut saw_salvo = false;
     for t in 0..108 {
         let mut inputs = vec![];
         if t == 5 || t == 28 || (32..=64).contains(&t) && t % 4 == 0 {
@@ -951,6 +952,10 @@ fn archer_chama_two_view_recording() {
             let b = snapshot(&frames[1]);
             assert_eq!(a[5], b[5]);
             assert_eq!(a[6]["flights"], b[6]["flights"]);
+            assert_eq!(a[6]["salvos"], b[6]["salvos"]);
+            if a[6]["salvos"].as_array().is_some_and(|s| !s.is_empty()) {
+                saw_salvo = true;
+            }
             let local = &a[2]["combat"]["bow"];
             let peer = &b[4][0][2]["combat"]["bow"];
             assert_eq!(local["last_shot"], peer["last_shot"]);
@@ -971,6 +976,7 @@ fn archer_chama_two_view_recording() {
         }
     }
     assert_eq!(seen.len(), 2);
+    assert!(saw_salvo);
     let hp = r
         .app
         .world()
@@ -980,7 +986,7 @@ fn archer_chama_two_view_recording() {
         .iter()
         .map(|m| m.hp)
         .collect::<Vec<_>>();
-    assert_eq!(hp, [56, 81, 91]);
+    assert_eq!(hp, [56, 73, 73]);
     if let Ok(dir) = std::env::var("SWORDMAN_RECORD_ARCHER") {
         for (i, frames) in views.iter().enumerate() {
             std::fs::write(

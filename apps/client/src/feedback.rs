@@ -513,7 +513,7 @@ fn draw(
     for drop in journal
         .drops
         .iter()
-        .filter(|d| d.scene == visit.scene && d.position.distance_squared(feet) < 225.)
+        .filter(|d| d.scene == visit.scene && d.position.distance_squared(feet) < 400.)
     {
         let p = drop.position + Vec3::Y * 0.19;
         let sand = drop.stack.item == crate::inventory::Item::Sand;

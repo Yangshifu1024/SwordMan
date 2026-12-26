@@ -114,22 +114,21 @@ impl Pilot {
                         })
                 };
                 let charge = b.draw.filter(|draw| draw.kind.slot() == 1 && !draw.fired);
-                let line = mobs
+                let pack = mobs
                     .iter()
                     .filter(|other| {
                         let v = other.pos.xz() - origin - pos;
                         other.hp > 0
                             && !other.protected_pack()
                             && other.in_archery_bounds(hero.feet(1.))
-                            && (0. ..=12.).contains(&v.dot(toward))
-                            && v.perp_dot(toward).abs() < 0.34
+                            && v.length_squared() <= 11.5 * 11.5
+                            && navigation::clear(scene, pos, other.pos.xz() - origin, mobs)
                     })
                     .count();
-                // Finish a lined-up draw while the pack closes. A genuine
+                // Finish a draw while the pack closes. A genuine
                 // melee threat still takes priority over the charge.
                 let close = d.length() < if charge.is_some() { 1.55 } else { 2.1 };
                 if close && hero.combat.cooldown[2] == 0 && safe(3.) {
-                    action.direction = aim;
                     action.slots[2].pressed = true;
                 } else if let Some(draw) = charge {
                     if close || draw.age(hero.combat.tick) + 1 >= draw.full_at() {
@@ -137,30 +136,24 @@ impl Pilot {
                     } else {
                         action.slots[1].held = true;
                     }
-                } else if line >= 2
+                } else if pack >= 2
                     && d.length() >= 3.8
                     && hero.combat.cooldown[1] == 0
                     && b.draw.is_none()
                 {
-                    action.direction = aim;
                     action.slots[1] = SlotInput {
                         pressed: true,
                         held: true,
                     };
                 } else {
-                    let aligned = b.target == Some(m.id());
-                    if !aligned {
-                        action.direction = aim;
-                    } else if d.length() < 3.2 && safe(0.85) {
+                    if d.length() < 3.4 && safe(0.9) {
                         action.direction = away;
-                    } else if d.length() > 4.1 && d.length() < radius {
-                        // Stay near the coin pull radius rather than kiting
-                        // every normal mob all the way to the camp boundary.
+                    } else if d.length() > 6.2 && d.length() < radius {
                         action.direction = aim;
                     }
                     action.slots[0] = SlotInput {
                         held: true,
-                        pressed: !aligned && b.draw.is_none(),
+                        pressed: b.draw.is_none(),
                     };
                 }
             } else if hero.combat.bow.is_none()

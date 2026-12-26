@@ -146,7 +146,7 @@ fn archer_grades_training_and_blacksmith_rounding() {
         for skill in [j, k, l] {
             assert_eq!(skill.skill(&p).tier, tier);
         }
-        assert_eq!(crate::archery::cap(tier), [3, 3, 4, 4, 4, 5, 5][tier]);
+        assert_eq!(crate::archery::cap(tier), [5, 6, 7, 8, 9, 10, 11][tier]);
         assert_eq!(
             crate::archery::full_at(tier),
             [36, 36, 36, 34, 34, 34, 32][tier]

@@ -104,3 +104,49 @@ fn simultaneous_fox_drops_stop_at_the_remaining_cargo_even_after_full_bag_and_fi
         );
     }
 }
+
+#[test]
+fn ranged_drops_magnet_pull_respecting_filter_capacity_and_manual_f() {
+    use crate::inventory::CAPACITY;
+    let scene = Scene::Field(crate::scene::Region::Chama);
+    let mut quests = Quests::default();
+    let mut bag = Bag::default();
+    bag.filter.blocked_items.insert(Item::Fang);
+    let mut log = Journal::default();
+    log.scatter(
+        scene,
+        Vec3::X * 14.,
+        vec![
+            Stack::new(Item::Gold, 25),
+            Stack::new(Item::Sand, 3),
+            Stack::new(Item::Fang, 2),
+        ],
+    );
+    // Allowed drops (Gold + Sand) fly in from 14m; filtered Fang stays at 14m.
+    for _ in 0..45 {
+        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, false);
+    }
+    assert_eq!(bag.gold, 25);
+    assert_eq!(bag.count(Item::Sand), 3);
+    assert_eq!(bag.count(Item::Fang), 0);
+    assert_eq!(log.drops.len(), 1);
+    assert!(log.drops[0].position.x > 13.);
+
+    // Pressing F once claims the filtered Fang from 14m and pulls it in.
+    log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, true);
+    for _ in 0..45 {
+        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, false);
+    }
+    assert_eq!(bag.count(Item::Fang), 2);
+    assert!(log.drops.is_empty());
+
+    // When the bag is full, distant non-stackable items do not pull or spam overflow.
+    bag.slots = vec![Stack::new(Item::RareGear, 1); CAPACITY];
+    log.scatter(scene, Vec3::X * 10., vec![Stack::new(Item::Sand, 1)]);
+    for _ in 0..10 {
+        let p = log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, false);
+        assert!(!p.overflow);
+    }
+    assert_eq!(log.drops.len(), 1);
+    assert!(log.drops[0].position.x > 9.5);
+}

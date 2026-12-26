@@ -500,7 +500,7 @@ fn update(
                         };
                         let effect = if actor.school == crate::character::School::Archer && i == 1 {
                             format!(
-                                "{:.2} 秒满弦，贯穿 {} 人",
+                                "{:.2} 秒满弦，周身齐射 {} 人",
                                 f32::from(crate::archery::full_at(skill.tier)) / 60.,
                                 crate::archery::cap(skill.tier)
                             )

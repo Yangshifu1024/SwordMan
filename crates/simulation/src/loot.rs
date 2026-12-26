@@ -18,6 +18,10 @@ use std::collections::{HashMap, VecDeque};
 mod hit_cost;
 
 const LINE_COUNT: usize = 4;
+const COLLECT_SQ: f32 = 4.;
+const COIN_COLLECT_SQ: f32 = 0.65;
+const PULL_SQ: f32 = 18. * 18.;
+const PULL_SPEED: f32 = 0.36;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Drop {
@@ -25,14 +29,17 @@ pub struct Drop {
     pub position: Vec3,
     pub stack: Stack,
     ttl: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pulled: bool,
 }
 impl Drop {
-    /// Strip per-tick countdown and flying coin movement from durability
+    /// Strip per-tick countdown and flying drop movement from durability
     /// comparisons while preserving scene, item stack, and active existence.
     #[cfg(any(headless, test))]
     pub(crate) fn coalesce_for_durable(&mut self) {
         self.position = Vec3::ZERO;
         self.ttl = u16::from(self.ttl != 0);
+        self.pulled = false;
     }
 }
 
@@ -81,6 +88,7 @@ impl Journal {
                 position: pos.with_y(0.) + vec3(delta.x, 0., delta.y),
                 stack,
                 ttl: 60 * 120,
+                pulled: false,
             });
         }
     }
@@ -98,16 +106,34 @@ impl Journal {
         let mut pickup = Pickup::default();
         for d in &mut self.drops {
             d.ttl = d.ttl.saturating_sub(1);
+            if d.scene != scene {
+                d.pulled = false;
+                continue;
+            }
+            let distance = (d.position - pos).xz().length_squared();
+            if distance > PULL_SQ || (d.position.y - pos.y).abs() > 6. {
+                d.pulled = false;
+                continue;
+            }
             let coin = d.stack.item == Item::Gold;
-            let distance = d.position.distance_squared(pos);
-            if d.scene != scene || distance > if coin { 16. } else { 4. } {
+            let quest_room = d.stack.item != Item::Quest || quests.cargo_remaining() > 0;
+            let can_fit = quest_room && bag.can_accept(d.stack.item);
+            if manual && can_fit {
+                d.pulled = true;
+            }
+            let bypass = manual || d.pulled;
+            let collect_sq = if coin { COIN_COLLECT_SQ } else { COLLECT_SQ };
+            if distance > collect_sq {
+                if (coin || bypass || bag.filter.allows(d.stack.item)) && can_fit {
+                    let moved = d.position.xz().move_towards(pos.xz(), PULL_SPEED);
+                    d.position.x = moved.x;
+                    d.position.z = moved.y;
+                } else {
+                    d.pulled = false;
+                }
                 continue;
             }
-            if coin && distance > 0.65 {
-                d.position = d.position.move_towards(pos, 0.22);
-                continue;
-            }
-            if !manual && !bag.filter.allows(d.stack.item) {
+            if !bypass && !bag.filter.allows(d.stack.item) {
                 continue;
             }
             // Several foxes can drop tags in one swing. Credit each successful
@@ -116,7 +142,7 @@ impl Journal {
             if offered.item == Item::Quest {
                 offered.count = offered.count.min(quests.cargo_remaining());
             }
-            let count = bag.pickup(&mut offered, manual);
+            let count = bag.pickup(&mut offered, bypass);
             if count > 0 {
                 match d.stack.item {
                     Item::Gold => pickup.gold += u64::from(count),
@@ -132,6 +158,9 @@ impl Journal {
                 {
                     self.rare = Some(d.stack.item);
                 }
+            }
+            if d.stack.count > 0 {
+                d.pulled = false;
             }
             pickup.overflow |= offered.count > 0;
         }

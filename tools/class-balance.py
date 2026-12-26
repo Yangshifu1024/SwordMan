@@ -140,7 +140,10 @@ def evaluate(cls, level, forge, style):
         def dist(m):
             return 1 + max(0.0, min(1.0, (m - 2) / 6)) * 0.0105 * q[15]
 
-        volley6 = sum(hit(b, dist(6)) for b in (12, 14, j3))
+        def volley(m, coeff=1.0):
+            return sum(hit(b, dist(m) * coeff) for b in (12, 14, j3))
+
+        volley6 = volley(6)
         k6 = hit(full, dist(6), sk)
         j_dps = volley6 * 60 / period
         k_dps = k6 * 60 / charge
@@ -148,8 +151,23 @@ def evaluate(cls, level, forge, style):
         mixed = (volley6 + k6) * 60 / cycle
         single = max(j_dps, k_dps, mixed)
         sub = j_dps
-        scales = (1.0, 1.0, 1.0) if tier >= 4 else (1.0, 0.8, 0.6)
-        pack3 = sum(hit(full, dist(m) * s, sk) for m, s in zip((4, 5, 6), scales)) * 60 / charge
+        k_scales = (
+            (1.0, 1.0, 1.0)
+            if tier >= 4
+            else (1.0, 0.85 if tier >= 2 else 0.80, 0.85 if tier >= 2 else 0.80)
+        )
+        j_scales = (1.0, 0.55, 0.55)
+        j_pack = sum(volley(m, s) for m, s in zip((4, 5, 6), j_scales)) * 60 / period
+        k_pack = sum(hit(full, dist(m) * s, sk) for m, s in zip((4, 5, 6), k_scales)) * 60 / charge
+        mix_pack = (
+            sum(
+                volley(m, js) + hit(full, dist(m) * ks, sk)
+                for m, js, ks in zip((4, 5, 6), j_scales, k_scales)
+            )
+            * 60
+            / cycle
+        )
+        pack3 = max(j_pack, k_pack, mix_pack)
         miss10 = mixed * 0.90
         late6 = mixed * cycle / (cycle + 6)
     elif cls == '惊澜':
@@ -331,7 +349,7 @@ def check_invariants(rows):
     assert calc_stats('逐月', 200, 100, [0] * 16)[:3] == (772, 9990, 182)
 
     bounds = {
-        '逐月': {'single_ratio': (1.14, 1.34), 'pack3_ratio': (0.70, 0.90), 'ehp_ratio': (0.74, 0.84)},
+        '逐月': {'single_ratio': (1.14, 1.34), 'pack3_ratio': (0.70, 1.05), 'ehp_ratio': (0.74, 0.84)},
         '惊澜': {'single_ratio': (1.08, 1.29), 'pack3_ratio': (0.99, 1.18), 'ehp_ratio': (0.85, 1.00)},
         '霜刃': {'single_ratio': (1.01, 1.27), 'pack3_ratio': (0.90, 1.16), 'ehp_ratio': (1.16, 1.40)},
         '听雨': {'single_ratio': (0.97, 1.15), 'pack3_ratio': (1.04, 1.21), 'ehp_ratio': (0.85, 0.95)},

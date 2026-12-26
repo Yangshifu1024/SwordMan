@@ -652,13 +652,26 @@ impl Realm {
             }
             data.extend_from_slice(b"],");
             let arena = world.resource::<Arenas>().get(scene);
-            player.social.flights = arena
+            player.social.flights.clear();
+            player.social.salvos.clear();
+            for pic in arena
                 .arrows
                 .iter()
-                .map(|a| a.picture())
-                .chain(arena.flashes.iter().map(|(a, _)| *a))
-                .filter(|f| f.near(feet))
-                .collect();
+                .filter_map(|a| a.picture(false))
+                .chain(arena.flashes.iter().map(|(pic, _)| pic.clone()))
+            {
+                if !pic.anchor.near(feet) {
+                    continue;
+                }
+                let index = player.social.flights.len() as u16;
+                player.social.flights.push(pic.anchor);
+                if !pic.extras.is_empty() {
+                    player
+                        .social
+                        .salvos
+                        .push(crate::archery::Salvo(index, pic.dist_cm, pic.extras));
+                }
+            }
             player.social.ack_tick = player.accepted_at;
             serde_json::to_writer(&mut data, &player.social)?;
             data.push(b']');

@@ -29,7 +29,7 @@ pub struct Bow {
     // snapshot replaces it and replay regenerates only unacknowledged shots.
     #[cfg(not(headless))]
     #[serde(skip)]
-    pub ghost: Option<Flight>,
+    pub ghost: Option<ShotPicture>,
     memory: u8,
     pending: [u8; 3],
     held: bool,
@@ -51,7 +51,7 @@ pub struct Draw {
     #[serde(default, skip_serializing_if = "default_stats")]
     pub stats: Stats,
     critical: bool,
-    range: f32,
+    pub range: f32,
     far: f32,
 }
 
@@ -59,15 +59,27 @@ fn default_stats(stats: &Stats) -> bool {
     *stats == Stats::default()
 }
 
-pub fn cap(tier: usize) -> usize {
-    if tier >= 5 {
-        5
+pub const fn cap(tier: usize) -> usize {
+    5 + tier
+}
+
+/// Secondary-target multiplier for multi-target volleys (rank 0 = primary target).
+pub const fn damage_coeff(full: bool, tier: usize, rank: usize) -> f32 {
+    if rank == 0 {
+        1.
+    } else if !full {
+        0.55
+    } else if tier >= 4 && rank <= 2 {
+        1.
+    } else if tier >= 5 {
+        0.90
     } else if tier >= 2 {
-        4
+        0.85
     } else {
-        3
+        0.80
     }
 }
+
 pub fn full_at(tier: usize) -> u8 {
     match tier {
         6 => 32,
@@ -263,17 +275,26 @@ impl Bow {
     }
 }
 #[derive(Clone)]
+pub struct Bolt {
+    pub pos: Vec3,
+    pub direction: Vec3,
+    pub target: Option<MobId>,
+    pub rank: u8,
+    pub alive: bool,
+}
+
+#[derive(Clone)]
 pub struct Arrow {
     pub owner: CharacterId,
     pub placement: u64,
     pub start: u64,
-    pub pos: Vec3,
-    pub direction: Vec3,
+    pub origin: Vec3,
     pub speed: f32,
     pub remaining: f32,
     pub distance: f32,
     pub draw: Draw,
     pub base: f32,
+    pub bolts: Vec<Bolt>,
     hit: Vec<MobId>,
 }
 
@@ -295,42 +316,53 @@ pub fn wall(slide: &MoveAndSlide, origin: Vec3, delta: Vec3) -> Option<f32> {
         .map(|h| h.distance)
 }
 
-fn select(
+fn select_targets(
     mobs: &[Demon],
     feet: Vec3,
     face: Vec2,
     range: f32,
     preferred: Option<MobId>,
+    limit: usize,
     slide: &MoveAndSlide,
-    tracking: bool,
-) -> Option<(MobId, Vec3)> {
+) -> Vec<(MobId, Vec3)> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let chest = feet + Vec3::Y * 1.08;
-    let mut best = None;
+    let range_sq = range * range;
+    let pitch_tan = 55f32.to_radians().tan();
+    let mut candidates = Vec::new();
     for m in mobs {
         if m.hp <= 0 || !m.in_archery_bounds(feet) {
             continue;
         }
         let v = m.pos + Vec3::Y * (0.9 * m.scale()) - chest;
-        let distance = v.length();
-        let heading = v.xz().normalize_or(face);
-        let cosine = heading.dot(face);
+        let dist_sq = v.length_squared();
+        let flat = v.xz().length();
+        if dist_sq > range_sq || (flat > 0.35 && v.y.abs() > flat * pitch_tan) {
+            continue;
+        }
         let retained = preferred == Some(m.id());
-        if tracking && !retained {
-            continue;
-        }
-        if distance > range
-            || (!retained && cosine < 30f32.to_radians().cos())
-            || (v.xz().length() > 0.35 && v.y.abs() > v.xz().length() * 55f32.to_radians().tan())
-        {
-            continue;
-        }
-        let key = (!retained, -cosine, distance, m.id());
-        if best.as_ref().is_some_and(|(k, _)| *k <= key) || wall(slide, chest, v).is_some() {
-            continue;
-        }
-        best = Some((key, (m.id(), v)));
+        let cosine = v.xz().normalize_or(face).dot(face);
+        candidates.push((!retained, dist_sq, -cosine, m.id(), v));
     }
-    best.map(|(_, v)| v)
+    candidates.sort_unstable_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.2.total_cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+    let mut selected = Vec::with_capacity(limit.min(candidates.len()));
+    for (_, _, _, id, v) in candidates {
+        if wall(slide, chest, v).is_some() {
+            continue;
+        }
+        selected.push((id, v));
+        if selected.len() == limit {
+            break;
+        }
+    }
+    selected
 }
 
 pub fn shoot(
@@ -349,9 +381,27 @@ pub fn shoot(
     }
     let k = d.kind.slot() == 1;
     let tracking = k && bow.direction != Vec3::ZERO;
-    let target = select(mobs, feet, c.face, d.range, bow.target, slide, tracking);
-    bow.target = target.map(|v| v.0);
-    let face = target.map_or(
+    let age = d.age(c.tick);
+    let q = d.charge(d.at.unwrap_or(age));
+    let reach = if k {
+        8. * d.stats.reach * (1. - q) + d.range * q
+    } else {
+        d.range
+    };
+    let search_range = if k { d.range } else { reach };
+    let max_targets = cap(d.tier);
+    let targets = select_targets(
+        mobs,
+        feet,
+        c.face,
+        search_range,
+        bow.target,
+        max_targets,
+        slide,
+    );
+    let primary = targets.first().copied();
+    bow.target = primary.map(|(id, _)| id);
+    let face = primary.map_or(
         if tracking {
             bow.direction.xz().normalize_or(c.face)
         } else {
@@ -362,14 +412,14 @@ pub fn shoot(
     let forward = vec3(face.x, 0., face.y);
     let chest = feet + Vec3::Y * 1.08;
     let origin = chest + forward * 0.28;
-    let dir = target.map_or(forward, |(_, v)| {
+    let dir = primary.map_or(forward, |(_, v)| {
         if v.xz().length() <= 0.36 {
             forward
         } else {
             (v - forward * 0.28).normalize_or(forward)
         }
     });
-    let dir = if tracking && target.is_none() {
+    let dir = if tracking && primary.is_none() {
         bow.direction
     } else {
         dir
@@ -378,30 +428,17 @@ pub fn shoot(
     bow.direction = dir;
     c.face = face;
     hero.yaw = (-face.y).atan2(face.x);
-    let age = d.age(c.tick);
-    let q = d.charge(d.at.unwrap_or(age));
-    let reach = if k {
-        8. * d.stats.reach * (1. - q) + d.range * q
-    } else {
-        d.range
-    };
     bow.mark = origin + dir * wall(slide, origin, dir * reach).unwrap_or(reach);
     d.full = k && q >= 1.;
     #[cfg(not(headless))]
-    if k {
+    {
         bow.preview.clear();
-        let path = bow.mark - origin;
-        let mut candidates = mobs
-            .iter()
-            .filter(|m| m.hp > 0 && m.in_archery_bounds(feet))
-            .filter_map(|m| contact(origin - m.pos, path, m.scale()).map(|t| (t, m.id())))
-            .collect::<Vec<_>>();
-        candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let reach_sq = reach * reach;
         bow.preview.extend(
-            candidates
-                .into_iter()
-                .take(if d.full { cap(d.tier) } else { 1 })
-                .map(|(_, id)| id),
+            targets
+                .iter()
+                .filter(|(_, v)| v.length_squared() <= reach_sq)
+                .map(|(id, _)| *id),
         );
     }
     bow.draw = Some(d);
@@ -441,12 +478,45 @@ pub fn shoot(
             _ => 15.,
         }
     };
+    let offset = origin - chest;
+    let reach_sq = reach * reach;
+    let mut bolts: Vec<Bolt> = targets
+        .into_iter()
+        .filter(|(_, v)| v.length_squared() <= reach_sq)
+        .enumerate()
+        .map(|(rank, (id, v))| {
+            let delta = v - offset;
+            let bolt_dir = if rank == 0 && Some(id) == bow.target {
+                dir
+            } else if delta.xz().length() <= 0.12 {
+                let h = v.xz().normalize_or(face);
+                vec3(h.x, 0., h.y)
+            } else {
+                delta.normalize_or(dir)
+            };
+            Bolt {
+                pos: origin,
+                direction: bolt_dir,
+                target: Some(id),
+                rank: rank as u8,
+                alive: true,
+            }
+        })
+        .collect();
+    if bolts.is_empty() {
+        bolts.push(Bolt {
+            pos: origin,
+            direction: dir,
+            target: None,
+            rank: 0,
+            alive: true,
+        });
+    }
     Some(Arrow {
         owner,
         placement: hero.placement,
         start: c.tick,
-        pos: origin,
-        direction: dir,
+        origin,
         speed: if retreat {
             26.
         } else if k {
@@ -460,6 +530,7 @@ pub fn shoot(
         distance: 0.,
         base,
         draw: d,
+        bolts,
         hit: vec![],
     })
 }
@@ -500,78 +571,108 @@ impl Arrow {
             return false;
         }
         let len = self.remaining.min(self.speed / 60.);
-        let delta = self.direction * len;
-        let wall_distance = wall(slide, self.pos, delta);
         let feet = hero.feet(1.);
-        let mut contacts = vec![];
-        for (i, m) in mobs.iter().enumerate() {
-            if m.hp <= 0 || self.hit.contains(&m.id()) || !m.in_archery_bounds(feet) {
+        let d = self.draw;
+        let max_hits = cap(d.tier);
+        let single_pierce = self.bolts.len() == 1 && d.full;
+        for bi in 0..self.bolts.len() {
+            if !self.bolts[bi].alive {
                 continue;
             }
-            let origin = self.pos - m.previous;
-            let relative = delta - (m.pos - m.previous);
-            if origin.xz().length_squared()
-                > (relative.xz().length() + m.scale() * 0.33 + RADIUS).powi(2)
-            {
+            if self.hit.len() >= max_hits {
+                self.bolts[bi].alive = false;
                 continue;
             }
-            if let Some(t) = contact(origin, relative, m.scale())
-                && wall_distance.is_none_or(|w| t * len < w)
-            {
-                contacts.push((t, m.id(), i));
+            let pos = self.bolts[bi].pos;
+            let direction = self.bolts[bi].direction;
+            let intended = self.bolts[bi].target;
+            let rank = usize::from(self.bolts[bi].rank);
+            let delta = direction * len;
+            let wall_distance = wall(slide, pos, delta);
+            let mut contacts = vec![];
+            for (i, m) in mobs.iter().enumerate() {
+                let id = m.id();
+                if m.hp <= 0 || self.hit.contains(&id) || !m.in_archery_bounds(feet) {
+                    continue;
+                }
+                if self
+                    .bolts
+                    .iter()
+                    .enumerate()
+                    .any(|(j, other)| j != bi && other.alive && other.target == Some(id))
+                {
+                    continue;
+                }
+                let origin = pos - m.previous;
+                let relative = delta - (m.pos - m.previous);
+                if origin.xz().length_squared()
+                    > (relative.xz().length() + m.scale() * 0.33 + RADIUS).powi(2)
+                {
+                    continue;
+                }
+                if let Some(t) = contact(origin, relative, m.scale())
+                    && wall_distance.is_none_or(|w| t * len < w)
+                {
+                    contacts.push((t, id, i));
+                }
             }
-        }
-        contacts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        for (t, id, i) in contacts {
-            let m = &mut mobs[i];
-            self.hit.push(id);
-            let d = self.draw;
-            let count = self.hit.len();
-            let cap = if !d.full { 1 } else { cap(d.tier) };
-            let coeff = match count {
-                1 => 1.,
-                2 | 3 if d.tier >= 4 => 1.,
-                2 => 0.8,
-                _ => 0.6,
-            };
-            let amount = d.stats.scaled_damage(
-                self.base,
-                m.defense(),
-                0,
-                if d.full { d.stats.wave } else { 1. },
-                coeff * (1. + d.far * ((self.distance + t * len - 2.) / 6.).clamp(0., 1.)),
-                d.critical,
-            );
-            m.critical = d.critical;
-            let before = m.hp;
-            m.hit(
-                d.kind,
-                self.pos,
-                self.direction.xz().normalize_or(Vec2::X),
-                amount,
-                !d.full,
-            );
-            #[cfg(all(test, not(headless)))]
-            if count == 1
-                && before > m.hp
-                && let Some(bow) = &mut hero.combat.bow
-            {
-                bow.hits += 1;
+            contacts.sort_unstable_by(|a, b| {
+                a.0.total_cmp(&b.0)
+                    .then_with(|| (Some(a.1) != intended).cmp(&(Some(b.1) != intended)))
+                    .then(a.1.cmp(&b.1))
+            });
+            for (t, id, i) in contacts {
+                let m = &mut mobs[i];
+                self.hit.push(id);
+                let count = self.hit.len();
+                let eff_rank = if single_pierce { count - 1 } else { rank };
+                let coeff = damage_coeff(d.full, d.tier, eff_rank);
+                let amount = d.stats.scaled_damage(
+                    self.base,
+                    m.defense(),
+                    0,
+                    if d.full { d.stats.wave } else { 1. },
+                    coeff * (1. + d.far * ((self.distance + t * len - 2.) / 6.).clamp(0., 1.)),
+                    d.critical,
+                );
+                m.critical = d.critical;
+                let before = m.hp;
+                m.hit(
+                    d.kind,
+                    pos,
+                    direction.xz().normalize_or(Vec2::X),
+                    amount,
+                    !d.full,
+                );
+                #[cfg(all(test, not(headless)))]
+                if count == 1
+                    && before > m.hp
+                    && let Some(bow) = &mut hero.combat.bow
+                {
+                    bow.hits += 1;
+                }
+                hero.combat.credit(m, before, d.stats);
+                if !single_pierce || count >= max_hits {
+                    self.bolts[bi].alive = false;
+                    break;
+                }
             }
-            hero.combat.credit(m, before, d.stats);
-            if count == cap {
-                return false;
+            if self.bolts[bi].alive {
+                if wall_distance.is_some() {
+                    self.bolts[bi].alive = false;
+                } else {
+                    self.bolts[bi].pos += delta;
+                }
             }
         }
         self.remaining -= len;
         self.distance += len;
-        self.pos += delta;
-        wall_distance.is_none() && self.remaining > 0.0001
+        self.remaining > 0.0001 && self.bolts.iter().any(|b| b.alive)
     }
 }
 
 /// Self-contained visual snapshot. The shared game never consumes these rows as damage.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Flight(
     pub CharacterId,
     pub u64,
@@ -580,20 +681,102 @@ pub struct Flight(
     pub [i16; 3],
     pub bool,
 );
+
+/// Compact extra bolts sharing the same origin and travel distance as `flights[anchor]`.
+/// Encoded as `(anchor_index, distance_cm, flat_yaw_pitch_mrad)` to stay within 100-player bandwidth budgets.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Salvo(pub u16, pub u16, pub Vec<i16>);
+
+/// Primary flight plus optional compact extra directions for a single multi-target shot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShotPicture {
+    pub anchor: Flight,
+    pub dist_cm: u16,
+    pub extras: Vec<i16>,
+}
+
+pub fn pack_dir(dir: Vec3) -> [i16; 2] {
+    let d = dir.normalize_or(Vec3::X);
+    let yaw = d.z.atan2(d.x);
+    let pitch = d.y.clamp(-1., 1.).asin();
+    [
+        (yaw * 1000.).round() as i16,
+        (pitch * 1000.).round() as i16,
+    ]
+}
+
+pub fn unpack_dir(yaw_mrad: i16, pitch_mrad: i16) -> Vec3 {
+    let yaw = f32::from(yaw_mrad) * 0.001;
+    let pitch = f32::from(pitch_mrad) * 0.001;
+    let cp = pitch.cos();
+    vec3(yaw.cos() * cp, pitch.sin(), yaw.sin() * cp).normalize_or(Vec3::X)
+}
+
 impl Arrow {
-    pub fn picture(&self) -> Flight {
-        Flight(
+    pub fn picture(&self, all: bool) -> Option<ShotPicture> {
+        let mut iter = self.bolts.iter().filter(|b| all || b.alive);
+        let first = iter.next()?;
+        let dist = self.distance;
+        let dist_cm = (dist * 100.).round().clamp(0., f32::from(u16::MAX)) as u16;
+        let anchor_pos = if all {
+            self.origin + first.direction * dist
+        } else {
+            first.pos
+        };
+        let anchor = Flight(
             self.owner,
             self.placement,
             self.start,
-            (self.pos * 100.).round().as_ivec3().to_array(),
-            self.direction
+            (anchor_pos * 100.).round().as_ivec3().to_array(),
+            first
+                .direction
                 .to_array()
                 .map(|v| (v * 1000.).round() as i16),
             self.draw.full,
+        );
+        let mut extras = Vec::new();
+        for b in iter {
+            let [yaw, pitch] = pack_dir(b.direction);
+            extras.push(yaw);
+            extras.push(pitch);
+        }
+        Some(ShotPicture {
+            anchor,
+            dist_cm,
+            extras,
+        })
+    }
+}
+
+impl Salvo {
+    pub fn expand(&self, anchor: &Flight) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
+        let dist = f32::from(self.1) * 0.01;
+        let origin = anchor.position() - anchor.direction() * dist;
+        self.2.as_chunks::<2>().0.iter().map(move |&[yaw, pitch]| {
+            let dir = unpack_dir(yaw, pitch);
+            (origin + dir * dist, dir)
+        })
+    }
+}
+
+impl ShotPicture {
+    #[cfg(not(headless))]
+    pub fn bolts(&self) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
+        let dist = f32::from(self.dist_cm) * 0.01;
+        let origin = self.anchor.position() - self.anchor.direction() * dist;
+        std::iter::once((self.anchor.position(), self.anchor.direction())).chain(
+            self.extras
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(move |&[yaw, pitch]| {
+                    let dir = unpack_dir(yaw, pitch);
+                    (origin + dir * dist, dir)
+                }),
         )
     }
 }
+
 impl Flight {
     pub fn position(&self) -> Vec3 {
         IVec3::from_array(self.3).as_vec3() * 0.01

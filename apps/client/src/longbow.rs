@@ -438,89 +438,121 @@ fn flights(
     // A short local tracer covers the uplink only. Authority takes over as
     // soon as it has a matching flight. It never changes an enemy component.
     if let Some(b) = h.combat.bow.as_deref()
-        && let Some(f) = b.ghost
+        && let Some(ghost) = &b.ghost
         && let Some(d) = b.draw
         && d.fired
         && h.combat.life > 0
-        && h.placement == f.1
-        && h.combat.tick.saturating_sub(f.2) < 8
-        && !arena
-            .pictures
-            .iter()
-            .any(|a| a.0 == f.0 && a.1 == f.1 && a.2.abs_diff(f.2) < 6)
+        && h.placement == ghost.anchor.1
+        && h.combat.tick.saturating_sub(ghost.anchor.2) < 8
+        && !arena.pictures.iter().any(|a| {
+            a.0 == ghost.anchor.0 && a.1 == ghost.anchor.1 && a.2.abs_diff(ghost.anchor.2) < 6
+        })
     {
-        let elapsed = h.combat.tick.saturating_sub(f.2) as f32;
+        let elapsed = h.combat.tick.saturating_sub(ghost.anchor.2) as f32;
         let speed = match d.kind.slot() {
             1 => 36.,
             2 => 26.,
             _ if d.segment == 2 && d.tier >= 2 => 28.,
             _ => 24.,
         };
-        let origin = f.position();
-        let distance = elapsed * speed / 60.;
-        if distance < (b.mark - origin).dot(f.direction()) {
-            shaft(
-                &mut s,
-                origin + f.direction() * distance,
-                f.direction(),
-                if f.5 { GOLD } else { WHITE },
-            );
-            active = true;
+        let extra = elapsed * speed / 60.;
+        let base_dist = f32::from(ghost.dist_cm) * 0.01;
+        let launch = ghost.anchor.position() - ghost.anchor.direction() * base_dist;
+        let primary_limit = (b.mark - launch).dot(ghost.anchor.direction()).max(0.5);
+        for (idx, (_, dir)) in ghost.bolts().enumerate() {
+            let distance = base_dist + extra;
+            let limit = if idx == 0 { primary_limit } else { d.range };
+            if distance < limit {
+                shaft(
+                    &mut s,
+                    launch + dir * distance,
+                    dir,
+                    if ghost.anchor.5 { GOLD } else { WHITE },
+                );
+                active = true;
+            }
         }
     }
     for f in &arena.pictures {
         effects::flight(&mut s, f.position(), f.direction(), f.5, gear(f.0), detail);
         active = true;
     }
-    for arrow in &arena.arrows {
-        effects::flight(
-            &mut s,
-            arrow.pos,
-            arrow.direction,
-            arrow.draw.full,
-            gear(arrow.owner),
-            detail,
-        );
-        active = true;
+    for salvo in &arena.salvos {
+        if let Some(anchor) = arena.pictures.get(usize::from(salvo.0)) {
+            let g = gear(anchor.0);
+            for (pos, dir) in salvo.expand(anchor) {
+                effects::flight(&mut s, pos, dir, anchor.5, g, detail);
+                active = true;
+            }
+        }
     }
-    if let Some(b) = &h.combat.bow
-        && b.draw.is_some()
-        && let Some(mob) = arena
-            .mobs
-            .iter()
-            .find(|m| Some(m.id()) == b.target && m.hp > 0)
-    {
-        s.ring(mob.pos + Vec3::Y * 0.065, 0.55, 0.066, 20, 0x77ffff);
-        active = true;
+    for arrow in &arena.arrows {
+        let g = gear(arrow.owner);
+        for bolt in arrow.bolts.iter().filter(|b| b.alive) {
+            effects::flight(&mut s, bolt.pos, bolt.direction, arrow.draw.full, g, detail);
+            active = true;
+        }
+    }
+    if arena.pictures.is_empty() {
+        for (pic, _) in &arena.flashes {
+            let g = gear(pic.anchor.0);
+            for (pos, dir) in pic.bolts() {
+                effects::flight(&mut s, pos, dir, pic.anchor.5, g, detail);
+                active = true;
+            }
+        }
     }
     if let Some(b) = &h.combat.bow
         && let Some(d) = b.draw
-        && !d.fired
-        && d.kind.slot() == 1
     {
-        let origin = h.feet(1.)
-            + Vec3::Y * 1.08
-            + b.direction.xz().normalize_or(Vec2::X).extend(0.).xzy() * 0.28;
-        let color = if d.full { 0xffd666 } else { 0x79ebee };
-        if origin.distance_squared(b.mark) > 0.0001 {
-            limb(&mut s, origin, b.mark, 0.011, 0.018, color);
-        }
-        s.block(b.mark, Vec3::splat(0.09), color);
+        let charge_k = !d.fired && d.kind.slot() == 1;
+        let ring_color = if charge_k && d.full {
+            0xffd666
+        } else {
+            0x79ebee
+        };
         for m in &arena.mobs {
-            if b.preview.contains(&m.id()) {
-                s.ring(m.pos + Vec3::Y * 0.081, 0.43, 0.035, 12, color);
+            if m.hp <= 0 {
+                continue;
+            }
+            if Some(m.id()) == b.target {
+                s.ring(
+                    m.pos + Vec3::Y * 0.065,
+                    0.55,
+                    0.066,
+                    20,
+                    if charge_k && d.full {
+                        0xffd666
+                    } else {
+                        0x77ffff
+                    },
+                );
+                active = true;
+            } else if b.preview.contains(&m.id()) {
+                s.ring(m.pos + Vec3::Y * 0.081, 0.43, 0.035, 12, ring_color);
+                active = true;
             }
         }
-        let center = origin + Vec3::Y * 1.05;
-        let n = usize::from(d.age(h.combat.tick).min(d.full_at())) * 12 / usize::from(d.full_at());
-        for i in 0..12 {
-            s.block(
-                center + Vec3::X * ((i as f32 - 5.5) * 0.085),
-                vec3(0.075, 0.058, 0.045),
-                if i < n { color } else { INK },
-            );
+        if charge_k {
+            let origin = h.feet(1.)
+                + Vec3::Y * 1.08
+                + b.direction.xz().normalize_or(Vec2::X).extend(0.).xzy() * 0.28;
+            if origin.distance_squared(b.mark) > 0.0001 {
+                limb(&mut s, origin, b.mark, 0.011, 0.018, ring_color);
+            }
+            s.block(b.mark, Vec3::splat(0.09), ring_color);
+            let center = origin + Vec3::Y * 1.05;
+            let n =
+                usize::from(d.age(h.combat.tick).min(d.full_at())) * 12 / usize::from(d.full_at());
+            for i in 0..12 {
+                s.block(
+                    center + Vec3::X * ((i as f32 - 5.5) * 0.085),
+                    vec3(0.075, 0.058, 0.045),
+                    if i < n { ring_color } else { INK },
+                );
+            }
+            active = true;
         }
-        active = true;
     }
     if let Ok((id, mesh)) = current.single() {
         if !active {
