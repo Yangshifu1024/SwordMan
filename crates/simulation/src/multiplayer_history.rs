@@ -307,10 +307,12 @@ impl Network {
 impl Network {
     fn ingest(&mut self, s: &Community, j: &Journal) {
         if self.social.party.first() != s.party.first() {
-            self.logs[2].clear()
+            self.logs[2].clear();
+            self.arrivals[2] = 0;
         }
         if self.social.roster.guild != s.roster.guild {
-            self.logs[4].clear()
+            self.logs[4].clear();
+            self.arrivals[4] = 0;
         }
         let count = if s.serial < self.social.serial {
             s.serial
@@ -328,13 +330,16 @@ impl Network {
                 continue;
             }
             self.logs[channel].push_back(line.clone());
+            self.arrivals[channel] += 1;
         }
         let count = if j.serial < self.seen_info {
             j.serial
         } else {
             j.serial - self.seen_info
         };
-        self.logs[5].extend(j.lines.iter().rev().take(count as usize).rev().cloned());
+        let newest = j.lines.iter().rev().take(count as usize);
+        self.arrivals[5] += newest.len() as u64;
+        self.logs[5].extend(newest.rev().cloned());
         self.seen_info = j.serial;
         for log in &mut self.logs {
             while log.len() > 100 {
@@ -362,6 +367,7 @@ fn channel_buffers_never_duplicate_repeated_snapshots() {
     j.note("金币 +5".into());
     n.ingest(&s, &j);
     assert_eq!(n.logs[5].len(), 2);
+    assert_eq!(n.arrivals, [0, 1, 0, 0, 0, 2]);
 }
 
 #[test]

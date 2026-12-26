@@ -144,6 +144,7 @@ fn main() {
     let service = flag("--service-preview") || flag("--city-preview");
     let wardrobe = flag("--wardrobe-preview");
     let character = flag("--character-preview");
+    let ui_preview = cfg!(debug_assertions) && flag("--ui-preview") && !connected;
     let king = flag("--king-preview");
     let bestiary = flag("--bestiary-preview");
     let benchmark = flag("--field-profile");
@@ -162,7 +163,8 @@ fn main() {
         || profile
         || benchmark
         || wardrobe
-        || character;
+        || character
+        || ui_preview;
     let scripted = warm || demo || battle_demo || flag("--town-preview") || flag("--preview");
     let loading_preview = flag("--loading-preview");
     let login_preview = flag("--login-preview");
@@ -256,6 +258,9 @@ fn main() {
             bestiary::install(&mut app);
         } else if benchmark {
             field_profile::install(&mut app);
+        } else if ui_preview {
+            #[cfg(debug_assertions)]
+            demo::ui_preview(&mut app);
         } else if character {
             panels::model_preview::install(&mut app);
         } else if wardrobe {

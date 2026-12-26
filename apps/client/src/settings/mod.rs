@@ -60,6 +60,14 @@ impl Quality {
     };
 }
 
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum HudMode {
+    #[default]
+    Standard,
+    Compact,
+    Focus,
+}
+
 #[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -69,6 +77,7 @@ pub struct Settings {
     pub extra: [KeyCode; 12],
     pub fps_limit: u16,
     pub show_fps: bool,
+    pub hud: HudMode,
     pub vsync: bool,
     pub fullscreen: bool,
     pub quality: Quality,
@@ -86,6 +95,7 @@ impl Default for Settings {
             ],
             fps_limit: 90,
             show_fps: true,
+            hud: HudMode::Standard,
             vsync: true,
             fullscreen: false,
             quality: Quality::HIGH,
@@ -303,6 +313,8 @@ pub fn install(app: &mut App, scripted: bool, tour: bool) {
         if !tour {
             app.insert_resource(Store(path));
         }
+    }
+    if !scripted || (cfg!(debug_assertions) && std::env::args().any(|a| a == "--ui-preview")) {
         app.add_systems(
             PreUpdate,
             menu::input
@@ -667,5 +679,15 @@ mod tests {
             assert_eq!((prefs.extra[10], prefs.extra[11]), (hunt, skills));
             assert_roundtrip(prefs);
         }
+    }
+}
+
+#[test]
+fn hud_presets_round_trip_and_old_configs_default_to_standard() {
+    let old = Settings::decode(b"{}").unwrap();
+    assert_eq!(old.hud, HudMode::Standard);
+    for hud in [HudMode::Standard, HudMode::Compact, HudMode::Focus] {
+        let s = Settings { hud, ..old };
+        assert_eq!(Settings::decode(&s.encode().unwrap()).unwrap(), s);
     }
 }

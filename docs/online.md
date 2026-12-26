@@ -48,6 +48,8 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 ## M18.3 · 共享世界
 
+[新版聊天操作与截图](ui-upgrade.md#聊天)
+
 按 **Enter** 展开左侧聊天面板。私聊时点输入栏或按 Tab 在角色名和消息间切换。Enter 发言，PageUp / PageDown 翻看最近消息，Esc 收起，再按 Esc 进入原版设置。打开面板不暂停服务器。
 
 | 功能 | 操作与规则 |

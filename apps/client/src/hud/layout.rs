@@ -23,10 +23,14 @@ impl Bottom {
         let size = view / unit;
         let online = preferred.is_some();
         let columns = if size.x >= 1430. { 6 } else { 3 };
-        let stacked = size.x < 1110.;
         let chat = preferred
             .unwrap_or(DEFAULT_CHAT)
             .clamp(MIN_CHAT, MAX_CHAT.min(size.x * 0.36).max(MIN_CHAT));
+        // A widened log docks above the actions before the key badges
+        // become illegible. Never erase the user's preferred width.
+        let reserve = columns as f32 * PITCH - 3. + 2. * (MARGIN + GAP);
+        let stacked =
+            size.x < 1110. || size.x - reserve - chat < 0.74 * f32::from(bar::bar_width());
         let left = if online && !stacked {
             MARGIN + chat + GAP
         } else {
@@ -69,7 +73,10 @@ mod tests {
             (640., 360.),
             (800., 600.),
             (1024., 768.),
+            (1110., 648.),
             (1152., 648.),
+            (1429., 648.),
+            (1430., 648.),
             (1512., 648.),
             (1920., 1080.),
             (3440., 1440.),
@@ -78,7 +85,7 @@ mod tests {
             for requested in [0., DEFAULT_CHAT, 900.] {
                 let b = Bottom::new(vec2(w, h), Some(requested));
                 let half = bar::bar_width() as f32 * b.bar_scale / 2.;
-                assert!(b.bar_scale >= 0.68 && b.bar_scale <= 1.);
+                assert!(b.bar_scale >= 0.739 && b.bar_scale <= 1.);
                 assert!(b.bar_center - half >= MARGIN - 0.1);
                 assert!(
                     b.chat_bottom >= 160. || b.bar_center - half >= MARGIN + b.chat + GAP - 0.1

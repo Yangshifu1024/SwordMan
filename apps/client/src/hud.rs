@@ -77,6 +77,8 @@ const RED: Color = Color::srgb_u8(255, 97, 85);
 #[derive(Component)]
 enum Field {
     Guide,
+    Tip,
+    School,
     Name,
     Level,
     Key(usize),
@@ -90,7 +92,7 @@ enum Field {
     Recall,
 }
 #[derive(Component)]
-struct Slot(usize);
+pub(crate) struct Slot(pub(crate) usize);
 #[derive(Component)]
 struct Shade(usize);
 #[derive(Component)]
@@ -109,6 +111,7 @@ pub(crate) struct Ink {
 #[derive(Component)]
 enum Meter {
     Life,
+    Skill(usize),
     Xp,
     Recall,
 }
@@ -483,11 +486,21 @@ fn update(
                 _ => false,
             }
     };
+    let draw = c
+        .bow
+        .as_ref()
+        .and_then(|bow| bow.draw)
+        .filter(|d| d.kind.slot() == 1 && !d.fired);
+    let charge = draw.map(|d| (d.age(c.tick) as f32 / f32::from(d.full_at())).clamp(0., 1.));
     for (role, mut node) in &mut meters {
         let f = match role {
             Meter::Xp => xp,
             Meter::Life => c.life as f32 / max as f32,
             Meter::Recall => cast,
+            Meter::Skill(1) if charge.is_some() => charge.unwrap_or_default(),
+            Meter::Skill(i) => {
+                1. - (cooldown(*i) as f32 / f32::from(techniques[*i].cooldown().max(1))).min(1.)
+            }
         };
         if node.width != percent(100. * f) {
             node.width = percent(100. * f);
@@ -513,16 +526,23 @@ fn update(
             img.color = tint;
         }
     }
+    let mut hovered = None;
     for (Slot(i), mut border, cursor) in &mut bar.slots {
-        border.set_if_neq(BorderColor::all(if *i == 0 && chain {
-            GOLD
-        } else if disabled(*i) {
-            EMPTY
-        } else if !v.map && cursor.is_some_and(|c| c.cursor_over) {
-            GOLD
-        } else {
-            Color::srgb_u8(58, 106, 104)
-        }));
+        let over = !v.map && cursor.is_some_and(|c| c.cursor_over);
+        if over {
+            hovered = Some(*i);
+        }
+        border.set_if_neq(BorderColor::all(
+            if (*i == 0 && chain) || (*i == 1 && draw.is_some_and(|d| d.full)) {
+                GOLD
+            } else if disabled(*i) {
+                EMPTY
+            } else if over {
+                JADE
+            } else {
+                Color::srgb_u8(58, 106, 104)
+            },
+        ));
     }
     for (Shade(i), mut shade) in &mut bar.shades {
         let f = match *i {
@@ -536,8 +556,64 @@ fn update(
     for (field, mut text, mut node, mut tint, mut font) in &mut fields {
         let value = match *field {
             Field::Name => actor.name.clone(),
+            Field::School => actor.school.definition().name.to_owned(),
+            Field::Tip if let Some(i) = hovered => {
+                let hint = match i {
+                    0..=2 => {
+                        let skill = techniques[i].skill(p);
+                        let input = match (actor.school, i) {
+                            (crate::character::School::Archer, 1) => "按住蓄力，松开发射",
+                            (crate::character::School::Archer, 0) => "按住连射",
+                            (crate::character::School::Archer, _) => "后撤射击",
+                            (_, 0) => "连续点击追击",
+                            (_, 1) if air => "空中震地",
+                            (_, 1) => "重击",
+                            _ => "突进",
+                        };
+                        let effect = if actor.school == crate::character::School::Archer && i == 1 {
+                            format!(
+                                "{:.2} 秒满弦，贯穿 {} 人",
+                                f32::from(crate::archery::full_at(skill.tier)) / 60.,
+                                crate::archery::cap(skill.tier)
+                            )
+                        } else {
+                            skill.effect.to_owned()
+                        };
+                        format!(
+                            "{}  ·  {input}    {:.1} 米    {effect}",
+                            skill.name, skill.reach
+                        )
+                    }
+                    3 => format!("跳跃与空中身法    剩余 {jumps} / {MAX_JUMPS} 次"),
+                    4 if stock == 0 => format!(
+                        "{}已用完    打开行囊换药  [ {} ]",
+                        bag.quick.name(),
+                        key(13)
+                    ),
+                    4 if c.life >= max => "气血已满".into(),
+                    4 => format!("服用{}    剩余 {stock} 份", bag.quick.name()),
+                    bar::PICKUP if practice => "进入自由练习".into(),
+                    bar::PICKUP if !can_pickup => "前往演武场入口练习，野外可拾取战利品".into(),
+                    bar::PICKUP => "拾取附近战利品".into(),
+                    _ => crate::recall::unavailable(h, v, actor.inn, arena)
+                        .unwrap_or("归燕诀    保持静止，五秒后返回客栈")
+                        .into(),
+                };
+                let cd = bar::countdown(cooldown(i));
+                format!(
+                    "[ {} ]   {hint}   {cd}    ·    右键改键",
+                    key(bar::BINDINGS[i])
+                )
+            }
+            Field::Life if c.life * 4 <= max => {
+                tint.set_if_neq(TextColor(RED));
+                format!("{} / {}", c.life, max)
+            }
             Field::Level => format!("Lv.{}   巅峰 {}", p.level, p.prestige),
-            Field::Life => format!("{} / {}", c.life, max),
+            Field::Life => {
+                tint.set_if_neq(TextColor(JADE));
+                format!("{} / {}", c.life, max)
+            }
             Field::Xp => format!(
                 "{}  {:.2}%",
                 if p.level == 200 { "巅峰" } else { "经验" },
@@ -704,6 +780,7 @@ fn update(
                     {
                         "满弦".into()
                     }
+                    1 if let Some(f) = charge => format!("蓄力 {:.0}%", (f * 100.).floor()),
                     0..=2 if air && actor.school == crate::character::School::Archer => {
                         ["凌空连珠", "俯月", "回燕"][i].into()
                     }

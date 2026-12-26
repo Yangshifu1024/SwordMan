@@ -339,3 +339,86 @@ fn journey_step(
         exit.write(AppExit::Success);
     }
 }
+
+/// Local review uses real input edges, panel builders and camera output.
+#[cfg(debug_assertions)]
+pub fn ui_preview(app: &mut App) {
+    std::fs::create_dir_all("target/ui").unwrap();
+    app.init_resource::<Recording>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(interval()))
+        .add_systems(
+            PreUpdate,
+            review_ui
+                .after(bevy::input::InputSystems)
+                .before(bevy::ui::UiSystems::Focus)
+                .run_if(not(resource_exists::<crate::loading::Loading>)),
+        );
+}
+
+#[cfg(debug_assertions)]
+type ReviewPointer<'w, 's> = (
+    Single<'w, 's, &'static mut Window>,
+    ResMut<'w, ButtonInput<MouseButton>>,
+    Query<'w, 's, (&'static crate::hud::Slot, &'static UiGlobalTransform)>,
+);
+
+#[cfg(debug_assertions)]
+fn review_ui(
+    mut frame: Local<u32>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut prefs: ResMut<crate::settings::Settings>,
+    (mut window, mut mouse, slots): ReviewPointer,
+    mut cmd: Commands,
+    pending: Query<(), With<Screenshot>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use KeyCode::*;
+    *frame += 1;
+    let i = *frame;
+    keys.reset_all();
+    window.focused = true;
+    match i {
+        5 => {
+            let (_, t) = slots.iter().find(|(s, _)| s.0 == 1).unwrap();
+            window.set_physical_cursor_position(Some(t.translation.as_dvec2()));
+            mouse.press(MouseButton::Left);
+        }
+        15 => window.set_physical_cursor_position(None),
+        24 => mouse.release(MouseButton::Left),
+        26 => prefs.hud = crate::settings::HudMode::Compact,
+        30 => prefs.hud = crate::settings::HudMode::Focus,
+        34 => {
+            prefs.hud = crate::settings::HudMode::Standard;
+            keys.press(KeyC);
+        }
+        40 | 49 => keys.press(Escape),
+        44 => keys.press(KeyB),
+        53 => keys.press(Escape),
+        56 => keys.press(Tab),
+        62 => keys.press(Escape),
+        66 => {
+            let (_, t) = slots.iter().find(|(s, _)| s.0 == 1).unwrap();
+            window.set_physical_cursor_position(Some(t.translation.as_dvec2()));
+            mouse.press(MouseButton::Right);
+        }
+        67 => mouse.release(MouseButton::Right),
+        73.. if pending.is_empty() => {
+            exit.write(AppExit::Success);
+        }
+        _ => (),
+    }
+    let name = match i {
+        4 => "standard",
+        12 => "tooltip",
+        22 => "charge",
+        29 => "compact",
+        33 => "focus",
+        39 => "character",
+        48 => "bag",
+        60 => "settings",
+        70 => "binding",
+        _ => return,
+    };
+    cmd.spawn(Screenshot::primary_window())
+        .observe(save_to_disk(format!("target/ui/{name}.png")));
+}

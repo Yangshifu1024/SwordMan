@@ -89,12 +89,11 @@ pub(super) fn setup(
 
 fn context(h: &mut Hall, n: &mut Network, i: usize, name: String) {
     h.select(0);
-    h.target = name.clone();
     h.preedit.clear();
     h.open = false;
     match i {
         1 => {
-            h.channel = 3;
+            h.address(3, name);
             h.open = true;
         }
         2 => n.operations.push(Operation::Social(Social::Invite(name))),
@@ -198,7 +197,8 @@ pub(super) fn pointer(
                     count,
                     columns(layout.chat),
                 );
-                if let Some((_, msg)) = lines.get(row)
+                let blank = count.saturating_sub(lines.len());
+                if let Some((_, msg)) = row.checked_sub(blank).and_then(|i| lines.get(i))
                     && let Some((_, body)) = msg.split_once('〕')
                     && let Some((name, _)) = body.split_once("  ")
                 {

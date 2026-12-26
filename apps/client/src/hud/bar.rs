@@ -7,21 +7,23 @@ pub(super) const LINE: Color = Color::srgb_u8(62, 108, 108);
 const DEEP: Color = Color::srgb_u8(5, 23, 30);
 pub(super) const PICKUP: usize = 5;
 pub(super) const RECALL: usize = 6;
-const WIDTHS: [u16; 7] = [108, 108, 108, 108, 132, 96, 96];
+const WIDTHS: [u16; 7] = [120, 120, 120, 111, 118, 82, 96];
 pub(super) const BINDINGS: [usize; 7] = [5, 6, 7, 4, 8, 11, 9];
-const ICON: u16 = 42;
-const SLOT_HEIGHT: u16 = 50;
+const ICON: u16 = 46;
+const SMALL: u16 = 34;
+const SLOT_HEIGHT: u16 = 58;
 const SLOT_PADDING: u16 = 2;
 const LABEL_GAP: u16 = 2;
 const SLOT_OVERHEAD: u16 = ICON + 2 * (SLOT_PADDING + EDGE) + LABEL_GAP;
-const GAP: u16 = 3;
+const GAP: u16 = 4;
 const GEM: u16 = 6;
 const INSET: u16 = 5;
 const EDGE: u16 = 1;
 const ROW_HEIGHT: u16 = SLOT_HEIGHT + 2 * (INSET + EDGE);
+const NAV_HEIGHT: u16 = 38;
 const XP_HEIGHT: u16 = 17;
 const BOTTOM: u16 = 8;
-pub(super) const SHORTCUT_LABEL_WIDTH: u16 = 32;
+pub(super) const SHORTCUT_LABEL_WIDTH: u16 = 31;
 
 // The separator adds one gap to the spaces between actions.
 pub(super) fn bar_width() -> u16 {
@@ -43,15 +45,17 @@ pub(super) fn framed_row() -> impl Bundle {
     )
 }
 
-fn slot(width: u16) -> impl Bundle {
+fn slot(width: u16, height: u16) -> impl Bundle {
     (
         Node {
             flex_basis: px(width),
             min_width: px(width),
             flex_grow: 1.,
-            height: px(SLOT_HEIGHT),
+            height: px(height),
+            border_radius: BorderRadius::all(px(5)),
             align_items: AlignItems::Center,
             padding: UiRect::horizontal(px(SLOT_PADDING)),
+            justify_content: JustifyContent::Center,
             column_gap: px(LABEL_GAP),
             border: UiRect::all(px(EDGE)),
             overflow: Overflow::clip(),
@@ -63,16 +67,43 @@ fn slot(width: u16) -> impl Bundle {
 }
 
 pub(super) fn shortcut_slot() -> impl Bundle {
-    // Reserve room for a two-character name and the binding above it.
-    slot(SLOT_OVERHEAD + SHORTCUT_LABEL_WIDTH)
+    (
+        Node {
+            flex_basis: px(84),
+            flex_grow: 1.,
+            height: px(32),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            column_gap: px(4),
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
+        },
+        BorderColor::all(LINE),
+        BackgroundColor(Color::srgba_u8(11, 39, 48, 236)),
+    )
 }
 
-pub(super) fn slot_icon(icon: Handle<Image>) -> impl Bundle {
+pub(super) fn nav_frame() -> impl Bundle {
+    (
+        Node {
+            width: percent(100),
+            height: px(NAV_HEIGHT),
+            padding: UiRect::axes(px(3), px(3)),
+            column_gap: px(3),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(INK),
+    )
+}
+
+pub(super) fn slot_icon(icon: Handle<Image>, size: u16) -> impl Bundle {
     (
         ImageNode::new(icon).with_mode(NodeImageMode::Stretch),
         Node {
-            width: px(ICON),
-            height: px(ICON),
+            width: px(size),
+            height: px(size),
             flex_shrink: 0.,
             ..default()
         },
@@ -113,7 +144,15 @@ pub(super) fn caption(
     let key = settings.key_label(BINDINGS[slot]);
     match slot {
         0 => {
-            let step = if hero.grounded {
+            let step = if let Some(draw) = hero
+                .combat
+                .bow
+                .as_ref()
+                .and_then(|b| b.draw)
+                .filter(|d| d.kind.slot() == 0)
+            {
+                usize::from(draw.segment) + 1
+            } else if hero.grounded {
                 match hero.combat.swing.as_ref().map(|s| s.kind) {
                     Some(Strike::Light) => 1,
                     Some(Strike::Return) => 2,
@@ -134,7 +173,7 @@ pub(super) fn caption(
                 format!("{key}{hint}")
             }
         }
-        1 if !hero.grounded => format!("{key}  震地"),
+        1 if !hero.grounded && hero.combat.bow.is_none() => format!("{key}  震地"),
         4 if stock > 0 => format!("{key}  ×{stock}"),
         _ => key,
     }
@@ -186,6 +225,7 @@ pub(super) struct ActionStack;
 pub(super) type StackFilter = (With<ActionStack>, Without<DisplayArea>);
 pub(super) fn fit(
     hall: Option<Res<crate::multiplayer::hall::Hall>>,
+    settings: Res<Settings>,
     stack: Single<(&mut Node, &mut UiTransform), StackFilter>,
     window: Single<&Window>,
     panels: Res<crate::panels::Panels>,
@@ -208,9 +248,13 @@ pub(super) fn fit(
     let bottom = layout::Bottom::new(view, hall.as_ref().map(|h| h.preferred_width()));
     stack.left = px(bottom.bar_center - size.x * 0.5);
     stack.bottom = px(BOTTOM);
-    transform.scale = Vec2::splat(bottom.bar_scale);
+    let bar_scale = match settings.hud {
+        crate::settings::HudMode::Compact => bottom.bar_scale.min(0.84),
+        _ => bottom.bar_scale,
+    };
+    transform.scale = Vec2::splat(bar_scale);
     // Compensate for Bevy's centre pivot even when a contextual row disappears.
-    transform.translation.y = percent(50. * (1. - bottom.bar_scale));
+    transform.translation.y = percent(50. * (1. - bar_scale));
     if (node.width, node.height) != (px(size.x), px(size.y)) {
         node.width = px(size.x);
         node.height = px(size.y);
@@ -343,8 +387,8 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         Node {
             left: px(14),
             top: px(12),
-            width: px(266),
-            height: px(70),
+            width: px(286),
+            height: px(76),
             align_items: AlignItems::Center,
             padding: UiRect::axes(px(5), Val::ZERO),
             border: UiRect::all(px(1)),
@@ -358,22 +402,39 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         ui.spawn((
             portrait,
             Node {
-                width: px(58),
-                height: px(58),
+                width: px(62),
+                height: px(62),
+                border_radius: BorderRadius::all(px(31)),
                 border: UiRect::all(px(1)),
                 ..default()
             },
             BorderColor::all(GOLD),
         ));
         ui.spawn(Node {
-            width: px(178),
+            width: px(196),
             row_gap: px(5),
             flex_direction: FlexDirection::Column,
             ..default()
         })
         .with_children(|ui| {
-            ui.spawn((Field::Name, label(16., PAPER)));
-            meter(ui, Meter::Life, 7., JADE);
+            ui.spawn(Node {
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                ..default()
+            })
+            .with_children(|ui| {
+                ui.spawn((Field::Name, label(17., PAPER)));
+                ui.spawn((
+                    Field::School,
+                    label(13., GOLD),
+                    Node {
+                        padding: UiRect::horizontal(px(6)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb_u8(104, 49, 34)),
+                ));
+            });
+            meter(ui, Meter::Life, 10., JADE);
             ui.spawn(Node {
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
@@ -390,7 +451,7 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         bevy::ui::RelativeCursorPosition::default(),
         Node {
             left: px(14),
-            top: px(86),
+            top: px(92),
             padding: UiRect::axes(px(8), px(3)),
             ..layer()
         },
@@ -442,7 +503,7 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         Field::History,
         Node {
             left: px(14),
-            bottom: px(BOTTOM + 2 * ROW_HEIGHT + XP_HEIGHT + 6),
+            bottom: px(BOTTOM + ROW_HEIGHT + NAV_HEIGHT + XP_HEIGHT + 6),
             ..layer_with_padding()
         },
         trim(),
@@ -459,30 +520,65 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
                 if i == 3 {
                     gem(ui, GEM as f32, GOLD);
                 }
-                let mut button = ui.spawn((Slot(i), slot(WIDTHS[i])));
-                if matches!(i, PICKUP | RECALL) {
-                    button.insert(RelativeCursorPosition::default());
-                }
-                button.with_children(|ui| {
-                    ui.spawn((Symbol(i), slot_icon(icon.clone())))
-                        .with_children(|ui| {
-                            // The opaque miniature sits under its radial wipe. Keep
-                            // the countdown above both, clear of the binding and name.
-                            ui.spawn((Shade(i), icon_frame(), mask(0.))).with_child((
-                                Field::Countdown(i),
-                                Node {
-                                    padding: UiRect::horizontal(px(3)),
-                                    margin: UiRect::bottom(px(2)),
-                                    ..default()
-                                },
-                                BackgroundColor(INK),
-                                label(13., PAPER),
-                            ));
-                        });
-                    ui.spawn(slot_labels()).with_children(|ui| {
-                        ui.spawn((Field::Key(i), label(13., GOLD)));
-                        ui.spawn((Field::Skill(i), label(14., PAPER)));
+                let main = i < 3;
+                ui.spawn((
+                    Slot(i),
+                    slot(WIDTHS[i], if main { SLOT_HEIGHT } else { 48 }),
+                    RelativeCursorPosition::default(),
+                ))
+                .with_children(|ui| {
+                    ui.spawn((
+                        Symbol(i),
+                        slot_icon(icon.clone(), if main { ICON } else { SMALL }),
+                    ))
+                    .with_children(|ui| {
+                        // The opaque miniature sits under its radial wipe. Keep
+                        // the countdown above both, clear of the binding and name.
+                        ui.spawn((Shade(i), icon_frame(), mask(0.))).with_child((
+                            Field::Countdown(i),
+                            Node {
+                                padding: UiRect::horizontal(px(3)),
+                                margin: UiRect::bottom(px(2)),
+                                ..default()
+                            },
+                            BackgroundColor(INK),
+                            label(13., PAPER),
+                        ));
                     });
+                    ui.spawn(slot_labels()).with_children(|ui| {
+                        ui.spawn((
+                            Field::Key(i),
+                            label(13., GOLD),
+                            Node {
+                                border_radius: BorderRadius::all(px(3)),
+                                min_width: px(15),
+                                padding: UiRect::horizontal(px(3)),
+                                ..default()
+                            },
+                            BackgroundColor(DEEP),
+                        ));
+                        ui.spawn((Field::Skill(i), label(if main { 15. } else { 14. }, PAPER)));
+                    });
+                    if main {
+                        ui.spawn((
+                            Node {
+                                height: px(3),
+                                left: px(3),
+                                right: px(3),
+                                bottom: px(0),
+                                ..layer()
+                            },
+                            BackgroundColor(DEEP),
+                        ))
+                        .with_child((
+                            Meter::Skill(i),
+                            Node {
+                                height: percent(100),
+                                ..default()
+                            },
+                            BackgroundColor([JADE, GOLD, Color::srgb_u8(176, 171, 255)][i]),
+                        ));
+                    }
                 });
             }
         });
@@ -496,6 +592,13 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         },
     ))
     .with_children(|ui| {
+        ui.spawn((
+            Field::Tip,
+            card(),
+            BackgroundColor(INK),
+            BorderColor::all(JADE),
+            label(15., PAPER),
+        ));
         // Contextual messages follow the stack as rows appear and disappear.
         ui.spawn(Node {
             width: px(270),
@@ -522,6 +625,8 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         });
         ui.spawn((
             Field::Guide,
+            shortcuts::Prompt,
+            RelativeCursorPosition::default(),
             card(),
             BackgroundColor(INK),
             BorderColor::all(GOLD),
@@ -602,7 +707,7 @@ fn layer_with_padding() -> Node {
 }
 
 #[test]
-fn action_and_shortcut_rows_share_slot_height_art_size_and_gradient() {
+fn hud_prioritizes_three_attacks_over_utilities_and_navigation() {
     let mut app = App::new();
     app.add_systems(Startup, |mut cmd: Commands| {
         let ink = Ink {
@@ -615,23 +720,29 @@ fn action_and_shortcut_rows_share_slot_height_art_size_and_gradient() {
     });
     app.update();
     let world = app.world_mut();
-    let mut buttons = world.query_filtered::<(&Node, &BackgroundGradient, &Children), Or<(With<Slot>, With<shortcuts::Shortcut>)>>();
+    let mut buttons=world.query_filtered::<(&Node,&Children,Option<&Slot>), Or<(With<Slot>, With<shortcuts::Shortcut>)>>();
     let mut count = 0;
-    let gradient = trim();
-    for (button, background, children) in buttons.iter(world) {
-        assert_eq!(button.height, px(50));
-        assert_eq!(background, &gradient);
-        let image = children
+    for (button, children, action) in buttons.iter(world) {
+        let (height, size) = match action {
+            Some(Slot(0..=2)) => (58, 46),
+            Some(_) => (48, 34),
+            None => (32, 24),
+        };
+        assert_eq!(button.height, px(height));
+        let icon = children
             .iter()
-            .find(|&child| world.get::<ImageNode>(child).is_some())
+            .find_map(|child| {
+                world
+                    .get::<ImageNode>(child)
+                    .and_then(|_| world.get::<Node>(child))
+            })
             .unwrap();
-        let icon = world.get::<Node>(image).unwrap();
-        assert_eq!((icon.width, icon.height), (px(42), px(42)));
+        assert_eq!((icon.width, icon.height), (px(size), px(size)));
         count += 1;
     }
     assert_eq!(count, 7 + 9); // 回镇 replaces 交互 in the court.
     let mut clickable = world.query_filtered::<&Slot, With<RelativeCursorPosition>>();
     let mut slots: Vec<_> = clickable.iter(world).map(|slot| slot.0).collect();
     slots.sort_unstable();
-    assert_eq!(slots, [5, 6]);
+    assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6]);
 }

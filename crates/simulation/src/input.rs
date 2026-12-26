@@ -260,6 +260,11 @@ mod tests {
         assert!(h.combat.tick > tick && h.combat.swing.is_none());
         assert!(app.world().get::<Pilot>(actor).unwrap().enabled());
         app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.update();
+        assert!(app.world().get::<Pilot>(actor).unwrap().enabled());
         press(&mut app, Some(KeyJ));
         assert!(!app.world().get::<Pilot>(actor).unwrap().enabled());
         let started = app

@@ -248,9 +248,31 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
                 ImageNode::default(),
             ));
             caption(ui, f, [414., 2., 292., 31.], Caption::Balance, 19., GOLD);
+            ui.spawn((
+                Node {
+                    border: UiRect::all(px(1.5)),
+                    justify_content: JustifyContent::Center,
+                    ..at([595., 13., 104., 36.])
+                },
+                BackgroundColor(TILE),
+                BorderColor::all(EDGE),
+                RelativeCursorPosition::default(),
+                crate::panels::paper::Action::Navigate(crate::panels::Page::Character),
+            ))
+            .with_child(label(f, "侠客录", 16., PAPER));
             button(ui, f, [711., 13., 146., 36.], Action::Sort, "");
-            ui.spawn(at([897., 0., 115., 62.]))
-                .with_child(label(f, "Esc  合卷", 17., MUTED));
+            ui.spawn((
+                Node {
+                    border: UiRect::all(px(1.5)),
+                    justify_content: JustifyContent::Center,
+                    ..at([873., 13., 129., 36.])
+                },
+                BackgroundColor(TILE),
+                BorderColor::all(EDGE),
+                RelativeCursorPosition::default(),
+                crate::panels::paper::Action::Key(KeyCode::Escape),
+            ))
+            .with_child(label(f, "Esc  合卷", 16., PAPER));
             ui.spawn((at([0., 62., 1020., 1.]), BackgroundColor(EDGE)));
             ui.spawn((at([495., 79., 1., 488.]), BackgroundColor(EDGE)));
             for (i, title) in ["全部", "消耗品", "材料", "装备", "任务物品"]

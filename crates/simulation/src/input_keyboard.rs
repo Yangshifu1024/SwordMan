@@ -5,6 +5,7 @@ pub struct Keyboard {
     cancelling: bool,
     direction: Vec2,
     automatic: bool,
+    pointer: Option<usize>,
 }
 
 impl Keyboard {
@@ -13,6 +14,7 @@ impl Keyboard {
         keys: &ButtonInput<KeyCode>,
         settings: &Settings,
         shortcut: Option<KeyCode>,
+        pointer: Option<usize>,
     ) -> Actions {
         let [medicine, recall, interact, special, leave, ..] = settings.extra;
         let [up, left, down, right, jump, first, second, third] = settings.keys;
@@ -46,21 +48,30 @@ impl Keyboard {
         } else {
             None
         };
+        let previous = std::mem::replace(&mut self.pointer, pointer);
+        let mut released = 0;
+        let keys_by_slot = [first, second, third];
+        let slots = std::array::from_fn(|i| {
+            let key = keys_by_slot[i];
+            let captured = pointer == Some(i);
+            let was_captured = previous == Some(i);
+            let held = captured || keys.pressed(key);
+            if !held && (was_captured || keys.just_released(key)) {
+                released |= 1 << i;
+            }
+            SlotInput {
+                pressed: (!was_captured && keys.just_pressed(key))
+                    || (captured && !was_captured && !keys.pressed(key)),
+                held,
+            }
+        });
         Actions {
             direction: self.direction,
-            medicine: keys.just_pressed(medicine),
-            jump: keys.just_pressed(jump),
-            released: [first, second, third]
-                .iter()
-                .enumerate()
-                .fold(0, |mask, (i, key)| {
-                    mask | (u8::from(keys.just_released(*key)) << i)
-                }),
+            medicine: pressed(medicine),
+            jump: pressed(jump),
+            released,
             cancel: false,
-            slots: [first, second, third].map(|key| SlotInput {
-                pressed: keys.just_pressed(key),
-                held: keys.pressed(key),
-            }),
+            slots,
             travel,
         }
     }
@@ -120,7 +131,10 @@ pub fn read_keys(
     if visit.map || !focused {
         keyboard.wait_release = keys.any_pressed(settings.keys);
     }
-    if keyboard.wait_release && !keys.any_pressed(settings.bindings()) {
+    // A fresh manual press after refocusing may take over a running
+    // pilot. A held key from the other application cannot take over.
+    let resume_pilot = automatic && focused && !visit.map && keys.any_just_pressed(settings.keys);
+    if keyboard.wait_release && (!keys.any_pressed(settings.bindings()) || resume_pilot) {
         keyboard.wait_release = false;
     }
     let ui_blocked = client.hall.as_ref().is_some_and(|h| h.captures_input())
@@ -164,6 +178,10 @@ pub fn read_keys(
         // Acknowledge the interruption. Starting a new run requires a new press.
         halt.0 = false;
     }
+    if blocked || visit.map || halted || !focused {
+        client.controls.held_slot = None;
+        keyboard.pointer = None;
+    }
     let online = client.network.is_some();
     if online {
         // Online worlds keep advancing while settings, panels, or the map are
@@ -197,7 +215,10 @@ pub fn read_keys(
             return;
         }
     } else {
-        queue.paused = blocked || visit.map || halted || (!focused && !automatic);
+        queue.paused = ui_blocked
+            || visit.map
+            || halted
+            || (!automatic && (!focused || keyboard.wait_release));
         if queue.paused {
             queue.clear();
             keyboard.direction = Vec2::ZERO;
@@ -206,14 +227,14 @@ pub fn read_keys(
             }
             return;
         }
-        if !focused {
+        if !focused || keyboard.wait_release {
             // Never interpret another application's keys as gameplay commands.
             keyboard.direction = Vec2::ZERO;
             return;
         }
     }
     keyboard.cancelling = false;
-    let mut actions = keyboard.sample(&keys, &settings, shortcut);
+    let mut actions = keyboard.sample(&keys, &settings, shortcut, client.controls.held_slot);
     if client.menu.take_restart() {
         actions.travel = Some(Travel::Restart);
     }
@@ -243,4 +264,27 @@ pub fn read_keys(
         sequence: keyboard.sequence,
         actions,
     });
+}
+
+#[test]
+fn hud_capture_follows_remaps_and_releases_only_after_both_inputs_lift() {
+    let mut k = Keyboard::default();
+    let mut prefs = Settings::default();
+    prefs.keys.swap(5, 6);
+    let mut keys = ButtonInput::default();
+    let start = k.sample(&keys, &prefs, None, Some(1));
+    assert!(start.slots[1].pressed && start.slots[1].held);
+    assert!(!k.sample(&keys, &prefs, None, Some(1)).slots[1].pressed);
+    keys.press(KeyCode::KeyJ);
+    assert!(!k.sample(&keys, &prefs, None, Some(1)).slots[1].pressed);
+    keys.clear();
+    assert_eq!(k.sample(&keys, &prefs, None, None).released, 0);
+    keys.release(KeyCode::KeyJ);
+    assert_eq!(k.sample(&keys, &prefs, None, None).released, 2);
+    keys.clear();
+    k.sample(&keys, &prefs, None, Some(1));
+    assert_eq!(k.sample(&keys, &prefs, None, None).released, 2);
+    assert_eq!(k.sample(&keys, &prefs, None, None).released, 0);
+    assert!(k.sample(&keys, &prefs, Some(prefs.keys[4]), None).jump);
+    assert!(k.sample(&keys, &prefs, Some(prefs.extra[0]), None).medicine);
 }

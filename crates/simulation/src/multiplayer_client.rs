@@ -60,6 +60,7 @@ pub(crate) struct Network {
     social: Community,
     show_host: bool,
     logs: [std::collections::VecDeque<String>; 6],
+    arrivals: [u64; 6],
     seen_info: u64,
     refill: Option<(Order, u64)>,
     waiting: Option<(u32, u64)>,
@@ -95,6 +96,7 @@ impl Default for Network {
             social: default(),
             show_host: false,
             logs: default(),
+            arrivals: default(),
             seen_info: 0,
             refill: None,
             waiting: None,
@@ -838,6 +840,9 @@ pub(crate) fn preview(app: &mut App) {
         .contacts
         .push(("归云客".into(), "待确认".into()));
     net.logs[1].push_back("〔世界〕归云客  青竹林有人一起练剑吗？".into());
+    net.logs[1].push_back("〔世界〕山月  在渡口等你。".into());
+    net.logs[3].push_back("〔私聊〕长亭  组队吗？".into());
+    net.arrivals = [0, 2, 0, 1, 0, 0];
     app.insert_resource(net);
     hall::install(app);
     hall::preview_panel(app);
