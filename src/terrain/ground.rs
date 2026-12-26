@@ -203,13 +203,10 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         region,
         Region::Frost | Region::Lake | Region::Mine | Region::Ridge | Region::Palace
     );
+    let waters = &region.geometry().waters;
     for _ in 0..if arid || north { 1300 } else { 4200 } {
         let p = vec2(s.random() * 210. - 105., s.random() * 240.);
-        if region
-            .lots()
-            .iter()
-            .any(|l| l.kind == Water && l.contains(p, 0.35))
-        {
+        if waters.iter().any(|lot| lot.contains(p, 0.35)) {
             continue;
         }
         if on_quay(region, p) || clearing(region, p) || road_distance(region, p) < 0.3 {

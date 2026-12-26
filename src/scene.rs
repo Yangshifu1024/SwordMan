@@ -354,6 +354,33 @@ fn resume_wait(arena: &mut Arena, wait: u16) {
 }
 
 #[test]
+#[ignore = "Vacant map maintenance only, excludes occupied simulation and rendering"]
+fn vacant_cost() {
+    use std::{hint::black_box, time::Instant};
+    for count in [1, 12] {
+        for waiting in [false, true] {
+            let mut arenas = Arenas::default();
+            for &region in &Region::ALL[..count] {
+                arenas.get_mut(Scene::Field(region));
+            }
+            if waiting {
+                let waits = Region::ALL[..count].iter().map(|&r| (r, 12_000)).collect();
+                arenas.restore_leaders(&waits);
+            }
+            let start = Instant::now();
+            for _ in 0..6_000 {
+                black_box(&mut arenas).vacant(|_| false);
+            }
+            let us = start.elapsed().as_micros();
+            eprintln!("vacant {count} {waiting} {us}");
+            for &r in &Region::ALL[..count] {
+                assert_eq!(arenas.leader_wait(r), if waiting { 6_000 } else { 0 });
+            }
+        }
+    }
+}
+
+#[test]
 fn restoring_a_preloaded_leader_touches_only_its_home_and_counts_each_step_once() {
     for r in Region::ALL {
         let mut arenas = Arenas::default();

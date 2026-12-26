@@ -12,6 +12,7 @@ use crate::{
 use bevy::{
     app::RunFixedMainLoopSystems,
     camera::{RenderTarget, visibility::VisibleEntities},
+    ecs::system::SystemParam,
     light::NotShadowCaster,
     prelude::*,
     render::{
@@ -423,12 +424,47 @@ fn drive(
     }
 }
 
+/// Count each visible draw, including shared depth masks. Render-only
+/// field meshes no longer expose vertex attributes after extraction.
+#[derive(SystemParam)]
+pub(crate) struct MeshStats<'w, 's> {
+    handles: Query<
+        'w,
+        's,
+        (
+            &'static Mesh3d,
+            Option<&'static crate::terrain::FieldTriangles>,
+        ),
+    >,
+    meshes: Res<'w, Assets<Mesh>>,
+}
+
+impl MeshStats<'_, '_> {
+    pub(crate) fn count(&self, visible: &VisibleEntities) -> (usize, usize) {
+        let draws = visible.get(TypeId::of::<Mesh3d>());
+        let mut triangles = 0;
+        for &id in draws {
+            let Ok((handle, field)) = self.handles.get(id) else {
+                continue;
+            };
+            if let Some(field) = field {
+                triangles += field.0;
+            } else if let Some(mesh) = self.meshes.get(handle) {
+                triangles += mesh
+                    .indices()
+                    .map_or_else(|| mesh.count_vertices(), |i| i.len())
+                    / 3;
+            }
+        }
+        (draws.len(), triangles)
+    }
+}
+
 fn sample(
     mut run: ResMut<Run>,
     render: Res<RenderTime>,
     visible: Single<&VisibleEntities, With<WorldCamera>>,
-    handles: Query<&Mesh3d>,
-    meshes: Res<Assets<Mesh>>,
+    stats: MeshStats,
     window: Single<&Window>,
 ) {
     let Some(start) = run.start else {
@@ -458,19 +494,7 @@ fn sample(
     } = render.snapshot();
     let focused = u8::from(window.focused);
     let elapsed = (start - run.launch).as_micros();
-    let mut count = 0;
-    let mut triangles = 0;
-    for &e in visible.iter(TypeId::of::<Mesh3d>()) {
-        count += 1;
-        if let Ok(handle) = handles.get(e)
-            && let Some(mesh) = meshes.get(handle)
-        {
-            triangles += mesh
-                .indices()
-                .map_or_else(|| mesh.count_vertices(), |i| i.len())
-                / 3;
-        }
-    }
+    let (count, triangles) = stats.count(&visible);
     let warm = u8::from(i < WARM);
     write!(
         run.csv,

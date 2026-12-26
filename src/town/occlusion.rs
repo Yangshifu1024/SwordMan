@@ -5,6 +5,7 @@ use crate::{
     loading::Loading,
     movement::Hero,
     scene::{Region, Scene},
+    terrain::FieldTriangles,
 };
 use bevy::{
     light::NotShadowCaster,
@@ -199,6 +200,7 @@ fn reveal(
     mut previous: Local<Option<(Scene, bool, u64)>>,
     paint: Res<Finishes>,
     mut cmd: Commands,
+    field_triangles: Query<&FieldTriangles>,
     mut covers: Query<(
         Entity,
         &mut Cover,
@@ -241,14 +243,15 @@ fn reveal(
         } else if c.depth.is_none() {
             // Release the occluder's shadow as well so it doesn't black out the hero.
             cmd.entity(entity).insert(NotShadowCaster);
-            c.depth = Some(
-                cmd.spawn((
-                    ChildOf(entity),
-                    mesh.clone(),
-                    MeshMaterial3d(paint.depth.clone()),
-                ))
-                .id(),
-            );
+            let mut depth = cmd.spawn((
+                ChildOf(entity),
+                mesh.clone(),
+                MeshMaterial3d(paint.depth.clone()),
+            ));
+            if let Ok(count) = field_triangles.get(entity) {
+                depth.insert(*count);
+            }
+            c.depth = Some(depth.id());
         }
     }
 }
@@ -343,6 +346,7 @@ mod tests {
             &mut app,
             Cover::field(r, vec3(22., 1.5, 92.), vec3(2.4, 1.5, 2.)),
         );
+        app.world_mut().entity_mut(shed).insert(FieldTriangles(42));
         advance(&mut app, 180);
         assert_eq!(material(&app, inn).alpha_mode, AlphaMode::Blend);
         app.world_mut().get_mut::<Visit>(hero).unwrap().scene = Scene::Field(r);
@@ -353,6 +357,8 @@ mod tests {
         advance(&mut app, 0);
         assert_eq!(material(&app, inn).alpha_mode, AlphaMode::Opaque);
         assert!((material(&app, shed).base_color.alpha() - OPACITY).abs() < 0.01);
+        let mask = app.world().get::<Cover>(shed).unwrap().depth.unwrap();
+        assert_eq!(app.world().get::<FieldTriangles>(mask).unwrap().0, 42);
         for map in [true, false, true, false] {
             app.world_mut().get_mut::<Visit>(hero).unwrap().map = map;
             advance(&mut app, 0);

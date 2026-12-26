@@ -5,7 +5,7 @@ use crate::{
     demon::VisibleGuards,
     input::{self, Actions, InputCursor, InputQueue, PlayerCommand, SlotInput},
     movement::Hero,
-    profile::{RenderTime, render_clock},
+    profile::{MeshStats, RenderTime, render_clock},
     progression::Progress,
     scene::{Arenas, Region::Chama, Scene},
     settings::Settings,
@@ -14,7 +14,7 @@ use crate::{
     wild,
 };
 use bevy::{app::RunFixedMainLoopSystems, camera::visibility::VisibleEntities, prelude::*};
-use std::{any::TypeId, fmt::Write};
+use std::fmt::Write;
 use web_time::Instant;
 const WARM: u64 = 120;
 const END: u64 = WARM + 360;
@@ -270,7 +270,7 @@ fn record(
     mut r: ResMut<Trial>,
     (render, window, settings): (Res<RenderTime>, Single<&Window>, Res<Settings>),
     view: Single<(&Camera, &GlobalTransform, &VisibleEntities), With<WorldCamera>>,
-    (handles, meshes): (Query<&Mesh3d>, Res<Assets<Mesh>>),
+    stats: MeshStats,
     arenas: Res<Arenas>,
     actor: Single<&Hero, With<LocalPlayer>>,
     mut models: VisibleGuards,
@@ -283,19 +283,7 @@ fn record(
     let (camera, tr, entities) = *view;
     let arena = arenas.get(FIELD);
     let (visible, engaged) = models.count(camera, tr, entities, arena, actor.feet(1.));
-    let mut count = 0;
-    let mut tris = 0;
-    for &id in entities.iter(TypeId::of::<Mesh3d>()) {
-        count += 1;
-        if let Ok(h) = handles.get(id)
-            && let Some(mesh) = meshes.get(h)
-        {
-            tris += mesh
-                .indices()
-                .map_or_else(|| mesh.count_vertices(), |i| i.len())
-                / 3;
-        }
-    }
+    let (count, tris) = stats.count(entities);
     let wind = arena.mobs.iter().filter(|m| m.windup > 0).count();
     let t = render.snapshot();
     let size = window.resolution.physical_size();

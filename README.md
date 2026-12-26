@@ -169,7 +169,7 @@ J、K、L 各自冷却 30 个逻辑帧，J 连段只在起手时计冷却。三�
 
 ## 实现与验证
 
-[交接与回归命令](docs/handoff.md)包括登录、场景预热、城内交易、居民、装备和野外测试。可在发布构建后单独运行 `./target/release/swordman --service-preview` 验证强化、修炼、购买和读档。用 `--field-profile` 复测 93 个存活点和密集震地，原始记录写入 `target/perf/field-frames.csv`。
+[交接与回归命令](docs/handoff.md)包括登录、场景预热、城内交易、居民、装备和野外测试。可在发布构建后单独运行 `./target/release/swordman --service-preview` 验证强化、修炼、购买和读档。用 `--field-profile` 复测茶马古道 289 个存活点、驿站战斗、36 只围攻和 93 只震地，原始记录写入 `target/perf/field-frames.csv`。切图首帧和第二帧的复测见[十二野区性能调研](docs/field-performance.md)。
 
 - [本地输入](src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](src/character.rs)解析。[场景](src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
 - [移动](src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
