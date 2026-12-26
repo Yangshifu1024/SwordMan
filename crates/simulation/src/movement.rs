@@ -46,7 +46,7 @@ pub struct Hero {
     pub recall: crate::recall::Recall,
     pub medicine: bool,
     pub pickup: bool,
-    stats: crate::progression::Stats,
+    pub(crate) stats: crate::progression::Stats,
     aim: Vec2,
     grace: u8,
     air_jumps: u8,
@@ -254,6 +254,7 @@ impl Hero {
         let flat = self.velocity.xz().move_towards(
             self.aim
                 * speed
+                * self.combat.silk.as_ref().map_or(1., |s| s.speed())
                 * self.combat.rain.as_ref().map_or(1., |r| r.speed())
                 * self.combat.bow.as_ref().map_or(1., |b| b.speed()),
             acceleration * dt,
@@ -484,6 +485,7 @@ pub(crate) fn step(
             integrate_motion(h, &arena.mobs, &slide, &time, sweeps.as_mut());
             h.resolve(&mut arena.mobs);
             crate::rain::step(h, &mut arena.mobs, &slide);
+            crate::silk::step(h, &mut arena.mobs, &slide);
             if let Some(arrow) = crate::archery::shoot(h, player.id, &arena.mobs, &slide) {
                 arena.arrows.push(arrow);
             }
@@ -557,7 +559,12 @@ fn integrate_motion(
     };
     let mut sweep = h.velocity;
     let dash = h.combat.swing.as_ref().is_some_and(|a| a.traveling(a.t));
-    let breeze = h.combat.rain.as_ref().and_then(|r| r.slide());
+    let breeze = h
+        .combat
+        .rain
+        .as_ref()
+        .and_then(|r| r.slide())
+        .or_else(|| h.combat.silk.as_ref().and_then(|s| s.slide()));
     let retreat = h.combat.bow.as_ref().and_then(|b| b.retreat(h.combat.tick));
     if let Some(delta) = retreat {
         let pos = h.feet(1.);
@@ -727,6 +734,7 @@ impl Hero {
             integrate_motion(self, mobs, slide, time, None);
             self.advance_swing_visual();
             crate::rain::step(self, &mut [], slide);
+            crate::silk::predict(self, mobs, slide);
             #[cfg(not(headless))]
             if let Some(mut arrow) = crate::archery::shoot(self, character.id, mobs, slide) {
                 let step = (arrow.speed / 60.).min(arrow.remaining);

@@ -67,6 +67,17 @@ cargo test --workspace --locked --no-fail-fast
 
 启动时先在登录页预热，角色骨骼与模型就绪后在插画下绘制实际场景。可见网格和渲染管线连续多帧稳定后才开放操作。进入新阶段或增加渲染管线时重新计时，详见[客户端性能与启动预热基线](performance/README.md#client)。
 
+### 绣娘实机与验收
+
+```sh
+cargo run --locked -p client --bin swordman -- --battle-demo --embroiderer --embroiderer-peak
+cargo run --locked -p client --bin swordman -- --embroiderer-review
+cargo run --locked -p client --bin swordman -- --embroiderer-review --poses
+python3 tools/bake-silk.py
+```
+
+第一条输出 210 帧青岚庭演示至 `target/battle-demo`。后两种检查图仅调试构建可用，输出在 `target/embroiderer`。模型与挂点在 [embroidery.rs](../apps/client/src/longbow/embroidery.rs)，生成几何和技能特效共享同一次姿势计算规则。音效脚本仅需 NumPy。联机、数值、巡猎与压力复现见[千丝引报告](classes/embroiderer/report.md)。
+
 ## 性能采样
 
 ```sh

@@ -22,6 +22,9 @@ const START_ANGLE: f32 = -0.64;
 
 #[derive(Component)]
 struct DisplayModel;
+
+#[derive(Component, PartialEq)]
+struct SilkPreview(u16, u8, bool);
 #[derive(Component)]
 struct PreviewRig {
     handle: Handle<Gltf>,
@@ -107,6 +110,9 @@ fn setup(
             MeshMaterial3d(matte),
         ))
         .id();
+    if progress.school == School::Embroiderer {
+        return;
+    }
     let kind = AvatarKind::for_school(progress.school);
     let model = kind.model();
     cmd.spawn((
@@ -125,10 +131,42 @@ fn setup(
 fn sync_preview_rig(
     mut cmd: Commands,
     assets: Res<AssetServer>,
-    progress: Single<&Progress, With<LocalPlayer>>,
+    actor: Single<(&Progress, &crate::inventory::Bag), With<LocalPlayer>>,
     root: Single<Entity, With<DisplayModel>>,
     rigs: Query<(Entity, &PreviewRig)>,
+    previews: Query<(Entity, &SilkPreview)>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
 ) {
+    let (progress, bag) = *actor;
+    let silk = progress.school == School::Embroiderer;
+    let tassel = bag.unlocked.contains(&crate::inventory::Product::Tassel);
+    let key = SilkPreview(progress.look(), progress.glow(), tassel);
+    let mut found = false;
+    for (entity, current) in &previews {
+        if silk && *current == key && !found {
+            found = true;
+        } else {
+            cmd.entity(entity).despawn();
+        }
+    }
+    if silk {
+        for (entity, _) in &rigs {
+            cmd.entity(entity).despawn();
+        }
+        if !found {
+            cmd.spawn((
+                key,
+                STAGE,
+                ChildOf(*root),
+                Mesh3d(meshes.add(crate::longbow::body(&default(), progress, tassel))),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    cull_mode: None,
+                    ..default()
+                })),
+            ));
+        }
+        return;
+    }
     let desired = AvatarKind::for_school(progress.school);
     let mut matches = false;
     for (id, rig) in &rigs {
@@ -273,6 +311,7 @@ fn display(
     let rotation = Quat::from_rotation_y(START_ANGLE + spin.radians);
     root.set_if_neq(Transform::from_rotation(rotation));
     let (center, height) = match progress.school {
+        School::Embroiderer => (rotation * Vec3::X * 0.1 + Vec3::Y * 1.05, 2.6),
         School::Umbrella => (
             rotation * Vec3::X * 0.08 + Vec3::Y * 1.12,
             2.72 + 0.14 * look,

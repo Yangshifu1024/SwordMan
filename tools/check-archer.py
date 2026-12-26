@@ -1,4 +1,5 @@
-"""For 听雨 use --umbrella in both runs and leave SWORDMAN_UMBRELLA unset, then set it to 0.
+"""For 千丝引 use --embroiderer with SWORDMAN_EMBROIDERER=1, then =0 and --closed.
+For 听雨 use --umbrella in both runs and leave SWORDMAN_UMBRELLA unset, then set it to 0.
 Disposable loopback smoke test. Start the server with its default settings,
 then restart with SWORDMAN_ARCHER=0 and rerun with --closed in the same folder."""
 import asyncio
@@ -12,7 +13,8 @@ import aiohttp
 root = f"http://127.0.0.1:{int(sys.argv[1])}"
 closed = "--closed" in sys.argv
 umbrella = "--umbrella" in sys.argv
-school = "Umbrella" if umbrella else "Archer"
+embroidery = "--embroiderer" in sys.argv
+school = "Embroiderer" if embroidery else "Umbrella" if umbrella else "Archer"
 state = Path(f"target/{school.lower()}-test.json")
 
 
@@ -43,7 +45,7 @@ async def run(http):
         if "confirm" in ticket:
             ticket = await post("play", headers, id=actor, confirm=ticket["confirm"])
         ws = await http.ws_connect(root + "/ws", headers=headers)
-        await ws.send_json(dict(kind="Join", version=(2 if umbrella else 1) if old else 3, ticket=ticket["ticket"]))
+        await ws.send_json(dict(kind="Join", version=(3 if embroidery else 2 if umbrella else 1) if old else 4, ticket=ticket["ticket"]))
         reply = await ws.receive_json(timeout=5)
         if old:
             assert reply["code"] == "Version", reply
@@ -67,7 +69,7 @@ async def run(http):
                        school=school if slot % 2 == 0 else "Swordsman")
         await post("characters", first, True, slot=2, school=school, name=secrets.token_hex(4))
         await post("characters", second, slot=1, name=secrets.token_hex(4))
-        if umbrella:
+        if umbrella or embroidery:
             duplicate = (await roster(first))[1]["name"]
             await post("characters", second, True, slot=2, school=school, name=duplicate)
 
@@ -91,7 +93,7 @@ async def run(http):
         frame = await ws.receive_json(timeout=5)
         p = json.loads(frame["data"])[0]
         assert p["school"] == row["school"] and str(p["id"]) == row["id"]
-        assert p["life"] == (80 if p["school"] == "Archer" else 90 if p["school"] == "Umbrella" else 100)
+        assert p["life"] == (80 if p["school"] == "Archer" else 90 if p["school"] == "Umbrella" else 86 if p["school"] == "Embroiderer" else 100)
         await ws.close()
     print("PASS six slots, reentry, mixed version, creation switch", closed)
     watcher, _ = await join(second, (await roster(second))[0]["id"])
@@ -104,9 +106,11 @@ async def run(http):
         for _ in range(55):
             msg = await ws.receive_json(timeout=4)
             data = json.loads(msg["data"])
-            if umbrella:
+            if umbrella or embroidery:
                 hero = data[2] if ws is shooter else next((obj[2] for obj in data[4] if str(obj[0]) == rows[1]["id"]), {})
                 visual = hero.get("combat", {}).get("rain", {}).get("flight")
+                if embroidery:
+                    visual = hero.get("combat", {}).get("silk", {}).get("action")
             else:
                 visual = data[6].get("flights", [])
             if visual:
@@ -127,7 +131,9 @@ async def run(http):
     shared = a.keys() & b.keys()
     assert shared and all(a[t] == b[t] for t in shared)
     print("received",len(a),len(b),a[min(shared)])
-    if umbrella:
+    if embroidery:
+        assert all(frame["slot"] == 1 for frame in a.values())
+    elif umbrella:
         assert len({frame["start"] for frame in a.values()}) == 1
         assert any(frame["age"] >= 94 for frame in a.values())
     else:

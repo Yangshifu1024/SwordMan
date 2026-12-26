@@ -22,6 +22,7 @@ mod residents;
 mod save;
 mod scene;
 mod services;
+mod silk;
 mod simulation;
 mod skills;
 mod storage;

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="586" viewBox="0 0 1100 586" role="img" aria-labelledby="title desc">
+  <title id="title">绣娘 · 侧移三米，收线多中一人</title>
+  <desc id="desc">青岚庭俯视示意。甲、乙、丙依次中针。原地收线时丁在线外。绣娘向右滑步三米，手与丙的连线穿过丁并与甲乙之间的线交叉。此时收线命中四人，每人只扣一次血。</desc>
+  <style>
+    text { font-family: "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; font-size: 18px; fill: #e5eeee }
+    .heading { font-family: "Songti SC","Noto Serif CJK SC",serif; font-size: 30px; font-weight: bold }
+    .label { fill: #f3d89a; font-size: 21px; font-weight: bold }
+    .hint { fill: #b6ced0; font-size: 16px }
+    .tag { fill: #101e2a; font-weight: bold; text-anchor: middle }
+    .silk { fill: none; stroke: #8fddd4; stroke-width: 4; stroke-linejoin: round }
+    .note { font-size: 17px; fill: #f7daa0 }
+  </style>
+  <defs>
+    <pattern id="grid" width="72" height="72" x="122" y="48" patternUnits="userSpaceOnUse">
+      <path d="M0 72 V0 H72" fill="none" stroke="#34505a" stroke-width="1.5"/>
+    </pattern>
+    <g id="map">
+      <rect width="512" height="384" rx="8" fill="#192f3b"/>
+      <rect width="512" height="384" rx="8" fill="url(#grid)"/>
+      <!-- 1 m = 72 px。局部原点 (266,336)，纵轴向上。 -->
+      <path class="silk" d="M150.8 192 H366.8 L122 48"/>
+    </g>
+    <g id="knots">
+      <g fill="#9ee3dd" stroke="#102332" stroke-width="3">
+        <circle cx="150.8" cy="192" r="18"/><circle cx="366.8" cy="192" r="18"/><circle cx="122" cy="48" r="18"/>
+      </g>
+      <text class="tag" x="150.8" y="198">甲</text>
+      <text class="tag" x="366.8" y="198">乙</text>
+      <text class="tag" x="122" y="54">丙</text>
+    </g>
+    <g id="player">
+      <path d="M0 -21 Q5 -9 22 0 Q5 9 0 21 Q-5 9 -22 0 Q-5 -9 0 -21Z" fill="#f3d89a"/>
+      <circle r="5" fill="#152734"/>
+      <text class="note" x="30" y="6">绣娘</text>
+    </g>
+  </defs>
+  <rect width="1100" height="586" rx="12" fill="#101e2a"/>
+  <text class="heading" x="28" y="46">千丝引　/　侧移三米，多缝一人</text>
+  <text class="hint" x="1070" y="44" text-anchor="end">平地俯视　·　每格 1 米　·　只画丝线中心</text>
+  <g transform="translate(26 112)">
+    <text class="label" y="-18">一　原地收线</text>
+    <text x="505" y="-18" text-anchor="end">J × 3 → L</text>
+    <use href="#map"/>
+    <path class="silk" d="M122 48 V336"/>
+    <use href="#knots"/>
+    <circle cx="284" cy="264" r="17" fill="#192f3b" stroke="#adc4cc" stroke-width="2" stroke-dasharray="5 3"/>
+    <text x="284" y="270" text-anchor="middle">丁</text>
+    <text x="311" y="270" class="hint">离线最近 1 米</text>
+    <use href="#player" x="122" y="336"/>
+    <text x="4" y="419">甲、乙、丙中针。丁刚进场，站在线外。</text>
+    <text x="4" y="450" class="note">L 命中 3 人，普通怪向丙靠拢。</text>
+  </g>
+  <g transform="translate(562 112)">
+    <text class="label" y="-18">二　侧移后收线</text>
+    <text x="505" y="-18" text-anchor="end">J × 3 → K → L</text>
+    <use href="#map"/>
+    <path d="M122 48 V336 H305" stroke="#86a2ab" stroke-dasharray="7 6" fill="none" stroke-width="2.5"/>
+    <path d="M294 329 L307 336 L294 343" fill="none" stroke="#86a2ab" stroke-width="2.5"/>
+    <text x="158" y="325" class="hint">K 向右 3 米</text>
+    <path d="M122 48 L338 336" stroke="#f3d89a" stroke-width="4"/>
+    <use href="#knots"/>
+    <g transform="translate(230 192)" fill="#f6d079" stroke="#192f3b" stroke-width="1.5">
+      <path d="M-15 -15 Q-5 -19 0 -5 Q5 -19 15 -15 Q19 -5 5 0 Q19 5 15 15 Q5 19 0 5 Q-5 19 -15 15 Q-19 5 -5 0 Q-19 -5 -15 -15Z"/>
+      <circle r="5" fill="#fff6da"/>
+    </g>
+    <path d="M239 204 L261 225 H286" fill="none" stroke="#f6d079" stroke-width="1.5"/>
+    <text class="note" x="294" y="231">花结</text>
+    <circle cx="284" cy="264" r="17" fill="#f3d89a" stroke="#192f3b" stroke-width="3"/>
+    <text class="tag" x="284" y="270">丁</text>
+    <text class="note" x="311" y="270">压在线上</text>
+    <use href="#player" x="338" y="336"/>
+    <text x="4" y="419">丙到手腕的丝线穿过丁，与甲乙之间的线相交。</text>
+    <text x="4" y="450" class="note">L 命中 4 人，普通怪向花结靠拢。</text>
+  </g>
+</svg>

@@ -1,7 +1,13 @@
 //! Flight arrows, flying parasol meshes, targeting cues, and archer stage labels.
 use crate::{
-    character::LocalPlayer, court::geometry::Stonework, movement::Hero, multiplayer::Other,
-    progression::Progress, scene::Arenas, town::Visit,
+    character::{LocalPlayer, School},
+    court::geometry::Stonework,
+    movement::Hero,
+    multiplayer::Other,
+    progression::Progress,
+    scene::Arenas,
+    town::Visit,
+    view::Kestrel,
 };
 use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
 
@@ -10,7 +16,7 @@ const WHITE: u32 = 0xe5fbff;
 const GOLD: u32 = 0xffc35c;
 
 pub fn install(app: &mut App) {
-    app.add_systems(Update, flights);
+    app.add_systems(Update, (dress, flights.after(crate::view::pose)));
 }
 
 #[derive(Component)]
@@ -55,6 +61,97 @@ fn shaft(s: &mut Stonework, tip: Vec3, d: Vec3, color: u32) {
 }
 
 mod effects;
+mod embroidery;
+pub(crate) use embroidery::body;
+
+#[derive(Component)]
+struct ArticulatedBody {
+    pose: (u16, u8, bool, u32, u64),
+}
+
+fn pose(h: &Hero, p: &Progress, tassel: bool) -> (u16, u8, bool, u32, u64) {
+    let moving = h
+        .combat
+        .silk
+        .as_ref()
+        .is_some_and(|s| s.action.is_some() || s.flower.is_some())
+        || h.running();
+    (
+        p.look(),
+        p.glow(),
+        tassel,
+        h.stride_at(1.).to_bits(),
+        if moving {
+            h.combat.tick | (1 << 63)
+        } else {
+            h.combat.tick / 4
+        },
+    )
+}
+
+fn dress(
+    mut cmd: Commands,
+    local: Single<(&Hero, &Progress, &crate::inventory::Bag), With<LocalPlayer>>,
+    roots: Query<(Entity, &Children, Option<&Other>), With<Kestrel>>,
+    mut parts: Query<(&Mesh3d, &mut ArticulatedBody)>,
+    mut scenes: Query<&mut Visibility, With<crate::view::AvatarScene>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (entity, children, other) in &roots {
+        let (h, p, tassel) = other.map_or_else(
+            || {
+                (
+                    local.0,
+                    local.1,
+                    local
+                        .2
+                        .unlocked
+                        .contains(&crate::inventory::Product::Tassel),
+                )
+            },
+            |o| (&o.hero, &o.progress, o.tassel),
+        );
+        let articulated = p.school == School::Embroiderer;
+        let mut found = false;
+        for e in children.iter() {
+            if let Ok((mesh, mut current)) = parts.get_mut(e) {
+                found = true;
+                if !articulated {
+                    cmd.entity(e).despawn();
+                } else if current.pose != pose(h, p, tassel)
+                    && let Some(mut asset) = meshes.get_mut(&mesh.0)
+                {
+                    current.pose = pose(h, p, tassel);
+                    *asset = embroidery::body(h, p, tassel);
+                }
+            } else if let Ok(mut visibility) = scenes.get_mut(e) {
+                visibility.set_if_neq(if articulated {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                });
+            }
+        }
+        if articulated && !found {
+            cmd.spawn((
+                ArticulatedBody {
+                    pose: pose(h, p, tassel),
+                },
+                ChildOf(entity),
+                Mesh3d(meshes.add(embroidery::body(h, p, tassel))),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    perceptual_roughness: 0.78,
+                    cull_mode: None,
+                    ..default()
+                })),
+            ));
+        }
+    }
+}
+
+type ModelRoot<'w, 's> = Query<'w, 's, &'static Transform, (With<Kestrel>, Without<Other>)>;
+
 mod parasol;
 
 const ARMOR: [&str; 41] = [
@@ -154,7 +251,8 @@ fn flights(
     fixed: Res<Time<Fixed>>,
     settings: Res<crate::settings::Settings>,
     arenas: Res<Arenas>,
-    others: Query<&Other>,
+    (others, origin): (Query<&Other>, ModelRoot),
+    network: Option<Res<crate::multiplayer::Network>>,
     (mut current, mut parasol_body, mut parasol_glow): FlightMeshPair,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -191,6 +289,24 @@ fn flights(
     p_body.clear();
     p_glow.clear();
     let mut active = false;
+    if progress.school == School::Embroiderer
+        && let Ok(root) = origin.single()
+    {
+        active |= embroidery::effects(
+            s,
+            h,
+            root,
+            &arena.mobs,
+            visit.camera_mode().pitch(),
+            detail,
+            |m| {
+                network
+                    .as_ref()
+                    .map_or_else(|| m.previous.lerp(m.pos, alpha), |n| n.motion.pose(m).0)
+            },
+        );
+    }
+
     let mut parasol_active = parasol::flight(
         p_body,
         p_glow,

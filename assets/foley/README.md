@@ -13,6 +13,10 @@
 
 `public/audio/sfx/` 下的两份交击原件来自 [Hollowmere 音效镜像](https://github.com/euuuuuuan/hollowmere-public/tree/c6660c636e8071d2e219894835475857b1c3c405/public/audio/sfx)，[授权记录](https://github.com/euuuuuuan/hollowmere-public/blob/c6660c636e8071d2e219894835475857b1c3c405/CREDITS.md)标注了原作和摘要。其余原件来自 [Open Game SFX Index 固定版本](https://github.com/Mcamento8/open-game-sfx-index/tree/34bbe8b525b5ceff3804915ea745532af11f6055)。[文件清单](sources.sha256)记录实际使用的相对路径和 SHA-256。普通游戏构建使用仓库内的成品，无需原始音源、Python 或网络。
 
+## 千丝引
+
+绣娘另有四个以噪声、短促碰撞和衣料摩擦合成的单声道音效。用 `python3 tools/bake-silk.py` 重建。飞针在每段命中步触发，穿花在第三步蹬地触发，收线在第七步触发，权威花结另加一声轻扣。同帧命中多人只播放一次。
+
 ## 听感与触发
 
 - 靴底与衣料贯穿全套动作。脚步跟随 28 帧跑步循环的左右脚落点，每 14 帧一次。以地图主地表选择石地、土路或雪地，每类三份录音轮换。桥板等局部材质沿用所在地图。桌面版和 Web 版在应用游戏音量和限幅前，将这九段脚步声的振幅乘以 0.30。起跳、落地与招式音效保持原音量。

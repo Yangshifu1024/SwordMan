@@ -54,7 +54,9 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
         [41., 88., 28., 54.],
         17.,
         PAPER,
-        if p.school == crate::character::School::Umbrella {
+        if p.school == crate::character::School::Embroiderer {
+            "绣\n娘"
+        } else if p.school == crate::character::School::Umbrella {
             "伞\n客"
         } else if p.school == crate::character::School::Archer {
             "弓\n手"
@@ -133,7 +135,24 @@ pub fn character(ui: &mut Canvas, p: &Profile) {
     );
     ui.text(x + 79., 335., 14., MUTED, p.weapon.kind_name());
     ui.rect(580., 306., 1., 44., LINE);
-    if p.school == crate::character::School::Umbrella {
+    if p.school == crate::character::School::Embroiderer {
+        let theme =
+            ["春衫", "柳叶扣", "双面锦", "玉绷", "满庭芳"][usize::from(progress.look() / 10)];
+        ui.text(
+            598.,
+            301.,
+            15.,
+            PAPER,
+            format!("衣装 {:02}   {theme}", progress.look()),
+        );
+        ui.text(
+            598.,
+            332.,
+            15.,
+            GOLD,
+            format!("绷光 {:02}   千丝引", progress.glow()),
+        );
+    } else if p.school == crate::character::School::Umbrella {
         let theme = [
             "青墨伞客",
             "芦渡烟雨",

@@ -211,3 +211,42 @@ fn long_common_prefix_keeps_byte_alignment_across_utf8_and_tail_edits() {
         }
     }
 }
+
+#[test]
+#[ignore = "回放 test-scale 的二进制快照，使用 release 构建单独测解码时间"]
+fn replay_recorded_stream() {
+    let source = std::env::var_os("SWORDMAN_RECORD_STREAM").expect("SWORDMAN_RECORD_STREAM");
+    let bytes = std::fs::read(&source).unwrap();
+    let mut remaining = bytes.as_slice();
+    let mut packets = Vec::new();
+    while !remaining.is_empty() {
+        let len = word(remaining, 0).unwrap() as usize;
+        let (frame, rest) = remaining[4..].split_at(len);
+        packets.push(frame);
+        remaining = rest;
+    }
+    assert!(!packets.is_empty());
+    let epoch = word(packets[0], 4).unwrap();
+    let mut times = Vec::with_capacity(packets.len() * 5);
+    for pass in 0..6 {
+        let mut decoder = Decoder::default();
+        for &frame in &packets {
+            let start = std::time::Instant::now();
+            let picture = decoder.decode(frame, epoch).unwrap();
+            let elapsed = start.elapsed().as_nanos();
+            std::hint::black_box(picture);
+            if pass != 0 {
+                times.push(elapsed);
+            }
+        }
+    }
+    times.sort_unstable();
+    let us = |p: usize| times[times.len() * p / 100] as f64 / 1000.;
+    eprintln!(
+        "{source:?} frames={} decode P50/P95/P99 μs {:.1}/{:.1}/{:.1}",
+        packets.len(),
+        us(50),
+        us(95),
+        us(99)
+    );
+}

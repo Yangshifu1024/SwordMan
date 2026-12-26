@@ -916,7 +916,135 @@ fn moonshot(index: usize, tier: usize) -> Image {
     }
     t.finish()
 }
+// Close-up of the silver shuttle and high bun. Draw in the same 2× grid as the bar.
+pub(super) fn embroiderer() -> Image {
+    let mut t = Tile::new(0x36878b);
+    let ink = 0x181d38;
+    let gold = 0xf2cd83;
+    t.halo(32, 33, 30, 30, 0x6bafaf);
+    t.halo(29, 31, 26, 26, 0xffdfad);
+    t.facet(
+        ink,
+        [
+            (2, 60),
+            (7, 51),
+            (22, 42),
+            (41, 40),
+            (56, 51),
+            (64, 66),
+            (0, 66),
+        ],
+    );
+    t.facet(
+        0x106072,
+        [
+            (2, 64),
+            (11, 50),
+            (24, 43),
+            (37, 53),
+            (43, 43),
+            (57, 50),
+            (61, 64),
+        ],
+    );
+    t.facet(0xffe3bc, [(24, 35), (41, 35), (41, 45), (34, 55), (24, 44)]);
+    t.facet(0xfff6df, [(15, 48), (23, 43), (41, 64), (30, 65)]);
+    t.facet(0xd6eee1, [(44, 43), (50, 47), (35, 65), (26, 65)]);
+    t.halo(29, 14, 10, 9, ink);
+    t.halo(31, 29, 18, 17, ink);
+    t.facet(0x373553, [(17, 21), (22, 15), (36, 14), (24, 18), (14, 31)]);
+    t.facet(
+        0xe89d79,
+        [(21, 32), (26, 19), (45, 24), (46, 36), (37, 46), (28, 42)],
+    );
+    t.facet(
+        0xffdab0,
+        [
+            (24, 34),
+            (34, 21),
+            (43, 24),
+            (46, 35),
+            (40, 43),
+            (35, 44),
+            (28, 40),
+        ],
+    );
+    t.facet(
+        ink,
+        [
+            (33, 16),
+            (35, 22),
+            (29, 29),
+            (23, 32),
+            (22, 48),
+            (16, 56),
+            (18, 39),
+            (13, 33),
+        ],
+    );
+    t.facet(
+        ink,
+        [
+            (33, 17),
+            (46, 19),
+            (49, 30),
+            (41, 27),
+            (35, 22),
+            (36, 27),
+            (29, 30),
+        ],
+    );
+    t.facet(ink, [(27, 31), (36, 32), (34, 35), (31, 35)]);
+    t.facet(ink, [(40, 32), (46, 31), (43, 35), (41, 35)]);
+    t.arc(0x963e53, [(35, 39), (38, 40), (40, 39)], 0.78);
+    t.arc(0xfffbe3, [(6, 22), (31, 16), (57, 10)], 1.1);
+    t.arc(gold, [(15, 20), (15, 31), (17, 37)], 0.72);
+    t.halo(17, 39, 2, 3, 0xacfff3);
+    for (x, y) in [(11, 19), (14, 15), (18, 18), (17, 22), (13, 23)] {
+        t.halo(x, y, 3, 3, 0xc04462);
+    }
+    t.halo(15, 19, 2, 2, gold);
+    t.glint(52, 11, 4, 0xfffede);
+    t.finish()
+}
+
 pub(super) fn emblem(index: usize, tier: usize) -> Image {
+    if index >= 20 {
+        let hue = [JADE, BLUE, ICE, 0x89efcd, 0x99ccff, LILAC, GOLD][tier];
+        let mut t = Tile::new(0x21405c);
+        t.halo(32, 32, 25, 25, 0x107a79);
+        match (index - 20) % 3 {
+            0 => {
+                t.arc(GOLD, [(6, 34), (14, 61), (37, 47)], 2.);
+                for n in 0..3 {
+                    let x = 10 + n * 9;
+                    t.facet(WHITE, [(x, 49), (x + 24, 9 + n * 5), (x + 4, 50)]);
+                    t.glint(x + 24, 9 + n * 5, 4, hue);
+                }
+            }
+            1 => {
+                for n in [0, 9] {
+                    t.arc(hue, [(6, 38 + n), (38, 11 + n), (55, 32 + n)], 4.);
+                }
+                t.facet(SUN, [(53, 45), (43, 24), (58, 17), (52, 32)]);
+                t.glint(15, 26, 6, WHITE);
+            }
+            _ => {
+                for (x, y) in [(13, 13), (51, 51), (51, 13), (13, 51)] {
+                    t.arc(hue, [(32, 32), (x, 32), (x, y)], 3.);
+                    t.arc(SUN, [(32, 32), (32, y), (x, y)], 2.);
+                }
+                t.glint(32, 32, 9, GOLD);
+            }
+        }
+        if index >= 23 {
+            t.arc(WHITE, [(6, 14), (32, 0), (58, 14)], 2.);
+        }
+        for n in 0..=tier as i32 {
+            t.glint(11 + n * 7, 57, 2, hue);
+        }
+        return t.finish();
+    }
     if index >= 14 {
         let slot = (index - 14) % 3;
         let hue = [JADE, BLUE, ICE, 0x89efcd, 0x99ccff, LILAC, GOLD][tier];

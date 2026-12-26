@@ -60,6 +60,7 @@ impl Store for FileStore {
         let file: Envelope<serde_json::Value> =
             serde_json::from_slice(&bytes).map_err(|_| "角色存档格式损坏")?;
         if file.version > VERSION
+            && !(file.version == 5 && file.data["school"] == "Embroiderer")
             && !(file.version == 4 && file.data["school"] == "Umbrella")
             && !(file.version == 3 && file.data["school"] == "Archer")
         {
@@ -70,7 +71,8 @@ impl Store for FileStore {
         if file.revision == 0 || file.data.get("id").is_none() {
             return Err("角色存档缺少有效的版本或身份".into());
         }
-        if file.version < 4 && file.data["school"] == "Umbrella"
+        if file.version < 5 && file.data["school"] == "Embroiderer"
+            || file.version < 4 && file.data["school"] == "Umbrella"
             || file.version < 3 && file.data["school"] == "Archer"
         {
             return Err("存档版本与职业不符".into());
@@ -114,7 +116,9 @@ impl Store for FileStore {
         };
         let revision = last.checked_add(1).ok_or("角色存档修订号已达上限")?;
         let bytes = serde_json::to_vec_pretty(&Envelope {
-            version: if data.school == crate::character::School::Umbrella {
+            version: if data.school == crate::character::School::Embroiderer {
+                5
+            } else if data.school == crate::character::School::Umbrella {
                 4
             } else if data.school == crate::character::School::Archer {
                 3

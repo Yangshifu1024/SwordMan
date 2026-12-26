@@ -9,14 +9,19 @@ use crate::{
 use std::{collections::BTreeSet, fmt::Write};
 
 #[test]
-#[ignore = "540 live field encounters at 60 Hz"]
+#[ignore = "720 live field encounters at 60 Hz"]
 fn archer_field_comparison() {
     let region = Region::Chama;
     let spawn = vec2(0., 14.);
     let mut rows = String::from(
         "school,level,forge,layout,repeat,ticks,kills,strikes,hits,net_hp_lost,doses,xp,cleared\n",
     );
-    for school in [School::Swordsman, School::Archer, School::Umbrella] {
+    for school in [
+        School::Swordsman,
+        School::Archer,
+        School::Umbrella,
+        School::Embroiderer,
+    ] {
         let (mut profile, _, _) = super::super::auto_long::setup(region, 10);
         profile.school = school;
         profile.progress.school = school;
@@ -94,6 +99,13 @@ fn archer_field_comparison() {
                         {
                             launches.insert(b.last_shot);
                         }
+                        if let Some(a) = c.silk.as_ref().and_then(|s| s.action) {
+                            let start = c.tick - u64::from(a.age);
+                            launches.insert(start);
+                            if !c.damage_log.is_empty() {
+                                landed.insert(start);
+                            }
+                        }
                         if let Some(r) = &c.rain {
                             if let Some(a) = r.action {
                                 let start = c.tick - u64::from(a.age);
@@ -131,7 +143,7 @@ fn archer_field_comparison() {
                     let cleared = s.kills == offsets.len() as u64;
                     writeln!(rows,"{school:?},{level},{enhancement},{name},{repeat},{},{},{},{hits},{lost},{},{},{cleared}",s.ticks,s.kills,launches.len(),s.doses,s.xp).unwrap();
                     assert!(
-                        s.ticks > 0 && hits <= launches.len() && !launches.is_empty(),
+                        cleared && s.ticks > 0 && hits <= launches.len() && !launches.is_empty(),
                         "{school:?} {level} {name} {}",
                         run.pilot().status()
                     );

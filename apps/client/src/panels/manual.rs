@@ -55,7 +55,9 @@ pub fn render(ui: &mut Canvas, c: &Character, p: &Progress, settings: &Settings,
         |lv| format!("下一阶    Lv.{lv}"),
     );
     ui.title(
-        if c.school == crate::character::School::Umbrella {
+        if c.school == crate::character::School::Embroiderer {
+            "穿 花 针 诀"
+        } else if c.school == crate::character::School::Umbrella {
             "听 雨 伞 诀"
         } else if c.school == crate::character::School::Archer {
             "逐 月 弓 诀"
@@ -158,6 +160,18 @@ fn ranges(kind: Strike, progress: &Progress) -> (String, String) {
     use Strike::*;
     let skill = kind.skill(progress);
     let (primary, secondary) = match kind {
+        Needle | SkyNeedle => (
+            format!("射程 {:.2} 米", skill.reach),
+            "每针留线三秒，同人可叠三针".into(),
+        ),
+        Weave | SkyWeave => (
+            format!("滑步 {:.2} 米", skill.distance),
+            "落步时绷线，不消耗针脚".into(),
+        ),
+        Cinch | SkyCinch => (
+            format!("半宽 {:.2} 米", skill.reach),
+            "最多六人，交叉收线增伤一成".into(),
+        ),
         Ink | SkyInk => (
             format!("气刃 {:.2} 米", skill.reach),
             "持伞空中按住缓降".into(),
@@ -271,7 +285,13 @@ fn detail(ui: &mut Canvas, kind: Strike, p: &Progress, focus: Selection) {
         }
     } else {
         ui.text(580., 292., 16., GOLD, "起手要领");
-        let hints = if p.school == crate::character::School::Umbrella {
+        let hints = if p.school == crate::character::School::Embroiderer {
+            [
+                ["按住连出三针。", "优先穿引不同目标，", "单人可叠三针。"],
+                ["侧身滑步改变线形。", "让末段穿过首段，", "交点会亮起花结。"],
+                ["合指收线，牵向末针。", "花结增伤一成，", "改向交点牵引。"],
+            ]
+        } else if p.school == crate::character::School::Umbrella {
             [
                 ["按住连发三段气刃。", "伞离手时改用指诀，", "此时无法缓降。"],
                 [

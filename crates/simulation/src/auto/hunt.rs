@@ -1,3 +1,5 @@
+mod embroidery;
+
 use super::*;
 use crate::{enemy::Demon, input::SlotInput};
 impl Pilot {
@@ -67,12 +69,15 @@ impl Pilot {
         let now = self.stats.ticks;
         let occupied = navigation::exclusions(scene, mobs);
         let mut available = false;
-        let eligible = |m: &&Demon| {
-            let ordinary = m.hp > 0
+        let safe = |m: &Demon| {
+            m.hp > 0
                 && !m.protected_pack()
                 && recommend::eligible(level, m.level)
                 && (m.pos.xz() - origin).distance_squared(camp.pos) <= radius * radius
-                && !occupied(m.pos.xz() - origin);
+                && !occupied(m.pos.xz() - origin)
+        };
+        let eligible = |m: &&Demon| {
+            let ordinary = safe(m);
             // A temporarily skipped, unreachable target is still in camp.
             available |= ordinary;
             ordinary && !self.skip.is_some_and(|(id, end)| id == m.id() && now < end)
@@ -108,7 +113,29 @@ impl Pilot {
                 self.switch(Phase::Hunt);
                 return action;
             }
-            if let Some(r) = &hero.combat.rain
+            if let Some(silk) = &hero.combat.silk
+                && let needle = embroidery::needle(hero, level)
+                && d.length() <= needle.reach
+                && m.in_archery_bounds(hero.feet(1.))
+                && (m.pos.y - hero.feet(1.).y).abs() < 1.8
+                && navigation::clear(scene, pos, target, mobs)
+            {
+                self.route = None;
+                self.blocked = 0;
+                let plan = embroidery::Plan {
+                    hero,
+                    silk,
+                    needle,
+                    camp,
+                    pos,
+                    radius,
+                    mobs,
+                };
+                if let Some(input) = plan.choose(m, safe) {
+                    return input;
+                }
+                self.notice = "等待安全出招";
+            } else if let Some(r) = &hero.combat.rain
                 && d.length() <= 4.8
                 && (m.pos.y - hero.feet(1.).y).abs() < 2.7
                 && navigation::clear(scene, pos, target, mobs)
@@ -243,6 +270,7 @@ impl Pilot {
                     };
                 }
             } else if hero.combat.bow.is_none()
+                && hero.combat.silk.is_none()
                 && d.length() < 3.1
                 && (m.pos.y - hero.feet(1.).y).abs() < 1.4
                 && navigation::clear(scene, pos, target, mobs)

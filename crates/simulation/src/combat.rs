@@ -45,6 +45,12 @@ pub enum Strike {
     SkyVortex,
     Breeze,
     SkyBreeze,
+    Needle,
+    SkyNeedle,
+    Weave,
+    SkyWeave,
+    Cinch,
+    SkyCinch,
 }
 use Strike::*;
 
@@ -75,6 +81,9 @@ impl Strike {
             Volley | SkyVolley => ("Volley", 5, 6, 20, 12, 8., 0., 0.),
             Pierce | SkyPierce => ("Pierce", 8, 9, 74, 14, 8., 0., 0.),
             Retreat | SkyRetreat => ("Retreat", 3, 4, 24, 10, 7., 0., 0.),
+            Needle | SkyNeedle => ("Needle", 6, 7, 12, 12, 5.8, 0., 0.),
+            Weave | SkyWeave => ("Weave", 15, 16, 16, 16, 0.45, 0., 0.),
+            Cinch | SkyCinch => ("Cinch", 7, 8, 22, 8, 0.45, 0., 0.),
             Ink | SkyInk => ("Ink", 5, 6, 13, 10, 4.8, 0., 0.),
             Vortex | SkyVortex => ("Vortex", 8, 9, 24, 8, 2.6, 0., 0.),
             Breeze | SkyBreeze => ("Breeze", 3, 4, 22, 11, 2., 0., 0.),
@@ -100,7 +109,15 @@ impl Strike {
             .map_or(
                 matches!(
                     self,
-                    SkyVolley | SkyPierce | SkyRetreat | SkyInk | SkyVortex | SkyBreeze
+                    SkyVolley
+                        | SkyPierce
+                        | SkyRetreat
+                        | SkyInk
+                        | SkyVortex
+                        | SkyBreeze
+                        | SkyNeedle
+                        | SkyWeave
+                        | SkyCinch
                 ),
                 |c| c.air.contains(&self),
             )
@@ -252,6 +269,8 @@ impl Swing {
 pub struct Combat {
     pub face: Vec2,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silk: Option<Box<crate::silk::Silk>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rain: Option<Box<crate::rain::Rain>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bow: Option<Box<crate::archery::Bow>>,
@@ -285,6 +304,7 @@ impl Default for Combat {
             face: Vec2::X,
             bow: None,
             rain: None,
+            silk: None,
             swing: None,
             air_count: 0,
             stop: 0,
@@ -311,9 +331,11 @@ impl Default for Combat {
 
 impl Combat {
     pub fn busy(&self) -> bool {
-        self.rain
-            .as_ref()
-            .is_some_and(|r| r.action.is_some() || r.flight.is_some())
+        self.silk.as_ref().is_some_and(|s| s.action.is_some())
+            || self
+                .rain
+                .as_ref()
+                .is_some_and(|r| r.action.is_some() || r.flight.is_some())
             || self.swing.is_some()
             || self.bow.as_ref().is_some_and(|b| b.draw.is_some())
     }
@@ -365,7 +387,11 @@ impl Combat {
             r.cancel();
             r.action = None;
         }
+        if let Some(s) = &mut self.silk {
+            s.interrupt(self.tick);
+        }
         if self.life == 0 {
+            self.silk = None;
             self.rain = None;
         }
         if let Some(b) = &mut self.bow {
@@ -377,6 +403,9 @@ impl Combat {
         }
     }
     pub fn release(&mut self) {
+        if let Some(s) = &mut self.silk {
+            s.cancel();
+        }
         if let Some(r) = &mut self.rain {
             r.cancel();
         }
@@ -387,6 +416,12 @@ impl Combat {
         self.queue.clear();
     }
     pub fn read(&mut self, inputs: [SlotInput; 3], airborne: bool, slots: [Strike; 3]) {
+        if slots[0] == Needle {
+            self.silk
+                .get_or_insert_with(default)
+                .read(inputs, self.face);
+            return;
+        }
         if slots[0] == Ink {
             self.rain.get_or_insert_with(default).read(inputs);
             return;
@@ -537,6 +572,12 @@ impl Combat {
         self.wave = self
             .wave
             .and_then(|(impact, t)| (t < 27).then_some((impact, t + 1)));
+        if school == School::Embroiderer {
+            let mut s = self.silk.take().unwrap_or_default();
+            s.begin(self, air, progress);
+            self.silk = Some(s);
+            return;
+        }
         if school == School::Umbrella {
             let mut r = self.rain.take().unwrap_or_default();
             r.begin(self, air, progress);

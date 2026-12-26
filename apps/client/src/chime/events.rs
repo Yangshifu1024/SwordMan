@@ -11,6 +11,7 @@ pub(super) struct Samples {
     takeoff: Option<(u64, u8)>,
     landing: u8,
     bow: (Option<u64>, bool, u64, u16),
+    silk: Option<(u64, u8, bool)>,
     rain: Option<(u64, u8, bool)>,
     strike: Option<u64>,
     hit: Option<u64>,
@@ -39,7 +40,13 @@ fn swing(kind: Strike) -> Cue {
         Strike::Rising | Strike::Air3 => Cue::Rising,
         Strike::Heavy => Cue::Heavy,
         Strike::Plunge => Cue::Plunge,
-        Strike::Ink
+        Strike::Needle
+        | Strike::SkyNeedle
+        | Strike::Cinch
+        | Strike::SkyCinch
+        | Strike::Weave
+        | Strike::SkyWeave
+        | Strike::Ink
         | Strike::SkyInk
         | Strike::Vortex
         | Strike::SkyVortex
@@ -90,6 +97,15 @@ impl Samples {
                     h.combat.chain,
                 )
             }),
+            silk: h.combat.silk.as_ref().and_then(|s| {
+                let a = s.action?;
+                let at = [a.duration / 2, 3, 7][a.slot as usize];
+                (a.age >= at).then_some((
+                    h.combat.tick.saturating_sub(u64::from(a.age)),
+                    a.slot,
+                    s.flower.is_some(),
+                ))
+            }),
             rain: h
                 .combat
                 .rain
@@ -115,6 +131,18 @@ impl Samples {
             return now;
         };
 
+        if let Some((start, slot, flower)) = now.silk {
+            if prev.silk.is_none_or(|(t, _, _)| t != start) {
+                emit(match slot {
+                    0 => Cue::Needle,
+                    1 => Cue::Weave,
+                    _ => Cue::Cinch,
+                });
+            }
+            if flower && prev.silk.is_none_or(|(_, _, was_open)| !was_open) {
+                emit(Cue::Clasp);
+            }
+        }
         match (prev.rain, now.rain) {
             (None, Some(_)) => emit(Cue::Rush),
             (Some(_), None) if h.combat.life > 0 => emit(Cue::Return),

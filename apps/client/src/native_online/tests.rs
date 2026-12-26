@@ -416,6 +416,11 @@ fn creation_cycles_through_every_enabled_school_and_wraps() {
     if game_core::umbrella_creation_enabled(std::env::var("SWORDMAN_UMBRELLA").as_deref().ok()) {
         expected.push(School::Umbrella);
     }
+    if game_core::embroiderer_creation_enabled(
+        std::env::var("SWORDMAN_EMBROIDERER").as_deref().ok(),
+    ) {
+        expected.push(School::Embroiderer);
+    }
     for school in expected {
         assert_eq!(classes()[panel.class_index], school);
         panel.input_with_mods(KeyCode::Tab, "", false, false);

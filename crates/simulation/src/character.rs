@@ -1,6 +1,7 @@
 //! Long-lived identity is separate from the replaceable movement and combat pose.
 mod archer;
 mod definition;
+mod embroiderer;
 mod swordsman;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,7 @@ pub enum School {
     Swordsman,
     Archer,
     Umbrella,
+    Embroiderer,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +45,7 @@ pub enum Weapon {
     Daybreak(WeaponId),
     Moonchaser(WeaponId),
     Raincaller(WeaponId),
+    NeedleSet(WeaponId),
 }
 
 #[derive(Component, Debug, PartialEq, Eq)]
@@ -123,10 +126,17 @@ pub fn creation_schools() -> &'static [School] {
     match (
         archer_creation(),
         game_core::umbrella_creation_enabled(std::env::var("SWORDMAN_UMBRELLA").as_deref().ok()),
+        game_core::embroiderer_creation_enabled(
+            std::env::var("SWORDMAN_EMBROIDERER").as_deref().ok(),
+        ),
     ) {
-        (true, true) => &[Swordsman, Archer, Umbrella],
-        (false, true) => &[Swordsman, Umbrella],
-        (true, false) => &[Swordsman, Archer],
+        (true, true, true) => &[Swordsman, Archer, Umbrella, Embroiderer],
+        (true, false, true) => &[Swordsman, Archer, Embroiderer],
+        (false, true, true) => &[Swordsman, Umbrella, Embroiderer],
+        (false, false, true) => &[Swordsman, Embroiderer],
+        (true, true, false) => &[Swordsman, Archer, Umbrella],
+        (false, true, false) => &[Swordsman, Umbrella],
+        (true, false, false) => &[Swordsman, Archer],
         _ => &[Swordsman],
     }
 }
