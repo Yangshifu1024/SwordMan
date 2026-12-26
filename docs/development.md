@@ -117,10 +117,10 @@ cargo run --release --locked -- --field-profile
 
 ### 官网发布
 
-在仓库 **Settings → Pages** 中将来源设为 **GitHub Actions**，保留自定义域名 `swordman.io`。将 `github-pages` 环境的部署来源限制为 `main` 和版本标签。只有部署任务需要 Pages 写入和 OIDC 权限。
+仓库 **Settings → Pages** 保持从 `gh-pages` 根目录发布，自定义域名为 `swordman.io`。GitHub 原生的 Pages 部署只允许来自 `gh-pages`。同步任务使用内置 `GITHUB_TOKEN` 写入静态文件并显式请求 Pages 构建，避免自动提交未触发部署。无需个人令牌。
 
 - **PR 检查**　涉及官网、资源、版本或相关工作流的 PR 会组装静态站点，核对版本、下载链接和引用资源，不上传或部署。
-- **正式发布**　客户端发布 GitHub Release 后调用 [Pages 工作流](../.github/workflows/pages.yml)。仅接受最新正式版 `vX.Y.Z`，拒绝回滚。工作流从该标签的提交读取 `website/`，补齐 HTML 和 CSS 引用的图片，保留 `CNAME` 和 `.nojekyll`。部署前再次核对标签提交和四个已上传的非空安装包，逐一检查下载链接可访问后再发布。部署后比对[线上首页](https://swordman.io/)与构建产物的 SHA-256。
+- **正式发布**　客户端发布 GitHub Release 后调用 [Pages 工作流](../.github/workflows/pages.yml)。仅接受最新正式版 `vX.Y.Z`，拒绝回滚。工作流从该标签的提交读取 `website/`，补齐 HTML 和 CSS 引用的图片，保留 `CNAME` 和 `.nojekyll`。部署前再次核对标签提交和四个已上传的非空安装包，逐一检查下载链接可访问后再发布。等待新构建对应的提交与 `gh-pages` 一致，部署后比对[线上首页](https://swordman.io/)与构建产物的 SHA-256。
 - **手动重发**　在 `main` 运行 `gh workflow run pages.yml --ref main`。任务从最新正式标签重新组装官网，未发布的主分支页面不会上线，也无需重新打包或部署游戏服务器。
 
 ### CI 缓存

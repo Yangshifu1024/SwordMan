@@ -65,11 +65,14 @@ jobs:
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: python3 .github/scripts/pages.py build --source source --tag "$TAG" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name != 'pull_request'
         with:
+          name: swordman-static-site
           path: _site
           include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
   deploy:
     name: Deploy and verify swordman.io
@@ -80,29 +83,62 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     concurrency:
       group: swordman-pages-production
       cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
       pages: write
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - name: Recheck release and assets after waiting for the deployment slot
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: swordman-static-site
+          path: _site
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: gh-pages
+          path: published
+      - name: Recheck and publish only the validated static tree to gh-pages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
           SHA: ${{ needs.build.outputs.sha }}
-        run: python3 .github/scripts/pages.py select --tag "$TAG" --sha "$SHA" --verify-downloads
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-        id: deployment
+          EXPECTED: ${{ needs.build.outputs.index_hash }}
+        run: |
+          site="repos/$GITHUB_REPOSITORY/pages"
+          test "$(gh api "$site" --jq '[.build_type,.source.branch,.source.path,.cname]|join(" ")')" = "legacy gh-pages / swordman.io"
+          python3 .github/scripts/pages.py select --tag "$TAG" --sha "$SHA" --verify-downloads
+          echo "$EXPECTED  _site/index.html" | sha256sum --check
+          test -f _site/.nojekyll
+          test "$(cat _site/CNAME)" = swordman.io
+          # Stage the artifact as a complete tree without copying the source checkout.
+          git -C published --work-tree="$GITHUB_WORKSPACE/_site" add -fA -- :/
+          if ! git -C published diff --cached --quiet; then
+            git -C published -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Publish swordman.io from $SHA ($TAG)"
+          fi
+          previous=$(gh api "$site/builds/latest" --jq .url)
+          commit=$(git -C published rev-parse HEAD)
+          git -C published push origin HEAD:refs/heads/gh-pages
+
+          # GITHUB_TOKEN pushes alone do not start a Pages build.
+          gh api --method POST "$site/builds"
+          for attempt in {1..60}; do
+            latest=$(gh api "$site/builds/latest")
+            if [[ $(jq -r .url <<< "$latest") != "$previous" && $(jq -r .commit <<< "$latest") == "$commit" ]]; then
+              case "$(jq -r .status <<< "$latest")" in
+                built) echo "Built gh-pages at $commit"; exit 0 ;;
+                errored) echo "::error::Pages build failed for $commit"; exit 1 ;;
+              esac
+            fi
+            sleep 5
+          done
+          echo "::error::No completed Pages build for $commit"
+          exit 1
       - name: Verify the live homepage matches the validated artifact
         env:
           EXPECTED: ${{ needs.build.outputs.index_hash }}
