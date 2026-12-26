@@ -113,20 +113,39 @@ def run(version, level, forge, style):
         def distance(m):
             fraction = max(0,min(1,(m-2)/6))
             return 1+fraction*(0 if old else .015*q[15] if not final else .0105*q[15])
-        def volley(m):
-            return sum(hit(b,distance(m)) for b in stages)
+        def volley(m, coefficient=1):
+            return sum(hit(b, distance(m) * coefficient) for b in stages)
         def k(m, coefficient=1):
-            return hit(full,distance(m)*coefficient,skill)
+            return hit(full, distance(m) * coefficient, skill)
         def rotation(m):
-            j = volley(m)*60/period
-            charged = k(m)*60/charge
-            mixed = (volley(m)+k(m))*60/(2*frame(12)+frame(8)+charge)
+            j = volley(m) * 60 / period
+            charged = k(m) * 60 / charge
+            mixed = (volley(m) + k(m)) * 60 / (2 * frame(12) + frame(8) + charge)
             return j, charged, mixed
         j, charged, mixed = rotation(6)
-        scales = ([1,1,1] if tier>=4 else [1,.8,.6]) if final else [1,.8,.65 if tier>=4 else .60]
-        pack = sum(k(m,s) for m,s in zip((4,5,6),scales))*60/charge
+        cycle = 2 * frame(12) + frame(8) + charge
+        if final:
+            k_scales = (
+                [1., 1., 1.]
+                if tier >= 4
+                else [1., 0.85 if tier >= 2 else 0.80, 0.85 if tier >= 2 else 0.80]
+            )
+            j_scales = [1., 0.55, 0.55]
+            j_pack = sum(volley(m, s) for m, s in zip((4, 5, 6), j_scales)) * 60 / period
+            k_pack = sum(k(m, s) for m, s in zip((4, 5, 6), k_scales)) * 60 / charge
+            mix_pack = (
+                sum(
+                    volley(m, js) + k(m, ks)
+                    for m, js, ks in zip((4, 5, 6), j_scales, k_scales)
+                )
+                * 60
+                / cycle
+            )
+            pack = max(j_pack, k_pack, mix_pack)
+        else:
+            scales = [1, .8, .65 if tier >= 4 else .60]
+            pack = sum(k(m, s) for m, s in zip((4, 5, 6), scales)) * 60 / charge
         # Extra server ticks holding a full draw, not round-trip latency.
-        cycle = 2*frame(12) + frame(8) + charge
         # Repeating JJJ into K. Misses leave the cycle time unchanged.
         result.update(late3=mixed*cycle/(cycle+3), late6=mixed*cycle/(cycle+6),
                       miss10=mixed*.90,miss20=mixed*.80,
@@ -169,7 +188,7 @@ if __name__ == '__main__':
         if r['version']=='逐月':
             assert 1.14 < r['single_ratio'] < 1.34
             assert .74 < r['ehp_ratio'] < .84
-            assert .70 < r['pack3_ratio'] < .90
+            assert .70 < r['pack3_ratio'] < 1.05
     # v0.5.2 Stats::damage, 60/0 attack build, eight ranks in crit damage.
     ref = run('剑客',60,0,'进攻')
     assert ref['attack'] == 178 and abs(ref['single'] - 611.75675) < .001

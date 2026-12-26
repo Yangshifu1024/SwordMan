@@ -410,9 +410,11 @@ pub(crate) fn step(
         arena.flashes.retain_mut(|(f, t)| {
             *t = t.saturating_sub(1);
             *t > 0
-                && group
-                    .iter()
-                    .any(|p| p.id == f.0 && p.hero.placement == f.1 && p.hero.combat.life > 0)
+                && group.iter().any(|p| {
+                    p.id == f.anchor.0
+                        && p.hero.placement == f.anchor.1
+                        && p.hero.combat.life > 0
+                })
         });
         arena.arrows.retain(|a| {
             group.iter().any(|p| {
@@ -471,8 +473,9 @@ pub(crate) fn step(
                 && h.combat.life > 0
                 && h.placement == arrow.placement
                 && h.combat.tick.saturating_sub(arrow.start) < 3
+                && let Some(pic) = arrow.picture(true)
             {
-                arena.flashes.push((arrow.picture(), 3));
+                arena.flashes.push((pic, 3));
             }
             alive
         });
@@ -643,10 +646,13 @@ impl Hero {
             self.advance_swing_visual();
             #[cfg(not(headless))]
             if let Some(mut arrow) = crate::archery::shoot(self, character.id, mobs, slide) {
-                let step = arrow.speed / 60.;
+                let step = (arrow.speed / 60.).min(arrow.remaining);
+                for bolt in &mut arrow.bolts {
+                    bolt.pos += bolt.direction * step;
+                }
+                arrow.distance = step;
                 let b = self.combat.bow.as_mut().unwrap();
-                arrow.pos += arrow.direction * step.min(arrow.remaining);
-                b.ghost = Some(arrow.picture());
+                b.ghost = arrow.picture(true);
             }
         } else if alive {
             self.combat.stop -= 1;

@@ -158,7 +158,10 @@ fn ranges(kind: Strike, progress: &Progress) -> (String, String) {
     let (primary, secondary) = match kind {
         Volley | SkyVolley => (
             format!("射程   {:.2} 米", skill.reach),
-            "按住连射，空中最多三箭".into(),
+            format!(
+                "最多 {} 人  ·  按住连射，空中三箭",
+                crate::archery::cap(skill.tier)
+            ),
         ),
         Pierce | SkyPierce => (
             format!("满弦   {:.2} 米", skill.reach),
@@ -170,7 +173,11 @@ fn ranges(kind: Strike, progress: &Progress) -> (String, String) {
         ),
         Retreat | SkyRetreat => (
             format!("箭程   {:.2} 米", skill.reach),
-            format!("后撤  {:.2} 米  ·  无无敌", skill.distance),
+            format!(
+                "最多 {} 人  ·  后撤 {:.2} 米",
+                crate::archery::cap(skill.tier),
+                skill.distance
+            ),
         ),
         Heavy => (
             format!("剑锋  {:.2} 米", skill.reach),

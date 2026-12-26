@@ -376,6 +376,7 @@ fn receive(
         );
         arena.mobs = mobs;
         arena.pictures = std::mem::take(&mut net.social.flights);
+        arena.salvos = std::mem::take(&mut net.social.salvos);
         arena.trial = net.social.run.take();
     }
     arenas.retain_occupied(|s| s == scene);

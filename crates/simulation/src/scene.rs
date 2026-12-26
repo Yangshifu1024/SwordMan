@@ -354,6 +354,7 @@ impl Arenas {
                 arena.arrows.clear();
                 arena.flashes.clear();
                 arena.pictures.clear();
+                arena.salvos.clear();
             }
             if matches!(scene, Scene::Field(_)) && !occupied(scene) {
                 arena.vacant_tick();

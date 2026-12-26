@@ -290,7 +290,7 @@ fn archer_pierce_uses_contact_order_and_wall_priority() {
             if wall {
                 [100, 100, 100, 51]
             } else {
-                [100, 71, 61, 51]
+                [61, 61, 61, 51]
             }
         );
     }
@@ -341,12 +341,13 @@ fn archer_retreat_cancels_draw_stops_at_walls_and_mobs() {
                 Transform::from_xyz(-1.6, 1., 0.),
             ));
         }
+        advance(&mut app, 20, &[KeyK]);
         if mode == 2 {
+            // A flanker closes behind while the archer is already locked on mobs[0].
             arena_mut(&mut app)
                 .mobs
                 .push(Demon::new(-1.6, 0., 100, 240));
         }
-        advance(&mut app, 20, &[KeyK]);
         advance(&mut app, 1, &[KeyL]);
         advance(&mut app, 3, &[]);
         assert_eq!(arena_mut(&mut app).arrows.len(), 1);
@@ -359,6 +360,9 @@ fn archer_retreat_cancels_draw_stops_at_walls_and_mobs() {
             assert!((-1.55..-0.5).contains(&x), "{mode} {x}");
         }
         assert_eq!(mobs(&app)[0].hp, 87);
+        if mode == 2 {
+            assert_eq!(mobs(&app)[1].hp, 93);
+        }
     }
 }
 
@@ -385,30 +389,99 @@ fn archer_midair_retreat_and_flip_do_not_refresh_the_bow() {
 }
 
 #[test]
-fn archer_stays_locked_while_strafing_and_never_retargets_a_lost_draw() {
+fn archer_stays_locked_while_strafing_and_holds_direction_when_cleared() {
     let mut app = bow_world();
     advance(&mut app, 3, &[KeyK]);
     let id = mobs(&app)[0].id();
     advance(&mut app, 10, &[KeyK, KeyS]);
     let bow = hero(&app).combat.bow.as_ref().unwrap();
     assert_eq!(bow.target, Some(id));
-    let dir = bow.direction;
+    // Replacing the lost primary with another mob in range retargets smoothly.
     arena_mut(&mut app).mobs = vec![Demon::new(4., 1., 100, 240)];
+    let replacement = mobs(&app)[0].id();
+    advance(&mut app, 2, &[KeyK, KeyS]);
+    let b = hero(&app).combat.bow.as_ref().unwrap();
+    assert_eq!(b.target, Some(replacement));
+    let dir = b.direction;
+    // When all mobs vanish mid-charge, hold the last aim direction without jerking.
+    arena_mut(&mut app).mobs.clear();
     advance(&mut app, 4, &[KeyK, KeyS]);
     let b = hero(&app).combat.bow.as_ref().unwrap();
     assert_eq!(b.target, None);
     assert_eq!(b.direction, dir);
 }
+
 #[test]
 fn archer_sweep_handles_93_mobs_and_never_credits_overkill() {
     let mut app = bow_world();
     arena_mut(&mut app).mobs = (0..93).map(|_| Demon::new(5., 0., 2, 240)).collect();
     advance(&mut app, 36, &[KeyK]);
     advance(&mut app, 8, &[]);
-    assert_eq!(mobs(&app).iter().filter(|m| m.hp == 0).count(), 3);
-    assert_eq!(hero(&app).combat.chain, 3);
+    assert_eq!(mobs(&app).iter().filter(|m| m.hp == 0).count(), 5);
+    assert_eq!(hero(&app).combat.chain, 5);
     assert_eq!(hero(&app).combat.stop, 0);
     assert_eq!(hero(&app).combat.hang, 0);
+}
+
+#[test]
+fn archer_kiting_360_multishot_and_tier_caps() {
+    use crate::progression::Progress;
+    // 1. Running west (-X) away from 6 surrounding mobs: J fires 360° at the 5 closest without turning back.
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs = vec![
+        Demon::new(3.0, 0.0, 100, 240), // behind (+X), closest -> primary 100% (15 dmg)
+        Demon::new(3.5, 1.5, 100, 240), // behind-south -> secondary 55% (8 dmg)
+        Demon::new(3.5, -1.5, 100, 240), // behind-north -> secondary 55% (8 dmg)
+        Demon::new(0.0, 4.0, 100, 240), // side -> secondary 55% (8 dmg)
+        Demon::new(0.0, -4.0, 100, 240), // side -> secondary 55% (8 dmg)
+        Demon::new(6.8, 0.0, 100, 240), // 6th furthest -> untouched at Lv.1 (cap=5)
+    ];
+    advance(&mut app, 4, &[KeyA]); // face west away from pursuers
+    advance(&mut app, 1, &[KeyA, KeyJ]);
+    advance(&mut app, 25, &[KeyA]);
+    let hps: Vec<i32> = mobs(&app).iter().map(|m| m.hp).collect();
+    assert_eq!(hps, [85, 92, 92, 92, 92, 100]);
+
+    // 2. Pressing L while fleeing west shoots the pursuer behind (+X) and retreats further west (-X).
+    let mut app = bow_world();
+    arena_mut(&mut app).mobs = vec![Demon::new(3.2, 0.0, 100, 240)];
+    advance(&mut app, 4, &[KeyA]);
+    let x_before = hero(&app).feet(1.).x;
+    advance(&mut app, 1, &[KeyA, KeyL]);
+    advance(&mut app, 18, &[]);
+    assert!(hero(&app).feet(1.).x < x_before - 1.8);
+    assert_eq!(mobs(&app)[0].hp, 87);
+
+    // 3. Single target only fires 1 bolt (never stacks 5 bolts onto a single boss).
+    let mut app = bow_world();
+    advance(&mut app, 6, &[KeyJ]);
+    assert_eq!(arena_mut(&mut app).arrows.len(), 1);
+    assert_eq!(arena_mut(&mut app).arrows[0].bolts.len(), 1);
+
+    // 4. Every 30-level tier increases multi-target cap from 5 to 11 across J, K, and L.
+    for (tier, level) in [1u16, 30, 60, 90, 120, 150, 180].into_iter().enumerate() {
+        let expected = 5 + tier;
+        for (key, hold) in [(KeyJ, 1usize), (KeyK, 36), (KeyL, 1)] {
+            let mut app = bow_world();
+            let actor = local_entity(&app);
+            app.world_mut().entity_mut(actor).insert(Progress {
+                school: crate::character::School::Archer,
+                level,
+                ..default()
+            });
+            arena_mut(&mut app).mobs = (0..12)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * i as f32 / 12.;
+                    let r = 2.4 + (i as f32) * 0.06;
+                    Demon::new(a.cos() * r, a.sin() * r, 5000, 240)
+                })
+                .collect();
+            advance(&mut app, hold, &[key]);
+            advance(&mut app, 28, &[]);
+            let hit_count = mobs(&app).iter().filter(|m| m.hp < 5000).count();
+            assert_eq!(hit_count, expected, "level {level} key {key:?}");
+        }
+    }
 }
 
 #[test]

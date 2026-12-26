@@ -207,6 +207,17 @@ impl Bag {
             .sum()
     }
 
+    pub fn can_accept(&self, item: Item) -> bool {
+        if item == Item::Gold {
+            return self.gold < u64::MAX;
+        }
+        self.slots.len() < CAPACITY
+            || self
+                .slots
+                .iter()
+                .any(|s| s.item == item && s.count < item.limit())
+    }
+
     /// Returns the amount collected. The same world drop keeps its remainder.
     pub fn pickup(&mut self, drop: &mut Stack, manual: bool) -> u32 {
         if drop.count == 0 || !manual && !self.filter.allows(drop.item) {
