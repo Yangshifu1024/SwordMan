@@ -9,7 +9,7 @@ pub const MAX_RANK: u8 = 20;
 pub const MAX_ENHANCEMENT: u8 = 100;
 
 // Keep the measured Chama route intact. Beyond it the cost increases
-// by 250 XP per level. See docs/field-balance.md for the two rate scenarios.
+// by 250 XP per level. See docs/world/field-balance.md for the two rate scenarios.
 const INITIAL_XP: u64 = 100;
 const XP_STEP: u64 = 150;
 const CHAMA_LEVEL: u16 = 15;

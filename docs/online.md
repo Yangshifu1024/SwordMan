@@ -35,7 +35,7 @@ unset ADMIN_PASSWORD
 
 Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。服务端默认从源码构建，也可将同版本、同架构的 Linux 程序放到 `target/deploy/server`，用 `SERVER_TARGET=prebuilt docker compose up --build -d`。用 `docker compose down` 停止并保留卷。更换本地端口设置 `PORT`，测试用桌面包需重新编译。
 
-已有 PostgreSQL 时可单独设置 `DATABASE_URL`，运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动自动执行[版本化迁移](../apps/server/migrations/)。缺少数据库地址时仅允许[回环监听](m18-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
+已有 PostgreSQL 时可单独设置 `DATABASE_URL`，运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动自动执行[版本化迁移](../apps/server/migrations/)。缺少数据库地址时仅允许[回环监听](milestones/m18/web-2.md)，角色服务不可用。数据库连接或迁移失败时停止启动。
 
 ## C1 账号与 C2 角色
 
@@ -49,13 +49,13 @@ Compose 的 PostgreSQL 17 不开放宿主机端口，数据保存在 `pgdata`。
 
 ## D1～D3 · 原版场景、战斗与成长
 
-- **同图同步**　角色档案连接收到 `Welcome` 后发送 `EnterMotion`（SM04）。升级时先部署服务端，再更新原生客户端。服务端进程通过[大区调度器](../apps/server/src/world.rs)调用[共享模拟库](../crates/simulation/src/authority.rs)，按 60 Hz 推进，默认每 3 步发送一次快照。服务端保留 `EnterFields`、`EnterSparse`、`EnterStream` 和旧的文本入口。位置与进行中的冷却、脱战倒计时合并写入，计时开始和结束立即保存，正常离线时提交最后快照。正常每秒提交一次非经济检查点。进程异常终止时，位置和倒计时回退至最近成功提交的检查点，数据库积压会扩大回退窗口。经济变动在发布前同步提交。详见[性能与复测](m18-6-i2.md)。客户端从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
+- **同图同步**　角色档案连接收到 `Welcome` 后发送 `EnterMotion`（SM04）。升级时先部署服务端，再更新原生客户端。服务端进程通过[大区调度器](../apps/server/src/world.rs)调用[共享模拟库](../crates/simulation/src/authority.rs)，按 60 Hz 推进，默认每 3 步发送一次快照。服务端保留 `EnterFields`、`EnterSparse`、`EnterStream` 和旧的文本入口。位置与进行中的冷却、脱战倒计时合并写入，计时开始和结束立即保存，正常离线时提交最后快照。正常每秒提交一次非经济检查点。进程异常终止时，位置和倒计时回退至最近成功提交的检查点，数据库积压会扩大回退窗口。经济变动在发布前同步提交。详见[性能与复测](milestones/m18/perf-i2-ad.md)。客户端从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
 - **战斗**　客户端把键盘、改键和 HUD 输入编码成[统一意图](../crates/protocol/src/lib.rs)。服务端按 60 Hz 运行原版[固定模拟](../crates/simulation/src/simulation.rs)和碰撞，约 20 Hz 返回状态。手动操作连续 45 个模拟步（750 毫秒）没有收到输入时，服务端松开按键并取消蓄力。角色代次、序号、场景和实例隔离旧连接与重复命令。普通野怪按下方贡献规则确定归属，再按原版规则发放经验与个人掉落，自动拾取遵守行囊过滤，F 手动拾取。野外败北后 E 回城。
 - **存档**　[角色记录](../crates/simulation/src/authority.rs)包含地图与落点、气血、冷却、进度、金币、行囊、未拾取掉落及剩余时间、武器、强化、任务与路标。服务端校验商店、训练和传送条件。角色记录变化时，先按控制代次与会话校验写入 PostgreSQL，再发帧。查看档案不会创建模拟角色。临时副本重登回到安全城镇，客户端不能上传本地档案或奖励。
 
 ## M18.3 · 共享世界
 
-[新版聊天操作与截图](ui-upgrade.md#聊天)
+[新版聊天操作与截图](design/ui-upgrade.md#聊天)
 
 按 **Enter** 展开左侧聊天面板。私聊时点输入栏或按 Tab 在角色名和消息间切换。Enter 发言，PageUp / PageDown 翻看最近消息，Esc 收起，再按 Esc 进入原版设置。打开面板不暂停服务器。
 

@@ -173,7 +173,7 @@ if __name__ == '__main__':
     # v0.5.2 Stats::damage, 60/0 attack build, eight ranks in crit damage.
     ref = run('剑客',60,0,'进攻')
     assert ref['attack'] == 178 and abs(ref['single'] - 611.75675) < .001
-    out = Path(__file__).resolve().parents[1]/'docs'/'archer-balance.csv'
+    out = Path(__file__).resolve().parents[1]/'docs'/'classes'/'archer'/'balance.csv'
     with out.open('w',encoding='utf-8-sig',newline='') as f:
         writer = csv.DictWriter(f,lineterminator='\n',fieldnames=list(dict.fromkeys(k for r in rows for k in r)))
         writer.writeheader()

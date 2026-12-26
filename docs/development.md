@@ -1,12 +1,12 @@
 # 青墨行（SwordMan）开发指南
 
-[下载与游玩](../README.md) · [开发手册](README.md) · [项目交接](handoff.md) · [游戏设计](game-design.md)
+[下载与游玩](../README.md) · [开发手册](README.md) · [项目交接](milestones/handoff.md) · [游戏设计](design/game-design.md)
 
 [源码启动](#从源码启动) · [测试与截图](#测试与截图) · [性能采样](#性能采样) · [代码导览](#代码导览) · [构建与发布](#推送标签构建) · [官网发布](#官网发布) · [CI 缓存](#ci-缓存) · [构建空间](#管理构建空间) · [Sculta](#sculta)
 
 ## 桌面联网版
 
-在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](m18-6-i2.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+在 `main` 开发。工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[同区域 100 人性能报告](milestones/m18/perf-i2-ad.md)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
 
 ## 从源码启动
 
@@ -48,7 +48,7 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked --no-fail-fast
 ```
 
-[交接与回归命令](handoff.md)包括登录、场景预热、城内交易、居民、装备和野外测试。[四章回归](m17-report.md#复现)另列满级、巡猎与存档复测命令。运行预览时可使用 `cargo run --release --locked -- --preview`，或在构建后将下列参数传给 `target/release/swordman`。
+[交接与回归命令](milestones/handoff.md)包括登录、场景预热、城内交易、居民、装备和野外测试。[四章回归](milestones/m17-report.md#复现)另列满级、巡猎与存档复测命令。运行预览时可使用 `cargo run --release --locked -- --preview`，或在构建后将下列参数传给 `target/release/swordman`。
 
 | 参数 | 验证内容或输出位置 |
 | --- | --- |
@@ -64,7 +64,7 @@ cargo test --workspace --locked --no-fail-fast
 | `--demo` / `--battle-demo` | 移动 270 帧、战斗 210 帧，分别写入 `target/demo/`、`target/battle-demo/` |
 | `--flip-demo` | 八方向三段跳各 60 帧，写入 `target/flip-demo/` |
 
-启动时先在登录页预热，角色骨骼与模型就绪后在插画下绘制实际场景。可见网格和渲染管线连续多帧稳定后才开放操作。进入新阶段或增加渲染管线时重新计时，详见[启动与渲染实测](m17-report.md#前台野外采样)。
+启动时先在登录页预热，角色骨骼与模型就绪后在插画下绘制实际场景。可见网格和渲染管线连续多帧稳定后才开放操作。进入新阶段或增加渲染管线时重新计时，详见[启动与渲染实测](milestones/m17-report.md#前台野外采样)。
 
 ## 性能采样
 
@@ -76,22 +76,22 @@ cargo run --release --locked -- --field-profile
 
 `--profile` 自动跑五个场景，加 `--continuous` 可暂时取消更新频率限制。`--field-profile` 依次采集分散、交战、聚集和密集震地，写入 `target/perf/field-frames.csv`。加 `--field-quick` 进行短测，单独写入 `target/perf/field-quick.csv`。桌面默认高画质，可加 `--field-low` 或 `--field-medium`。每次换档前保留上一份 CSV。
 
-[前台野外三档画质](m17-report.md#前台野外采样) · [同屏实战容量](capacity.md) · [前台基线](foreground-capacity.md) · [Metal 呈现](metal-timing.md) · [启动预热](metal-performance.md) · [群战收支](field-balance.md)
+[前台野外三档画质](milestones/m17-report.md#前台野外采样) · [同屏实战容量](performance/capacity.md) · [前台基线](performance/foreground-capacity.md) · [Metal 呈现](performance/metal-timing.md) · [启动预热](performance/metal-performance.md) · [群战收支](world/field-balance.md)
 
 ## 代码导览
 
-- [固定模拟入口](../crates/simulation/src/simulation.rs) 与 [双端协议边界](m18-boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../crates/simulation/src/save/profile.rs)，本机存储通过 Store 提交。
+- [固定模拟入口](../crates/simulation/src/simulation.rs) 与 [双端协议边界](milestones/m18/boundary.md) 明确本地操作、服务端权威范围与角色隔离。角色数据结构在 [save/profile.rs](../crates/simulation/src/save/profile.rs)，本机存储通过 Store 提交。
 - [问鼎江湖](../crates/simulation/src/endgame/) 使用独立场景和每次挑战的临时状态。只有材料、巅峰、通关与穿戴记录进入原版角色存档。操作见[满级挑战](playing.md#问鼎江湖)。用 `cargo test --release --locked endgame` 复测单人输入、满包、暂停、写入冲突和重试，用 `cargo test --release --locked protocol::tests` 复测协议。
 
 - [本地输入](../crates/simulation/src/input.rs) 把按键和演示脚本转换成带角色 ID 与序号的操作命令。角色的三槽由[门派和武器](../crates/simulation/src/character.rs)解析。[场景](../crates/simulation/src/scene.rs)分别管理守卫。当前只开放离线单人剑客，双角色模拟用于验证命令、战斗与切图互不干扰。
 - [移动](../crates/simulation/src/movement.rs) 使用 60 Hz 固定步长和 Avian3D 胶囊体扫掠。XZ 为地面，Y 为高度。直跑和斜跑的地面最高速均为 5.4 米每秒，离台宽限 5 帧，跳跃输入缓冲 7 帧。
 - [角色与镜头](../apps/client/src/view.rs) 沿用剑客原型「隼」与重剑「破晓」的基础外观和原有 13 段动画，新增一段收腿抱剑的前滚翻。跑步按实际移动距离采样，朝镜头纵向移动时略侧身持剑。镇内从水平向下俯视 47°，大地图为 64°，演武场为 39°。镜头随台面高度变化，空中只跟随跳跃高度的 20%。
 - [青墨镇](../crates/simulation/src/town/mod.rs) 使用固定布局的三维网格。地形、河道和通行碰撞见 [landscape.rs](../crates/simulation/src/town/landscape.rs)，民居与普通门楼见 [buildings.rs](../crates/simulation/src/town/buildings.rs)，独立地标及锻造道具见 [models.rs](../crates/simulation/src/town/models.rs)，布景与居民见 [streets.rs](../crates/simulation/src/town/streets.rs)，特色道具见 [props.rs](../crates/simulation/src/town/props.rs)。[全镇地图](../crates/simulation/src/town/atlas.rs) 使用同一场景的正交远景。
-- [青岚庭](../crates/simulation/src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art-style-guide.md)。
+- [青岚庭](../crates/simulation/src/court.rs) 使用分面顶点色网格建立石台、门楼、红枫与围栏。美术基准见[项目美术规范](art/style-guide.md)。
 - [战斗](../crates/simulation/src/combat.rs) 定义各招式的伤害、动作帧、衔接窗口和命中停顿。[怪物](../crates/simulation/src/enemy.rs) 使用同一套地形碰撞。[守卫模型](../apps/client/src/demon.rs) 分部位驱动腿、躯干和持刀手臂。[战斗特效](../apps/client/src/feedback.rs) 沿双手握点的实际动画轨迹绘制剑光。[弓手战斗](../crates/simulation/src/archery.rs)处理蓄力与飞箭碰撞，[长弓与衣装](../apps/client/src/longbow.rs)负责角色外观和弓光。
 - [测试](../apps/client/src/tests.rs) 覆盖移动与跳跃、八方向群攻、93 个目标的命中去重、追击登台、跳跃躲刀、连段衔接和重开。另有[输入时序](../apps/client/src/tests/input.rs)和[双角色与切图](../apps/client/src/tests/instances.rs)回归。[演示](../apps/client/src/demo.rs) 将模拟按键送入实际输入系统，使用每秒 30 帧的固定采样。战斗路线检查九种剑招均有命中且成功清场。
 
-[双城交付报告](m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](m17-report.md)
+[双城交付报告](milestones/m14-report.md) · [十二野区扩容](world/field-report.md) · [四章交付报告](milestones/m17-report.md)
 
 ## 推送标签构建
 
@@ -150,9 +150,9 @@ cargo run --release --locked -- --field-profile
 
 ## Sculta
 
-[环境模型资源库](environment/README.md) 包含听雨客栈、望水楼、鸣铁铺和 8 个可复用部件。使用 `python3 tools/bake-environment.py --preview` 重建模型和预览，使用 `python3 tools/bake-environment.py --check` 验证导出文件。运行游戏只需要已导出的模型。
+[环境模型资源库](art/environment/README.md) 包含听雨客栈、望水楼、鸣铁铺和 8 个可复用部件。使用 `python3 tools/bake-environment.py --preview` 重建模型和预览，使用 `python3 tools/bake-environment.py --check` 验证导出文件。运行游戏只需要已导出的模型。
 
-角色的造型与动作应遵循 [SwordMan 美术规范](art-style-guide.md)。Sculta 接入配置见 [项目技能](../.agents/skills/sculta/SKILL.md)。
+角色的造型与动作应遵循 [SwordMan 美术规范](art/style-guide.md)。Sculta 接入配置见 [项目技能](../.agents/skills/sculta/SKILL.md)。
 
 编辑 [角色源文件](../art/kestrel.sculta) 或 [重剑源文件](../art/daybreak.sculta) 后，执行以下命令。工具调用 Sculta 严格检查并生成几何，随后组装关节、求解双臂并写入十四段动画。可用环境变量 SCULTA 指定 CLI 路径。
 
