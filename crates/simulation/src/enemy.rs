@@ -137,7 +137,19 @@ impl Arena {
         }
         // prepare() may have replaced a life. Inactive living actors still
         // repel their neighbours, even though their own update is skipped.
-        self.neighbors.rebuild(&self.mobs);
+        let need_neighbors = self.mobs.iter().any(|m| {
+            m.home.is_none_or(|h| h.active)
+                && m.hp > 0
+                && m.hang == 0
+                && if m.grounded {
+                    m.stagger == 0 && m.windup == 0 && m.rest == 0
+                } else {
+                    m.traversing
+                }
+        });
+        if need_neighbors {
+            self.neighbors.rebuild(&self.mobs);
+        }
         for (i, m) in self.mobs.iter_mut().enumerate() {
             if m.home.is_some_and(|h| !h.active) {
                 m.previous = m.pos;
@@ -166,8 +178,7 @@ impl Arena {
                 ]
             });
             let (pos, landed) = if let Some(k) = key
-                && let Some((cached, pos, landed)) = m.last_sweep
-                && cached == k
+                && let Some((pos, landed)) = m.last_sweep.get(&k)
             {
                 (pos, landed)
             } else {
@@ -189,12 +200,14 @@ impl Arena {
                     },
                 );
                 if let Some(k) = key {
-                    m.last_sweep = Some((k, result.position, landed));
+                    m.last_sweep.insert(k, (result.position, landed));
                 }
                 (result.position, landed)
             };
             m.pos = pos - Vec3::Y * HALF;
-            self.neighbors.moved(i, m.pos);
+            if need_neighbors {
+                self.neighbors.moved(i, m.pos);
+            }
             m.grounded = landed;
             if landed {
                 m.vel.y = 0.;
@@ -243,7 +256,7 @@ pub struct Demon {
     rest: u8,
     traversing: bool,
     #[serde(skip)]
-    last_sweep: Option<([u32; 8], Vec3, bool)>,
+    last_sweep: crate::simulation::SweepMemo<(Vec3, bool)>,
 }
 
 impl Demon {
@@ -285,7 +298,7 @@ impl Demon {
             hang_y: 0.,
             rest: delay,
             traversing: false,
-            last_sweep: None,
+            last_sweep: default(),
         }
     }
     pub fn id(&self) -> MobId {

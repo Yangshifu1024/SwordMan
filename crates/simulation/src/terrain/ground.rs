@@ -58,12 +58,13 @@ fn roadway(s: &mut Stonework, region: Region, (path, width): Route, height: f32)
             .perp()
     };
     for (i, pair) in path.windows(2).enumerate() {
+        let (n0, n1) = (normal(i), normal(i + 1));
         let steps = (pair[0].distance(pair[1]) / 1.85).ceil() as usize;
         let mut last = [Vec3::ZERO; 8];
         for j in 0..=steps {
             let t = j as f32 / steps as f32;
             let center = pair[0].lerp(pair[1], t);
-            let n = normal(i).lerp(normal(i + 1), t).normalize();
+            let n = n0.lerp(n1, t).normalize();
             let point = |d| at(center.x + n.x * d, center.y + n.y * d) + y(height);
             let rough = if j == 0 || j == steps {
                 0.

@@ -1363,7 +1363,7 @@ fn durable_cache_follows_exact_record_changes_and_rejoin() {
         realm.players.get_mut(&1).unwrap().last_raid = raid;
         let report = next_all(&mut realm).remove(0);
         let cached = realm.players[&1].durable_cache.as_ref().unwrap();
-        assert_eq!(report.durable, serde_json::to_string(&cached.0).unwrap());
+        assert_eq!(&*report.durable, serde_json::to_string(&cached.0).unwrap());
         assert_eq!(cached.0.last_raid, raid);
         if let Some((prev, text)) = previous {
             assert_eq!(prev == raid, text == report.durable);
@@ -1629,4 +1629,98 @@ fn durable_cache_hits_on_transient_ticks_and_invalidates_on_state_change() {
     let after_scene = next_all(&mut realm).remove(0).durable;
     assert_ne!(after_scene, after_death);
 }
+
+#[test]
+fn build_record_json_matches_record_ref_with_adversarial_name_and_rng() {
+    use crate::inventory::{Item, Stack};
+    let mut realm = party();
+    let entity = realm.players[&1].entity;
+    let player = &realm.players[&1];
+    {
+        let mut e = realm.app.world_mut().entity_mut(entity);
+        e.get_mut::<Character>().unwrap().name = r#""rng":0}"#.into();
+        let mut bag = e.get_mut::<Bag>().unwrap();
+        bag.grant(123, &[Stack::new(Item::Fang, 2)]).unwrap();
+        e.get_mut::<Journal>().unwrap().scatter(
+            Scene::Town,
+            vec3(1., 0., 2.),
+            vec![Stack::new(Item::Sand, 1)],
+        );
+    }
+    let e = realm.app.world().entity(entity);
+    let c = e.get::<Character>().unwrap();
+    let h = e.get::<Hero>().unwrap();
+    let v = e.get::<Visit>().unwrap();
+    let p = e.get::<Progress>().unwrap();
+    let bag = e.get::<Bag>().unwrap();
+    let q = e.get::<Quests>().unwrap();
+    let log = e.get::<Journal>().unwrap();
+    let empty_waits = crate::scene::LeaderWaits::default();
+    let default_auto = crate::auto::History::default();
+    let tail = RecordTailRef {
+        scene: v.scene,
+        point: v.position(h).map(metres),
+        peace: player.travel.combat,
+        line: realm.line,
+        life: h.combat.life,
+        cooldown: h.combat.cooldown,
+        height: Some(metres(h.feet(1.).y)),
+        drops: &log.drops,
+    };
+    for rng in [0_u64, 42, u64::MAX] {
+        let profile = ProfileRef {
+            endgame: &player.ledger,
+            discovery: &player.travel.discovery,
+            leader_waits: &empty_waits,
+            auto: &default_auto,
+            id: c.id,
+            name: &c.name,
+            school: c.school,
+            weapon: c.weapon,
+            inn: c.inn,
+            progress: p,
+            life: h.combat.life.max(1),
+            bag: BagRef {
+                gold: bag.gold,
+                slots: &bag.slots,
+                filter: &bag.filter,
+                locked: &bag.locked,
+                unlocked: &bag.unlocked,
+                quick: bag.quick,
+                auto: bag.auto,
+                medicine_cd: bag.medicine_cd,
+                pity: bag.pity,
+                rng,
+            },
+            quests: q,
+            region: None,
+            city: v.home(),
+            safe: [0., 0.],
+        };
+        let client_profile = ProfileRef {
+            bag: BagRef {
+                rng: 0,
+                ..profile.bag
+            },
+            ..profile
+        };
+        let client_json = serde_json::to_vec(&client_profile).unwrap();
+        let built = build_record_json(7, &client_json, rng, &tail).unwrap();
+        let expected = serde_json::to_string(&RecordRef {
+            last_raid: 7,
+            profile,
+            scene: tail.scene,
+            point: tail.point,
+            peace: tail.peace,
+            line: tail.line,
+            life: tail.life,
+            cooldown: tail.cooldown,
+            height: tail.height,
+            drops: tail.drops,
+        })
+        .unwrap();
+        assert_eq!(built, expected);
+    }
+}
+
 

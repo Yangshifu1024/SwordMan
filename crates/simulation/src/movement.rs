@@ -63,7 +63,7 @@ pub struct Hero {
     /// Last successful jump (simulation tick, stage), independent of buffered inputs and launches.
     pub(crate) takeoff: Option<(u64, u8)>,
     #[serde(skip)]
-    last_sweep: Option<([u32; 8], MoveAndSlideOutput, bool)>,
+    last_sweep: crate::simulation::SweepMemo<(MoveAndSlideOutput, bool)>,
 }
 
 fn hero_shape() -> Collider {
@@ -98,7 +98,7 @@ impl Default for Hero {
             placement: 0,
             air_step_origin: None,
             takeoff: None,
-            last_sweep: None,
+            last_sweep: default(),
         }
     }
 }
@@ -642,8 +642,7 @@ fn integrate_motion(
     let start = h.center + Vec3::Y * lift;
     let mkey = (epoch != 0).then(|| memo_key(epoch, time.delta(), start, sweep));
     let (out, floor) = if let Some(key) = mkey
-        && let Some((cached_key, out, floor)) = h.last_sweep
-        && cached_key == key
+        && let Some((out, floor)) = h.last_sweep.get(&key)
     {
         (out, floor)
     } else {
@@ -672,7 +671,7 @@ fn integrate_motion(
             None => query(),
         };
         if let Some(key) = mkey {
-            h.last_sweep = Some((key, result.0, result.1));
+            h.last_sweep.insert(key, result);
         }
         result
     };

@@ -691,12 +691,12 @@ struct Sheet {
 }
 
 type SheetPlayer<'a> = (
-    &'a Character,
-    &'a Progress,
-    &'a Hero,
-    &'a Bag,
-    &'a Quests,
-    &'a Visit,
+    Ref<'a, Character>,
+    Ref<'a, Progress>,
+    Ref<'a, Hero>,
+    Ref<'a, Bag>,
+    Ref<'a, Quests>,
+    Ref<'a, Visit>,
 );
 
 #[derive(SystemParam)]
@@ -748,7 +748,7 @@ fn draw(
         }
         return;
     };
-    let (c, p, h, b, q, v) = *local;
+    let (c, p, h, b, q, v) = local.into_inner();
     let size = window.resolution.size();
     let tabs = matches!(
         page,
@@ -758,7 +758,23 @@ fn draw(
     if scale <= 0. {
         return;
     }
-    let mut profile = snapshot(c, h, v, p, b, q, session.as_deref());
+    if let Some(prev) = last.as_ref()
+        && prev.page == page
+        && prev.scale == scale
+        && !panels.is_changed()
+        && !settings.is_changed()
+        && session.as_ref().is_none_or(|s| !s.is_changed())
+        && net.as_ref().is_none_or(|n| !n.is_changed())
+        && !c.is_changed()
+        && !p.is_changed()
+        && !b.is_changed()
+        && !q.is_changed()
+        && !v.is_changed()
+        && (!h.is_changed() || (!v.in_town() && prev.profile.life == h.combat.life))
+    {
+        return;
+    }
+    let mut profile = snapshot(&c, &h, &v, &p, &b, &q, session.as_deref());
     if let Some(net) = &net {
         profile.endgame = net.ledger.clone();
     }
@@ -802,7 +818,7 @@ fn draw(
                     &sheet.status,
                     sheet.failed,
                 ),
-                Page::Skills => manual::render(&mut ui, c, p, &settings, sheet.form),
+                Page::Skills => manual::render(&mut ui, &c, &p, &settings, sheet.form),
                 Page::Trials => trials::render(
                     &mut ui,
                     &sheet.profile.endgame,

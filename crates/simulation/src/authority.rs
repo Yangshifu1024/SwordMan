@@ -67,7 +67,7 @@ mod district;
 mod rewards;
 struct Player {
     // 仅复用上次归一化记录的序列化结果。它不是已提交基线，也不参与判断提交成功。
-    durable_cache: Option<Box<(Record, String)>>,
+    durable_cache: Option<Box<(Record, std::sync::Arc<str>)>>,
     last_raid: u64,
     ledger: crate::endgame::Ledger,
     social: crate::multiplayer::Community,
@@ -135,6 +135,7 @@ struct ProfileRef<'a> {
     city: crate::scene::City,
     safe: [f32; 2],
 }
+#[cfg(test)]
 #[derive(Serialize)]
 struct RecordRef<'a> {
     last_raid: u64,
@@ -147,6 +148,43 @@ struct RecordRef<'a> {
     cooldown: [u8; 3],
     height: Option<f32>,
     drops: &'a [crate::loot::Drop],
+}
+#[derive(Serialize)]
+struct RecordTailRef<'a> {
+    scene: Scene,
+    point: Vec2,
+    peace: u16,
+    line: u16,
+    life: i32,
+    cooldown: [u8; 3],
+    height: Option<f32>,
+    drops: &'a [crate::loot::Drop],
+}
+fn build_record_json(
+    last_raid: u64,
+    client_profile_json: &[u8],
+    rng: u64,
+    tail: &RecordTailRef<'_>,
+) -> io::Result<String> {
+    use std::io::Write;
+    let mut out = Vec::with_capacity(client_profile_json.len() + 256);
+    write!(out, r#"{{"last_raid":{last_raid},"profile":"#)?;
+    if rng == 0 {
+        out.extend_from_slice(client_profile_json);
+    } else {
+        let pos = client_profile_json
+            .windows(8)
+            .rposition(|w| w == b"\"rng\":0}")
+            .ok_or_else(|| io::Error::other("missing rng marker in serialized profile"))?;
+        out.extend_from_slice(&client_profile_json[..pos + 6]);
+        write!(out, "{rng}")?;
+        out.extend_from_slice(&client_profile_json[pos + 7..]);
+    }
+    let tail_start = out.len();
+    serde_json::to_writer(&mut out, tail)?;
+    debug_assert_eq!(out[tail_start], b'{');
+    out[tail_start] = b',';
+    String::from_utf8(out).map_err(io::Error::other)
 }
 #[allow(clippy::too_many_arguments)]
 fn same_durable(
@@ -787,33 +825,35 @@ impl Realm {
                 continue;
             }
             let views = build_views(group, dense);
-            let mut audiences = BTreeMap::new();
+            let mut audiences: BTreeMap<Vec<u64>, std::sync::Arc<protocol::stream::Block>> =
+                BTreeMap::new();
+            let mut peers = Vec::with_capacity(views.len());
+            let mut ids = Vec::with_capacity(views.len());
             for player in &views {
                 let (x, z) = cell(&player.2);
                 let key = (scene, x, z);
                 if self.blocks.contains_key(&key) || !cadence && !due(&player.0.0) {
                     continue;
                 }
-                let peers: Vec<_> = views
-                    .iter()
-                    .filter(|p| {
-                        let (i, j) = cell(&p.2);
-                        x.abs_diff(i) <= 1 && z.abs_diff(j) <= 1
-                    })
-                    .collect();
-                let ids: Vec<_> = peers.iter().map(|p| p.0.0).collect();
-                let block = match audiences.entry(ids) {
-                    std::collections::btree_map::Entry::Occupied(e) => {
-                        std::sync::Arc::clone(e.get())
+                peers.clear();
+                ids.clear();
+                for p in &views {
+                    let (i, j) = cell(&p.2);
+                    if x.abs_diff(i) <= 1 && z.abs_diff(j) <= 1 {
+                        peers.push(p);
+                        ids.push(p.0.0);
                     }
-                    std::collections::btree_map::Entry::Vacant(e) => {
-                        let raw = serde_json::to_string(&peers)?;
-                        e.insert(std::sync::Arc::new(protocol::stream::Block::new(
-                            raw,
-                            previous.get(&key).map(AsRef::as_ref),
-                        )))
-                        .clone()
-                    }
+                }
+                let block = if let Some(cached) = audiences.get(ids.as_slice()) {
+                    std::sync::Arc::clone(cached)
+                } else {
+                    let raw = serde_json::to_string(&peers)?;
+                    let block = std::sync::Arc::new(protocol::stream::Block::new(
+                        raw,
+                        previous.get(&key).map(AsRef::as_ref),
+                    ));
+                    audiences.insert(ids.clone(), std::sync::Arc::clone(&block));
+                    block
                 };
                 self.blocks.insert(key, block);
             }
@@ -884,46 +924,58 @@ impl Realm {
             let scene = v.scene;
             let empty_waits = crate::scene::LeaderWaits::default();
             let default_auto = crate::auto::History::default();
-            let record_ref = RecordRef {
-                last_raid: player.last_raid,
-                profile: ProfileRef {
-                    endgame: &player.ledger,
-                    discovery: &player.travel.discovery,
-                    leader_waits: &empty_waits,
-                    auto: &default_auto,
-                    id: c.id,
-                    name: &c.name,
-                    school: c.school,
-                    weapon: c.weapon,
-                    inn: c.inn,
-                    progress: p,
-                    life: h.combat.life.max(1),
-                    bag: BagRef {
-                        gold: bag.gold,
-                        slots: &bag.slots,
-                        filter: &bag.filter,
-                        locked: &bag.locked,
-                        unlocked: &bag.unlocked,
-                        quick: bag.quick,
-                        auto: bag.auto,
-                        medicine_cd: bag.medicine_cd,
-                        pity: bag.pity,
-                        rng: bag.rng,
-                    },
-                    quests: q,
-                    region,
-                    city,
-                    safe,
+            let client_profile = ProfileRef {
+                endgame: &player.ledger,
+                discovery: &player.travel.discovery,
+                leader_waits: &empty_waits,
+                auto: &default_auto,
+                id: c.id,
+                name: &c.name,
+                school: c.school,
+                weapon: c.weapon,
+                inn: c.inn,
+                progress: p,
+                life: h.combat.life.max(1),
+                bag: BagRef {
+                    gold: bag.gold,
+                    slots: &bag.slots,
+                    filter: &bag.filter,
+                    locked: &bag.locked,
+                    unlocked: &bag.unlocked,
+                    quick: bag.quick,
+                    auto: bag.auto,
+                    medicine_cd: bag.medicine_cd,
+                    pity: bag.pity,
+                    rng: 0,
                 },
+                quests: q,
+                region,
+                city,
+                safe,
+            };
+            let tail = RecordTailRef {
                 scene,
                 point: v.position(h).map(metres),
-                line: self.line,
                 peace: player.travel.combat,
+                line: self.line,
                 life: h.combat.life,
                 cooldown: h.combat.cooldown,
                 height: Some(metres(h.feet(1.).y)),
                 drops: &log.drops,
             };
+            // Build the array in parts, recording the exact byte offset. This
+            // avoids copying and searching a base64 crowd string per recipient.
+            let mut data = Vec::with_capacity(4096);
+            data.push(b'[');
+            serde_json::to_writer(&mut data, &client_profile)?;
+            let profile_end = data.len();
+            data.push(b',');
+            serde_json::to_writer(&mut data, v)?;
+            data.push(b',');
+            serde_json::to_writer(&mut data, h)?;
+            data.push(b',');
+            serde_json::to_writer(&mut data, log)?;
+            data.push(b',');
             let saved = Save {
                 school: match c.school {
                     crate::character::School::Archer => "Archer",
@@ -932,7 +984,7 @@ impl Realm {
                     crate::character::School::Swordsman => "Swordsman",
                 }
                 .into(),
-                profile: serde_json::to_string(&record_ref)?,
+                profile: build_record_json(player.last_raid, &data[1..profile_end], bag.rng, &tail)?,
                 level: p.level.into(),
                 xp: p.xp as i64,
                 gold: bag.gold as i64,
@@ -963,7 +1015,7 @@ impl Realm {
                     &player.ledger,
                     self.line,
                 ) {
-                cached.1.clone()
+                std::sync::Arc::clone(&cached.1)
             } else {
                 let mut profile = services::snapshot(c, h, v, p, bag, q, None);
                 profile.safe = [0.; 2];
@@ -987,23 +1039,10 @@ impl Realm {
                     height: None,
                     drops,
                 };
-                let json = serde_json::to_string(&record)?;
-                player.durable_cache = Some(Box::new((record, json.clone())));
+                let json: std::sync::Arc<str> = serde_json::to_string(&record)?.into();
+                player.durable_cache = Some(Box::new((record, std::sync::Arc::clone(&json))));
                 json
             };
-            let client_profile = ProfileRef {
-                bag: BagRef {
-                    rng: 0,
-                    ..record_ref.profile.bag
-                },
-                ..record_ref.profile
-            };
-            // Build the array in parts, recording the exact byte offset. This
-            // avoids copying and searching a base64 crowd string per recipient.
-            let mut data = Vec::with_capacity(saved.profile.len() + 4096);
-            serde_json::to_writer(&mut data, &(&client_profile, v, h, log))?;
-            data.pop();
-            data.push(b',');
             let block = if let Some(shared) = self.blocks.get(&key) {
                 let pos = data.len();
                 data.extend_from_slice(b"[]");

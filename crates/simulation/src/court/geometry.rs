@@ -59,7 +59,19 @@ impl Stonework {
     // Keep triangles intact, including their normals and colours. The resulting
     // mesh bounds include all three corners even when they cross a cell edge.
     pub fn spatial_batches(self, size: f32) -> impl Iterator<Item = Self> {
-        let mut counts = std::collections::BTreeMap::<Option<(i32, i32)>, usize>::new();
+        const X0: i32 = -8;
+        const Z0: i32 = -4;
+        const DIM: i32 = 16;
+        const SLOTS: usize = 1 + (DIM * DIM) as usize;
+        let slot_of = |key: Option<(i32, i32)>| -> Option<usize> {
+            match key {
+                None => Some(0),
+                Some((cx, cz)) if (X0..X0 + DIM).contains(&cx) && (Z0..Z0 + DIM).contains(&cz) => {
+                    Some(1 + ((cx - X0) * DIM + (cz - Z0)) as usize)
+                }
+                _ => None,
+            }
+        };
         let mut runs = Vec::<(Option<(i32, i32)>, usize, usize)>::new();
         let (triangles, _) = self.positions.as_chunks::<3>();
         let mut keys = triangles
@@ -74,6 +86,8 @@ impl Stonework {
                 })
             })
             .peekable();
+        let mut flat_counts = [0usize; SLOTS];
+        let mut in_bounds = true;
         // A single prop typically contributes many consecutive faces to
         // one cell. Record each run once and size every cell exactly.
         let mut start = 0;
@@ -81,26 +95,57 @@ impl Stonework {
             while keys.next_if_eq(&key).is_some() {}
             let end = 3 * (triangles.len() - keys.len());
             runs.push((key, start, end));
-            *counts.entry(key).or_insert(0) += end - start;
+            if in_bounds {
+                if let Some(slot) = slot_of(key) {
+                    flat_counts[slot] += end - start;
+                } else {
+                    in_bounds = false;
+                }
+            }
             start = end;
         }
-        let mut cells: std::collections::BTreeMap<Option<(i32, i32)>, Self> = counts
-            .into_iter()
-            .map(|(k, count)| (k, Self::with_capacity(count)))
-            .collect();
-        for (key, start, end) in runs {
-            let batch = cells.get_mut(&key).unwrap();
-            let slice = &self.positions[start..end];
-            for p in slice {
-                let v = Vec3::from_array(*p);
-                batch.min = batch.min.min(v);
-                batch.max = batch.max.max(v);
+        let batches: Vec<Self> = if in_bounds {
+            let mut slots: Vec<Option<Self>> = flat_counts
+                .into_iter()
+                .map(|count| (count > 0).then(|| Self::with_capacity(count)))
+                .collect();
+            for (key, start, end) in runs {
+                let batch = slots[slot_of(key).unwrap()].as_mut().unwrap();
+                let slice = &self.positions[start..end];
+                for p in slice {
+                    let v = Vec3::from_array(*p);
+                    batch.min = batch.min.min(v);
+                    batch.max = batch.max.max(v);
+                }
+                batch.positions.extend_from_slice(slice);
+                batch.normals.extend_from_slice(&self.normals[start..end]);
+                batch.colors.extend_from_slice(&self.colors[start..end]);
             }
-            batch.positions.extend_from_slice(slice);
-            batch.normals.extend_from_slice(&self.normals[start..end]);
-            batch.colors.extend_from_slice(&self.colors[start..end]);
-        }
-        cells.into_values()
+            slots.into_iter().flatten().collect()
+        } else {
+            let mut counts = std::collections::BTreeMap::<Option<(i32, i32)>, usize>::new();
+            for &(key, start, end) in &runs {
+                *counts.entry(key).or_insert(0) += end - start;
+            }
+            let mut cells: std::collections::BTreeMap<Option<(i32, i32)>, Self> = counts
+                .into_iter()
+                .map(|(k, count)| (k, Self::with_capacity(count)))
+                .collect();
+            for (key, start, end) in runs {
+                let batch = cells.get_mut(&key).unwrap();
+                let slice = &self.positions[start..end];
+                for p in slice {
+                    let v = Vec3::from_array(*p);
+                    batch.min = batch.min.min(v);
+                    batch.max = batch.max.max(v);
+                }
+                batch.positions.extend_from_slice(slice);
+                batch.normals.extend_from_slice(&self.normals[start..end]);
+                batch.colors.extend_from_slice(&self.colors[start..end]);
+            }
+            cells.into_values().collect()
+        };
+        batches.into_iter()
     }
 
     #[cfg(not(headless))]
@@ -198,13 +243,24 @@ impl Stonework {
         self.tri_color(verts, linear_tint(tint));
     }
     fn quad_color(&mut self, [a, b, c, d]: [Vec3; 4], sign: f32, color: [f32; 4]) {
-        if sign > 0. {
-            self.tri_color([a, b, c], color);
-            self.tri_color([a, c, d], color);
+        self.min = self.min.min(a).min(b).min(c).min(d);
+        self.max = self.max.max(a).max(b).max(c).max(d);
+        let (n1, n2, verts) = if sign > 0. {
+            (
+                (b - a).cross(c - a).normalize_or_zero().to_array(),
+                (c - a).cross(d - a).normalize_or_zero().to_array(),
+                [a, b, c, a, c, d],
+            )
         } else {
-            self.tri_color([a, c, b], color);
-            self.tri_color([a, d, c], color);
-        }
+            (
+                (c - a).cross(b - a).normalize_or_zero().to_array(),
+                (d - a).cross(c - a).normalize_or_zero().to_array(),
+                [a, c, b, a, d, c],
+            )
+        };
+        self.positions.extend(verts.map(|v| v.to_array()));
+        self.normals.extend([n1, n1, n1, n2, n2, n2]);
+        self.colors.extend([color; 6]);
     }
     pub fn up(&mut self, [a, b, c]: [Vec3; 3], tint: u32) {
         if (b - a).cross(c - a).y < 0. {

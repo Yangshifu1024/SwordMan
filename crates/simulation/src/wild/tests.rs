@@ -90,14 +90,7 @@ impl Arena {
                 );
             }
         }
-        arena.wild = Some(Population {
-            region,
-            alerts,
-            full_ai: 0,
-            visible: 0,
-            tick: 0,
-            seed: 0x7942_351d,
-        });
+        arena.wild = Some(Population::with_alerts(region, alerts));
         arena
     }
 }

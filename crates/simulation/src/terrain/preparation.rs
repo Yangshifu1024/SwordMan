@@ -50,7 +50,15 @@ impl Part {
 // batches. Each possible camera obstruction needs an independent material.
 fn generate(region: Region) -> Vec<Part> {
     let mut parts = Vec::new();
-    let mut land = Stonework::with_capacity(262_144);
+    let land_cap = if matches!(
+        region,
+        Region::Reed | Region::Dunes | Region::Chama | Region::Pine | Region::Stars | Region::Empyrean
+    ) {
+        524_288
+    } else {
+        327_680
+    };
+    let mut land = Stonework::with_capacity(land_cap);
     ground::draw(&mut land, region);
     crate::waypoints::landmark(&mut land, Scene::Field(region));
     for &lot in region.lots() {
@@ -64,6 +72,7 @@ fn generate(region: Region) -> Vec<Part> {
         let capacity = match lot.kind {
             Pine | SnowFir => 1152,
             Gold | Shed => 2304,
+            Rock | Cliff | Crystal | IceShard | SunColumn | Watchtower => 1024,
             _ => 512,
         };
         let mut model = Stonework::with_capacity(capacity);

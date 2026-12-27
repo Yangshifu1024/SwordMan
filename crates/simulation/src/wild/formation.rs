@@ -221,13 +221,6 @@ pub(crate) fn populate(r: Region) -> Arena {
             .unwrap();
         independent(center, c.kinds[0], c.level);
     }
-    a.wild = Some(Population {
-        region: r,
-        alerts: vec![false; groups],
-        full_ai: 0,
-        visible: 0,
-        tick: 0,
-        seed: 0x7942_351d,
-    });
+    a.wild = Some(Population::new(r, groups));
     a
 }

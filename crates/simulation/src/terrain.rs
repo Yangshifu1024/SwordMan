@@ -187,6 +187,15 @@ fn near_road(region: Region, p: Vec2, margin: f32) -> bool {
         let bound = width * 0.5 + margin + 0.01;
         let bound_sq = bound * bound;
         for pair in track.windows(2) {
+            let min = pair[0].min(pair[1]);
+            let max = pair[0].max(pair[1]);
+            if p.x <= min.x - bound
+                || p.x >= max.x + bound
+                || p.y <= min.y - bound
+                || p.y >= max.y + bound
+            {
+                continue;
+            }
             let d = pair[1] - pair[0];
             let t = ((p - pair[0]).dot(d) / d.length_squared()).clamp(0., 1.);
             let q = pair[0] + t * d;

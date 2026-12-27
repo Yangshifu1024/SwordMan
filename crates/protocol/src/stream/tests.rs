@@ -114,7 +114,7 @@ fn check(encoder: &mut Encoder) {
         let data = format!(r#"["我","x",{tick}]"#);
         let expected_ack = tick as u32 * 3;
         let frame = Update {
-            durable: String::new(),
+            durable: "".into(),
             actor: 1,
             epoch: 7,
             tick,
@@ -170,7 +170,7 @@ fn check(encoder: &mut Encoder) {
     let block = prev.unwrap();
     let data = r#"["我","x",6]"#.to_string();
     let frame = Update {
-        durable: String::new(),
+        durable: "".into(),
         actor: 1,
         epoch: 7,
         tick: 6,
@@ -273,7 +273,7 @@ fn crowd_json(ids: &[u64], name_for: impl Fn(u64) -> String) -> String {
 fn test_frame(tick: u64, ack: u32, block: Arc<Block>) -> Update {
     let data = format!(r#"["我","x",{tick}]"#);
     Update {
-        durable: String::new(),
+        durable: "".into(),
         actor: 1,
         epoch: 11,
         tick,
@@ -403,7 +403,7 @@ fn decode_step_batches_assemble_and_tracks_peers_revision() {
     let p2 = enc.encode(&test_frame(2, 11, b1.clone()));
     let p3 = enc.encode(&test_frame(3, 12, b2));
     let p4 = enc.encode(&Update {
-        durable: String::new(),
+        durable: "".into(),
         actor: 1,
         epoch: 11,
         tick: 4,
@@ -450,4 +450,42 @@ fn decode_step_batches_assemble_and_tracks_peers_revision() {
     let f4 = full_dec.decode(&p4, 11).unwrap();
     assert_eq!(step_dec.assemble(false).as_deref(), Some(f4.1.as_str()));
     assert_eq!(step_dec.assemble(true).as_deref(), Some(f4.1.as_str()));
+}
+
+#[test]
+fn decoder_scratch_reuse_preserves_state_on_malformed_packets() {
+    let r1 = crowd_json(&[1, 2, 3], |id| format!("侠{id}"));
+    let r2 = crowd_json(&[1, 2, 3, 4], |id| format!("侠{id}"));
+    let r3 = crowd_json(&[1, 2, 4], |id| format!("侠{id}"));
+    let b1 = Arc::new(Block::new(r1.clone(), None));
+    let b2 = Arc::new(Block::new(r2.clone(), Some(&b1)));
+    let b3 = Arc::new(Block::new(r3.clone(), Some(&b2)));
+    for mut enc in [
+        Encoder::default(),
+        Encoder::sparse(),
+        Encoder::fields(),
+        Encoder::motion(),
+    ] {
+        let mut dec = Decoder::default();
+        let p1 = enc.encode(&test_frame(1, 10, b1.clone()));
+        let p2 = enc.encode(&test_frame(2, 11, b2.clone()));
+        let p3 = enc.encode(&test_frame(3, 12, b3.clone()));
+        assert_eq!(dec.decode(&p1, 11), Some((1, format!(r#"["我",{r1},1]"#))));
+        let rev1 = dec.peers_revision();
+        let mut bad = p2.clone();
+        bad[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(dec.decode(&bad, 11).is_none());
+        assert_eq!(dec.ack(), 10);
+        assert_eq!(dec.peers_revision(), rev1);
+        assert_eq!(dec.assemble(false), Some(format!(r#"["我",{r1},1]"#)));
+        assert_eq!(dec.decode(&p2, 11), Some((2, format!(r#"["我",{r2},2]"#))));
+        let mut bad_tail = p3.clone();
+        if let Some(last) = bad_tail.last_mut() {
+            *last ^= 0xff;
+        }
+        assert!(dec.decode(&bad_tail, 11).is_none());
+        assert_eq!(dec.ack(), 11);
+        assert_eq!(dec.assemble(false), Some(format!(r#"["我",{r2},2]"#)));
+        assert_eq!(dec.decode(&p3, 11), Some((3, format!(r#"["我",{r3},3]"#))));
+    }
 }

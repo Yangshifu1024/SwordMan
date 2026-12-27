@@ -19,7 +19,8 @@ struct Links {
 #[derive(Default)]
 pub(super) struct Neighbors {
     // A dead life has no slot in the grid. Keep mob indices unchanged.
-    points: Vec<Option<Vec3>>,
+    points: Vec<Vec3>,
+    alive: Vec<bool>,
     side: usize,
     heads: Vec<usize>,
     links: Vec<Links>,
@@ -47,14 +48,26 @@ fn contribution(p: Vec3, other: Vec3) -> Option<Vec2> {
     if d2 == 0. || d2 > RADIUS * RADIUS {
         return None;
     }
-    Some(v.normalize_or_zero() * (RADIUS - v.length()).max(0.) * 5.)
+    let d = d2.sqrt();
+    let rcp = d.recip();
+    let dir = if rcp.is_finite() && rcp > 0. {
+        v * rcp
+    } else {
+        Vec2::ZERO
+    };
+    Some(dir * (RADIUS - d).max(0.) * 5.)
 }
 
 impl Neighbors {
     pub(super) fn rebuild(&mut self, mobs: &[Demon]) {
         self.points.clear();
-        self.points
-            .extend(mobs.iter().map(|m| (m.hp != 0).then_some(m.pos)));
+        self.alive.clear();
+        self.points.reserve(mobs.len());
+        self.alive.reserve(mobs.len());
+        for m in mobs {
+            self.points.push(m.pos);
+            self.alive.push(m.hp != 0);
+        }
         let n = mobs.len();
         if n <= DIRECT {
             self.side = 0;
@@ -72,8 +85,8 @@ impl Neighbors {
             },
         );
         for i in (0..n).rev() {
-            if let Some(p) = self.points[i] {
-                self.insert(i, cell(self.side, p));
+            if self.alive[i] {
+                self.insert(i, cell(self.side, self.points[i]));
             }
         }
     }
@@ -93,7 +106,8 @@ impl Neighbors {
     pub(super) fn moved(&mut self, i: usize, p: Vec3) {
         // Later enemies must see the new height and exact XZ even when the
         // collision sweep ended in the same bucket.
-        let old = self.points[i].replace(p).unwrap();
+        debug_assert!(self.alive[i]);
+        let old = std::mem::replace(&mut self.points[i], p);
         if self.side == 0 {
             return;
         }
@@ -115,11 +129,12 @@ impl Neighbors {
     }
 
     pub(super) fn force(&mut self, i: usize) -> Vec2 {
-        let p = self.points[i].unwrap();
+        debug_assert!(self.alive[i]);
+        let p = self.points[i];
         let mut total = Vec2::ZERO;
         if self.side == 0 {
-            for &other in self.points.iter().flatten() {
-                if let Some(dv) = contribution(p, other) {
+            for (&other, &ok) in self.points.iter().zip(&self.alive) {
+                if ok && let Some(dv) = contribution(p, other) {
                     total += dv;
                 }
             }
@@ -135,7 +150,7 @@ impl Neighbors {
             for column in [x.wrapping_sub(1), x, x + 1] {
                 let mut j = self.heads[start + (column & mask)];
                 while j != END {
-                    if let Some(dv) = contribution(p, self.points[j].unwrap()) {
+                    if let Some(dv) = contribution(p, self.points[j]) {
                         self.contributions.push((j, dv));
                     }
                     j = self.links[j].next;

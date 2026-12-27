@@ -649,6 +649,7 @@ type HallNode<'a> = (
     Option<&'a RelativeCursorPosition>,
     Option<&'a mut BackgroundColor>,
 );
+type FeedKey = (usize, u64, usize, usize, usize, usize);
 #[allow(clippy::too_many_arguments)]
 fn draw(
     (hall, net): (Res<Hall>, Res<Network>),
@@ -659,6 +660,7 @@ fn draw(
     halt: Res<crate::auto::Halt>,
     mut texts: Query<(&mut Text, &mut TextColor)>,
     (menu, panels): (Res<crate::settings::Menu>, Res<crate::panels::Panels>),
+    mut feed_cache: Local<Option<(FeedKey, String)>>,
 ) {
     let (v, hero, pilot) = *player;
     let s = &net.social;
@@ -774,7 +776,13 @@ fn draw(
                         Color::srgb_u8(25, 63, 70)
                     };
                 }
-                if hall.folded { "+" } else { "−" }.to_owned()
+                let s = if hall.folded { "+" } else { "−" };
+                if let Ok((mut text, _)) = texts.get_mut(kids[0])
+                    && text.0 != s
+                {
+                    text.0 = s.to_owned();
+                }
+                continue;
             }
             Part::Grip => {
                 if let Some(mut bg) = bg {
@@ -787,7 +795,39 @@ fn draw(
                 }
                 continue;
             }
-            Part::Log => feed(&net, hall.channel, hall.history, rows, columns(width)),
+            Part::Log => {
+                let cols = columns(width);
+                let key = (
+                    hall.channel,
+                    net.arrivals[hall.channel],
+                    net.logs[hall.channel].len(),
+                    hall.history,
+                    rows,
+                    cols,
+                );
+                let cached = match feed_cache.as_mut() {
+                    Some((k, text)) if *k == key => text.as_str(),
+                    _ => {
+                        let text = feed(&net, hall.channel, hall.history, rows, cols);
+                        &feed_cache.insert((key, text)).1
+                    }
+                };
+                if let Ok((mut text, mut color)) = texts.get_mut(kids[0]) {
+                    let [r, g, b] = [
+                        [213, 235, 217],
+                        [255, 222, 150],
+                        [111, 231, 255],
+                        [255, 174, 222],
+                        [125, 237, 175],
+                        [193, 203, 211],
+                    ][hall.channel];
+                    color.set_if_neq(TextColor(Color::srgb_u8(r, g, b)));
+                    if text.0 != cached {
+                        text.0 = cached.to_owned();
+                    }
+                }
+                continue;
+            }
             Part::Title => hall.header(s.line),
             Part::Target => {
                 let shown = if hall.editing_target && !hall.preedit.is_empty() {
@@ -829,34 +869,26 @@ fn draw(
                         Color::srgb_u8(28, 59, 67)
                     }
                 }
-                if i == 15 {
+                let s = if i == 15 {
                     "收起  Esc"
                 } else if hall.channel == 5 {
                     "回到最新"
                 } else {
                     "发送  Enter"
+                };
+                if let Ok((mut text, _)) = texts.get_mut(kids[0])
+                    && text.0 != s
+                {
+                    text.0 = s.to_owned();
                 }
-                .to_string()
+                continue;
             }
             _ => continue,
         };
-        if let Ok((mut text, mut color)) = texts.get_mut(kids[0]) {
-            if *part == Part::Log {
-                let [r, g, b] = {
-                    [
-                        [213, 235, 217],
-                        [255, 222, 150],
-                        [111, 231, 255],
-                        [255, 174, 222],
-                        [125, 237, 175],
-                        [193, 203, 211],
-                    ][hall.channel]
-                };
-                color.set_if_neq(TextColor(Color::srgb_u8(r, g, b)));
-            }
-            if text.0 != label {
-                text.0 = label;
-            }
+        if let Ok((mut text, _)) = texts.get_mut(kids[0])
+            && text.0 != label
+        {
+            text.0 = label;
         }
     }
 }

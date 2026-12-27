@@ -46,6 +46,24 @@ impl StackBuf {
     fn clear(&mut self) {
         self.len = 0;
     }
+    fn write_u32(&mut self, mut value: u32) -> &str {
+        if value == 0 {
+            self.bytes[0] = b'0';
+            self.len = 1;
+            return "0";
+        }
+        let mut i = self.bytes.len();
+        while value > 0 {
+            i -= 1;
+            self.bytes[i] = b'0' + (value % 10) as u8;
+            value /= 10;
+        }
+        let len = self.bytes.len() - i;
+        self.bytes.copy_within(i.., 0);
+        self.len = len;
+        // SAFETY: only ASCII decimal digits were written.
+        std::str::from_utf8(&self.bytes[..len]).unwrap()
+    }
 }
 impl std::io::Write for StackBuf {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -62,17 +80,15 @@ impl std::io::Write for StackBuf {
     }
 }
 fn write_spelling(i: usize, value: u32, buf: &mut StackBuf) -> Option<&str> {
-    buf.clear();
     if integer(i) {
-        use std::io::Write;
-        write!(buf, "{value}").ok()?;
-    } else {
-        let n = f32::from_bits(value);
-        if !n.is_finite() {
-            return None;
-        }
-        serde_json::to_writer(&mut *buf, &n).ok()?;
+        return Some(buf.write_u32(value));
     }
+    buf.clear();
+    let n = f32::from_bits(value);
+    if !n.is_finite() {
+        return None;
+    }
+    serde_json::to_writer(&mut *buf, &n).ok()?;
     std::str::from_utf8(&buf.bytes[..buf.len]).ok()
 }
 impl Motion {
@@ -135,9 +151,10 @@ impl Motion {
         text.push_str(raw);
         (!rows.is_empty()).then_some(Self { text, rows })
     }
-    pub(super) fn restore(&self) -> Option<String> {
+    pub(super) fn restore_into(&self, raw: &mut String) -> Option<()> {
         let mut pieces = self.text.split('\x01');
-        let mut raw = String::with_capacity(self.text.len() + self.rows.len() * 112);
+        raw.clear();
+        raw.reserve(self.text.len() + self.rows.len() * 112);
         let mut scratch = StackBuf::new();
         raw.push_str(pieces.next()?);
         for row in &self.rows {
@@ -157,7 +174,13 @@ impl Motion {
                 }
             }
         }
-        pieces.next().is_none().then_some(raw)
+        pieces.next().is_none().then_some(())
+    }
+    #[cfg(test)]
+    pub(super) fn restore(&self) -> Option<String> {
+        let mut raw = String::new();
+        self.restore_into(&mut raw)?;
+        Some(raw)
     }
     fn value(&self, r: usize, c: usize) -> u32 {
         self.rows.get(r).map_or(0, |row| row[c])
