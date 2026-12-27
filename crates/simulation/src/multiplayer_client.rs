@@ -270,6 +270,7 @@ type Peer = (
     Option<crate::endgame::Honor>,
 );
 pub(crate) enum Crowd {
+    Reused,
     Packed(String),
     Local(Vec<Peer>),
 }
@@ -281,7 +282,10 @@ impl<'de> Deserialize<'de> for Crowd {
         impl<'de> serde::de::Visitor<'de> for Peers {
             type Value = Crowd;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("an array of nearby players or a compressed crowd")
+                f.write_str("null, an array of nearby players, or a compressed crowd")
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Crowd, E> {
+                Ok(Crowd::Reused)
             }
             fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Crowd, E> {
                 Ok(Crowd::Packed(value.into()))
@@ -298,6 +302,7 @@ impl Crowd {
     fn unpack(self, me: CharacterId) -> Option<Vec<Peer>> {
         use base64::Engine;
         match self {
+            Self::Reused => None,
             Self::Local(mut v) => {
                 v.retain(|x| x.0 != me);
                 Some(v)
@@ -365,6 +370,7 @@ fn receive(
             // 旧连接因背压暂存的输入不能交给新角色。
             queue.clear();
         }
+        link.set_applied_peers_rev(epoch, 0);
         let (predict, peer_timeline) = (net.predict, net.peer_timeline);
         *net = Network {
             epoch,
@@ -378,12 +384,13 @@ fn receive(
         **pilot = default();
     }
     if epoch == 0 {
+        link.set_applied_peers_rev(0, 0);
         for (entity, _) in &others {
             cmd.entity(entity).despawn();
         }
         return;
     }
-    let Some((tick, ack, frame)) = frame else {
+    let Some((tick, ack, peers_rev, frame)) = frame else {
         return;
     };
     if tick <= net.server_tick {
@@ -397,8 +404,14 @@ fn receive(
     let prev_server_tick = net.server_tick;
     net.server_tick = tick;
     let (profile, mut visit, mut hero, journal, nearby, mobs, social) = *frame;
-    let Some(nearby) = nearby.unpack(profile.id) else {
-        return;
+    let reused_peers = matches!(nearby, Crowd::Reused);
+    let nearby = if reused_peers {
+        None
+    } else {
+        let Some(unpacked) = nearby.unpack(profile.id) else {
+            return;
+        };
+        Some(unpacked)
     };
     let same_line = net.social.line == social.line;
     let ack_tick = social.ack_tick;
@@ -420,6 +433,9 @@ fn receive(
         *panels = default();
     }
     let same_actor_scene = c.id == profile.id && v.scene == visit.scene;
+    if !same_actor_scene || !same_line {
+        link.set_applied_peers_rev(epoch, 0);
+    }
     if same_actor_scene {
         visit.map = v.map;
         visit.reading &= !v.map && !panels.blocks();
@@ -605,15 +621,23 @@ fn receive(
         }
         *h = replayed;
     }
+    let Some(nearby) = nearby else {
+        if net.peer_timeline && same_actor_scene && same_line {
+            net.peer_clock
+                .observe(tick, env.real.elapsed_secs_f64(), false, same_line);
+        }
+        return;
+    };
+    let mut existing: std::collections::HashMap<_, _> =
+        others.iter().map(|(e, o)| (o.id, e)).collect();
     if net.peer_timeline {
-        let existing_map: std::collections::HashMap<_, _> =
-            others.iter().map(|(_, o)| (o.id, o)).collect();
-        let distinct_peer_step = nearby
-            .iter()
-            .any(|(id, _, h, ..)| match existing_map.get(id) {
-                Some(other) => !other.timeline.is_reused_block(h),
-                None => true,
-            });
+        let distinct_peer_step = nearby.iter().any(|(id, _, h, ..)| match existing.get(id) {
+            Some(&entity) => others
+                .get(entity)
+                .ok()
+                .is_none_or(|(_, other)| !other.timeline.is_reused_block(h)),
+            None => true,
+        });
         net.peer_clock.observe(
             tick,
             env.real.elapsed_secs_f64(),
@@ -622,8 +646,6 @@ fn receive(
         );
     }
     let render_tick = net.peer_clock.render_tick();
-    let mut existing: std::collections::HashMap<_, _> =
-        others.iter().map(|(e, o)| (o.id, e)).collect();
     for (id, name, hero, progress, tassel, ornament) in nearby {
         if let Some(entity) = existing.remove(&id)
             && let Ok((_, mut other)) = others.get_mut(entity)
@@ -636,8 +658,6 @@ fn receive(
                 other.progress = progress;
                 other.tassel = tassel;
                 other.ornament = ornament;
-                let other = &mut *other;
-                other.timeline.sample_into(&mut other.hero, render_tick, 0.);
             } else {
                 let mut next = Other {
                     id,
@@ -691,6 +711,9 @@ fn receive(
     }
     for entity in existing.into_values() {
         cmd.entity(entity).despawn();
+    }
+    if peers_rev != 0 && same_line {
+        link.set_applied_peers_rev(epoch, peers_rev);
     }
 }
 fn labels(

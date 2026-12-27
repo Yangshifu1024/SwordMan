@@ -606,3 +606,75 @@ fn new_sequences_acknowledge_unchanged_keys_and_social_without_replaying_old_inp
     assert_eq!(frames.len(), 1);
     assert_eq!((frames[0].tick, frames[0].ack), (8, 3));
 }
+
+#[test]
+fn watchers_refresh_matches_full_roster_after_join_and_leave() {
+    use game_core::community::Action;
+    let mut d = District::default();
+    let join_epoch = |id: u64, epoch: u32| Event {
+        actor: id,
+        epoch,
+        change: Change::Join {
+            name: format!("友{id}"),
+            saved: Save {
+                school: "Swordsman".into(),
+                profile: String::new(),
+                level: 1,
+                xp: id as i64,
+                gold: 0,
+            },
+        },
+    };
+    for id in [1, 2, 3] {
+        d.directory.names.insert(id, format!("友{id}"));
+    }
+    d.directory.act(1, Action::Request, "友2").unwrap();
+    d.directory.act(2, Action::Accept, "友1").unwrap();
+    d.directory.act(1, Action::Found, "青墨").unwrap();
+    d.directory.act(3, Action::Apply, "青墨").unwrap();
+    d.directory.act(1, Action::Approve, "友3").unwrap();
+
+    d.step(vec![join_epoch(1, 1), join_epoch(2, 1), join_epoch(3, 1)])
+        .unwrap();
+    for id in [1, 2, 3] {
+        let expected = d.directory.roster(id, |i| d.routes.contains_key(&i));
+        assert!(
+            d.player(id).social.roster == expected,
+            "roster mismatch after join for actor {id}"
+        );
+    }
+    d.step(vec![Event {
+        actor: 1,
+        epoch: 1,
+        change: Change::Leave,
+    }])
+    .unwrap();
+    for id in [2, 3] {
+        let expected = d.directory.roster(id, |i| d.routes.contains_key(&i));
+        assert!(
+            d.player(id).social.roster == expected,
+            "roster mismatch after leave for actor {id}"
+        );
+    }
+    d.step(vec![join_epoch(1, 2)]).unwrap();
+    for id in [1, 2, 3] {
+        let expected = d.directory.roster(id, |i| d.routes.contains_key(&i));
+        assert!(
+            d.player(id).social.roster == expected,
+            "roster mismatch after rejoin for actor {id}"
+        );
+    }
+}
+
+#[test]
+fn renamed_character_updates_pending_requests_on_join() {
+    use game_core::community::Action;
+    let mut d = District::default();
+    d.directory.names.insert(1, "旧名".into());
+    d.directory.names.insert(2, "侠2".into());
+    d.directory.act(1, Action::Request, "侠2").unwrap();
+    d.step(vec![join(2)]).unwrap();
+    assert_eq!(d.player(2).social.roster.contacts[0].0, "旧名");
+    d.step(vec![join(1)]).unwrap();
+    assert_eq!(d.player(2).social.roster.contacts[0].0, "侠1");
+}

@@ -26,6 +26,20 @@ use std::time::Duration;
 fn world() -> App {
     game(false)
 }
+
+pub(crate) fn explore_frustum(width: f32) -> bevy::camera::primitives::Frustum {
+    use bevy::camera::CameraProjection;
+    let mode = view::CameraMode::Explore;
+    let mut projection = OrthographicProjection {
+        scaling_mode: mode.scale(),
+        ..OrthographicProjection::default_3d()
+    };
+    projection.update(width, 900.);
+    let rotation = Quat::from_rotation_x(-mode.pitch());
+    let camera = Transform::from_rotation(rotation).with_translation(rotation * Vec3::Z * 25.);
+    projection.compute_frustum(&camera.into())
+}
+
 pub(crate) fn simulation() -> App {
     let mut app = App::new();
     app.add_plugins((

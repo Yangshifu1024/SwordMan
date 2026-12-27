@@ -223,20 +223,20 @@ fn update(
                 (format!("{map}     ·     ↑ 北"), GOLD)
             }
             Line::Region => (
-                format!("{map}    ↑ 北      [ {} ] 地图", settings.key_label(17)),
+                format!("{map}    ↑ 北      [ {} ] 地图", settings.key_text(17)),
                 GOLD,
             ),
             Line::Task if matches!(scene, Scene::Trial(..)) => (
                 format!(
                     "{}  交互     {}  回镇",
-                    settings.key_label(10),
-                    settings.key_label(12)
+                    settings.key_text(10),
+                    settings.key_text(12)
                 ),
                 GOLD,
             ),
             Line::Goal if matches!(scene, Scene::Trial(..)) => ("金标为机关或营地".into(), PAPER),
             Line::Task => (
-                format!("◆  {quest}    [ {} ]", settings.key_label(16)),
+                format!("◆  {quest}    [ {} ]", settings.key_text(16)),
                 quest_color,
             ),
             Line::Goal => (

@@ -182,16 +182,29 @@ pub(crate) fn routes(region: Region) -> &'static [Route] {
     }
 }
 
-fn road_distance(region: Region, p: Vec2) -> f32 {
-    let mut nearest = f32::INFINITY;
+fn near_road(region: Region, p: Vec2, margin: f32) -> bool {
     for &(track, width) in routes(region) {
+        let bound = width * 0.5 + margin + 0.01;
+        let bound_sq = bound * bound;
         for pair in track.windows(2) {
+            let min = pair[0].min(pair[1]);
+            let max = pair[0].max(pair[1]);
+            if p.x <= min.x - bound
+                || p.x >= max.x + bound
+                || p.y <= min.y - bound
+                || p.y >= max.y + bound
+            {
+                continue;
+            }
             let d = pair[1] - pair[0];
             let t = ((p - pair[0]).dot(d) / d.length_squared()).clamp(0., 1.);
-            nearest = nearest.min(p.distance(pair[0] + t * d) - width * 0.5);
+            let q = pair[0] + t * d;
+            if p.distance_squared(q) < bound_sq && p.distance(q) - width * 0.5 < margin {
+                return true;
+            }
         }
     }
-    nearest
+    false
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -444,7 +457,7 @@ fn landmarks(region: Region) -> Vec<Lot> {
                 -99. + col as f32 * 11. + rand() * 6.,
                 2. + row as f32 * 11. + rand() * 6.,
             );
-            if road_distance(region, center) < 3.6
+            if near_road(region, center, 3.6)
                 || lots.iter().any(|p| p.contains(center, 3.5))
                 || clearing(region, center)
                 || region == Region::Chama

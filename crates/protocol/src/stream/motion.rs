@@ -32,15 +32,64 @@ pub(super) struct Motion {
 fn integer(i: usize) -> bool {
     (9..=14).contains(&i)
 }
-fn spelling(i: usize, value: u32) -> Option<String> {
-    if integer(i) {
-        return Some(value.to_string());
+struct StackBuf {
+    bytes: [u8; 32],
+    len: usize,
+}
+impl StackBuf {
+    fn new() -> Self {
+        Self {
+            bytes: [0; 32],
+            len: 0,
+        }
     }
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+    fn write_u32(&mut self, mut value: u32) -> &str {
+        if value == 0 {
+            self.bytes[0] = b'0';
+            self.len = 1;
+            return "0";
+        }
+        let mut i = self.bytes.len();
+        while value > 0 {
+            i -= 1;
+            self.bytes[i] = b'0' + (value % 10) as u8;
+            value /= 10;
+        }
+        let len = self.bytes.len() - i;
+        self.bytes.copy_within(i.., 0);
+        self.len = len;
+        // SAFETY: only ASCII decimal digits were written.
+        std::str::from_utf8(&self.bytes[..len]).unwrap()
+    }
+}
+impl std::io::Write for StackBuf {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let rest = &mut self.bytes[self.len..];
+        if buf.len() > rest.len() {
+            return Err(std::io::Error::from(std::io::ErrorKind::WriteZero));
+        }
+        rest[..buf.len()].copy_from_slice(buf);
+        self.len += buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+fn write_spelling(i: usize, value: u32, buf: &mut StackBuf) -> Option<&str> {
+    if integer(i) {
+        return Some(buf.write_u32(value));
+    }
+    buf.clear();
     let n = f32::from_bits(value);
     if !n.is_finite() {
         return None;
     }
-    serde_json::to_string(&n).ok()
+    serde_json::to_writer(&mut *buf, &n).ok()?;
+    std::str::from_utf8(&buf.bytes[..buf.len]).ok()
 }
 impl Motion {
     pub(super) fn project(mut raw: &str) -> Option<Self> {
@@ -49,24 +98,29 @@ impl Motion {
         }
         let mut text = String::with_capacity(raw.len());
         let mut rows = Vec::new();
-        while raw.contains(KEYS[0]) {
+        let mut scratch = StackBuf::new();
+        while let Some(first_at) = raw.find(KEYS[0]) {
             if rows.len() >= LIMIT {
                 return None;
             }
             let mut row = [0; WIDTH];
             for (i, key) in KEYS.iter().enumerate() {
-                if i == 9
-                    && raw.starts_with("],\"combat\":")
-                    && raw.split_once("\"swing\":")?.1.starts_with("null")
-                {
-                    row[i] = u32::MAX;
-                    continue;
+                if i == 9 && raw.starts_with("],\"combat\":") {
+                    let bound = raw.find(KEYS[0]).unwrap_or(raw.len());
+                    if raw[..bound].split_once("\"swing\":")?.1.starts_with("null") {
+                        row[i] = u32::MAX;
+                        continue;
+                    }
                 }
                 if i == 10 && row[9] == u32::MAX {
                     row[i] = u32::MAX;
                     continue;
                 }
-                let at = raw.find(key)? + key.len();
+                let at = if i == 0 {
+                    first_at + key.len()
+                } else {
+                    raw.find(key)? + key.len()
+                };
                 text.push_str(&raw[..at]);
                 text.push('\x01');
                 raw = &raw[at..];
@@ -83,7 +137,7 @@ impl Motion {
                 if (9..=10).contains(&i) && row[i] == u32::MAX {
                     return None;
                 }
-                if spelling(i, row[i])? != token {
+                if write_spelling(i, row[i], &mut scratch)? != token {
                     return None;
                 }
                 raw = &raw[size..];
@@ -97,9 +151,12 @@ impl Motion {
         text.push_str(raw);
         (!rows.is_empty()).then_some(Self { text, rows })
     }
-    pub(super) fn restore(&self) -> Option<String> {
+    pub(super) fn restore_into(&self, raw: &mut String) -> Option<()> {
         let mut pieces = self.text.split('\x01');
-        let mut raw = String::from(pieces.next()?);
+        raw.clear();
+        raw.reserve(self.text.len() + self.rows.len() * 112);
+        let mut scratch = StackBuf::new();
+        raw.push_str(pieces.next()?);
         for row in &self.rows {
             for (i, &value) in row.iter().enumerate() {
                 if (9..=10).contains(&i) && value == u32::MAX {
@@ -110,14 +167,20 @@ impl Motion {
                 } else {
                     value
                 };
-                raw.push_str(&spelling(i, value)?);
+                raw.push_str(write_spelling(i, value, &mut scratch)?);
                 raw.push_str(pieces.next()?);
                 if raw.len() > MAX_FRAME - 16384 {
                     return None;
                 }
             }
         }
-        pieces.next().is_none().then_some(raw)
+        pieces.next().is_none().then_some(())
+    }
+    #[cfg(test)]
+    pub(super) fn restore(&self) -> Option<String> {
+        let mut raw = String::new();
+        self.restore_into(&mut raw)?;
+        Some(raw)
     }
     fn value(&self, r: usize, c: usize) -> u32 {
         self.rows.get(r).map_or(0, |row| row[c])

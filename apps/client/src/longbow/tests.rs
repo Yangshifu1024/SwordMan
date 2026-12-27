@@ -2,6 +2,60 @@ use super::*;
 use crate::character::School;
 
 #[test]
+fn remote_salvo_draws_only_nearby_bolts_even_when_anchor_is_far() {
+    use crate::{
+        archery::{Flight, Salvo, pack_dir},
+        character::{Character, CharacterId, WeaponId},
+        tests::explore_frustum,
+    };
+    use bevy::mesh::VertexAttributeValues;
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Time<Fixed>>()
+        .init_resource::<crate::settings::Settings>()
+        .init_resource::<Arenas>()
+        .add_systems(Update, flights);
+    let world = app.world_mut();
+    world.spawn((WorldCamera, explore_frustum(1600.)));
+    world.spawn((
+        LocalPlayer,
+        Character::swordsman(CharacterId(1), "旁观", WeaponId(1)),
+        Visit::start(),
+    ));
+    let mut arenas = world.resource_mut::<Arenas>();
+    let arena = arenas.get_mut(crate::scene::Scene::Town);
+    // 在 x=22 米处齐射。主箭到达 33.4 米，反向副箭到达 10.6 米。
+    arena.pictures.push(Flight(
+        CharacterId(2),
+        0,
+        1,
+        [3340, 100, 0],
+        [1000, 0, 0],
+        true,
+    ));
+    let dirs = [Vec3::NEG_X, vec3(1., 0., 0.1)]
+        .into_iter()
+        .flat_map(pack_dir)
+        .collect();
+    arena.salvos.push(Salvo(0, 1140, dirs));
+    app.update();
+    let world = app.world_mut();
+    let mesh = world
+        .query_filtered::<&Mesh3d, With<FlightMesh>>()
+        .single(world)
+        .unwrap();
+    let asset = world.resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+    let Some(VertexAttributeValues::Float32x3(vertices)) =
+        asset.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!("箭矢网格缺少顶点");
+    };
+    assert!(!vertices.is_empty());
+    assert!(vertices.iter().all(|v| (10.0..13.0).contains(&v[0])));
+}
+
+#[test]
 fn archer_stage_names_are_41_and_21_unique() {
     use std::collections::HashSet;
     assert_eq!(ARMOR.into_iter().collect::<HashSet<_>>().len(), 41);

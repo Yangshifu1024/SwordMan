@@ -284,13 +284,16 @@ pub(super) fn pointer(
         && !panels.blocks()
         && !hall.is_some_and(|h| h.captures_input());
     let (visit, hero) = *local;
-    controls.edit_binding = None;
+    if controls.edit_binding.is_some() {
+        controls.edit_binding = None;
+    }
     if enabled && !visit.map && mouse.just_pressed(MouseButton::Right) {
         controls.edit_binding = bindings.iter().find_map(|(binding, node, cursor)| {
             (node.display != Display::None && cursor.cursor_over).then_some(binding.0)
         });
     }
-    if !enabled || visit.map || !mouse.pressed(MouseButton::Left) {
+    if (!enabled || visit.map || !mouse.pressed(MouseButton::Left)) && controls.held_slot.is_some()
+    {
         controls.held_slot = None;
     }
     if enabled && !visit.map && mouse.just_pressed(MouseButton::Left) {
@@ -306,6 +309,7 @@ pub(super) fn pointer(
             }
         }
     }
+    let prompt_key = settings.key_text(10);
     for (text, cursor, mut edge) in &mut prompts {
         // Only the leading, displayed binding is actionable. Do not make
         // encounter warnings, combat results or general notes clickable.
@@ -313,7 +317,9 @@ pub(super) fn pointer(
         let over = enabled
             && cursor.cursor_over
             && !visit.map
-            && text.starts_with(&format!("{} ", settings.key_label(binding)));
+            && text
+                .strip_prefix(prompt_key.as_ref())
+                .is_some_and(|rest| rest.starts_with(' '));
         edge.set_if_neq(BorderColor::all(if over { JADE } else { GOLD }));
         if over && mouse.just_pressed(MouseButton::Left) {
             controls.shortcut = settings.bindings().nth(binding);

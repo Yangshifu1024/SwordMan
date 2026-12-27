@@ -94,6 +94,7 @@ fn every_home_can_repopulate_in_place_without_reusing_a_life() {
             assert!(!home.valid(home.pos, &[target(r, home.pos, &mut combat)], &arena.mobs));
             assert!(home.valid(home.pos, &[], &arena.mobs));
             arena.mobs[i].home.as_mut().unwrap().wait = 1;
+            arena.wild.as_mut().unwrap().mark_active();
             arena.vacant_tick();
             let born = &arena.mobs[i];
             assert_ne!(born.id(), old);

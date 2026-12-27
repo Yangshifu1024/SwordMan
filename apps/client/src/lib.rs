@@ -11,6 +11,7 @@ pub struct Link {
     picture: String,
     baseline: String,
     stream: protocol::stream::Decoder,
+    pending_binary: bool,
 }
 
 fn encode(request: Request) -> String {
@@ -34,18 +35,42 @@ impl Link {
     }
 
     pub fn take_frame(&mut self) -> String {
+        if self.pending_binary {
+            self.pending_binary = false;
+            return self.stream.assemble(false).unwrap_or_default();
+        }
         std::mem::take(&mut self.picture)
+    }
+    pub fn take_frame_with_baseline(&mut self, applied_peers_rev: u64) -> (String, u64) {
+        if self.pending_binary {
+            self.pending_binary = false;
+            let rev = self.stream.peers_revision();
+            let omit = applied_peers_rev != 0 && rev == applied_peers_rev;
+            let frame = self.stream.assemble(omit).unwrap_or_default();
+            return (frame, rev);
+        }
+        (std::mem::take(&mut self.picture), 0)
     }
     pub fn actor(&self) -> String {
         self.actor.clone()
     }
 
-    pub fn binary(&mut self, bytes: &[u8]) -> Result<(), String> {
-        (self.tick, self.picture) = self
+    pub fn binary_step(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.tick = self
             .stream
-            .decode(bytes, self.epoch)
+            .decode_step(bytes, self.epoch)
             .ok_or("场景同步异常，请重新进入")?;
         self.ack = self.stream.ack();
+        self.pending_binary = true;
+        Ok(())
+    }
+    pub fn binary(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.binary_step(bytes)?;
+        self.pending_binary = false;
+        self.picture = self
+            .stream
+            .assemble(false)
+            .ok_or("场景同步异常，请重新进入")?;
         Ok(())
     }
     pub fn receive(&mut self, text: &str) -> Result<(), String> {
@@ -78,6 +103,7 @@ impl Link {
                     self.picture =
                         protocol::world::restore(&self.baseline, data).ok_or("无效的场景数据")?;
                     self.baseline.clone_from(&self.picture);
+                    self.pending_binary = false;
                 }
             }
             Reply::Pong { nonce } if self.epoch != 0 => self.pong = nonce,

@@ -460,8 +460,12 @@ pub(super) fn draw(
             .as_ref()
             .map(|(_, name)| format!("{name} 邀请你组队"))
     };
+    let hide = |node: &mut Node| {
+        if node.display != Display::None {
+            node.display = Display::None;
+        }
+    };
     for (tile, mut node, mut transform, mut bg, rel, kids) in &mut tiles {
-        node.display = Display::None;
         if net.epoch == 0
             || s.line == 0
             || menu.blocks_game()
@@ -469,6 +473,7 @@ pub(super) fn draw(
             || v.map
             || v.reading
         {
+            hide(&mut node);
             continue;
         }
         let mut active = rel.cursor_over;
@@ -514,10 +519,14 @@ pub(super) fn draw(
             }
             Member(i) => {
                 let Some((id, name)) = s.party.get(i) else {
+                    hide(&mut node);
                     continue;
                 };
                 let is_self = *id == actor.id.0;
-                node.width = px(if is_self { 266. } else { 216. });
+                let width = px(if is_self { 266. } else { 216. });
+                if node.width != width {
+                    node.width = width;
+                }
                 let tag = if i == 0 { "队长" } else { "队员" };
                 let (ratio, detail) = if is_self {
                     (
@@ -533,7 +542,10 @@ pub(super) fn draw(
                     (0., "远处".to_owned())
                 };
                 if let Ok(mut bar) = bars.get_mut(kids[0]) {
-                    bar.width = percent(100. * ratio.clamp(0., 1.));
+                    let bar_w = percent(100. * ratio.clamp(0., 1.));
+                    if bar.width != bar_w {
+                        bar.width = bar_w;
+                    }
                 }
                 (
                     14.,
@@ -543,12 +555,15 @@ pub(super) fn draw(
             }
             Warp(i) => {
                 let Some((id, _)) = s.party.get(i) else {
+                    hide(&mut node);
                     continue;
                 };
                 if *id == actor.id.0 {
+                    hide(&mut node);
                     continue;
                 }
                 let Some(mate) = mates.iter().find(|m| m.id == *id) else {
+                    hide(&mut node);
                     continue;
                 };
                 let (text_label, enabled) = if mate.life <= 0 {
@@ -567,7 +582,10 @@ pub(super) fn draw(
                 (234., PARTY_TOP + PARTY_STEP * i as f32, text_label.into())
             }
             Invite => {
-                let Some(msg) = &invite else { continue };
+                let Some(msg) = &invite else {
+                    hide(&mut node);
+                    continue;
+                };
                 (
                     view.x - layout::MARGIN - layout::dock_width(true),
                     invite_top,
@@ -581,6 +599,7 @@ pub(super) fn draw(
             ),
             Context(i) => {
                 let Some((name, point)) = &hall.context else {
+                    hide(&mut node);
                     continue;
                 };
                 if i == 6
@@ -589,6 +608,7 @@ pub(super) fn draw(
                         .iter()
                         .any(|(id, who)| who == name && *id != actor.id.0)
                 {
+                    hide(&mut node);
                     continue;
                 }
                 let pos = (*point / k).clamp(Vec2::ZERO, view - vec2(150., 226.));
@@ -598,16 +618,30 @@ pub(super) fn draw(
                     if i == 0 { name.clone() } else { MENU[i].into() },
                 )
             }
-            _ => continue,
+            _ => {
+                hide(&mut node);
+                continue;
+            }
         };
-        node.display = Display::Flex;
-        transform.scale = Vec2::splat(k);
+        if node.display != Display::Flex {
+            node.display = Display::Flex;
+        }
+        let next_scale = Vec2::splat(k);
+        if transform.scale != next_scale {
+            transform.scale = next_scale;
+        }
         let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
             continue;
         };
-        node.left = px(x * k - w * (1. - k) * 0.5);
-        node.top = px(y * k - h * (1. - k) * 0.5);
-        bg.0 = if active {
+        let left = px(x * k - w * (1. - k) * 0.5);
+        let top = px(y * k - h * (1. - k) * 0.5);
+        if node.left != left {
+            node.left = left;
+        }
+        if node.top != top {
+            node.top = top;
+        }
+        bg.set_if_neq(BackgroundColor(if active {
             Color::srgb_u8(18, 106, 106)
         } else if matches!(tile, Answer(true)) {
             Color::srgb_u8(16, 100, 94)
@@ -615,7 +649,7 @@ pub(super) fn draw(
             Color::srgba_u8(12, 34, 42, 220)
         } else {
             Color::srgba_u8(6, 29, 37, 235)
-        };
+        }));
         if let Ok((mut t, mut font, mut color)) = text.get_mut(*kids.last().unwrap()) {
             if matches!(tile, App(_)) {
                 let units = label

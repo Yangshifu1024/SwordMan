@@ -339,26 +339,54 @@ fn draw(
         // Courts have no regional atlas or point of their own.
         page.target = Some(visit.home().scene());
     }
-    let (line, mates) = if let Some(net) = net.as_deref().filter(|_| page.target.is_some()) {
-        (
-            net.line(),
-            net.party_mates()
-                .iter()
-                .map(|m| WorldMate {
-                    id: m.id,
-                    name: m.name.clone(),
-                    line: m.line,
-                    scene: m.scene,
-                    alive: m.life > 0,
-                    can_warp: m.can_warp(net.line(), visit.scene, visit.position(hero)),
+    let screen = window.resolution.size();
+    let blocked = page.target.and_then(|s| travel.blocked(s));
+    let territory = page
+        .target
+        .and_then(|s| super::Territory::known(s, &travel, &arenas));
+    let active_net = net.as_deref().filter(|_| page.target.is_some());
+    let line = active_net.map_or(0, |n| n.line());
+    let raw_mates = active_net.map_or(&[][..], |n| n.party_mates());
+    let same_view = screen.min_element() <= 0.
+        || last.as_ref().is_some_and(|prev| {
+            prev.screen == screen
+                && prev.at == visit.scene
+                && prev.page == *page
+                && prev.level == progress.level
+                && prev.inn == actor.inn
+                && prev.mark == panels.mark
+                && prev.north_open == quests.north_open()
+                && prev.key == settings.extra[9]
+                && prev.pending == travel.pending()
+                && prev.blocked == blocked
+                && prev.territory == territory
+                && prev.line == line
+                && prev.mates.len() == raw_mates.len()
+                && prev.mates.iter().zip(raw_mates).all(|(a, b)| {
+                    a.id == b.id
+                        && a.name == b.name
+                        && a.line == b.line
+                        && a.scene == b.scene
+                        && a.alive == (b.life > 0)
+                        && a.can_warp == b.can_warp(line, visit.scene, visit.position(hero))
                 })
-                .collect(),
-        )
-    } else {
-        (0, Vec::new())
-    };
+        });
+    if same_view {
+        return;
+    }
+    let mates = raw_mates
+        .iter()
+        .map(|m| WorldMate {
+            id: m.id,
+            name: m.name.clone(),
+            line: m.line,
+            scene: m.scene,
+            alive: m.life > 0,
+            can_warp: m.can_warp(line, visit.scene, visit.position(hero)),
+        })
+        .collect();
     let view = View {
-        screen: window.resolution.size(),
+        screen,
         at: visit.scene,
         page: *page,
         level: progress.level,
@@ -367,16 +395,11 @@ fn draw(
         north_open: quests.north_open(),
         key: settings.extra[9],
         pending: travel.pending(),
-        blocked: page.target.and_then(|s| travel.blocked(s)),
-        territory: page
-            .target
-            .and_then(|s| super::Territory::known(s, &travel, &arenas)),
+        blocked,
+        territory,
         line,
         mates,
     };
-    if view.screen.min_element() <= 0. || last.as_ref() == Some(&view) {
-        return;
-    }
     let world = page.target.is_some();
     let scale = if world {
         crate::hud::panel_scale(view.screen, vec2(900., 538.))

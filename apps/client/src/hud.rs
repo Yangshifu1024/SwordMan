@@ -476,6 +476,7 @@ struct ActionBar<'w, 's> {
     shades: Query<'w, 's, (&'static Shade, &'static mut BackgroundGradient)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update(
     (icons, medicines): (Res<Emblems>, Res<MedicineIcons>),
     mut bar: ActionBar,
@@ -484,6 +485,8 @@ fn update(
     settings: Res<Settings>,
     mut meters: Query<(&Meter, &mut Node), Without<Field>>,
     mut fields: Query<(&Field, &mut Text, &mut Node, &mut TextColor, &mut TextFont)>,
+    mut last_shades: Local<Option<[f32; 9]>>,
+    mut history_cache: Local<(u64, usize, String)>,
 ) {
     let (actor, h, v, p, bag, log, quests) = player.into_inner();
     let c = &h.combat;
@@ -509,7 +512,7 @@ fn update(
     } else {
         None
     };
-    let key = |i: usize| settings.key_label(i);
+    let key = |i: usize| settings.key_text(i);
     let cooldown = |i: usize| match i {
         0 if chain => 0,
         1 if let Some(r) = &c.rain => u16::from(c.cooldown[1].max(r.recast)),
@@ -604,6 +607,7 @@ fn update(
             },
         ));
     }
+    let prev_shades = last_shades.get_or_insert([f32::NAN; 9]);
     for (Shade(i), mut shade) in &mut bar.shades {
         let f = match *i {
             bar::RECALL => cast,
@@ -611,7 +615,14 @@ fn update(
             0..=2 => cooldown(*i) as f32 / recovery(*i),
             _ => 0.,
         };
-        shade.set_if_neq(mask(f));
+        if let Some(prev) = prev_shades.get_mut(*i) {
+            if prev.to_bits() != f.to_bits() {
+                *prev = f;
+                shade.set_if_neq(mask(f));
+            }
+        } else {
+            shade.set_if_neq(mask(f));
+        }
     }
     for (field, mut text, mut node, mut tint, mut font) in &mut fields {
         let value = match *field {
@@ -827,7 +838,31 @@ fn update(
             Field::Result if c.life == 0 => "败北    Esc  重新演武".into(),
             Field::Result if !arena.mobs.is_empty() && count == 0 => "清场    Esc  重新演武".into(),
             Field::History if bar.network.is_some() => String::new(),
-            Field::History => log.lines.iter().cloned().collect::<Vec<_>>().join("\n"),
+            Field::History => {
+                if (log.serial, log.lines.len()) != (history_cache.0, history_cache.1) {
+                    history_cache.0 = log.serial;
+                    history_cache.1 = log.lines.len();
+                    history_cache.2.clear();
+                    for (idx, line) in log.lines.iter().enumerate() {
+                        if idx > 0 {
+                            history_cache.2.push('\n');
+                        }
+                        history_cache.2.push_str(line);
+                    }
+                }
+                let display = if history_cache.2.is_empty() {
+                    Display::None
+                } else {
+                    Display::Flex
+                };
+                if node.display != display {
+                    node.display = display;
+                }
+                if text.0 != history_cache.2 {
+                    text.0.clone_from(&history_cache.2);
+                }
+                continue;
+            }
             Field::Recall if h.recall.ticks > 0 => format!(
                 "归燕诀    ·    {}     {:.1} 秒",
                 actor.inn.destination().unwrap_or_default().0,

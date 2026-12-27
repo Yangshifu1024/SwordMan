@@ -50,7 +50,7 @@ fn exact_motion_with_new_actor_and_swing() {
                 xp: 0,
                 level: 1,
             },
-            durable: String::new(),
+            durable: "".into(),
             block: Some((1, 2, block)),
         });
         assert_eq!(packet[28], mode);

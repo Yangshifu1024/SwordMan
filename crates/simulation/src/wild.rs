@@ -256,6 +256,31 @@ pub struct Population {
     alerts: Vec<bool>,
     tick: u64,
     seed: u32,
+    vacant_idle: bool,
+    target_scratch: Vec<(Vec2, Vec2, bool)>,
+}
+
+impl Population {
+    pub(crate) fn with_alerts(region: Region, alerts: Vec<bool>) -> Self {
+        Self {
+            region,
+            full_ai: 0,
+            visible: 0,
+            alerts,
+            tick: 0,
+            seed: 0x7942_351d,
+            vacant_idle: false,
+            target_scratch: Vec::new(),
+        }
+    }
+
+    pub(crate) fn new(region: Region, groups: usize) -> Self {
+        Self::with_alerts(region, vec![false; groups])
+    }
+
+    pub(crate) fn mark_active(&mut self) {
+        self.vacant_idle = false;
+    }
 }
 
 impl Arena {
@@ -353,14 +378,7 @@ pub(crate) fn capacity(count: usize) -> Arena {
         mob.hp = mob.max;
         arena.mobs.push(mob);
     }
-    arena.wild = Some(Population {
-        region,
-        full_ai: 0,
-        visible: 0,
-        alerts: vec![false],
-        tick: 0,
-        seed: 0x7942_351d,
-    });
+    arena.wild = Some(Population::new(region, 1));
     arena
 }
 
@@ -388,6 +406,9 @@ impl Arena {
 
     pub fn vacant_tick(&mut self) {
         if let Some(pop) = &mut self.wild {
+            if pop.vacant_idle {
+                return;
+            }
             if let Some(m) = self
                 .mobs
                 .iter_mut()
@@ -396,6 +417,10 @@ impl Arena {
                 m.disengage();
             }
             pop.respawn(&mut self.mobs, &[]);
+            pop.vacant_idle = !self
+                .mobs
+                .iter()
+                .any(|m| m.hp == 0 && !m.kind.is_boss() && m.home.is_some());
         }
     }
 }
@@ -430,30 +455,48 @@ impl Population {
     }
 
     pub fn prepare(&mut self, mobs: &mut [Demon], targets: &[Target<'_>]) {
+        self.vacant_idle = false;
         self.respawn(mobs, targets);
         self.tick += 1;
         self.alerts.fill(false);
         self.visible = 0;
         self.full_ai = 0;
+        let origin = self.region.origin();
+        let origin_xz = origin.xz();
+        self.target_scratch.clear();
+        self.target_scratch.reserve(targets.len());
+        let mut any_alive = false;
+        for a in targets {
+            let alive = a.combat.life > 0;
+            any_alive |= alive;
+            self.target_scratch
+                .push((a.pos.xz(), (a.pos - origin).xz(), alive));
+        }
         // Broadcast within a pack only. No transitive alert through neighbours.
-        for m in &*mobs {
-            let Some(home) = m.home else { continue };
-            if m.hp == 0 || self.alerts[home.pack] {
-                continue;
+        if any_alive {
+            for m in &*mobs {
+                let Some(home) = m.home else { continue };
+                if m.hp == 0 || self.alerts[home.pack] {
+                    continue;
+                }
+                debug_assert_eq!(home.region, self.region);
+                let radius = match m.kind {
+                    Archer | InkSpirit | Blowgun => 8.,
+                    ReedBow | CliffDart | SunMirror | Needler | Netter | Riveter | FlagGuard
+                    | BellCaster => 9.,
+                    _ => 5.8,
+                };
+                let radius_sq = radius * radius;
+                let m_xz = m.pos.xz();
+                self.alerts[home.pack] =
+                    self.target_scratch.iter().any(|&(t_xz, local_xz, alive)| {
+                        alive
+                            && home.in_bounds(local_xz)
+                            && (home.chase
+                                || m.flash > 0
+                                || m_xz.distance_squared(t_xz) < radius_sq)
+                    });
             }
-            let radius = match m.kind {
-                Archer | InkSpirit | Blowgun => 8.,
-                ReedBow | CliffDart | SunMirror | Needler | Netter | Riveter | FlagGuard
-                | BellCaster => 9.,
-                _ => 5.8,
-            };
-            self.alerts[home.pack] = targets.iter().any(|a| {
-                a.combat.life > 0
-                    && home.in_bounds(home.local(a.pos))
-                    && (home.chase
-                        || m.flash > 0
-                        || m.pos.xz().distance_squared(a.pos.xz()) < radius * radius)
-            });
         }
         for m in mobs {
             let Some(home) = &mut m.home else { continue };
@@ -461,16 +504,18 @@ impl Population {
                 home.active = m.fallen > 0;
                 continue;
             }
+            debug_assert_eq!(home.region, self.region);
             let pursuing = home.chase;
-            home.chase = self.alerts[home.pack] && home.in_bounds(home.local(m.pos));
+            let m_xz = m.pos.xz();
+            home.chase = self.alerts[home.pack] && home.in_bounds(m_xz - origin_xz);
             if home.leader && pursuing && !home.chase {
                 m.disengage();
             }
             let home = m.home.as_mut().unwrap();
             let mut distance_sq = f32::INFINITY;
             let mut visible = false;
-            for target in targets {
-                let delta = (target.pos - m.pos).xz();
+            for &(t_xz, _, _) in &self.target_scratch {
+                let delta = t_xz - m_xz;
                 distance_sq = distance_sq.min(delta.length_squared());
                 visible |= delta.abs().cmple(vec2(10., 8.2)).all();
             }
@@ -482,7 +527,7 @@ impl Population {
                 || !m.grounded
                 || m.hang > 0
                 || m.windup > 0
-                || home.destination().distance_squared(m.pos.xz()) > 0.01;
+                || (origin_xz + home.pos).distance_squared(m_xz) > 0.01;
             home.active = full
                 || distance_sq < 36. * 36. && (self.tick + home.pack as u64).is_multiple_of(12);
             self.full_ai += usize::from(full);

@@ -426,6 +426,9 @@ fn resume_wait(arena: &mut Arena, wait: u16) {
         home.chase = false;
         home.wait = wait;
     }
+    if let Some(pop) = &mut arena.wild {
+        pop.mark_active();
+    }
 }
 
 #[cfg(test)]

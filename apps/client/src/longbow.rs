@@ -7,9 +7,12 @@ use crate::{
     progression::Progress,
     scene::Arenas,
     town::Visit,
-    view::Kestrel,
+    view::{Kestrel, RemoteView, WorldCamera},
 };
-use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
+use bevy::{
+    camera::{primitives::Frustum, visibility::NoFrustumCulling},
+    prelude::*,
+};
 
 const INK: u32 = 0x151833;
 const WHITE: u32 = 0xe5fbff;
@@ -89,14 +92,17 @@ fn pose(h: &Hero, p: &Progress, tassel: bool) -> (u16, u8, bool, u32, u64) {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dress(
     mut cmd: Commands,
     local: Single<(&Hero, &Progress, &crate::inventory::Bag), With<LocalPlayer>>,
     roots: Query<(Entity, &Children, Option<&Other>), With<Kestrel>>,
-    mut parts: Query<(&Mesh3d, &mut ArticulatedBody)>,
+    mut parts: Query<(&Mesh3d, &mut ArticulatedBody, Option<&ViewVisibility>)>,
     mut scenes: Query<&mut Visibility, With<crate::view::AvatarScene>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut scratch: Local<Stonework>,
+    mut shared_mat: Local<Option<Handle<StandardMaterial>>>,
 ) {
     for (entity, children, other) in &roots {
         let (h, p, tassel) = other.map_or_else(
@@ -115,15 +121,22 @@ fn dress(
         let articulated = p.school == School::Embroiderer;
         let mut found = false;
         for e in children.iter() {
-            if let Ok((mesh, mut current)) = parts.get_mut(e) {
+            if let Ok((mesh, mut current, vis)) = parts.get_mut(e) {
                 found = true;
                 if !articulated {
                     cmd.entity(e).despawn();
-                } else if current.pose != pose(h, p, tassel)
-                    && let Some(mut asset) = meshes.get_mut(&mesh.0)
-                {
-                    current.pose = pose(h, p, tassel);
-                    *asset = embroidery::body(h, p, tassel);
+                } else if other.is_some() && vis.is_some_and(|v| !v.get()) {
+                    continue;
+                } else {
+                    let key = pose(h, p, tassel);
+                    if current.pose != key
+                        && let Some(mut asset) = meshes.get_mut(&mesh.0)
+                    {
+                        current.pose = key;
+                        embroidery::write_body(&mut scratch, h, p, tassel);
+                        scratch.upload(&mut asset);
+                        asset.final_aabb = scratch.aabb().map(Into::into);
+                    }
                 }
             } else if let Ok(mut visibility) = scenes.get_mut(e) {
                 visibility.set_if_neq(if articulated {
@@ -134,17 +147,25 @@ fn dress(
             }
         }
         if articulated && !found {
+            embroidery::write_body(&mut scratch, h, p, tassel);
+            let mut mesh = scratch.to_mesh();
+            mesh.final_aabb = scratch.aabb().map(Into::into);
+            let mat = shared_mat
+                .get_or_insert_with(|| {
+                    materials.add(StandardMaterial {
+                        perceptual_roughness: 0.78,
+                        cull_mode: None,
+                        ..default()
+                    })
+                })
+                .clone();
             cmd.spawn((
                 ArticulatedBody {
                     pose: pose(h, p, tassel),
                 },
                 ChildOf(entity),
-                Mesh3d(meshes.add(embroidery::body(h, p, tassel))),
-                MeshMaterial3d(materials.add(StandardMaterial {
-                    perceptual_roughness: 0.78,
-                    cull_mode: None,
-                    ..default()
-                })),
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(mat),
             ));
         }
     }
@@ -250,13 +271,15 @@ fn flights(
     >,
     fixed: Res<Time<Fixed>>,
     settings: Res<crate::settings::Settings>,
+    camera: Query<&Frustum, With<WorldCamera>>,
     arenas: Res<Arenas>,
-    (others, origin): (Query<&Other>, ModelRoot),
+    (others, origin): (Query<(Entity, &Other)>, ModelRoot),
     network: Option<Res<crate::multiplayer::Network>>,
     (mut current, mut parasol_body, mut parasol_glow): FlightMeshPair,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut scratch: Local<FlightScratch>,
+    mut owner_lookup: Local<std::collections::HashMap<crate::character::CharacterId, Entity>>,
 ) {
     let (actor, h, progress, bag, visit) = *local;
     let arena = arenas.get(visit.scene);
@@ -266,18 +289,29 @@ fn flights(
         fixed.overstep_fraction()
     };
     let local_feet = h.display_feet(alpha);
+    let view = RemoteView::new(local_feet, visit, &camera);
     let detail = !matches!(
         settings.quality.shadows,
         crate::settings::Shadows::Off | crate::settings::Shadows::Low
     );
+    let has_shots = !arena.pictures.is_empty()
+        || !arena.salvos.is_empty()
+        || !arena.arrows.is_empty()
+        || !arena.flashes.is_empty();
+    if has_shots {
+        owner_lookup.clear();
+        for (e, peer) in &others {
+            owner_lookup.insert(peer.id, e);
+        }
+    }
     let gear = |owner| {
         if actor.id == owner {
             Some(progress)
         } else {
-            others
-                .iter()
-                .find(|peer| peer.id == owner)
-                .map(|peer| &peer.progress)
+            owner_lookup
+                .get(&owner)
+                .and_then(|&e| others.get(e).ok())
+                .map(|(_, peer)| &peer.progress)
         }
     };
     let FlightScratch {
@@ -316,12 +350,21 @@ fn flights(
         bag.unlocked.contains(&crate::inventory::Product::Tassel),
         detail,
     );
-    for o in &others {
+    for (_, o) in &others {
+        let peer_feet = o.hero.display_feet(1.);
+        if view.culled(peer_feet, 30.)
+            && o.hero
+                .display_rain()
+                .and_then(|r| r.flight.map(|f| f.pos))
+                .is_none_or(|pos| view.culled(pos, 30.))
+        {
+            continue;
+        }
         parasol_active |= parasol::flight(
             p_body,
             p_glow,
             &o.hero,
-            o.hero.display_feet(1.),
+            peer_feet,
             &o.progress,
             o.tassel,
             detail,
@@ -366,13 +409,20 @@ fn flights(
         }
     }
     for f in &arena.pictures {
+        if f.0 != actor.id && view.culled(f.position(), 32.) {
+            continue;
+        }
         effects::flight(s, f.position(), f.direction(), f.5, gear(f.0), detail);
         active = true;
     }
     for salvo in &arena.salvos {
         if let Some(anchor) = arena.pictures.get(usize::from(salvo.0)) {
             let g = gear(anchor.0);
+            // 齐射只共享起点和距离，副箭可能与主箭反向飞行。
             for (pos, dir) in salvo.expand(anchor) {
+                if anchor.0 != actor.id && view.culled(pos, 32.) {
+                    continue;
+                }
                 effects::flight(s, pos, dir, anchor.5, g, detail);
                 active = true;
             }
@@ -462,16 +512,19 @@ fn flights(
                 && let Some(mut asset) = meshes.get_mut(&mesh.0)
             {
                 state.hash = hash;
-                *asset = s.to_mesh();
+                s.upload(&mut asset);
+                asset.final_aabb = s.aabb().map(Into::into);
             }
         }
     } else if active {
+        let mut mesh = s.to_mesh();
+        mesh.final_aabb = s.aabb().map(Into::into);
         cmd.spawn((
             FlightMesh {
                 hash: s.fingerprint(),
             },
             NoFrustumCulling,
-            Mesh3d(meshes.add(s.to_mesh())),
+            Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 unlit: true,
                 cull_mode: None,
@@ -488,16 +541,19 @@ fn flights(
                 && let Some(mut asset) = meshes.get_mut(&mesh.0)
             {
                 state.hash = hash;
-                *asset = p_body.to_mesh();
+                p_body.upload(&mut asset);
+                asset.final_aabb = p_body.aabb().map(Into::into);
             }
         }
     } else if parasol_active {
+        let mut mesh = p_body.to_mesh();
+        mesh.final_aabb = p_body.aabb().map(Into::into);
         cmd.spawn((
             ParasolFlightMesh {
                 hash: p_body.fingerprint(),
             },
             NoFrustumCulling,
-            Mesh3d(meshes.add(p_body.to_mesh())),
+            Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 perceptual_roughness: 0.56,
                 metallic: 0.14,
@@ -506,27 +562,28 @@ fn flights(
             })),
         ));
     }
-    let glow_active = parasol_active && p_glow.fingerprint() != Stonework::default().fingerprint();
+    let glow_active = parasol_active && !p_glow.is_empty();
+    let glow_hash = glow_active.then(|| p_glow.fingerprint());
     if let Ok((id, mesh, mut state)) = parasol_glow.single_mut() {
-        if !glow_active {
-            cmd.entity(id).despawn();
-        } else {
-            let hash = p_glow.fingerprint();
+        if let Some(hash) = glow_hash {
             if state.hash != hash
                 && let Some(mut asset) = meshes.get_mut(&mesh.0)
             {
                 state.hash = hash;
-                *asset = p_glow.to_mesh();
+                p_glow.upload(&mut asset);
+                asset.final_aabb = p_glow.aabb().map(Into::into);
             }
+        } else {
+            cmd.entity(id).despawn();
         }
-    } else if glow_active {
+    } else if let Some(hash) = glow_hash {
+        let mut mesh = p_glow.to_mesh();
+        mesh.final_aabb = p_glow.aabb().map(Into::into);
         cmd.spawn((
-            ParasolGlowMesh {
-                hash: p_glow.fingerprint(),
-            },
+            ParasolGlowMesh { hash },
             NoFrustumCulling,
             bevy::light::NotShadowCaster,
-            Mesh3d(meshes.add(p_glow.to_mesh())),
+            Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 unlit: true,
                 alpha_mode: AlphaMode::Add,

@@ -207,12 +207,16 @@ fn petals(s: &mut Stonework, center: Vec3, normal: Vec3, size: f32, n: usize, co
 
 mod tailoring;
 use tailoring::{costume, hairpin};
+pub(crate) fn write_body(s: &mut Stonework, h: &Hero, p: &Progress, tassel: bool) {
+    s.clear();
+    let rig = Rig::sample(h);
+    costume(s, &rig, h, p, tassel);
+    hairpin(s, &rig, p.look());
+    tools(s, &rig, p, h.combat.tick);
+}
 pub(crate) fn body(h: &Hero, p: &Progress, tassel: bool) -> Mesh {
     let mut s = Stonework::default();
-    let rig = Rig::sample(h);
-    costume(&mut s, &rig, h, p, tassel);
-    hairpin(&mut s, &rig, p.look());
-    tools(&mut s, &rig, p, h.combat.tick);
+    write_body(&mut s, h, p, tassel);
     s.finish()
 }
 
