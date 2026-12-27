@@ -104,3 +104,34 @@ async fn custom_admin_path_hides_default_routes_and_keeps_csrf_guard() {
 
     task.abort();
 }
+
+#[tokio::test]
+async fn mode_endpoint_exposes_version_negotiation_fields() {
+    let (app, _shutdown) = crate::service(None);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let response = raw_http(
+        addr,
+        "GET /api/mode HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    assert!(
+        response
+            .to_ascii_lowercase()
+            .contains("cache-control: no-store"),
+        "{response}"
+    );
+    let body = response.split("\r\n\r\n").nth(1).unwrap_or_default();
+    let value: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(value["persistent"], false);
+    assert_eq!(value["server_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(value["join_version"], protocol::JOIN_VERSION);
+    assert_eq!(value["min_join_version"], protocol::VERSION);
+
+    task.abort();
+}

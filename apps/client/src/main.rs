@@ -15,6 +15,7 @@ mod field_profile;
 mod hud;
 #[cfg(test)]
 mod isolation;
+mod launcher;
 mod loading;
 mod login;
 mod longbow;
@@ -29,6 +30,7 @@ mod profile;
 mod satchel;
 mod settings;
 mod skills_preview;
+mod updater;
 mod view;
 mod wardrobe_preview;
 #[cfg(target_os = "macos")]
@@ -38,6 +40,7 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 fn main() -> AppExit {
+    updater::bootstrap();
     diagnostics::run(game)
 }
 
@@ -59,7 +62,18 @@ fn game() -> AppExit {
         demon::gallery::archer::review();
         return AppExit::Success;
     }
-    let connected = std::env::args().nth(1).as_deref() == Some("--online");
+    let first_arg = std::env::args().nth(1);
+    let args_len = std::env::args().len();
+    if args_len == 1
+        || matches!(
+            first_arg.as_deref(),
+            Some("--launcher" | "--launcher-preview")
+        )
+        || std::env::args().any(|a| a == "--launcher-preview")
+    {
+        return launcher::run();
+    }
+    let connected = first_arg.as_deref() == Some("--online");
     let launched = web_time::Instant::now();
     let flag = |name: &str| std::env::args().any(|arg| arg == name);
     let tour = std::env::args()

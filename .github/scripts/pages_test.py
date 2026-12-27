@@ -31,8 +31,8 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rollback"):
             pages.check_release(TAG, release(), ["v0.11.0", TAG])
 
-    def test_all_four_packages_must_be_uploaded(self):
-        self.assertEqual(len(pages.downloads(TAG)), 4)
+    def test_all_three_packages_must_be_uploaded(self):
+        self.assertEqual(len(pages.downloads(TAG)), 3)
         for field, value in (("size", 0), ("state", "new"), ("browser_download_url", "wrong")):
             item = release()
             item["assets"][0][field] = value
@@ -65,7 +65,11 @@ class SiteTests(unittest.TestCase):
         (self.site / "CNAME").write_text("swordman.io\n")
         (self.site / ".nojekyll").touch()
         (self.site / "style.css").write_text("body{background:url('docs/header.png')}")
-        (self.root / "docs").mkdir()
+        (self.root / "docs" / "releases").mkdir(parents=True)
+        (self.root / "docs" / "releases" / f"{TAG}.md").write_text(
+            f"# 青墨行 · 新章 {TAG}\n\n新增启动器与 [自动更新](https://swordman.io/)。\n",
+            encoding="utf-8",
+        )
         for name in ("header.png", "icon.png", "private.png"):
             (self.root / "docs" / name).write_bytes(b"image")
         links = [pages.HOME, *pages.downloads(TAG), f"{pages.GITHUB}/releases/tag/{TAG}",
@@ -80,13 +84,27 @@ class SiteTests(unittest.TestCase):
         pages.assemble(self.root, self.out, TAG)
         self.assertEqual(
             {str(f.relative_to(self.out)) for f in self.out.rglob("*") if f.is_file()},
-            {"CNAME", ".nojekyll", "style.css", "index.html", "docs/icon.png", "docs/header.png"},
+            {
+                "CNAME",
+                ".nojekyll",
+                "style.css",
+                "index.html",
+                "version.json",
+                "docs/icon.png",
+                "docs/header.png",
+            },
         )
+        manifest = json.loads((self.out / "version.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "0.10.0")
+        self.assertEqual(manifest["tag"], TAG)
+        self.assertEqual(manifest["title"], f"青墨行 · 新章 {TAG}")
+        self.assertEqual(manifest["summary"], "新增启动器与 自动更新。")
+        self.assertEqual(set(manifest["downloads"].values()), pages.downloads(TAG))
 
     def test_wrong_version_or_installer_link(self):
         with self.assertRaises(ValueError):
             pages.assemble(self.root, self.out, "v0.9.0")
-        self.index.write_text(self.index.read_text().replace("amd64.deb", "bad.deb"))
+        self.index.write_text(self.index.read_text().replace("x86_64.AppImage", "bad.AppImage"))
         with self.assertRaises(ValueError):
             pages.assemble(self.root, self.out)
 

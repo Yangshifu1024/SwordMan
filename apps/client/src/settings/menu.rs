@@ -34,6 +34,7 @@ pub(super) enum Action {
     Mute(usize),
     Volume(usize),
     Reset,
+    Launcher,
     Apply,
 }
 
@@ -202,7 +203,7 @@ impl Menu {
                 .map(|i| vec![Mute(i), Volume(i)])
                 .collect(),
         };
-        rows.push(vec![Reset, Apply]);
+        rows.push(vec![Reset, Apply, Action::Launcher]);
         let (y, x) = rows
             .iter()
             .enumerate()
@@ -475,6 +476,16 @@ pub(super) fn input(
             menu.focus = Mute(i);
         }
         Reset => menu.reset_page(),
+        Action::Launcher => {
+            if let Some(mut net) = net {
+                net.leaving = true;
+            }
+            if crate::updater::relaunch(&["--launcher"]).is_ok() {
+                exit.write(AppExit::Success);
+            } else {
+                menu.notice = Notice::Error;
+            }
+        }
         Apply => match path.as_deref().map(|p| menu.draft.save(&p.0)) {
             None => {
                 prefs.set_if_neq(menu.draft);
@@ -931,7 +942,12 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     nav.spawn(column(160., 134.)).with_children(|c| {
                         crest(c);
                         c.spawn(s.text("江 湖 暂 歇", "PAUSED", 21., GOLD));
-                        c.spawn(s.text("青 墨 行 · 逐 月", "S W O R D M A N", 12., MUTED));
+                        c.spawn(s.text(
+                            concat!("青 墨 行 · v", env!("CARGO_PKG_VERSION")),
+                            concat!("SWORDMAN v", env!("CARGO_PKG_VERSION")),
+                            12.,
+                            MUTED,
+                        ));
                     });
                     line(nav, 146.);
                     nav.spawn(Node {
@@ -1032,8 +1048,14 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     line(body, 564.);
                     s.caption(body, Caption::Status, 14., MUTED);
                     body.spawn(row(564., 43.)).with_children(|actions| {
-                        s.button(actions, (Reset, "重置本页", "Reset page"), 131., 40.);
-                        s.button(actions, (Apply, "应用设置", "Apply"), 164., 42.);
+                        s.button(actions, (Reset, "重置本页", "Reset page"), 118., 40.);
+                        s.button(actions, (Apply, "应用设置", "Apply"), 154., 42.);
+                        s.button(
+                            actions,
+                            (Action::Launcher, "返回启动器", "Launcher"),
+                            138.,
+                            40.,
+                        );
                     });
                 });
         });

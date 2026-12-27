@@ -304,10 +304,8 @@ fn interact(
         && state.mode != Mode::Delete
     {
         // Run the online client without the local profile and simulation plugins.
-        match std::env::current_exe()
-            .and_then(|exe| std::process::Command::new(exe).arg("--online").spawn())
-        {
-            Ok(_) => {
+        match crate::updater::relaunch(&["--online"]) {
+            Ok(()) => {
                 exit.write(AppExit::Success);
             }
             Err(_) => state.error = Some("无法启动联网角色".into()),

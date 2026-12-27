@@ -15,7 +15,7 @@ REPOSITORY = "Yangshifu1024/SwordMan"
 HOME = "https://swordman.io/"
 GITHUB = f"https://github.com/{REPOSITORY}"
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-PACKAGES = ("windows-x86_64-setup.exe", "macos-arm64.dmg", "linux-amd64.deb", "linux-x86_64.rpm")
+PACKAGES = ("windows-x86_64-setup.exe", "macos-arm64.dmg", "linux-x86_64.AppImage")
 
 
 def version(tag):
@@ -107,6 +107,62 @@ def check_html(html, tag):
             yield link
 
 
+def _strip_markdown(text):
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"[`*_~]", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def release_metadata(source, tag):
+    notes = source / "docs" / "releases" / f"{tag}.md"
+    title = f"青墨行 {tag}"
+    summary = "建议更新至最新客户端版本以获取完整体验。"
+    if notes.is_file():
+        lines = notes.read_text(encoding="utf-8").splitlines()
+        body_start = 0
+        for idx, raw in enumerate(lines):
+            stripped = raw.strip()
+            if stripped.startswith("# "):
+                title = stripped[2:].strip()
+                body_start = idx + 1
+                break
+        paragraph = []
+        for raw in lines[body_start:]:
+            stripped = raw.strip()
+            if not stripped:
+                if paragraph:
+                    break
+                continue
+            if stripped.startswith(("#", "|", "```", "![", ">", "---")):
+                if paragraph:
+                    break
+                continue
+            if stripped.startswith(("- ", "* ")):
+                if paragraph:
+                    break
+                paragraph.append(stripped[2:].strip())
+                break
+            paragraph.append(stripped)
+        if paragraph:
+            cleaned = _strip_markdown(" ".join(paragraph))
+            if cleaned:
+                summary = cleaned[:137] + "…" if len(cleaned) > 140 else cleaned
+    return {
+        "schema": 1,
+        "version": tag.removeprefix("v"),
+        "tag": tag,
+        "title": title,
+        "summary": summary,
+        "homepage_url": f"{HOME}#download",
+        "release_url": f"{GITHUB}/releases/tag/{tag}",
+        "downloads": {
+            "windows-x86_64": f"{GITHUB}/releases/download/{tag}/SwordMan-{tag}-windows-x86_64-setup.exe",
+            "macos-arm64": f"{GITHUB}/releases/download/{tag}/SwordMan-{tag}-macos-arm64.dmg",
+            "linux-x86_64": f"{GITHUB}/releases/download/{tag}/SwordMan-{tag}-linux-x86_64.AppImage",
+        },
+    }
+
+
 def assemble(source, out, tag=None):
     cargo = tomllib.loads((source / "Cargo.toml").read_text())
     workspace_tag = "v" + cargo["workspace"]["package"]["version"]
@@ -141,6 +197,11 @@ def assemble(source, out, tag=None):
             raise ValueError(f"Missing or unsupported website asset {link}")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(image, target)
+    manifest = release_metadata(source, tag)
+    (out / "version.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     return hashlib.sha256(html).hexdigest()
 
 

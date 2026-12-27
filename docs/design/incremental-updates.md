@@ -1,6 +1,13 @@
 # SwordMan 联网原生客户端增量更新调研与实施建议
 
-**审阅稿 · 2026-12-24 UTC · 尚未实施。** 本文讨论已经安装游戏的玩家如何安全、少下载地升级。结论基于 [仓库快照 2513ae3](https://github.com/Yangshifu1024/SwordMan/tree/2513ae3)、三个历史发行版及下文列出的官方资料。工作区同期在改造部署和联机功能，实施时以合入后的入口、协议和流水线为准。
+> **实施状态（2026-12）**：已按确认方案落地 **三端统一 Velopack（`1.2.161`）+ 单二进制内置轻量 2D 启动器 + 静态 `https://swordman.io/version.json` + 服务端 `/api/mode`（`min_join_version`）兼容协商 + 手动下载兜底**。
+> - Windows：`SwordMan-vX.Y.Z-windows-x86_64-setup.exe`（通道 `win-x64` / `win-x64-rc`）
+> - macOS：`SwordMan-vX.Y.Z-macos-arm64.dmg`（`vpk pack --noInst` 签名并公证 `*-Portable.zip` 与 DMG，通道 `osx-arm64` / `osx-arm64-rc`）
+> - Linux：`SwordMan-vX.Y.Z-linux-x86_64.AppImage`（取消 DEB/RPM，**不内置中文字体**，改用系统路径与 `fc-match :lang=zh-cn` 动态回退，通道 `linux-x64` / `linux-x64-rc`）
+> - 不实现 `<= v0.8.0` 旧版自动迁移；手动下载安装一次新版本后即可启用应用内自动更新。
+> - 以下正文保留 2026-12-24 调研阶段的历史快照与差分实测数据供参考。
+
+**审阅稿 · 2026-12-24 UTC · 历史调研快照。** 本文讨论已经安装游戏的玩家如何安全、少下载地升级。结论基于 [仓库快照 2513ae3](https://github.com/Yangshifu1024/SwordMan/tree/2513ae3)、三个历史发行版及下文列出的官方资料。工作区同期在改造部署和联机功能，实施时以合入后的入口、协议和流水线为准。
 
 **两分钟审阅**　最值得先做的实验是 Windows 已签名程序的单跳差分。历史相邻版完整安装器为 23.87 MB，直接差分仍有 23.55 MB，提取主程序后 BSDIFF40 只需 6.12 MB。主程序还原通过，但这 6.12 MB 没包含未来启动器、变动资源与更新元数据。先保留完整安装包，再决定是否自动分发。
 

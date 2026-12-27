@@ -55,7 +55,7 @@ figure img:hover,.packages a:hover{border-color:var(--gold)}
 h3{font:600 23px var(--serif);letter-spacing:.08em;margin:20px 0 10px;color:#fff4df}
 #download{background:#0c2430;text-align:center;border-block:1px solid var(--line)}
 #download h2{margin-bottom:12px}
-.packages{grid-template-columns:1fr 1fr;gap:12px;max-width:950px;margin:30px auto}
+.packages{grid-template-columns:repeat(3,1fr);gap:14px;max-width:1080px;margin:30px auto}
 .packages a{display:flex;align-items:center;padding:18px 24px;border:1px solid var(--line);gap:14px}
 .packages b{font-size:20px}
 .packages span,small,footer,#download p span{color:#b3c6c8;font-size:14px}

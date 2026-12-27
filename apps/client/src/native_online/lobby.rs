@@ -34,6 +34,7 @@ pub(super) enum Control {
     Hint,
     Notice,
     Offline,
+    Launcher,
 }
 
 #[derive(Component)]
@@ -286,6 +287,16 @@ impl Panel {
                     String::new()
                 }
             }
+            (_, Launcher) => {
+                if matches!(
+                    self.step,
+                    Step::Account | Step::Password | Step::Repeat | Step::Pick | Step::Create(_)
+                ) {
+                    "启动器 · 更新".into()
+                } else {
+                    String::new()
+                }
+            }
             (_, Notice) => self.notice_line().0,
             (Step::Account | Step::Password | Step::Repeat, Hint) if self.register => {
                 "账号 3–32 位英数/_/-  ·  密码 12–128 位".into()
@@ -317,6 +328,7 @@ impl Panel {
         use Control::*;
         match control {
             Offline => (0., 0., 170., 48.),
+            Launcher => (0., 0., 164., 48.),
             Hint => match self.step {
                 Step::Confirm(..) | Step::Waiting => (0., 216., 396., 40.),
                 _ => (0., 196., 396., 28.),
@@ -376,6 +388,27 @@ pub(super) fn setup(
                 ColorStop::percent(Color::srgba_u8(4, 22, 30, 160), 39.),
                 ColorStop::percent(Color::srgba_u8(4, 22, 30, 0), 63.),
             ]))]),
+        ));
+        root.spawn((
+            Control::Launcher,
+            RelativeCursorPosition::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                top: unit(32.),
+                right: unit(224.),
+                width: unit(164.),
+                height: unit(48.),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(unit(1.)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba_u8(6, 34, 40, 224)),
+            BorderColor::all(GOLD),
+        ))
+        .with_child((
+            Copy(Control::Launcher),
+            label("启动器 · 更新", &serif, 18., GOLD),
         ));
         root.spawn((
             Control::Offline,
@@ -595,14 +628,15 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
                 Step::Account | Step::Password | Step::Repeat | Step::Confirm(..)
             ),
             Control::Secondary => !matches!(state.step, Step::Waiting | Step::Connected),
-            Control::Offline => matches!(
+            Control::Offline | Control::Launcher => matches!(
                 state.step,
                 Step::Account | Step::Password | Step::Repeat | Step::Pick | Step::Create(_)
             ),
             Control::Hint => !state.line(c).is_empty(),
             Control::Notice => !state.notice_line().0.is_empty(),
         };
-        let visible = visible && (c == Control::Offline || !state.in_roster());
+        let visible =
+            visible && (matches!(c, Control::Offline | Control::Launcher) || !state.in_roster());
         node.display = if visible {
             Display::Flex
         } else {
@@ -611,7 +645,7 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
         if visible && cursor.cursor_over {
             hovered = Some(c);
         }
-        if c != Control::Offline {
+        if !matches!(c, Control::Offline | Control::Launcher) {
             let (left, top, width, height) = state.control_rect(c);
             node.left = unit(left);
             node.top = unit(top);
@@ -643,7 +677,7 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
             } else {
                 Color::srgb_u8(245, 240, 230)
             };
-        } else if c == Control::Offline {
+        } else if matches!(c, Control::Offline | Control::Launcher) {
             border.set_if_neq(BorderColor::all(if visible && cursor.cursor_over {
                 JADE
             } else {
@@ -728,13 +762,9 @@ pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) 
                 },
             ),
             Control::Primary => (state.line(c.0), INK),
-            Control::Offline => (
+            Control::Offline | Control::Launcher => (
                 state.line(c.0),
-                if hovered == Some(Control::Offline) {
-                    JADE
-                } else {
-                    GOLD
-                },
+                if hovered == Some(c.0) { JADE } else { GOLD },
             ),
             _ => (state.line(c.0), MUTED),
         };
