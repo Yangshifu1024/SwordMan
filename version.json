@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "version": "0.8.2",
-  "tag": "v0.8.2",
-  "title": "青墨行 · 千丝引 v0.8.2",
-  "summary": "启动游戏先进入轻量启动器，可直接选择「单机江湖」或「联网江湖」而无需重复预热三维场景，并支持 Windows、macOS 与 Linux 三端应用内自动更新与手动下载兜底。",
+  "version": "0.8.3",
+  "tag": "v0.8.3",
+  "title": "青墨行 · 千丝引 v0.8.3",
+  "summary": "重绘「左墨右画」水墨启动器界面并补齐全键盘回车确认，区分四职业出招与命中战斗音效。已安装 v0.8.2 的玩家可在启动器内直接自动增量更新。",
   "homepage_url": "https://swordman.io/#download",
-  "release_url": "https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.8.2",
+  "release_url": "https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.8.3",
   "downloads": {
-    "windows-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.2/SwordMan-v0.8.2-windows-x86_64-setup.exe",
-    "macos-arm64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.2/SwordMan-v0.8.2-macos-arm64.dmg",
-    "linux-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.2/SwordMan-v0.8.2-linux-x86_64.AppImage"
+    "windows-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-windows-x86_64-setup.exe",
+    "macos-arm64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-macos-arm64.dmg",
+    "linux-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-linux-x86_64.AppImage"
   }
 }
