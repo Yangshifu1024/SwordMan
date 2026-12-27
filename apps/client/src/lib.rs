@@ -89,7 +89,7 @@ impl Link {
             } => return Err("角色服务暂不可用，请稍后重试。".into()),
             Reply::Error {
                 code: protocol::ErrorCode::Version,
-            } => return Err("客户端与江湖版本不匹配，请更新游戏后重试。".into()),
+            } => return Err("客户端与江湖版本不匹配，请返回启动器更新游戏后重试。".into()),
             Reply::Error { code } => return Err(format!("服务器拒绝请求（{code:?}）")),
             _ => return Err("会话或协议版本不匹配".into()),
         }

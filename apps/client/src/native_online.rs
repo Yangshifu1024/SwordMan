@@ -43,6 +43,10 @@ fn valid_origin(value: &str) -> bool {
     }
 }
 
+pub(crate) fn server_origin() -> Option<&'static str> {
+    valid_origin(ORIGIN).then_some(ORIGIN)
+}
+
 #[derive(SystemSet, Hash, Debug, Clone, Eq, PartialEq)]
 pub(crate) struct OnlineInput;
 
@@ -1091,15 +1095,18 @@ fn update(
                 && !matches!(control, lobby::Control::Hint | lobby::Control::Notice)
         })
     {
-        if *control == lobby::Control::Offline {
+        if matches!(*control, lobby::Control::Offline | lobby::Control::Launcher) {
             if panel.step != Step::Waiting {
-                match std::env::current_exe()
-                    .and_then(|exe| std::process::Command::new(exe).spawn())
-                {
-                    Ok(_) => {
+                let (args, err_text) = if *control == lobby::Control::Launcher {
+                    (&["--launcher"][..], "无法返回启动器")
+                } else {
+                    (&["--offline"][..], "无法启动单机江湖")
+                };
+                match crate::updater::relaunch(args) {
+                    Ok(()) => {
                         exit.write(AppExit::Success);
                     }
-                    Err(_) => panel.notice = "无法启动单机江湖".into(),
+                    Err(_) => panel.notice = err_text.into(),
                 }
             }
         } else {

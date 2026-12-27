@@ -16,6 +16,12 @@ if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
   exit 1
 fi
 
+pack_version=${PACK_VERSION:-$PACKAGE_VERSION}
+channel=${VELOPACK_CHANNEL:-osx-arm64}
+velopack_dir=${VELOPACK_DIR:-target/velopack}
+dist_dir=${DIST_DIR:-target/dist}
+mkdir -p "$velopack_dir" "$dist_dir"
+
 existing=$(security list-keychains -d user)
 search=()
 while IFS= read -r path; do
@@ -59,20 +65,69 @@ xcrun notarytool store-credentials SwordMan --keychain "$keychain" \
 unset APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD
 umask 022
 
-image="$work/${MACOS_PACKAGE:-SwordMan-v$PACKAGE_VERSION-macos-arm64.dmg}"
-bash packaging/macos/build.sh "$image" "$identity"
+notarize_and_wait() {
+  local target=$1
+  local label=$2
+  local id status
+  id=$(xcrun notarytool submit "$target" "${auth[@]}" --no-wait --output-format json |
+    jq -er '.id | select(type == "string" and length > 0)')
+  echo "$label submission $id"
+  if ! status=$(xcrun notarytool wait "$id" "${auth[@]}" --timeout 2h --output-format json |
+    jq -er '.status') || [[ "$status" != Accepted ]]; then
+    echo "::error::Notarization $id ($label) did not succeed"
+    xcrun notarytool log "$id" "${auth[@]}" | jq '.issues' || true
+    exit 1
+  fi
+  xcrun notarytool log "$id" "${auth[@]}" | jq '{status,issues}'
+}
 
-# Apple inspects the nested signed application when notarizing the DMG.
-id=$(xcrun notarytool submit "$image" "${auth[@]}" --no-wait --output-format json |
-  jq -er '.id | select(type == "string" and length > 0)')
-echo "DMG submission $id"
-if ! status=$(xcrun notarytool wait "$id" "${auth[@]}" --timeout 2h --output-format json |
-  jq -er '.status') || [[ "$status" != Accepted ]]; then
-  echo "::error::Notarization $id did not succeed"
-  xcrun notarytool log "$id" "${auth[@]}" | jq '.issues' || true
+app_dir="$work/SwordMan.app"
+bash packaging/macos/build.sh --app-only "$app_dir"
+
+# Remove any previously downloaded Portable.zip while keeping prior nupkgs for deltas.
+rm -f "$velopack_dir"/*-Portable.zip
+
+# Inject UpdateMac and sq.version, sign inside-out, and generate full/delta nupkgs.
+vpk pack \
+  --packId SwordMan \
+  --packVersion "$pack_version" \
+  --packDir "$app_dir" \
+  --mainExe swordman \
+  --channel "$channel" \
+  --outputDir "$velopack_dir" \
+  --packTitle "SwordMan" \
+  --noInst \
+  --signAppIdentity "$identity"
+
+shopt -s nullglob
+portables=("$velopack_dir"/*-Portable.zip)
+if (( ${#portables[@]} != 1 )); then
+  echo "::error::Expected one Portable.zip in $velopack_dir, found ${#portables[@]}"
   exit 1
 fi
-xcrun notarytool log "$id" "${auth[@]}" | jq '{status,issues}'
+portable="${portables[0]}"
+notarize_and_wait "$portable" "Portable.zip"
+
+stage="$work/volume"
+mkdir -p "$stage"
+ditto -x -k "$portable" "$stage"
+if [[ ! -d "$stage/SwordMan.app" ]]; then
+  echo "::error::Missing SwordMan.app inside $portable"
+  exit 1
+fi
+codesign --verify --deep --strict "$stage/SwordMan.app"
+ln -s /Applications "$stage/Applications"
+
+image="$work/${MACOS_PACKAGE:-SwordMan-v$PACKAGE_VERSION-macos-arm64.dmg}"
+if diskutil image create from --help >/dev/null 2>&1; then
+  diskutil image create from --format UDZO --volumeName SwordMan "$stage" "$image"
+else
+  hdiutil create -volname SwordMan -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
+fi
+codesign --sign "$identity" --timestamp --identifier com.github.yangshifu1024.swordman.dmg "$image"
+codesign --verify --strict "$image"
+
+notarize_and_wait "$image" "DMG"
 
 # Allow time for an accepted ticket to reach Apple's lookup service.
 staple_image() {
@@ -88,4 +143,23 @@ xcrun stapler validate "$image"
 codesign --verify --strict "$image"
 hdiutil verify "$image"
 spctl --assess --type open --context context:primary-signature -vv "$image"
-mv "$image" target/
+
+mv "$image" "$dist_dir/"
+if [[ ! -s "$velopack_dir/releases.${channel}.json" ]]; then
+  echo "::error::Missing Velopack feed $velopack_dir/releases.${channel}.json"
+  exit 1
+fi
+jq --arg ver "$pack_version" '.Assets |= map(select(.Version == $ver))' \
+  "$velopack_dir/releases.${channel}.json" > "$dist_dir/releases.${channel}.json"
+if [[ -f "$velopack_dir/assets.${channel}.json" ]]; then
+  cp "$velopack_dir/assets.${channel}.json" "$dist_dir/"
+fi
+current_pkgs=("$velopack_dir"/SwordMan-"$pack_version"-*.nupkg)
+full_pkgs=("$velopack_dir"/SwordMan-"$pack_version"-*-full.nupkg)
+if (( ${#full_pkgs[@]} != 1 )); then
+  echo "::error::Expected one full nupkg for $pack_version in $velopack_dir, found ${#full_pkgs[@]}"
+  exit 1
+fi
+for pkg in "${current_pkgs[@]}"; do
+  cp "$pkg" "$dist_dir/"
+done

@@ -252,15 +252,78 @@ fn frame_rate(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn fc_match_zh(family: &str) -> Option<Vec<u8>> {
+    let output = std::process::Command::new("fc-match")
+        .args(["-f", "%{file}\t%{lang}\n", &format!("{family}:lang=zh-cn")])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    let line = stdout.lines().next()?;
+    let (path, langs) = line.split_once('\t')?;
+    if !langs
+        .split('|')
+        .any(|lang| matches!(lang.trim().to_ascii_lowercase().as_str(), "zh-cn" | "zh"))
+    {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
 pub(crate) fn body_font() -> Option<Vec<u8>> {
     [
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "C:/Windows/Fonts/msyh.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ]
     .into_iter()
     .find_map(|p| std::fs::read(p).ok())
+    .or_else(|| {
+        #[cfg(target_os = "linux")]
+        {
+            fc_match_zh("sans-serif")
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    })
+}
+
+pub(crate) fn serif_font() -> Option<Vec<u8>> {
+    [
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-serif-cjk-vf-fonts/NotoSerifCJK-VF.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc",
+    ]
+    .into_iter()
+    .find_map(|p| std::fs::read(p).ok())
+    .or_else(|| {
+        #[cfg(target_os = "linux")]
+        {
+            fc_match_zh("serif")
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    })
+}
+
+pub(crate) fn dawn_image() -> Image {
+    load_png(
+        include_bytes!("../../../docs/ui/qingmo-dawn.png"),
+        "embedded Qingmo dawn PNG",
+    )
 }
 
 fn setup(
@@ -272,20 +335,10 @@ fn setup(
 ) {
     let font = body_font().map(|b| fonts.add(Font::from_bytes(b)));
     cmd.insert_resource(Language(font.is_some()));
-    let serif = [
-        "/System/Library/Fonts/Supplemental/Songti.ttc",
-        "C:/Windows/Fonts/simsun.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-serif-cjk-vf-fonts/NotoSerifCJK-VF.ttc",
-    ]
-    .into_iter()
-    .find_map(|p| std::fs::read(p).ok())
-    .map(|b| fonts.add(Font::from_bytes(b)))
-    .unwrap_or_else(|| font.clone().unwrap_or_default());
-    let dawn = load_png(
-        include_bytes!("../../../docs/ui/qingmo-dawn.png"),
-        "embedded Qingmo dawn PNG",
-    );
+    let serif = serif_font()
+        .map(|b| fonts.add(Font::from_bytes(b)))
+        .unwrap_or_else(|| font.clone().unwrap_or_default());
+    let dawn = dawn_image();
     let ink = Ink {
         body: font.clone().unwrap_or_default(),
         serif,

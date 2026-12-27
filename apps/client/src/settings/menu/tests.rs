@@ -391,3 +391,17 @@ fn resetting_one_page_cannot_reset_audio_or_custom_keys_on_another() {
     assert_eq!(m.draft.keys[1], KeyU);
     assert_eq!(m.draft.quality, Quality::MEDIUM);
 }
+
+#[test]
+fn launcher_action_marks_network_leaving_and_requests_exit() {
+    use crate::multiplayer::Network;
+    let (mut app, _) = menu_app();
+    app.init_resource::<Network>();
+    for key in [Escape, ArrowRight, ArrowUp, ArrowRight, ArrowRight] {
+        press(&mut app, key);
+    }
+    assert_eq!(app.world().resource::<Menu>().focus, Action::Launcher);
+    press(&mut app, Enter);
+    assert!(app.world().resource::<Network>().leaving);
+    assert_eq!(app.should_exit(), Some(AppExit::Success));
+}

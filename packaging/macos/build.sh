@@ -1,9 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 
-image_path=${1:?Specify the output DMG path}
+app_only=0
+if [[ "${1:-}" == "--app-only" ]]; then
+  app_only=1
+  shift
+fi
+
+target_path=${1:?Specify the output DMG path (or .app path with --app-only)}
 identity=${2:-}
-if [[ -n "${GITHUB_ACTIONS:-}" && -z "$identity" ]]; then
+if [[ $app_only -eq 0 && -n "${GITHUB_ACTIONS:-}" && -z "$identity" ]]; then
   echo 'A Developer ID Application signing identity is required on GitHub Actions.' >&2
   exit 1
 fi
@@ -29,13 +35,21 @@ plutil -insert CFBundleName -string SwordMan "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
 plutil -insert CFBundleExecutable -string swordman "$plist"
 plutil -insert CFBundleIconFile -string SwordMan.icns "$plist"
-plutil -insert CFBundleShortVersionString -string "$PACKAGE_VERSION" "$plist"
+plutil -insert CFBundleShortVersionString -string "${PACKAGE_VERSION:?Specify PACKAGE_VERSION}" "$plist"
 plutil -insert CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$plist"
 plutil -insert LSApplicationCategoryType -string public.app-category.action-games "$plist"
 plutil -lint "$plist"
 
 binary="$app/Contents/MacOS/swordman"
 lipo "$binary" -verify_arch arm64
+
+if [[ $app_only -eq 1 ]]; then
+  rm -rf "$target_path"
+  mkdir -p "$(dirname "$target_path")"
+  mv "$app" "$target_path"
+  exit 0
+fi
+
 if [[ -n "$identity" ]]; then
   codesign --force --sign "$identity" --options runtime --timestamp "$app"
 else
@@ -56,4 +70,4 @@ if [[ -n "$identity" ]]; then
   codesign --verify --strict "$image"
 fi
 hdiutil verify "$image"
-mv "$image" "$image_path"
+mv "$image" "$target_path"

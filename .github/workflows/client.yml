@@ -34,8 +34,8 @@ env:
   # Only tag builds package installers. Keep the full tag, including any RC suffix.
   WINDOWS_PACKAGE: SwordMan-${{ github.ref_name }}-windows-x86_64-setup.exe
   MACOS_PACKAGE: SwordMan-${{ github.ref_name }}-macos-arm64.dmg
-  DEB_PACKAGE: SwordMan-${{ github.ref_name }}-linux-amd64.deb
-  RPM_PACKAGE: SwordMan-${{ github.ref_name }}-linux-x86_64.rpm
+  LINUX_PACKAGE: SwordMan-${{ github.ref_name }}-linux-x86_64.AppImage
+  VELOPACK_VERSION: '1.2.161'
 
 jobs:
   version:
@@ -142,7 +142,7 @@ jobs:
           cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable test --locked -p game-core -p protocol -p swordman-simulation 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable test --locked -p client --lib 2>&1 | tee -a "$BUILD_LOG"
-          cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: login:: native_online:: tests::endgame tests::instances 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: login:: native_online:: updater:: launcher:: chime:: diagnostics:: tests::endgame tests::instances 2>&1 | tee -a "$BUILD_LOG"
 
       - uses: ./.github/actions/save-rust-cache
         if: >-
@@ -205,6 +205,9 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           if ($LASTEXITCODE) { throw 'Rust installation failed' }
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '8.0.x'
       - uses: ./.github/actions/rust-cache
         id: cache
         with:
@@ -217,18 +220,71 @@ jobs:
           ./packaging/windows/build.ps1 2>&1 | Tee-Object -FilePath $env:BUILD_LOG
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Build Windows installer
-        env:
-          PACKAGE_VERSION: ${{ needs.version.outputs.number }}
+      - name: Package Windows installer and Velopack feed
         run: |
-          choco install nsis -y --no-progress
-          if ($LASTEXITCODE) { throw 'NSIS installation failed' }
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:PACKAGE_VERSION" "/DOUTPUT=$env:WINDOWS_PACKAGE" packaging/windows/installer.nsi
+          $ErrorActionPreference = 'Stop'
+          $toolsDir = Join-Path $HOME '.dotnet\tools'
+          if ($env:PATH -notlike "*$toolsDir*") {
+            $env:PATH = "$toolsDir;$env:PATH"
+          }
+          dotnet tool install -g vpk --version $env:VELOPACK_VERSION
+          if ($LASTEXITCODE) { throw 'vpk installation failed' }
+
+          $packVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+          $isPre = $env:GITHUB_REF_NAME -match '-'
+          $channel = if ($isPre) { 'win-x64-rc' } else { 'win-x64' }
+          if (Test-Path target/dist) { Remove-Item target/dist -Recurse -Force }
+          New-Item -ItemType Directory -Force target/velopack, target/pack-win, target/dist | Out-Null
+
+          $dlArgs = @('download', 'github', '--repoUrl', "https://github.com/$env:GITHUB_REPOSITORY", '--channel', $channel, '--outputDir', 'target/velopack')
+          if ($isPre) { $dlArgs += '--pre' }
+          $ErrorActionPreference = 'Continue'
+          & vpk @dlArgs
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::notice::No prior Velopack release for $channel; building full package only."
+            $global:LASTEXITCODE = 0
+          }
+          $ErrorActionPreference = 'Stop'
+
+          Get-ChildItem target/velopack -Filter '*Setup.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
+          Remove-Item target/pack-win/* -Recurse -Force -ErrorAction SilentlyContinue
+          Copy-Item target/release/swordman.exe target/pack-win/swordman.exe -Force
+
+          vpk pack --packId SwordMan --packVersion $packVersion --packDir target/pack-win --mainExe swordman.exe `
+            --channel $channel --outputDir target/velopack --packTitle "SwordMan" --icon packaging/windows/SwordMan.ico
+          if ($LASTEXITCODE) { throw 'vpk pack failed' }
+
+          $setups = @(Get-ChildItem target/velopack -Filter '*Setup.exe')
+          if ($setups.Count -ne 1) {
+            throw "Expected one Setup.exe in target/velopack, found $($setups.Count)"
+          }
+          Copy-Item $setups[0].FullName "target/dist/$env:WINDOWS_PACKAGE" -Force
+
+          $fullPkgs = @(Get-ChildItem target/velopack -Filter "SwordMan-$packVersion-*-full.nupkg")
+          if ($fullPkgs.Count -ne 1) {
+            throw "Expected one full nupkg for $packVersion in target/velopack, found $($fullPkgs.Count)"
+          }
+          Get-ChildItem target/velopack -Filter "SwordMan-$packVersion-*.nupkg" | Copy-Item -Destination target/dist/ -Force
+
+          $feedPath = "target/velopack/releases.$channel.json"
+          if (-not (Test-Path $feedPath)) { throw "Missing Velopack feed: $feedPath" }
+          $feed = Get-Content $feedPath -Raw -Encoding utf8 | ConvertFrom-Json
+          $feed.Assets = @($feed.Assets | Where-Object { $_.Version -eq $packVersion })
+          if ($feed.Assets.Count -lt 1) {
+            throw "Filtered Velopack feed for $packVersion is empty"
+          }
+          [System.IO.File]::WriteAllText(
+            "$PWD\target\dist\releases.$channel.json",
+            ($feed | ConvertTo-Json -Depth 10),
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          $assetsMeta = "target/velopack/assets.$channel.json"
+          if (Test-Path $assetsMeta) { Copy-Item $assetsMeta target/dist/ -Force }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/${{ env.WINDOWS_PACKAGE }}
-          archive: false
+          name: swordman-dist-windows
+          path: target/dist/*
           if-no-files-found: error
 
       - name: Build summary
@@ -239,7 +295,7 @@ jobs:
         run: node .github/scripts/build-summary.mjs
 
   linux:
-    name: Build Linux x86_64 DEB and RPM
+    name: Build Linux x86_64 AppImage
     if: needs.version.outputs.run == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
     needs: version
     runs-on: ubuntu-24.04
@@ -253,11 +309,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++ pkg-config desktop-file-utils libasound2-dev libudev-dev libx11-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 rpm rpm2cpio cpio binutils
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 squashfs-tools binutils
 
       - name: Install Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '8.0.x'
       - uses: ./.github/actions/rust-cache
         id: cache
         with:
@@ -269,24 +328,56 @@ jobs:
         shell: bash
         run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
 
-      - name: Package and verify both installers
-        env:
-          PACKAGE_VERSION: ${{ needs.version.outputs.number }}
+      - name: Package Linux AppImage and Velopack feed
+        shell: bash
         run: |
+          set -euo pipefail
+          dotnet tool install -g vpk --version "$VELOPACK_VERSION"
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+          PACK_VERSION="${GITHUB_REF_NAME#v}"
+          PRE_ARGS=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            CHANNEL="linux-x64-rc"
+            PRE_ARGS=(--pre)
+          else
+            CHANNEL="linux-x64"
+          fi
+          rm -rf target/dist
+          mkdir -p target/velopack target/dist
+
+          vpk download github --repoUrl "https://github.com/$GITHUB_REPOSITORY" \
+            --channel "$CHANNEL" --outputDir target/velopack ${PRE_ARGS[@]+"${PRE_ARGS[@]}"} || \
+            echo "::notice::No prior Velopack release for $CHANNEL; building full package only."
+
           desktop-file-validate packaging/linux/swordman.desktop
-          bash packaging/linux/build.sh "target/$DEB_PACKAGE"
-          bash packaging/linux/build.sh "target/$RPM_PACKAGE"
+          PACK_VERSION="$PACK_VERSION" VELOPACK_CHANNEL="$CHANNEL" VELOPACK_DIR=target/velopack \
+            bash packaging/linux/build.sh "target/dist/$LINUX_PACKAGE"
+
+          shopt -s nullglob
+          full_pkgs=(target/velopack/SwordMan-"$PACK_VERSION"-*-full.nupkg)
+          if (( ${#full_pkgs[@]} != 1 )); then
+            echo "::error::Expected one full nupkg for $PACK_VERSION in target/velopack, found ${#full_pkgs[@]}"
+            exit 1
+          fi
+          for pkg in target/velopack/SwordMan-"$PACK_VERSION"-*.nupkg; do
+            cp "$pkg" target/dist/
+          done
+          if [[ ! -s "target/velopack/releases.${CHANNEL}.json" ]]; then
+            echo "::error::Missing Velopack feed target/velopack/releases.${CHANNEL}.json"
+            exit 1
+          fi
+          jq --arg ver "$PACK_VERSION" '.Assets |= map(select(.Version == $ver))' \
+            "target/velopack/releases.${CHANNEL}.json" > "target/dist/releases.${CHANNEL}.json"
+          if [[ -f "target/velopack/assets.${CHANNEL}.json" ]]; then
+            cp "target/velopack/assets.${CHANNEL}.json" target/dist/
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/${{ env.DEB_PACKAGE }}
-          archive: false
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          path: target/${{ env.RPM_PACKAGE }}
-          archive: false
+          name: swordman-dist-linux
+          path: target/dist/*
           if-no-files-found: error
 
       - name: Build summary
@@ -347,6 +438,9 @@ jobs:
       - name: Install Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '8.0.x'
       - uses: ./.github/actions/rust-cache
         id: cache
         with:
@@ -358,10 +452,39 @@ jobs:
         shell: bash
         run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
 
+      - name: Install vpk and fetch previous Velopack baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet tool install -g vpk --version "$VELOPACK_VERSION"
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+          PACK_VERSION="${GITHUB_REF_NAME#v}"
+          PRE_ARGS=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            CHANNEL="osx-arm64-rc"
+            PRE_ARGS=(--pre)
+          else
+            CHANNEL="osx-arm64"
+          fi
+          echo "PACK_VERSION=$PACK_VERSION" >> "$GITHUB_ENV"
+          echo "VELOPACK_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
+          rm -rf target/dist
+          mkdir -p target/velopack target/dist
+
+          vpk download github --repoUrl "https://github.com/$GITHUB_REPOSITORY" \
+            --channel "$CHANNEL" --outputDir target/velopack ${PRE_ARGS[@]+"${PRE_ARGS[@]}"} || \
+            echo "::notice::No prior Velopack release for $CHANNEL; building full package only."
+
       # Keep credentials scoped to this step. Compilation and signing share a runner.
       - name: Sign, notarize and verify the macOS disk image
         env:
           PACKAGE_VERSION: ${{ needs.version.outputs.number }}
+          PACK_VERSION: ${{ env.PACK_VERSION }}
+          VELOPACK_CHANNEL: ${{ env.VELOPACK_CHANNEL }}
+          VELOPACK_DIR: target/velopack
+          DIST_DIR: target/dist
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -371,8 +494,8 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: target/${{ env.MACOS_PACKAGE }}
-          archive: false
+          name: swordman-dist-macos
+          path: target/dist/*
           if-no-files-found: error
 
       - name: Build summary
@@ -396,10 +519,9 @@ jobs:
           sparse-checkout: docs/releases
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: SwordMan-${{ github.ref_name }}-*
+          pattern: swordman-dist-*
           path: dist
           merge-multiple: true
-          skip-decompress: true
 
       - name: Publish desktop installers
         shell: bash
@@ -412,18 +534,30 @@ jobs:
             echo "::error::Release tag moved during this build"
             exit 1
           fi
-          assets=(
+          pack_version="${GITHUB_REF_NAME#v}"
+          suffix=""
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            suffix="-rc"
+          fi
+          required=(
             "dist/$WINDOWS_PACKAGE"
-            "dist/$DEB_PACKAGE"
-            "dist/$RPM_PACKAGE"
             "dist/$MACOS_PACKAGE"
+            "dist/$LINUX_PACKAGE"
+            "dist/releases.win-x64${suffix}.json"
+            "dist/releases.osx-arm64${suffix}.json"
+            "dist/releases.linux-x64${suffix}.json"
+            "dist/SwordMan-${pack_version}-win-x64${suffix}-full.nupkg"
+            "dist/SwordMan-${pack_version}-osx-arm64${suffix}-full.nupkg"
+            "dist/SwordMan-${pack_version}-linux-x64${suffix}-full.nupkg"
           )
-          for asset in "${assets[@]}"; do
+          for asset in "${required[@]}"; do
             if [[ ! -s "$asset" ]]; then
               echo "::error::Missing or empty release asset: $asset"
               exit 1
             fi
           done
+          shopt -s nullglob
+          assets=(dist/*)
 
           if draft=$(gh release view --json isDraft --jq .isDraft -- "$GITHUB_REF_NAME"); then
             gh release upload --clobber -- "$GITHUB_REF_NAME" "${assets[@]}"
@@ -442,6 +576,9 @@ jobs:
                 title="《${name// · /·}》$GITHUB_REF_NAME"
               fi
               flags=(--notes-file "$notes")
+            fi
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+              flags+=(--prerelease)
             fi
             gh release create --verify-tag "${flags[@]}" --title "$title" \
               -- "$GITHUB_REF_NAME" "${assets[@]}"

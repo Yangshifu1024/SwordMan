@@ -45,7 +45,7 @@ fn visible_controls(p: &Panel) -> Vec<Control> {
             Secondary => !matches!(p.step, Step::Waiting | Step::Connected),
             Hint => !p.line(c).is_empty(),
             Notice => !p.notice_line().0.is_empty(),
-            Offline => false,
+            Offline | Launcher => false,
         })
         .collect()
 }

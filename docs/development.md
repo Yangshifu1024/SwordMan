@@ -29,6 +29,8 @@ cargo run --release --locked
 
 | 启动目标 | 命令 |
 | --- | --- |
+| 轻量启动器（默认无参启动） | `cargo run --release --locked -- --launcher` |
+| 跳过启动器直入单机 / 联网 | `cargo run --release --locked -- --offline` / `--online` |
 | 临时满级剑客，开放所有传送点 | `cargo run --release --locked -- tour` |
 | 直达无怪演武场 | `cargo run --release --locked -- --practice` |
 | 直接挑战四名守卫 | `cargo run --release --locked -- --battle` |
@@ -37,7 +39,7 @@ cargo run --release --locked
 | 200 级弓手挑战守卫，武器强化 +100 | `cargo run --release --locked -- --battle --archer --archer-peak` |
 | 使用隔离角色检查登录 | `cargo run --release --locked -- --login-preview` |
 
-常规启动会读写正式存档。地图巡览、直达演武、录制、性能采样与预览入口不写正式角色文件。巡览沿用本机设置，操作和临时角色规则见[地图巡览](playing.md#地图巡览)。
+常规启动会进入轻量启动器（读写 `launcher-state.json`，随后按所选模式启动 `--offline` 或 `--online` 并读写正式存档）。地图巡览、直达演武、录制、性能采样与预览入口不写正式角色文件。巡览沿用本机设置，操作和临时角色规则见[地图巡览](playing.md#地图巡览)。
 
 ## Rust 测试文件
 
@@ -62,6 +64,7 @@ cargo test --workspace --locked --no-fail-fast
 
 | 参数 | 验证内容或输出位置 |
 | --- | --- |
+| `--launcher-preview`（可配 `--update-manual` / `--update-downloading` / `--update-mandatory`） | 轻量启动器与更新态预览，写入 `target/preview.png` |
 | `--preview` / `--battle --preview` | 单张预览，写入 `target/preview.png` |
 | `--town-preview` | 九处地标、桥梁、遮挡和演武往返，写入 `target/qingmo/` |
 | `--loading-preview` | 启动插画与实景，写入 `target/loading.png`、`target/after-loading.png` |
@@ -135,16 +138,15 @@ cargo run --release --locked -- --field-profile
 - **客户端**并行构建 Windows x86_64、Linux x86_64 和 macOS arm64 安装包。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 验证失败会阻止客户端 Release 发布。
 - **服务端**完成联机回归后，推送同标签 GHCR 镜像并自动部署至生产服务器（连接独立云 MySQL 8.0）。从旧 PostgreSQL 版本升级或迁至新服务器时请核对[独立云 MySQL 8.0 部署说明](online.md#自建生产环境)。
 
-四个安装包的文件名都包含完整标签。以 [v0.8.0](releases/v0.8.0.md) 为例，发布后在 **Releases → Assets** 下应看到以下文件。
+三个安装包及对应 Velopack 更新文件的文件名都包含完整标签或基础版本。以 `v0.9.0` 为例，发布后在 **Releases → Assets** 下应看到以下主安装包（同时附带各通道 `releases.<channel>.json` 与 `SwordMan-<version>-<channel>-full.nupkg`，有上一版基线时另附 `*-delta.nupkg`）。
 
-| 平台 | 安装包 |
-| --- | --- |
-| Windows x64 | `SwordMan-v0.8.0-windows-x86_64-setup.exe` |
-| macOS Apple 芯片 | `SwordMan-v0.8.0-macos-arm64.dmg` |
-| Linux DEB | `SwordMan-v0.8.0-linux-amd64.deb` |
-| Linux RPM | `SwordMan-v0.8.0-linux-x86_64.rpm` |
+| 平台 | 安装包 | 更新通道 |
+| --- | --- | --- |
+| Windows x64 | `SwordMan-v0.9.0-windows-x86_64-setup.exe` | `win-x64` / `win-x64-rc` |
+| macOS Apple 芯片 | `SwordMan-v0.9.0-macos-arm64.dmg` | `osx-arm64` / `osx-arm64-rc` |
+| Linux x86_64 AppImage | `SwordMan-v0.9.0-linux-x86_64.AppImage` | `linux-x64` / `linux-x64-rc` |
 
-四个安装包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 千丝引 v0.8.0` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。
+主安装包与各通道 Velopack 索引、完整包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 千丝引 v0.8.0` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。候选版标签（含 `-`）会自动标记为 prerelease。
 
 也可以在 **Actions → Build SwordMan client** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](../packaging/README.md)。
 
@@ -152,8 +154,8 @@ cargo run --release --locked -- --field-profile
 
 仓库 **Settings → Pages** 保持从 `gh-pages` 根目录发布，自定义域名为 `swordman.io`。GitHub 原生的 Pages 部署只允许来自 `gh-pages`。同步任务使用内置 `GITHUB_TOKEN` 写入静态文件并显式请求 Pages 构建，避免自动提交未触发部署。无需个人令牌。
 
-- **PR 检查**　涉及官网、资源、版本或相关工作流的 PR 会组装静态站点，核对版本、下载链接和引用资源，不上传或部署。
-- **正式发布**　客户端发布 GitHub Release 后调用 [Pages 工作流](../.github/workflows/pages.yml)。仅接受最新正式版 `vX.Y.Z`，拒绝回滚。工作流从该标签的提交读取 `website/`，补齐 HTML 和 CSS 引用的图片，保留 `CNAME` 和 `.nojekyll`。部署前再次核对标签提交和四个已上传的非空安装包，逐一检查下载链接可访问后再发布。等待新构建对应的提交与 `gh-pages` 一致，部署后比对[线上首页](https://swordman.io/)与构建产物的 SHA-256。
+- **PR 检查**　涉及官网、资源、版本或相关工作流的 PR 会组装静态站点（含静态 `version.json`），核对版本、下载链接和引用资源，不上传或部署。
+- **正式发布**　客户端发布 GitHub Release 后调用 [Pages 工作流](../.github/workflows/pages.yml)。仅接受最新正式版 `vX.Y.Z`，拒绝回滚。工作流从该标签的提交读取 `website/`，补齐 HTML 和 CSS 引用的图片，生成 `https://swordman.io/version.json` 供启动器检查版本与获取手动下载兜底地址，并保留 `CNAME` 和 `.nojekyll`。部署前再次核对标签提交和三个已上传的非空安装包，逐一检查下载链接可访问后再发布。等待新构建对应的提交与 `gh-pages` 一致，部署后比对[线上首页](https://swordman.io/)与构建产物的 SHA-256。
 - **手动重发**　在 `main` 运行 `gh workflow run pages.yml --ref main`。任务从最新正式标签重新组装官网，未发布的主分支页面不会上线，也无需重新打包或部署游戏服务器。
 
 ### CI 缓存

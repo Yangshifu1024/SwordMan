@@ -1,37 +1,45 @@
 # 青墨行（SwordMan）安装包
 
-[客户端工作流](../.github/workflows/client.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为安装版本号，完整标签用于 GitHub Release 和四个安装包的文件名。标签的数字部分须与工作区版本一致。macOS 的构建号、DEB 包的修订号和 RPM 包的 Release 字段使用 GitHub 运行编号。
+[客户端工作流](../.github/workflows/client.yml) 使用 `v1.2.3` 和 `v1.2.3-rc.1` 等版本标签，数字部分作为基础版本号，完整标签用于 GitHub Release 和三个安装包的文件名。标签的数字部分须与工作区版本一致。正式版通道为 `win-x64`、`osx-arm64`、`linux-x64`，候选版（含 `-`）通道追加 `-rc` 后缀。
 
-推送 `main` 或提交相关 PR 会执行检查。主分支还会[预热三端发布依赖](../docs/development.md#ci-缓存)，PR 与标签只读共享缓存。只有推送版本标签才会从标签源码构建安装包、签名公证 macOS 应用并发布 GitHub Release。最新正式版的四个附件就绪后自动[发布官网](../docs/development.md#官网发布)，候选版不会更新下载页。
+推送 `main` 或提交相关 PR 会执行检查。主分支还会[预热三端发布依赖](../docs/development.md#ci-缓存)，PR 与标签只读共享缓存。只有推送版本标签才会从标签源码构建安装包、签名公证 macOS 应用并发布 GitHub Release。最新正式版的三个安装包就绪后自动[发布官网](../docs/development.md#官网发布)并生成静态 `version.json`，候选版不会更新下载页。
 
 桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
 
-以 `v0.7.1` 为例，Actions 和 GitHub Release 使用相同文件名。候选版保留完整后缀，如 `SwordMan-v0.7.1-rc.1-macos-arm64.dmg`。
+三端统一采用 **Velopack（`1.2.161`）** 打包与增量更新。以 `v0.9.0` 为例，Actions 和 GitHub Release 会同时产出主安装包、`releases.<channel>.json` 索引及对应的 `*-full.nupkg`（存在上一版基线时附带 `*-delta.nupkg`）。候选版保留完整后缀，如 `SwordMan-v0.9.0-rc.1-macos-arm64.dmg`。
 
-| 平台 | 文件名 |
-| --- | --- |
-| Windows x64 | `SwordMan-v0.7.1-windows-x86_64-setup.exe` |
-| macOS Apple Silicon | `SwordMan-v0.7.1-macos-arm64.dmg` |
-| Linux DEB | `SwordMan-v0.7.1-linux-amd64.deb` |
-| Linux RPM | `SwordMan-v0.7.1-linux-x86_64.rpm` |
+| 平台 | 文件名 | 更新通道（正式 / 候选） |
+| --- | --- | --- |
+| Windows x64 | `SwordMan-v0.9.0-windows-x86_64-setup.exe` | `win-x64` / `win-x64-rc` |
+| macOS Apple Silicon | `SwordMan-v0.9.0-macos-arm64.dmg` | `osx-arm64` / `osx-arm64-rc` |
+| Linux x86_64 AppImage | `SwordMan-v0.9.0-linux-x86_64.AppImage` | `linux-x64` / `linux-x64-rc` |
 
-在仓库根目录执行对应平台的命令。打包开发版时使用工作区 [Cargo.toml](../Cargo.toml) 的版本号。打包只生成文件，不会执行安装。
+> `<= v0.8.0` 的历史安装包不包含 Velopack 更新器，用户手动下载安装一次新版本后即可启用应用内自动更新。
+
+在仓库根目录执行对应平台的命令。本地打包需先安装 **.NET 8 SDK** 与 Velopack CLI：
+
+```sh
+dotnet tool install -g vpk --version 1.2.161
+```
 
 ## Windows x64
 
-在带有 Windows SDK、Rust MSVC 和 NSIS 3 的 PowerShell 中执行。构建脚本将图标资源链接到游戏 EXE。安装器写入当前用户的开始菜单和卸载信息，卸载时保留存档与设置。
+在带有 Windows SDK、Rust MSVC、.NET 8 和 `vpk 1.2.161` 的 PowerShell 中执行。`build.ps1` 将图标资源链接到游戏 EXE，随后由 `vpk pack` 生成安装器、完整包与（如有基线）差分包。卸载时保留 `%APPDATA%\SwordMan` 下的存档与设置。
 
 ```powershell
 ./packaging/windows/build.ps1
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$').Matches[0].Groups[1].Value
-& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$version" "/DOUTPUT=SwordMan-v$version-windows-x86_64-setup.exe" packaging/windows/installer.nsi
+New-Item -ItemType Directory -Force target\pack-win, target\velopack | Out-Null
+Copy-Item target\release\swordman.exe target\pack-win\swordman.exe -Force
+vpk pack --packId SwordMan --packVersion $version --packDir target\pack-win --mainExe swordman.exe `
+  --channel win-x64 --outputDir target\velopack --packTitle "SwordMan" --icon packaging/windows/SwordMan.ico
 ```
 
 ## macOS Apple Silicon
 
-正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。macOS 任务在同一台机器上编译、签名、公证并验证 DMG。证书和 Apple 凭据仅在签名公证步骤注入。工作流在票据装订和验证通过后发布。
+正式发布请先按[签名与公证指南](macos/README.md)配置 GitHub 的 `macos-release` 环境。macOS 任务在同一台机器上编译、组装 `SwordMan.app`（`packaging/macos/build.sh --app-only`）、调用 `vpk pack --noInst --signAppIdentity ...` 注入 `UpdateMac` 并由内而外签名、公证 `*-Portable.zip`（确保自动更新 `.nupkg` 内的应用同样经过公证）、解包生成压缩只读 DMG 并再次签名、公证、装订与验证。证书和 Apple 凭据仅在 `release.sh` 步骤注入。
 
-以下命令供本地测试，使用临时签名，不向 Apple 提交公证。脚本使用 `iconutil` 生成图标，组装 `SwordMan.app` 并校验 arm64 架构。镜像内包含应用和指向 `/Applications` 的快捷方式。脚本优先用 `diskutil` 创建压缩只读 DMG，旧系统使用 `hdiutil`。
+以下命令供本地测试，使用临时签名，不向 Apple 提交公证。脚本优先用 `diskutil` 创建压缩只读 DMG，旧系统使用 `hdiutil`。
 
 ```sh
 cargo +stable build --release --locked --bin swordman
@@ -41,23 +49,20 @@ bash packaging/macos/build.sh "$image"
 hdiutil verify "$image"
 ```
 
-验收时打开 DMG，确认可以将应用拖到“应用程序”文件夹。推出映像后从复制出的应用启动，验证图标、版本号和启动预热。
+验收时打开 DMG，确认可以将应用拖到“应用程序”文件夹。推出映像后从复制出的应用启动，验证图标、版本号、启动器与启动预热（直接从只读 `/Volumes/` 映像运行时会自动降级为手动下载提示）。
 
-## Linux x86_64 · DEB 和 RPM
+## Linux x86_64 · AppImage
 
-[客户端工作流](../.github/workflows/client.yml) 的 `linux` 任务在 Ubuntu 24.04 上编译一次，使用同一份可执行文件构建 DEB 和 RPM。只有推送版本标签才会打包并上传安装文件。
+[客户端工作流](../.github/workflows/client.yml) 的 `linux` 任务在 Ubuntu 24.04 上编译一次，使用 `squashfs-tools`、`desktop-file-utils`、`binutils` 与 `vpk 1.2.161` 打包生成单个 `.AppImage` 及对应 `releases.linux-x64.json` / `*.nupkg`。
 
-两个包都包含 `/usr/bin/swordman`、应用菜单入口和图标。DEB 面向 Ubuntu 24.04，RPM 面向 Fedora。安装 RPM 时，DNF 会按依赖安装 Noto Sans CJK 和 Noto Serif CJK 字体。编译依赖见 Linux 工作流。打包和检查还需安装 `desktop-file-utils`、`rpm`、`rpm2cpio`、`cpio` 和 `binutils`。
+为控制包体积，AppImage **不内置中文字体**；客户端运行时按系统路径与 `fc-match :lang=zh-cn` 动态查找 Noto / 文泉驿等中文字体。极简纯英文环境可按需安装 `fonts-noto-cjk`。
 
 ```sh
 cargo +stable build --release --locked --bin swordman
 desktop-file-validate packaging/linux/swordman.desktop
-export PACKAGE_VERSION=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
-deb="target/SwordMan-v$PACKAGE_VERSION-linux-amd64.deb"
-rpm_file="target/SwordMan-v$PACKAGE_VERSION-linux-x86_64.rpm"
-bash packaging/linux/build.sh "$deb"
-bash packaging/linux/build.sh "$rpm_file"
-dpkg-deb --contents "$deb"
-rpm -qpl "$rpm_file"
-rpm -qpR "$rpm_file"
+export PACK_VERSION=$(awk -F'"' '/^version = "/ {print $2; exit}' Cargo.toml)
+appimage="target/dist/SwordMan-v$PACK_VERSION-linux-x86_64.AppImage"
+VELOPACK_CHANNEL=linux-x64 VELOPACK_DIR=target/velopack bash packaging/linux/build.sh "$appimage"
+chmod +x "$appimage"
 ```
+

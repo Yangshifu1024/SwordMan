@@ -166,6 +166,7 @@ pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Rout
     if persistent {
         hub.world.prepare();
     }
+    let mode_db = hub.db.clone();
     let app = Router::new()
         .route(
             "/healthz",
@@ -186,11 +187,26 @@ pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Rout
         )
         .route(
             "/api/mode",
-            get(move || async move {
-                (
-                    [("cache-control", "no-store")],
-                    axum::Json(serde_json::json!({"persistent":persistent})),
-                )
+            get(move || {
+                let db = mode_db.clone();
+                async move {
+                    let min_join = if persistent {
+                        min_join_version(db.as_ref())
+                            .await
+                            .unwrap_or(protocol::JOIN_VERSION)
+                    } else {
+                        VERSION
+                    };
+                    (
+                        [("cache-control", "no-store")],
+                        axum::Json(serde_json::json!({
+                            "persistent": persistent,
+                            "server_version": env!("CARGO_PKG_VERSION"),
+                            "join_version": protocol::JOIN_VERSION,
+                            "min_join_version": min_join,
+                        })),
+                    )
+                }
             }),
         )
         .route("/ws", get(upgrade))
@@ -288,6 +304,34 @@ async fn wait_close(closing: &mut watch::Receiver<bool>) {
     }
 }
 
+pub async fn min_join_version(db: Option<&MySqlPool>) -> Result<u16, ErrorCode> {
+    let Some(db) = db else {
+        return Ok(VERSION);
+    };
+    if game_core::embroiderer_creation_enabled(
+        std::env::var("SWORDMAN_EMBROIDERER").as_deref().ok(),
+    ) || sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM characters WHERE school='Embroiderer')",
+    )
+    .fetch_one(db)
+    .await
+    .map_err(|_| ErrorCode::Unavailable)?
+    {
+        return Ok(protocol::JOIN_VERSION);
+    }
+    if game_core::umbrella_creation_enabled(std::env::var("SWORDMAN_UMBRELLA").as_deref().ok())
+        || sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM characters WHERE school='Umbrella')",
+        )
+        .fetch_one(db)
+        .await
+        .map_err(|_| ErrorCode::Unavailable)?
+    {
+        return Ok(3);
+    }
+    Ok(VERSION)
+}
+
 async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Result<(), ErrorCode> {
     let mut closing = hub.closing.clone();
     if *closing.borrow_and_update() {
@@ -303,32 +347,11 @@ async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Resul
     let Request::Join { version, ticket } = decode(message)? else {
         return Err(ErrorCode::ExpectedJoin);
     };
-    // v2 无法解码同屏伞客，v2/v3 无法解码绣娘。仅在未开放且不存在存量伞客时允许旧握手。
-    if version != protocol::JOIN_VERSION {
-        if !matches!(version, VERSION | 3) {
-            return Err(ErrorCode::Version);
-        }
-        if let Some(db) = &hub.db
-            && (game_core::embroiderer_creation_enabled(
-                std::env::var("SWORDMAN_EMBROIDERER").as_deref().ok(),
-            ) || sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM characters WHERE school='Embroiderer')",
-            )
-            .fetch_one(db)
-            .await
-            .map_err(|_| ErrorCode::Unavailable)?
-                || version == VERSION
-                    && (game_core::umbrella_creation_enabled(
-                        std::env::var("SWORDMAN_UMBRELLA").as_deref().ok(),
-                    ) || sqlx::query_scalar::<_, bool>(
-                        "SELECT EXISTS(SELECT 1 FROM characters WHERE school='Umbrella')",
-                    )
-                    .fetch_one(db)
-                    .await
-                    .map_err(|_| ErrorCode::Unavailable)?))
-        {
-            return Err(ErrorCode::Version);
-        }
+    // v2 无法解码同屏伞客，v2/v3 无法解码绣娘。仅在未开放且不存在存量职业时允许旧握手。
+    if !matches!(version, VERSION..=protocol::JOIN_VERSION)
+        || version < min_join_version(hub.db.as_ref()).await?
+    {
+        return Err(ErrorCode::Version);
     }
     let mut lease = Lease::acquire(
         hub.db.as_ref().ok_or(ErrorCode::Unavailable)?,

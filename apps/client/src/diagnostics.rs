@@ -165,8 +165,9 @@ pub(crate) fn run(game: fn() -> AppExit) -> AppExit {
     // Scripted capture, CI and profiling consume their own stderr and exit
     // codes. Do not launch a dialog or touch real user data for these runs.
     let mode = match first.as_deref() {
+        None | Some("--launcher") => "启动器",
+        Some("--offline") => "单机",
         Some("--online") if !env::args().any(|s| s == "--measure-online") => "联网",
-        None => "单机",
         Some("tour" | "--tour") => "地图巡览",
         Some("--practice" | "--battle") => "演武",
         #[cfg(debug_assertions)]
