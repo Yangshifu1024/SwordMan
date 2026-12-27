@@ -270,7 +270,9 @@ fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
     let note_room = if quote.note.is_empty() { 0. } else { 30. };
     let step = ((370. - y - note_room) / quote.rows.len().max(1) as f32).min(45.);
     for (i, line) in quote.rows.iter().enumerate() {
-        let select = selling.filter(|_| i < Item::JUNK.len()).map(|r| r == i);
+        let select = selling
+            .filter(|_| matches!(line.icon, Some(Icon::Item(_))))
+            .map(|r| r == i);
         row(ui, line, y, step - 3., select);
         if select.is_some() {
             ui.hit(LEFT, y, W, step - 3., Action::Adjust(i));

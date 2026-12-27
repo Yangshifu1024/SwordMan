@@ -195,7 +195,7 @@ fn lv100_uses_northern_shops_and_keeps_the_western_inn_until_rebinding() {
     assert_eq!(bag(&r.app).count(Item::RevivePill), 1);
     r.service(Some(Npc::Inn), Order::Rest);
     assert_eq!(hero(&r.app).combat.life, hp);
-    let sale = bag(&r.app).junk_value(&[Item::Fang]);
+    let sale = bag(&r.app).sale_value(&[Item::Fang]);
     r.service(Some(Npc::Trader), Order::Sell(vec![Item::Fang]));
     let (gold, sand) = progress(&r.app).enhance_cost().unwrap();
     r.service(Some(Npc::Smith), Order::Enhance);

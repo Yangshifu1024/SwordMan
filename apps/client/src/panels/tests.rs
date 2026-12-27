@@ -21,7 +21,9 @@ struct Ui {
 impl Ui {
     fn new() -> Self {
         let mut app = App::new();
-        let items = Item::MEDICINES.into_iter().chain([Item::Gold, Item::Quest]);
+        let items = Item::MEDICINES
+            .into_iter()
+            .chain([Item::Gold, Item::Quest, Item::Sand]);
         app.init_resource::<Menu>()
             .init_resource::<Settings>()
             .init_resource::<crate::scene::Arenas>()
@@ -36,7 +38,12 @@ impl Ui {
                 size: vec2(1600., 960.),
             })
             .insert_resource(Emblems(default()))
-            .insert_resource(Icons(items.map(|i| (Some(i), default())).collect()))
+            .insert_resource(Icons(
+                items
+                    .map(|i| (Some(i), default()))
+                    .chain([(None, default())])
+                    .collect(),
+            ))
             .add_systems(Startup, |mut cmd: Commands| setup(&mut cmd, default()));
         install(&mut app);
         app.world_mut().spawn(Window::default());
@@ -229,6 +236,33 @@ fn quest_inspection_and_tracking_are_distinct_and_close_resets_inspection() {
     assert_eq!(ui.panels().inspect, None);
     ui.key(Enter);
     assert_eq!(ui.get::<Quests>().current(), Some(Quest::Cargo));
+}
+
+#[test]
+fn trader_supply_rows_are_clickable_through_sand_but_the_subtotal_is_not() {
+    use crate::inventory::Stack;
+    let mut ui = Ui::new();
+    ui.app
+        .world_mut()
+        .get_mut::<Hero>(ui.actor)
+        .unwrap()
+        .relocate(Hero::in_town(Npc::Trader.position() + Vec2::Y * 1.3));
+    ui.bag()
+        .grant(
+            0,
+            &[Stack::new(Item::Jinchuang, 2), Stack::new(Item::Sand, 4)],
+        )
+        .unwrap();
+    ui.key(KeyE);
+    ui.click(Action::Option(3));
+    let sand = Item::MEDICINES.len();
+    assert!(ui.hover(Action::Adjust(sand + 1)).is_none());
+    ui.click(Action::Adjust(sand));
+    ui.click(Action::Adjust(1));
+    assert_eq!(ui.bag().gold, 0);
+    ui.click(Action::Key(Enter));
+    assert_eq!(ui.bag().gold, 48);
+    assert!(ui.bag().slots.is_empty());
 }
 
 #[test]

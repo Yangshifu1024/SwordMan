@@ -699,7 +699,7 @@ fn compare_gates(school: crate::character::School) {
 #[test]
 fn continuous_campaign_matches_local_rewards_after_each_claim() {
     use crate::{
-        inventory::{Item, Stack},
+        inventory::Item,
         quests::{Npc, Quest, Quest::*},
         scene::City,
         services::Order,
@@ -770,8 +770,7 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
                     None
                 }
                 Cargo => {
-                    let mut st = Stack::new(Item::Quest, d.target.into());
-                    q.collect(Item::Quest, b.pickup(&mut st, false));
+                    q.collect(Item::Quest, d.target.into());
                     None
                 }
                 Pine => Some((Region::Pine, Kind::Beast)),
@@ -1537,4 +1536,37 @@ fn retired_gear_is_removed_from_online_bags_and_pending_drops_only() {
     assert!(!saved.contains("RareGear") && !saved.contains("blocked_items"));
     raw["profile"]["bag"]["slots"][0]["item"] = json!("UnknownItem");
     assert!(Record::decode(&raw.to_string()).is_err());
+}
+
+#[test]
+fn online_load_reconciles_legacy_cargo_and_removes_unneeded_drops() {
+    use crate::inventory::{Item, Stack};
+    let mut r = party();
+    let mut saved = Record::decode(&next_all(&mut r)[0].saved.profile).unwrap();
+    let loot = vec![Stack::new(Item::Quest, 1), Stack::new(Item::Sand, 3)];
+    let mut log = Journal::default();
+    log.scatter(Scene::Town, Vec3::ZERO, loot.clone());
+    saved.drops = log.drops;
+    saved.profile.bag.slots = loot.clone();
+    saved.profile.progress.level = 5;
+    saved.profile.quests.refresh(5);
+    saved.profile.quests.collect(Item::Quest, 1);
+    let partial = Record::decode(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert_eq!(partial.profile.bag.slots, [loot[1]]);
+    assert_eq!(partial.profile.quests.cargo_remaining(), 2);
+    assert_eq!(partial.drops.len(), 2);
+    saved.profile.bag.slots[0].count = 8;
+    let ready = Record::decode(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert_eq!(
+        ready.profile.quests.ready(crate::quests::Npc::Boatman),
+        Some(crate::quests::Quest::Cargo)
+    );
+    assert_eq!(ready.drops.len(), 1);
+    let mut raw = serde_json::to_value(&saved).unwrap();
+    raw["profile"]["quests"] = serde_json::json!({"claimed":["Cargo"]});
+    let cleared = Record::decode(&raw.to_string()).unwrap();
+    assert_eq!(cleared.profile.bag.slots, [loot[1]]);
+    assert_eq!(cleared.profile.quests.cargo_remaining(), 0);
+    assert_eq!(cleared.drops.len(), 1);
+    assert_eq!(cleared.drops[0].stack, loot[1]);
 }

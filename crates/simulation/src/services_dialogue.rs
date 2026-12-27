@@ -1,4 +1,19 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sale {
+    Junk,
+    Supplies,
+}
+
+impl Sale {
+    fn items(self) -> Vec<Item> {
+        match self {
+            Self::Junk => Item::JUNK.to_vec(),
+            Self::Supplies => Item::MEDICINES.into_iter().chain([Item::Sand]).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Claim(Quest),
     Bind,
@@ -8,7 +23,7 @@ enum Action {
     Enhance,
     Preview,
     Buy(Product),
-    Sell,
+    Sell(Sale),
     Mark(Region),
     Ferry,
     Rescue,
@@ -103,7 +118,7 @@ impl Dialogue {
             Npc::Ink | Npc::Boatman if !home => {}
             Npc::Ink => options.push(Mark(Pine)),
             Npc::Herbalist => {}
-            Npc::Trader => options.push(Sell),
+            Npc::Trader => options.push(Sell(Sale::Junk)),
             Npc::Boatman => options.push(Ferry),
             Npc::Driver => options.push(if p.quests.rescued() {
                 SouthGate
@@ -118,6 +133,9 @@ impl Dialogue {
                 .filter(|product| *product != Product::PineSeal || p.quests.pine_unlocked())
                 .map(Buy),
         );
+        if self.npc == Npc::Trader {
+            options.push(Sell(Sale::Supplies));
+        }
         options.push(Talk);
         options
     }
@@ -131,7 +149,7 @@ impl Dialogue {
             Some(Action::Buy(product)) if !product.cosmetic() => {
                 self.quantity = (index % 3 + 2) % 3
             }
-            Some(Action::Sell) => self.row = index % Item::JUNK.len(),
+            Some(Action::Sell(sale)) => self.row = index % sale.items().len(),
             _ => {}
         }
     }
@@ -186,10 +204,15 @@ impl Dialogue {
             self.detail = Some(action);
             self.quantity = 0;
             self.row = 0;
-            self.selling = Item::JUNK
-                .into_iter()
-                .filter(|i| !staged.bag.locked.contains(i) && staged.bag.count(*i) > 0)
-                .collect();
+            // 仅在清理杂物时预选。药品和淬锋砂必须由玩家逐种勾选。
+            self.selling.clear();
+            if action == Sell(Sale::Junk) {
+                self.selling.extend(
+                    Item::JUNK
+                        .into_iter()
+                        .filter(|i| !staged.bag.locked.contains(i) && staged.bag.count(*i) > 0),
+                );
+            }
             self.quote = self.terms(action, staged);
             return Ok(Effect::None);
         };
@@ -209,9 +232,10 @@ impl Dialogue {
                 Buy(product) if !product.cosmetic() => {
                     self.quantity = wrap(self.quantity, horizontal, 3)
                 }
-                Sell => {
-                    self.row = wrap(self.row, vertical, Item::JUNK.len());
-                    let item = Item::JUNK[self.row];
+                Sell(sale) => {
+                    let items = sale.items();
+                    self.row = wrap(self.row, vertical, items.len());
+                    let item = items[self.row];
                     if horizontal != 0
                         && !staged.bag.locked.contains(&item)
                         && staged.bag.count(item) > 0
@@ -244,7 +268,7 @@ impl Dialogue {
             Respec => Order::Respec,
             Enhance => Order::Enhance,
             Buy(product) => Order::Buy(product, self.order_size(staged, product)),
-            Sell => Order::Sell(self.selling.clone()),
+            Sell(_) => Order::Sell(self.selling.clone()),
             Ferry => Order::Ferry,
             Rescue => Order::Rescue,
             CoachRide(ride) => Order::CoachRide(ride.to),

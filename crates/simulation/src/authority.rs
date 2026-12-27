@@ -71,7 +71,15 @@ impl Record {
         if let Some(drops) = record.get_mut("drops").and_then(|v| v.as_array_mut()) {
             drops.retain(|drop| drop["stack"]["item"] != "RareGear");
         }
-        serde_json::from_value(record)
+        let mut record: Self = serde_json::from_value(record)?;
+        let profile = &mut record.profile;
+        profile.quests.migrate_cargo(&mut profile.bag);
+        if !profile.quests.needs_cargo() {
+            record
+                .drops
+                .retain(|d| d.stack.item != crate::inventory::Item::Quest);
+        }
+        Ok(record)
     }
 }
 

@@ -116,8 +116,12 @@ impl Journal {
                 continue;
             }
             let coin = d.stack.item == Item::Gold;
-            let quest_room = d.stack.item != Item::Quest || quests.cargo_remaining() > 0;
-            let can_fit = quest_room && bag.can_accept(d.stack.item);
+            let quest_item = d.stack.item.category() == crate::inventory::Category::Quest;
+            let can_fit = if quest_item {
+                quests.needs_cargo()
+            } else {
+                bag.can_accept(d.stack.item)
+            };
             if manual && can_fit {
                 d.pulled = true;
             }
@@ -136,13 +140,15 @@ impl Journal {
             if !bypass && !bag.filter.allows(d.stack.item) {
                 continue;
             }
-            // Several foxes can drop tags in one swing. Credit each successful
-            // pickup before checking the next, including stacks from older kills.
-            let mut offered = d.stack;
-            if offered.item == Item::Quest {
-                offered.count = offered.count.min(quests.cargo_remaining());
-            }
-            let count = bag.pickup(&mut offered, bypass);
+            // 多只赤尾狐同时掉落时，逐份核对剩余目标，满包不影响任务进度。
+            let count = if quest_item {
+                quests.collect(d.stack.item, d.stack.count)
+            } else {
+                let mut offered = d.stack;
+                let accepted = bag.pickup(&mut offered, bypass);
+                pickup.overflow |= offered.count > 0;
+                accepted
+            };
             if count > 0 {
                 match d.stack.item {
                     Item::Gold => pickup.gold += u64::from(count),
@@ -150,7 +156,6 @@ impl Journal {
                     _ => {}
                 }
                 d.stack.count -= count;
-                quests.collect(d.stack.item, count);
                 received[next] = Some(Stack::new(d.stack.item, count));
                 next = (next + 1) % received.len();
                 if d.stack.item.quality() == crate::inventory::Quality::Rare {
@@ -160,7 +165,6 @@ impl Journal {
             if d.stack.count > 0 {
                 d.pulled = false;
             }
-            pickup.overflow |= offered.count > 0;
         }
         let needs_cargo = quests.needs_cargo();
         self.drops.retain(|d| {

@@ -164,3 +164,43 @@ fn failed_write_preserves_the_previous_save_and_allows_retry() {
         assert_eq!(store.load(id).unwrap().unwrap().data, update);
     });
 }
+
+#[test]
+fn offline_cargo_migration_preserves_progress_without_double_counting_or_reopening() {
+    use crate::{
+        inventory::{Item, Stack},
+        quests::{Quest, Stage},
+    };
+    with_store("cargo-cleanup", |store| {
+        let p = profile(1, "知秋");
+        store.commit(p.id, 0, &p).unwrap();
+        let file = store.path(p.id);
+        let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        raw["data"]["bag"]["locked"] = json!(["Quest", "Sand"]);
+        raw["data"]["progress"]["level"] = json!(5);
+        for (quests, held, stage) in [
+            (json!({"active":{"Cargo":1}}), 1, Stage::Active(1)),
+            (json!({"active":{"Cargo":1}}), 2, Stage::Active(2)),
+            (json!({"active":{"Cargo":2}}), 1, Stage::Active(2)),
+            (json!({"active":{"Cargo":3}}), 4, Stage::Deliver),
+            (json!({"claimed":["Cargo"]}), 4, Stage::Done),
+        ] {
+            raw["data"]["bag"]["slots"] = json!([
+                {"item":"Quest","count":held},{"item":"Sand","count":1}
+            ]);
+            raw["data"]["quests"] = quests;
+            let bytes = serde_json::to_vec(&raw).unwrap();
+            fs::write(&file, &bytes).unwrap();
+            let mut session = crate::save::Session::open(store.folder.clone());
+            assert_eq!(session.error, None);
+            let data = session.snapshot();
+            assert_eq!(data.quests.stage(Quest::Cargo, 5), stage);
+            assert_eq!(data.bag.slots, [Stack::new(Item::Sand, 1)]);
+            assert!(!data.bag.locked.contains(&Item::Quest));
+            assert!(data.bag.locked.contains(&Item::Sand));
+            assert_eq!(fs::read(&file).unwrap(), bytes);
+            session.write(data.clone()).unwrap();
+            assert_eq!(store.load(p.id).unwrap().unwrap().data, data);
+        }
+    });
+}

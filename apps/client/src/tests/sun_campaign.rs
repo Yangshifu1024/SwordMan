@@ -272,7 +272,7 @@ impl Account {
 
     fn supplies(&mut self, app: &mut App, s: &mut Session) {
         assert_eq!(visit(app).scene, Scene::Chixia);
-        let sale = bag(app).junk_value(&Item::JUNK);
+        let sale = bag(app).sale_value(&Item::JUNK);
         if sale > 0 {
             order(app, s, Some(Npc::Trader), Order::Sell(Item::JUNK.to_vec()));
             self.sale += sale;

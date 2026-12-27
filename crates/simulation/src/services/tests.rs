@@ -425,3 +425,74 @@ fn numpad_enter_confirms_shop_purchases() {
     ));
     assert!(p.bag.gold < 200);
 }
+
+#[test]
+fn supplies_are_opt_in_and_requoted_before_a_bulk_sale_in_every_city() {
+    for city in crate::scene::City::ALL {
+        let mut p = Profile {
+            city,
+            ..Profile::default()
+        };
+        p.bag
+            .grant(
+                0,
+                &[
+                    Stack::new(Item::Fang, 1),
+                    Stack::new(Item::Jinchuang, 2),
+                    Stack::new(Item::SmallPill, 3),
+                    Stack::new(Item::Sand, 4),
+                ],
+            )
+            .unwrap();
+        p.bag.locked.insert(Item::SmallPill);
+        let mut d = Dialogue::new(Npc::Trader);
+        key(&mut d, &mut p, Enter);
+        save(&mut d, &mut p);
+        assert_eq!(p.bag.gold, 2);
+        let index = d
+            .menu(&p)
+            .iter()
+            .position(|a| *a == Action::Sell(Sale::Supplies))
+            .unwrap();
+        d.select(index);
+        key(&mut d, &mut p, Enter);
+        let before = p.clone();
+        assert!(press(&mut d, &mut p, Enter).is_err());
+        assert_eq!(p, before);
+        assert!(d.body(&p).contains("共得 0 金"));
+        key(&mut d, &mut p, ArrowUp);
+        key(&mut d, &mut p, ArrowRight);
+        assert!(d.body(&p).contains("共得 40 金"));
+        for i in [1, 2] {
+            d.select(i);
+            key(&mut d, &mut p, ArrowRight);
+        }
+        assert!(d.body(&p).contains("共得 48 金"));
+        p.bag.grant(0, &[Stack::new(Item::Sand, 1)]).unwrap();
+        assert!(press(&mut d, &mut p, Enter).unwrap_err().contains("报价"));
+        assert_eq!(p.bag.gold, 2);
+        assert!(d.body(&p).contains("预计余额 60 金"));
+        save(&mut d, &mut p);
+        assert_eq!(p.bag.gold, 60);
+        assert_eq!(p.bag.slots, [Stack::new(Item::SmallPill, 3)]);
+    }
+}
+
+#[test]
+fn cargo_offer_uses_quest_progress_and_only_clears_it_when_confirmed() {
+    let mut p = Profile::default();
+    p.progress.level = 5;
+    p.quests.refresh(5);
+    p.quests.collect(Item::Quest, 3);
+    assert!(p.bag.slots.is_empty());
+    let mut d = Dialogue::new(Npc::Boatman);
+    key(&mut d, &mut p, Enter);
+    assert!(d.body(&p).contains("商队货签 × 3"));
+    key(&mut d, &mut p, Escape);
+    assert_eq!(p.quests.ready(Npc::Boatman), Some(Quest::Cargo));
+    key(&mut d, &mut p, Enter);
+    save(&mut d, &mut p);
+    assert_eq!(p.bag.count(Item::Quest), 0);
+    assert_eq!(p.bag.gold, 60);
+    assert_eq!(p.bag.count(Item::Jinchuang), 3);
+}

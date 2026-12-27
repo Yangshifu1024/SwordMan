@@ -40,7 +40,6 @@ fn a_second_claim_can_be_chosen_without_forcing_the_first() {
         p.quests.kill(Region::Reed, Kind::Hook);
     }
     p.quests.collect(Item::Quest, 3);
-    p.bag.grant(0, &[Stack::new(Item::Quest, 3)]).unwrap();
     let mut boat = Dialogue::new(Npc::Boatman);
     assert_eq!(
         &boat.menu(&p)[..2],
@@ -52,7 +51,7 @@ fn a_second_claim_can_be_chosen_without_forcing_the_first() {
     assert!(matches!(submit(&mut boat, &mut p), Ok(Effect::Save(_))));
     assert!(p.quests.ferry_open() && !p.quests.caravan_open());
     assert_eq!(p.quests.ready(Npc::Boatman), Some(Quest::Cargo));
-    assert_eq!(p.bag.count(Item::Quest), 3);
+    assert_eq!(p.bag.count(Item::Quest), 0);
 }
 
 #[test]

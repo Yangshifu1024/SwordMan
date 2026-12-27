@@ -562,6 +562,7 @@ impl Quests {
     pub fn rescued(&self) -> bool {
         self.rescued
     }
+
     pub fn needs_cargo(&self) -> bool {
         self.cargo_remaining() > 0
     }
@@ -669,11 +670,14 @@ impl Quests {
         }
     }
 
-    /// This amount comes from Bag::pickup, never the original drop size.
-    pub fn collect(&mut self, item: Item, amount: u32) {
-        if item == Item::Quest {
-            self.add(Quest::Cargo, amount);
+    /// 任务物品直接计入委托进度，只返回本次实际收下的数量。
+    pub fn collect(&mut self, item: Item, amount: u32) -> u32 {
+        if item != Item::Quest {
+            return 0;
         }
+        let accepted = amount.min(self.cargo_remaining());
+        self.add(Quest::Cargo, accepted);
+        accepted
     }
 
     pub fn rescue(&mut self) -> Result<(), String> {
@@ -723,12 +727,8 @@ impl Quests {
         if !self.complete(q) || npc != d.npc || progress.level < d.level {
             return Err("请先完成任务并找到交付人".into());
         }
-        let mut next = bag.clone();
-        if q == Quest::Cargo {
-            next.spend(0, &[Stack::new(Item::Quest, d.target.into())])?;
-        }
-        next.grant(d.gold, &[d.goods])?;
-        *bag = next;
+        // 收集数量已由 complete 校验。奖励入包成功后才移除进度。
+        bag.grant(d.gold, &[d.goods])?;
         progress.gain(d.xp);
         self.active.remove(&q);
         self.inspected.remove(&q);

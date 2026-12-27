@@ -60,7 +60,14 @@ impl Item {
             Self::Fang => Some(2),
             Self::Arrow => Some(3),
             Self::Buckle => Some(5),
-            _ => None,
+            Self::Sand => Some(10),
+            Self::Cake => Some(Product::Cake.price() / 2),
+            Self::Jinchuang => Some(Product::Jinchuang.price() / 2),
+            Self::SmallPill => Some(Product::SmallPill.price() / 2),
+            Self::LargePill => Some(Product::LargePill.price() / 2),
+            Self::JadePill => Some(Product::JadePill.price() / 2),
+            Self::RevivePill => Some(Product::RevivePill.price() / 2),
+            Self::Gold | Self::Quest => None,
         }
     }
 }
@@ -148,7 +155,7 @@ impl Bag {
         item.sell_price()
     }
 
-    pub fn junk_value(&self, selected: &[Item]) -> u64 {
+    pub fn sale_value(&self, selected: &[Item]) -> u64 {
         self.slots
             .iter()
             .filter_map(|s| Some(self.sale_price(s.item, selected)? * u64::from(s.count)))
@@ -156,9 +163,9 @@ impl Bag {
     }
 
     pub fn sell(&mut self, selected: &[Item]) -> Result<u64, String> {
-        let proceeds = self.junk_value(selected);
+        let proceeds = self.sale_value(selected);
         if proceeds == 0 {
-            return Err("没有可出售的杂物".into());
+            return Err("请先选择未锁定的物品".into());
         }
         self.gold = self.gold.checked_add(proceeds).ok_or("金币已达上限")?;
         let locked = &self.locked;

@@ -79,12 +79,13 @@ impl Store for FileStore {
         }
         let missing_inn = file.data.get("inn").is_none();
         crate::inventory::migrate_bag(&mut file.data);
-        let data: Profile = serde_json::from_value(file.data)
+        let mut data: Profile = serde_json::from_value(file.data)
             .map_err(|_| "无法读取角色资料，请检查存档或更新游戏")?;
         if data.id != id || data.school != data.progress.school || !data.school.accepts(data.weapon)
         {
             return Err("角色身份与存档不符".into());
         }
+        data.quests.migrate_cargo(&mut data.bag);
         Ok(Some(Record {
             missing_inn,
             revision: file.revision,

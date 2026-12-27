@@ -294,7 +294,7 @@ fn chapter(mut app: App, mixed: bool, city: City) -> (Profile, u32) {
                         .relocate(Hero::in_city(city.scene(), vec2(-14., -4.)));
                     act(Travel::Interact)
                 } else {
-                    if bag(&app).junk_value(&Item::JUNK) > 0 {
+                    if bag(&app).sale_value(&Item::JUNK) > 0 {
                         order(
                             &mut app,
                             &mut s,

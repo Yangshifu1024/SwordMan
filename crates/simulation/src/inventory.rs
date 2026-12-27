@@ -92,8 +92,8 @@ impl Item {
 
     pub fn limit(self) -> u32 {
         match self.category() {
-            Category::Currency => 0,
-            Category::Consumable | Category::Quest => 99,
+            Category::Currency | Category::Quest => 0,
+            Category::Consumable => 99,
             Category::Material => 999,
         }
     }
@@ -224,6 +224,9 @@ impl Bag {
         if item == Item::Gold {
             return self.gold < u64::MAX;
         }
+        if item.category() == Category::Quest {
+            return false;
+        }
         self.slots.len() < CAPACITY
             || self
                 .slots
@@ -233,7 +236,10 @@ impl Bag {
 
     /// Returns the amount collected. The same world drop keeps its remainder.
     pub fn pickup(&mut self, drop: &mut Stack, manual: bool) -> u32 {
-        if drop.count == 0 || !manual && !self.filter.allows(drop.item) {
+        if drop.count == 0
+            || drop.item.category() == Category::Quest
+            || !manual && !self.filter.allows(drop.item)
+        {
             return 0;
         }
         if drop.item == Item::Gold {
@@ -295,7 +301,7 @@ impl Bag {
         let mut next = self.clone();
         next.gold = next.gold.checked_add(gold).ok_or("金币已达上限")?;
         for mut stack in items.iter().copied() {
-            if stack.count == 0 || stack.item == Item::Gold {
+            if stack.count == 0 || stack.item.limit() == 0 {
                 return Err("物品清单无效".into());
             }
             next.pickup(&mut stack, true);
@@ -311,7 +317,7 @@ impl Bag {
         let mut next = self.clone();
         next.gold = next.gold.checked_sub(gold).ok_or("金币不足")?;
         for &stack in items {
-            if stack.count == 0 || stack.item == Item::Gold {
+            if stack.count == 0 || stack.item.limit() == 0 {
                 return Err("物品清单无效".into());
             }
             if next.count(stack.item) < stack.count {

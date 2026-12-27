@@ -56,7 +56,11 @@ fn level_gap_checks_each_recipient_and_preserves_needed_cargo_and_pity() {
             (bag.gold, bag.rng, bag.pity),
             (0, 0, crate::balance::PITY_LIMIT)
         );
-        assert_eq!(bag.count(Item::Quest), u32::from(actor == killer));
+        assert_eq!(bag.count(Item::Quest), 0);
+        assert_eq!(
+            e.get::<Quests>().unwrap().cargo_remaining(),
+            3 - u32::from(actor == killer)
+        );
         let log = e.get::<Journal>().unwrap();
         assert!(log.drops.is_empty());
         assert!(
@@ -70,6 +74,7 @@ fn level_gap_checks_each_recipient_and_preserves_needed_cargo_and_pity() {
     assert_eq!(world.get::<Progress>(eligible).unwrap().xp, 10);
     assert_eq!((bag.gold, bag.count(Item::Sand), bag.pity), (2, 1, 0));
     assert_eq!(bag.count(Item::Quest), 0);
+    assert_eq!(world.get::<Quests>(eligible).unwrap().cargo_remaining(), 3);
 }
 
 #[test]
@@ -189,18 +194,21 @@ fn simultaneous_fox_drops_stop_at_the_remaining_cargo_even_after_full_bag_and_fi
             ..default()
         };
         let mut log = Journal::default();
-        log.scatter(scene, Vec3::ZERO, vec![Stack::new(Item::Quest, 2)]);
-        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, false);
-        assert_eq!(quests.cargo_remaining(), 3);
-        assert_eq!(log.drops[0].stack.count, 2);
-        bag.slots.pop();
+        let slots = bag.slots.clone();
+        log.scatter(scene, Vec3::X * 14., vec![Stack::new(Item::Quest, 2)]);
         bag.filter
             .blocked_categories
             .insert(crate::inventory::Category::Quest);
         log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, false);
         assert_eq!(bag.count(Item::Quest), 0);
         assert_eq!(quests.cargo_remaining(), 3);
-        log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, true);
+        assert!(log.drops[0].position.x > 13.);
+        for tick in 0..45 {
+            assert!(
+                !log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, tick == 0)
+                    .overflow
+            );
+        }
         assert_eq!(quests.cargo_remaining(), 1);
         if !manual {
             bag.filter.blocked_categories.clear();
@@ -221,7 +229,9 @@ fn simultaneous_fox_drops_stop_at_the_remaining_cargo_even_after_full_bag_and_fi
             !log.pickup(&mut bag, &mut quests, scene, Vec3::ZERO, manual)
                 .overflow
         );
-        assert_eq!(bag.count(Item::Quest), 3);
+        assert_eq!(bag.slots, slots);
+        assert_eq!(bag.count(Item::Quest), 0);
+        assert!(!log.lines.iter().any(|s| s.contains("行囊已满")));
         assert_eq!(quests.ready(Npc::Boatman), Some(Quest::Cargo));
         assert_eq!(log.drops.len(), 1);
         assert_eq!(log.drops[0].stack, Stack::new(Item::Sand, 1));

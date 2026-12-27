@@ -70,7 +70,6 @@ fn space_counts_stacks_not_quantities_and_clears_after_freeing_space() {
 fn detail_explains_overheal_lock_and_combined_filters_without_consuming() {
     let p = Progress::default();
     let stats = p.stats();
-    let q = Quests::default();
     let mut bag = Bag::default();
     bag.grant(
         0,
@@ -78,8 +77,8 @@ fn detail_explains_overheal_lock_and_combined_filters_without_consuming() {
     )
     .unwrap();
     bag.locked.insert(Item::Fang);
-    assert!(description(Item::Fang, &bag, &p, &q, 80, &stats).contains("已锁定"));
-    let heal = description(Item::Jinchuang, &bag, &p, &q, stats.max_life - 7, &stats);
+    assert!(description(Item::Fang, &bag, &p, 80, &stats).contains("已锁定"));
+    let heal = description(Item::Jinchuang, &bag, &p, stats.max_life - 7, &stats);
     assert!(heal.contains("当前可回 7"));
     assert!(heal.contains("溢出 43"));
     assert!(filter_hint(&bag).contains("4 / 4"));

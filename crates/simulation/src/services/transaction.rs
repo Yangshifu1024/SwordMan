@@ -119,7 +119,7 @@ impl Order {
             }
             Sell(ref selected) => {
                 let received = p.bag.sell(selected)?;
-                format!("出售杂物得 {received} 金")
+                format!("出售物品获得 {received} 金")
             }
             Claim(q) => {
                 p.quests

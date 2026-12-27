@@ -118,7 +118,7 @@ impl Shortcuts {
         for (key, binding) in [(self.close, 13), (self.dose, 8)] {
             if matches!(
                 key,
-                Digit1 | Digit2 | Digit3 | Digit4 | ArrowUp | ArrowDown | ArrowLeft | ArrowRight
+                Digit1 | Digit2 | Digit3 | ArrowUp | ArrowDown | ArrowLeft | ArrowRight
             ) {
                 hint.push_str(&format!(
                     "     {} 代替 {}",
@@ -170,10 +170,7 @@ impl Selection {
     ) -> Option<Action> {
         use KeyCode::*;
         let pressed = |key| keys.just_pressed(shortcuts.local(key, "").0);
-        if let Some(i) = [Digit1, Digit2, Digit3, Digit4]
-            .iter()
-            .position(|&k| pressed(k))
-        {
+        if let Some(i) = [Digit1, Digit2, Digit3].iter().position(|&k| pressed(k)) {
             return Some(Action::Category(i));
         }
         let dx = pressed(ArrowRight) as i32 - pressed(ArrowLeft) as i32;

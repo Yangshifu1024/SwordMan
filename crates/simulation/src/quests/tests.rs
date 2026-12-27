@@ -94,8 +94,9 @@ fn wolves_only_count_in_chama_and_full_bag_keeps_reward_available() {
 }
 
 #[test]
-fn cargo_counts_collected_items_and_can_reuse_the_slot_freed_on_delivery() {
+fn cargo_progress_never_needs_a_slot_and_survives_a_failed_reward() {
     let mut q = Quests::default();
+    assert_eq!(q.collect(Item::Quest, 3), 0);
     q.refresh(5);
     let mut p = Progress {
         level: 5,
@@ -105,28 +106,30 @@ fn cargo_counts_collected_items_and_can_reuse_the_slot_freed_on_delivery() {
         slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
         ..Bag::default()
     };
-    let mut cargo = Stack::new(Item::Quest, 3);
-    q.collect(Item::Quest, bag.pickup(&mut cargo, false));
-    q.collect(Item::Fang, 3);
-    assert!(q.needs_cargo());
-    assert_eq!(q.active[&Quest::Cargo], 0);
-    bag.slots.pop();
-    q.collect(Item::Quest, bag.pickup(&mut cargo, true));
-    assert!(!q.needs_cargo());
-    assert_eq!(q.ready(Npc::Boatman), Some(Quest::Cargo));
-    bag.grant(0, &[Stack::new(Item::Quest, 1)]).unwrap();
-    let before = (q.clone(), p.clone(), bag.clone());
+    assert_eq!(q.collect(Item::Fang, 3), 0);
+    assert_eq!(q.collect(Item::Quest, 2), 2);
+    assert_eq!(q.ready(Npc::Boatman), None);
     assert!(
         q.deliver(Quest::Cargo, Npc::Boatman, &mut p, &mut bag)
             .is_err()
     );
+    assert_eq!(q.collect(Item::Quest, 4), 1);
+    assert_eq!(q.ready(Npc::Boatman), Some(Quest::Cargo));
+    let before = (q.clone(), p.clone(), bag.clone());
+    assert_eq!(
+        q.deliver(Quest::Cargo, Npc::Boatman, &mut p, &mut bag)
+            .unwrap_err(),
+        "行囊已满"
+    );
     assert_eq!((q.clone(), p.clone(), bag.clone()), before);
-    bag.spend(0, &[Stack::new(Item::Quest, 1)]).unwrap();
+    bag.slots.pop();
     q.deliver(Quest::Cargo, Npc::Boatman, &mut p, &mut bag)
         .unwrap();
     assert_eq!((bag.count(Item::Quest), bag.count(Item::Jinchuang)), (0, 3));
     assert_eq!(bag.slots.len(), CAPACITY);
     assert_eq!(q.ready(Npc::Boatman), None);
+    assert_eq!(q.collect(Item::Quest, 1), 0);
+    assert_eq!(q.stage(Quest::Cargo, p.level), Stage::Done);
 }
 
 #[test]
@@ -255,12 +258,11 @@ fn full_chapter_survives_disk_reloads_in_either_clue_order() {
         for _ in 0..3 {
             p.quests.kill(Region::Chama, Kind::Fox);
             p.progress.gain(10);
-            let mut sign = Stack::new(Item::Quest, 1);
-            p.quests
-                .collect(Item::Quest, p.bag.pickup(&mut sign, false));
+            assert_eq!(p.quests.collect(Item::Quest, 1), 1);
         }
         reload(&mut p);
-        assert_eq!(p.bag.count(Item::Quest), 3);
+        assert_eq!(p.bag.count(Item::Quest), 0);
+        assert_eq!(p.quests.ready(Npc::Boatman), Some(Quest::Cargo));
         turn_in(&mut p, Quest::Cargo, Npc::Boatman);
         assert_eq!(p.bag.count(Item::Quest), 0);
         assert_eq!((p.progress.level, p.progress.xp), (6, 175));

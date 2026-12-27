@@ -3,7 +3,6 @@ use crate::{
     inventory::{CAPACITY, MEDICINE_TICKS},
     movement::Hero,
     progression::{Progress, Stats},
-    quests::{Quest, Quests, Stage},
 };
 use bevy::{ecs::system::SystemParam, ui::FocusPolicy};
 
@@ -277,11 +276,11 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
             .with_child(label(f, "Esc  合卷", 16., PAPER));
             ui.spawn((at([0., 62., 1020., 1.]), BackgroundColor(EDGE)));
             ui.spawn((at([495., 79., 1., 488.]), BackgroundColor(EDGE)));
-            for (i, title) in ["全部", "消耗品", "材料", "任务物品"].iter().enumerate() {
+            for (i, title) in ["全部", "消耗品", "材料"].iter().enumerate() {
                 button(
                     ui,
                     f,
-                    [26. + 113. * i as f32, 77., 108., 34.],
+                    [26. + 151. * i as f32, 77., 146., 34.],
                     Action::Category(i),
                     title,
                 );
@@ -424,7 +423,7 @@ fn filters(ui: &mut ChildSpawnerCommands, f: &Handle<Font>) {
         caption(info, f, [15., 8., 454., 32.], Caption::Focus, 17., JADE);
         info.spawn(at([15., 41., 454., 26.])).with_child(label(
             f,
-            "新物品自动沿用相应类别和品质的设置。",
+            "新物品沿用筛选规则，任务物品只记进度，不占行囊。",
             15.,
             PAPER,
         ));
@@ -437,16 +436,10 @@ pub(super) fn install(app: &mut App) {
     app.add_systems(Update, draw);
 }
 
-fn description(
-    item: Item,
-    bag: &Bag,
-    progress: &Progress,
-    quests: &Quests,
-    life: i32,
-    stats: &Stats,
-) -> String {
+fn description(item: Item, bag: &Bag, progress: &Progress, life: i32, stats: &Stats) -> String {
     let owned = bag.count(item);
-    if let Some(price) = item.sell_price() {
+    if Item::JUNK.contains(&item) {
+        let price = item.sell_price().unwrap();
         let state = if bag.locked.contains(&item) {
             "已锁定，出售时跳过"
         } else {
@@ -468,26 +461,9 @@ fn description(
                 };
                 format!("鸣铁铺  +{target}    {fee} 金    需 {cost} 份    {status}")
             }
-            None => "武器已达 +100，淬锋砂仍可收进行囊。".into(),
+            None => "武器已达 +100，多余的淬锋砂可卖给行商。".into(),
         },
-        Item::Quest => {
-            let q = Quest::Cargo;
-            let details = q.details();
-            match quests.stage(q, progress.level) {
-                Stage::Done => format!("{}已交付，余下的货签留作纪念。", details.name),
-                Stage::Deliver => format!(
-                    "{}  ·  前往{}交给{}",
-                    details.name,
-                    details.npc.site(),
-                    details.npc.name()
-                ),
-                Stage::Active(n) => format!(
-                    "{}  ·  云脚茶田    已收集 {n} / {} 张",
-                    details.name, details.target
-                ),
-                _ => format!("{}的交付凭证，需达到 Lv.{}。", details.name, details.level),
-            }
-        }
+        Item::Quest => "任务物品记入任务进度，不占行囊。".into(),
         _ => {
             let full = item.recovery(stats.max_life, stats.healing);
             let gain = if life <= 0 {
@@ -571,7 +547,7 @@ fn draw(
     settings: Res<crate::settings::Settings>,
     panels: Res<Panels>,
     state: Res<Selection>,
-    local: Single<(&Bag, &Progress, &Hero, &Quests), With<LocalPlayer>>,
+    local: Single<(&Bag, &Progress, &Hero), With<LocalPlayer>>,
     window: Single<&Window>,
     art: Res<icons::Icons>,
     mut ui: BagWidgets,
@@ -594,7 +570,7 @@ fn draw(
             node.display = display;
         }
     }
-    let (bag, progress, hero, quests) = *local;
+    let (bag, progress, hero) = *local;
     let life = hero.combat.life;
     let shortcuts = Shortcuts::new(&settings);
     let hotkey = |key, label| shortcuts.local(key, label).1;
@@ -689,7 +665,15 @@ fn draw(
             Caption::Balance => format!("{}  金", bag.gold),
             Caption::Sort => format!("{}   一键整理", hotkey(KeyZ, "Z")),
             Caption::Reset => format!("{}   全部开启", hotkey(KeyR, "R")),
-            Caption::Title => item.map_or("空格位", Item::name).to_owned(),
+            Caption::Title => item.map_or_else(
+                || "空格位".into(),
+                |i| match i.sell_price() {
+                    Some(price) if !Item::JUNK.contains(&i) => {
+                        format!("{}    行商 {price} 金/件", i.name())
+                    }
+                    _ => i.name().to_owned(),
+                },
+            ),
             Caption::Type => item.map_or_else(
                 || "各分类共用格位".to_owned(),
                 |i| {
@@ -722,7 +706,7 @@ fn draw(
             ),
             Caption::Note => item.map_or_else(
                 || "选择左侧物品查看详情，或切换到自动拾取。".to_owned(),
-                |i| description(i, bag, progress, quests, life, &stats),
+                |i| description(i, bag, progress, life, &stats),
             ),
             Caption::Lock => {
                 tint = if item.is_none() { MUTED } else { PAPER };
@@ -799,7 +783,7 @@ fn draw(
                     format!("方向键 选择规则     {check} 开关     {tab} 返回物品与用药{note}")
                 } else {
                     format!(
-                        "1–4 分类     方向键 选格     {tab} 自动拾取     点选药品设为快捷药{note}"
+                        "1–3 分类     方向键 选格     {tab} 自动拾取     点选药品设为快捷药{note}"
                     )
                 }
             }
