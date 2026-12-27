@@ -45,6 +45,7 @@ fn test_panel() -> (Panel, mpsc::Receiver<Command>, mpsc::Sender<Event>) {
             roles: vec![],
             selected: 0,
             class_index: 0,
+            delete_confirm: false,
             notice: String::new(),
         },
         rx,
@@ -482,5 +483,37 @@ fn online_and_hosted_characters_allow_entry_but_not_removal() {
         assert_eq!(p.step, Step::Pick);
         p.role_click(RoleControl::Submit, 0);
         assert!(matches!(rx.try_recv(), Ok(Command::Select(id, None)) if id=="42"));
+    }
+}
+
+#[test]
+fn delete_confirmation_supports_tab_and_enter_with_safe_default() {
+    use RoleControl::*;
+    let (mut p, rx, _events) = test_panel();
+    p.apply_event(Event::Roster(vec![json!({
+        "slot":1,"name":"青岚","id":"99","school":"Swordsman","level":12,
+        "online":false,"hosted":false,"revision":"7"
+    })]));
+    p.role_click(Delete, 0);
+    assert_eq!(p.step, Step::Delete);
+    assert!(!p.delete_confirm);
+
+    // Default Enter safely cancels deletion.
+    p.input_with_mods(KeyCode::Enter, "", false, false);
+    assert_eq!(p.step, Step::Pick);
+    assert!(rx.try_recv().is_err());
+
+    // Tab switches focus to ConfirmDelete, then Enter / NumpadEnter sends Delete.
+    for enter in [KeyCode::Enter, KeyCode::NumpadEnter] {
+        p.role_click(Delete, 0);
+        p.input_with_mods(KeyCode::Tab, "", false, false);
+        assert!(p.delete_confirm);
+        p.input_with_mods(enter, "", false, false);
+        assert!(
+            matches!(rx.try_recv(), Ok(Command::Delete { id, revision }) if id == "99" && revision == "7")
+        );
+        assert!(!p.delete_confirm);
+        assert_eq!(p.step, Step::Waiting);
+        p.step = Step::Pick;
     }
 }

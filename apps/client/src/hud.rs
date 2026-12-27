@@ -300,7 +300,11 @@ pub(crate) fn body_font() -> Option<Vec<u8>> {
 pub(crate) fn serif_font() -> Option<Vec<u8>> {
     [
         "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "C:/Windows/Fonts/STZHONGS.TTF",
+        "C:/Windows/Fonts/msyhbd.ttc",
         "C:/Windows/Fonts/simsun.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSerifCJK-Bold.ttc",
         "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
         "/usr/share/fonts/google-noto-serif-cjk-vf-fonts/NotoSerifCJK-VF.ttc",
         "/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc",
@@ -310,7 +314,7 @@ pub(crate) fn serif_font() -> Option<Vec<u8>> {
     .or_else(|| {
         #[cfg(target_os = "linux")]
         {
-            fc_match_zh("serif")
+            fc_match_zh("serif:weight=bold").or_else(|| fc_match_zh("serif"))
         }
         #[cfg(not(target_os = "linux"))]
         {

@@ -17,12 +17,13 @@ use std::path::PathBuf;
 pub(super) enum Control {
     Offline,
     Online,
-    CheckNow,
+    Start,
     UpdateAuto,
     OpenDownload,
     OpenHomepage,
     CopyLink,
     Skip,
+    CheckNow,
     Quit,
 }
 
@@ -40,7 +41,7 @@ pub(super) enum UpdatePhase {
     Available(UpdateReport),
     Downloading { report: UpdateReport, percent: i16 },
     Applying { report: UpdateReport },
-    Error(String),
+    Error,
 }
 
 impl UpdatePhase {
@@ -71,17 +72,16 @@ pub(super) struct Launcher {
 impl Launcher {
     fn new(preview: bool) -> Self {
         let state_path = (!preview).then(updater::launcher_state_path);
-        let state = state_path
+        let mut state = state_path
             .as_deref()
             .map(LauncherState::load)
             .unwrap_or_default();
-        let focus = match state.last_mode {
-            LaunchMode::Offline => Control::Offline,
-            LaunchMode::Online => Control::Online,
-        };
         let (phase, online_required, session) = if preview {
             let args: Vec<String> = std::env::args().collect();
             let has = |flag: &str| args.iter().any(|a| a == flag);
+            if has("--online") {
+                state.last_mode = LaunchMode::Online;
+            }
             if has("--update-downloading") {
                 let mut report = UpdateReport::preview_manual(false);
                 report.delivery = UpdateDelivery::Auto;
@@ -96,6 +96,10 @@ impl Launcher {
             } else if has("--update-mandatory") {
                 let report = UpdateReport::preview_manual(true);
                 (UpdatePhase::Available(report), true, None)
+            } else if has("--update-auto") {
+                let mut report = UpdateReport::preview_manual(false);
+                report.delivery = UpdateDelivery::Auto;
+                (UpdatePhase::Available(report), false, None)
             } else if has("--update-manual") {
                 let report = UpdateReport::preview_manual(false);
                 (UpdatePhase::Available(report), false, None)
@@ -106,6 +110,14 @@ impl Launcher {
             let session = UpdateSession::new();
             session.spawn_check(false);
             (UpdatePhase::Checking, false, Some(session))
+        };
+        let focus = match &phase {
+            UpdatePhase::Available(rep) => match rep.delivery {
+                UpdateDelivery::Auto | UpdateDelivery::PendingRestart => Control::UpdateAuto,
+                UpdateDelivery::Manual(_) => Control::OpenDownload,
+            },
+            UpdatePhase::Downloading { .. } | UpdatePhase::Applying { .. } => Control::Quit,
+            _ => Control::Start,
         };
         Self {
             state,
@@ -123,20 +135,17 @@ impl Launcher {
 
     pub(super) fn visible_controls(&self) -> Vec<Control> {
         use Control::*;
-        let mut items = vec![Offline, Online];
         match &self.phase {
-            UpdatePhase::Checking => {}
-            UpdatePhase::UpToDate | UpdatePhase::Error(_) => {
-                items.push(CheckNow);
+            UpdatePhase::Checking => vec![Offline, Online, Start, Quit],
+            UpdatePhase::UpToDate | UpdatePhase::Error => {
+                vec![Offline, Online, Start, CheckNow, Quit]
             }
             UpdatePhase::Available(report) => {
+                let mut items = vec![Offline, Online, Start];
                 match report.delivery {
                     UpdateDelivery::Auto | UpdateDelivery::PendingRestart => {
                         items.push(UpdateAuto);
                         items.push(OpenHomepage);
-                        if !report.online_required {
-                            items.push(Skip);
-                        }
                     }
                     UpdateDelivery::Manual(_) => {
                         items.push(OpenDownload);
@@ -144,12 +153,25 @@ impl Launcher {
                         items.push(CopyLink);
                     }
                 }
+                if !report.online_required {
+                    items.push(Skip);
+                }
                 items.push(CheckNow);
+                items.push(Quit);
+                items
             }
-            UpdatePhase::Downloading { .. } | UpdatePhase::Applying { .. } => {}
+            UpdatePhase::Downloading { .. } | UpdatePhase::Applying { .. } => vec![Quit],
         }
-        items.push(Quit);
-        items
+    }
+
+    pub(super) fn select_mode(&mut self, mode: LaunchMode) {
+        if self.state.last_mode != mode {
+            self.state.last_mode = mode;
+            self.save_state();
+            if self.notice_tone == NoticeTone::Warn {
+                self.notice.clear();
+            }
+        }
     }
 
     pub(super) fn move_focus(&mut self, delta: isize) {
@@ -173,13 +195,13 @@ impl Launcher {
                 self.online_required = online_required;
                 if let Some(rep) = report {
                     if rep.should_prompt(&self.state, manual_check) {
+                        self.focus = match rep.delivery {
+                            UpdateDelivery::Auto | UpdateDelivery::PendingRestart => {
+                                Control::UpdateAuto
+                            }
+                            UpdateDelivery::Manual(_) => Control::OpenDownload,
+                        };
                         if online_required {
-                            self.focus = match rep.delivery {
-                                UpdateDelivery::Auto | UpdateDelivery::PendingRestart => {
-                                    Control::UpdateAuto
-                                }
-                                UpdateDelivery::Manual(_) => Control::OpenDownload,
-                            };
                             self.notice = "当前客户端协议已过期，联网前请先更新至最新版本。".into();
                             self.notice_tone = NoticeTone::Warn;
                         } else if manual_check {
@@ -191,9 +213,9 @@ impl Launcher {
                         self.phase = UpdatePhase::UpToDate;
                     }
                 } else if let Some(err) = check_error {
-                    self.phase = UpdatePhase::Error(err);
+                    self.phase = UpdatePhase::Error;
                     if manual_check {
-                        self.notice = "检查更新失败，请稍后重试或访问官网下载。".into();
+                        self.notice = format!("检查更新失败（{err}），请稍后重试或访问官网下载。");
                         self.notice_tone = NoticeTone::Warn;
                     }
                 } else {
@@ -223,7 +245,7 @@ impl Launcher {
                     self.phase = UpdatePhase::Available(report);
                     self.focus = Control::OpenDownload;
                 } else {
-                    self.phase = UpdatePhase::Error(reason.clone());
+                    self.phase = UpdatePhase::Error;
                 }
                 self.notice = format!("{reason}，请点击下方按钮手动下载。");
                 self.notice_tone = NoticeTone::Warn;
@@ -291,15 +313,31 @@ impl Launcher {
     }
 
     fn activate(&mut self, control: Control) {
-        self.focus = control;
         match control {
             Control::Offline => {
-                self.launch_mode(LaunchMode::Offline);
+                if self.state.last_mode == LaunchMode::Offline {
+                    self.focus = Control::Start;
+                    self.launch_mode(LaunchMode::Offline);
+                } else {
+                    self.select_mode(LaunchMode::Offline);
+                    self.focus = Control::Start;
+                }
             }
             Control::Online => {
-                self.launch_mode(LaunchMode::Online);
+                if self.state.last_mode == LaunchMode::Online {
+                    self.focus = Control::Start;
+                    self.launch_mode(LaunchMode::Online);
+                } else {
+                    self.select_mode(LaunchMode::Online);
+                    self.focus = Control::Start;
+                }
+            }
+            Control::Start => {
+                self.focus = Control::Start;
+                self.launch_mode(self.state.last_mode);
             }
             Control::CheckNow => {
+                self.focus = control;
                 if let Some(session) = &self.session {
                     self.phase = UpdatePhase::Checking;
                     self.notice = "正在检查最新版本…".into();
@@ -311,6 +349,7 @@ impl Launcher {
                 }
             }
             Control::UpdateAuto => {
+                self.focus = control;
                 if let Some(report) = self.phase.report().cloned() {
                     if let Some(session) = &self.session {
                         self.phase = UpdatePhase::Downloading { report, percent: 0 };
@@ -326,6 +365,7 @@ impl Launcher {
                 }
             }
             Control::OpenDownload => {
+                self.focus = control;
                 let url = self
                     .phase
                     .report()
@@ -334,6 +374,7 @@ impl Launcher {
                 self.open_link(&url);
             }
             Control::OpenHomepage => {
+                self.focus = control;
                 let url = self
                     .phase
                     .report()
@@ -342,6 +383,7 @@ impl Launcher {
                 self.open_link(&url);
             }
             Control::CopyLink => {
+                self.focus = control;
                 let url = self
                     .phase
                     .report()
@@ -363,15 +405,13 @@ impl Launcher {
                     self.state.skipped_version = Some(skipped.clone());
                     self.save_state();
                     self.phase = UpdatePhase::UpToDate;
-                    self.focus = match self.state.last_mode {
-                        LaunchMode::Offline => Control::Offline,
-                        LaunchMode::Online => Control::Online,
-                    };
+                    self.focus = Control::Start;
                     self.notice = format!("已跳过 v{skipped}，后续仍可在更新区重新检查。");
                     self.notice_tone = NoticeTone::Info;
                 }
             }
             Control::Quit => {
+                self.focus = control;
                 self.exit_requested = true;
             }
         }
@@ -453,25 +493,48 @@ fn interact(
         return;
     }
     if keys.just_pressed(Digit1) || keys.just_pressed(Numpad1) {
-        launcher.activate(Control::Offline);
+        launcher.select_mode(LaunchMode::Offline);
+        launcher.launch_mode(LaunchMode::Offline);
     } else if keys.just_pressed(Digit2) || keys.just_pressed(Numpad2) {
-        launcher.activate(Control::Online);
+        launcher.select_mode(LaunchMode::Online);
+        launcher.launch_mode(LaunchMode::Online);
     } else if keys.just_pressed(Tab) {
         let back = keys.pressed(ShiftLeft) || keys.pressed(ShiftRight);
         launcher.move_focus(if back { -1 } else { 1 });
-    } else if keys.just_pressed(ArrowDown) || keys.just_pressed(ArrowRight) {
+    } else if keys.just_pressed(ArrowLeft) {
+        if matches!(
+            launcher.focus,
+            Control::Offline | Control::Online | Control::Start
+        ) {
+            launcher.select_mode(LaunchMode::Offline);
+            launcher.focus = Control::Start;
+        } else {
+            launcher.move_focus(-1);
+        }
+    } else if keys.just_pressed(ArrowRight) {
+        if matches!(
+            launcher.focus,
+            Control::Offline | Control::Online | Control::Start
+        ) {
+            launcher.select_mode(LaunchMode::Online);
+            launcher.focus = Control::Start;
+        } else {
+            launcher.move_focus(1);
+        }
+    } else if keys.just_pressed(ArrowDown) {
         launcher.move_focus(1);
-    } else if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowLeft) {
+    } else if keys.just_pressed(ArrowUp) {
         launcher.move_focus(-1);
     } else if keys.just_pressed(Enter) || keys.just_pressed(NumpadEnter) {
         let target = launcher.focus;
         launcher.activate(target);
-    } else if mouse.just_pressed(MouseButton::Left)
-        && let Some((&control, _, _)) = buttons
-            .iter()
-            .find(|(_, cursor, node)| cursor.cursor_over && node.display != Display::None)
-    {
-        launcher.activate(control);
+    } else if mouse.just_pressed(MouseButton::Left) {
+        let visible = launcher.visible_controls();
+        if let Some((&control, _, _)) = buttons.iter().find(|(control, cursor, node)| {
+            cursor.cursor_over && node.display != Display::None && visible.contains(control)
+        }) {
+            launcher.activate(control);
+        }
     }
     if launcher.exit_requested {
         exit.write(AppExit::Success);
@@ -480,17 +543,23 @@ fn interact(
 
 fn preview_capture(
     mut frames: Local<u32>,
+    mut requested: Local<Option<u32>>,
+    time: Res<Time<Real>>,
     mut cmd: Commands,
     pending: Query<(), With<Screenshot>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     *frames += 1;
-    if *frames == 12 {
+    if requested.is_none() && *frames >= 24 && time.elapsed_secs() >= 4.0 {
         let _ = std::fs::create_dir_all("target");
         cmd.spawn(Screenshot::primary_window())
             .observe(save_to_disk("target/preview.png"));
+        *requested = Some(*frames);
     }
-    if *frames > 18 && pending.is_empty() {
+    if let Some(at_frame) = *requested
+        && *frames > at_frame + 6
+        && pending.is_empty()
+    {
         exit.write(AppExit::Success);
     }
 }

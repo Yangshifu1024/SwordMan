@@ -194,7 +194,8 @@ fn play(
         output.menu = now_open;
     }
     if (now_open || login.is_some())
-        && (keys.just_pressed(KeyCode::Enter) || mouse.just_pressed(MouseButton::Left))
+        && (keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
+            || mouse.just_pressed(MouseButton::Left))
     {
         output.trigger(Cue::Confirm);
     }

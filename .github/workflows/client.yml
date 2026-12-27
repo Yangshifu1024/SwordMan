@@ -139,6 +139,7 @@ jobs:
         shell: bash
         run: |
           cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable test --locked -p game-core -p protocol -p swordman-simulation 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable test --locked -p client --lib 2>&1 | tee -a "$BUILD_LOG"
@@ -167,7 +168,7 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
           if ($LASTEXITCODE) { throw 'Rust installation failed' }
       - uses: ./.github/actions/rust-cache
         id: cache
@@ -178,7 +179,9 @@ jobs:
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
         shell: bash
-        run: cargo +stable check --locked -p client --bin swordman 2>&1 | tee "$BUILD_LOG"
+        run: |
+          cargo +stable clippy --locked -p client --bin swordman -- -D warnings 2>&1 | tee "$BUILD_LOG"
+          cargo +stable clippy --locked -p client --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
 
       - uses: ./.github/actions/save-rust-cache
         if: >-

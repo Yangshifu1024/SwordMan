@@ -276,7 +276,7 @@ pub fn input(
         panels.close();
         return;
     }
-    let enter = keys.just_pressed(Enter);
+    let enter = keys.any_just_pressed([Enter, NumpadEnter]);
     if active == Some(Page::Trials) {
         if trial_key {
             panels.close();

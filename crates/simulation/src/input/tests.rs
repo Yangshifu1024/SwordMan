@@ -183,6 +183,19 @@ fn sleeping_for_two_seconds_discards_catchup_and_requires_deliberate_restart() {
 }
 
 #[test]
+fn enter_and_numpad_enter_acknowledge_halt_without_restarting_pilot() {
+    for key in [KeyCode::Enter, KeyCode::NumpadEnter] {
+        let (mut app, actor, _) = client();
+        press(&mut app, Some(KeyCode::KeyH));
+        app.world_mut().resource_mut::<Halt>().0 = true;
+        app.world_mut().get_mut::<Pilot>(actor).unwrap().stop("暂停");
+        press(&mut app, Some(key));
+        assert!(!app.world().resource::<Halt>().0);
+        assert!(!app.world().get::<Pilot>(actor).unwrap().enabled());
+    }
+}
+
+#[test]
 fn hud_capture_follows_remaps_and_releases_only_after_both_inputs_lift() {
     let mut k = Keyboard::default();
     let mut prefs = Settings::default();

@@ -804,12 +804,17 @@ pub(super) fn draw_roster(panel: Res<Panel>, mut ui: roster::Ui) {
         Card::Role { school, .. } => (*school, current.description()),
         _ => (Some(super::classes()[panel.class_index]), String::new()),
     };
+    let focus = (panel.step == Step::Delete).then_some(if panel.delete_confirm {
+        crate::login::Control::ConfirmDelete
+    } else {
+        crate::login::Control::Cancel
+    });
     ui.draw(roster::View {
         cards: &cards,
         slot,
         mode,
         school,
-        focus: None,
+        focus,
         name: &panel.name,
         preedit: &panel.preedit,
         composing: !panel.preedit.is_empty(),

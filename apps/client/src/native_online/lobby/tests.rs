@@ -17,6 +17,7 @@ fn panel() -> Panel {
         roles: vec![],
         selected: 0,
         class_index: 0,
+        delete_confirm: false,
         notice: String::new(),
     }
 }

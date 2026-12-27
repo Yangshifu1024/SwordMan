@@ -67,7 +67,7 @@ impl Dialogue {
         use KeyCode::*;
         matches!(
             self.medicine,
-            Enter | ArrowLeft | ArrowRight | ArrowUp | ArrowDown
+            Enter | NumpadEnter | ArrowLeft | ArrowRight | ArrowUp | ArrowDown
         )
     }
 
@@ -161,7 +161,7 @@ impl Dialogue {
         }
         let vertical = axis(keys, ArrowUp, ArrowDown);
         let horizontal = axis(keys, ArrowLeft, ArrowRight);
-        let confirm = keys.just_pressed(Enter);
+        let confirm = keys.any_just_pressed([Enter, NumpadEnter]);
         let quick = keys.just_pressed(self.medicine)
             && (!self.medicine_conflicts() || keys.any_pressed([ShiftLeft, ShiftRight]));
         if !confirm && !quick && horizontal == 0 && vertical == 0 {
