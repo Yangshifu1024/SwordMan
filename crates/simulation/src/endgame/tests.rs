@@ -5,6 +5,21 @@ use crate::{
 };
 
 #[test]
+fn monster_life_triples_both_the_trial_floor_and_authored_hp_once() {
+    use crate::wild::Kind;
+
+    let mut mobs = Vec::new();
+    for (trial, kind, base, expected) in [
+        (Tower, Kind::InkSpirit, 470, 2475),
+        (Tower, Kind::Boss, 11_400, 39_600),
+        (Sword, Kind::Arbiter, 16_000, 48_000),
+    ] {
+        let m = arena::spawn(&mut mobs, trial, kind, Vec2::ZERO, base);
+        assert_eq!((m.hp, m.max), (expected, expected));
+    }
+}
+
+#[test]
 fn legacy_save_full_bag_claim_repeat_and_restart() {
     let path = std::env::temp_dir().join(format!("swordman-test-m18-{}", std::process::id()));
     std::fs::create_dir_all(&path).unwrap();
@@ -21,7 +36,7 @@ fn legacy_save_full_bag_claim_repeat_and_restart() {
     assert!(s.ledger().empty());
     let mut data = s.snapshot();
     data.bag = Bag {
-        slots: vec![Stack::new(Item::RareGear, 1); crate::inventory::CAPACITY],
+        slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); crate::inventory::CAPACITY],
         ..default()
     };
     assert!(

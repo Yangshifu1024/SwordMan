@@ -2,7 +2,7 @@ use super::*;
 
 fn full() -> Bag {
     Bag {
-        slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+        slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
         ..Bag::default()
     }
 }
@@ -24,19 +24,30 @@ fn full_bag_accepts_gold_and_leaves_the_remainder_on_the_ground() {
 #[test]
 fn filters_leave_drops_for_manual_pickup_and_a_second_pickup_cannot_duplicate_them() {
     let mut bag = Bag::default();
-    bag.filter.blocked_items.insert(Item::Fang);
     bag.filter.blocked_categories.insert(Category::Consumable);
     bag.filter.blocked_qualities.insert(Quality::Rare);
-    for item in [Item::Fang, Item::Cake, Item::RareGear, Item::Sand] {
+    for item in [Item::Jinchuang, Item::Cake, Item::Sand] {
         let mut drop = Stack::new(item, 2);
         assert_eq!(bag.pickup(&mut drop, false), 0);
         assert_eq!(bag.pickup(&mut drop, true), 2);
         assert_eq!(bag.pickup(&mut drop, true), 0);
         assert_eq!(bag.count(item), 2);
     }
-    assert_eq!(bag.slots.len(), 5);
-    let mut gear = Stack::new(Item::RareGear, 1);
-    assert_eq!(Bag::default().pickup(&mut gear, false), 1);
+    assert_eq!(bag.slots.len(), 3);
+    assert_eq!(bag.pickup(&mut Stack::new(Item::Fang, 1), false), 1);
+}
+
+#[test]
+fn legacy_item_exclusions_are_discarded_instead_of_blocking_whole_categories() {
+    let filter: Filter = serde_json::from_str(r#"{"blocked_items":["Sand","Jinchuang"]}"#).unwrap();
+    assert_eq!(filter, Filter::default());
+    assert!(filter.allows(Item::Sand) && filter.allows(Item::Jinchuang));
+    assert!(
+        serde_json::to_value(filter)
+            .unwrap()
+            .get("blocked_items")
+            .is_none()
+    );
 }
 
 #[test]
@@ -183,7 +194,7 @@ fn enhancement_spends_across_stacks_and_stops_at_one_hundred() {
 #[test]
 fn drop_generation_advances_even_when_filtered_or_full_and_survives_reload() {
     let mut bag = full();
-    bag.filter.blocked_items.insert(Item::Sand);
+    bag.filter.blocked_qualities.insert(Quality::Rare);
     bag.pity = 150;
     let mut drops = bag.loot(EnemyRank::Normal, true);
     assert_eq!(bag.pity, 0);
@@ -209,7 +220,7 @@ fn invalid_saved_capacity_stacks_and_quick_settings_are_rejected() {
         Stack::new(Item::Gold, 1),
         Stack::new(Item::Sand, 1000),
         Stack::new(Item::Cake, 100),
-        Stack::new(Item::RareGear, 2),
+        Stack::new(Item::Quest, 100),
     ] {
         bag.slots[0] = invalid;
         assert!(bag.validate().is_err());

@@ -80,7 +80,7 @@ fn restock_obeys_cap_wallet_and_stack_space_without_selling_or_replaying() {
         assert_eq!(c.restock(s, Item::Jinchuang, 5).unwrap_err(), "金币不足");
 
         c.bag.gold = 4 * price;
-        c.bag.slots = vec![Stack::new(Item::RareGear, 1); CAPACITY - 1];
+        c.bag.slots = vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY - 1];
         c.bag.slots.push(Stack::new(Item::Jinchuang, 98));
         let exact = c.prepare(Some(s), Order::Buy(Product::Jinchuang, 2));
         assert_eq!(c.execute(Some(s), arenas, &exact).unwrap_err(), "行囊已满");

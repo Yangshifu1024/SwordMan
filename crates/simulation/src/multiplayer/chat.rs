@@ -54,7 +54,7 @@ impl Hall {
         let count = self.inbox.unread.iter().sum::<usize>();
         let hint = if self.history > 0 {
             "回到最新".to_owned()
-        } else if self.folded {
+        } else if self.folded || (!self.open && count > 0) {
             if count > 0 {
                 format!("未读 {count}")
             } else {

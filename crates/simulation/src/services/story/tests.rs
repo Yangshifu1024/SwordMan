@@ -99,7 +99,9 @@ fn cargo_sails_only_after_a_successful_final_claim_in_either_order() {
         }
         p.quests.kill(Region::Gorge, Kind::Boss);
         assert!(!p.quests.caravan_open());
-        p.bag.slots.resize(CAPACITY, Stack::new(Item::RareGear, 1));
+        p.bag
+            .slots
+            .resize(CAPACITY, Stack::new(Item::Buckle, Item::Buckle.limit()));
         let mut d = keeper.clone();
         assert_eq!(submit(&mut d, &mut p), Ok(Effect::None));
         let before = p.clone();

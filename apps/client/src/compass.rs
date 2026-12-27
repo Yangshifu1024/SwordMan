@@ -25,7 +25,6 @@ const WIDTH: usize = 216;
 const HEIGHT: usize = 120;
 const CENTER: Vec2 = vec2(WIDTH as f32 / 2., HEIGHT as f32 / 2.);
 const GOLD: Color = Color::srgb_u8(254, 216, 146);
-const JADE: Color = Color::srgb_u8(110, 240, 219);
 const GREEN: Color = Color::srgb_u8(135, 255, 148);
 const PAPER: Color = Color::srgb_u8(240, 238, 212);
 
@@ -52,13 +51,13 @@ impl Territory {
         })
     }
 
-    pub(crate) fn label(self) -> String {
+    pub(crate) fn label(self) -> (&'static str, u16, String) {
         let (kind, level) = self.region.leader();
-        let name = kind.name();
-        match self.seconds {
-            0 => format!("{name}  Lv.{level}   存活"),
-            n => format!("{name}  Lv.{level}   {}:{:02}", n / 60, n % 60),
-        }
+        let status = match self.seconds {
+            0 => "存活".to_owned(),
+            n => format!("{}:{:02}", n / 60, n % 60),
+        };
+        (kind.name(), level, status)
     }
 }
 
@@ -69,7 +68,6 @@ struct Chart;
 #[derive(Component)]
 enum Line {
     Region,
-    Nearby,
     Task,
     Goal,
 }
@@ -104,12 +102,7 @@ pub fn setup(cmd: &mut ChildSpawnerCommands, font: Handle<Font>) {
         FocusPolicy::Pass,
     ))
     .with_children(|ui| {
-        for (role, size) in [
-            (Line::Region, 15.),
-            (Line::Nearby, 13.),
-            (Line::Task, 15.),
-            (Line::Goal, 13.),
-        ] {
+        for (role, size) in [(Line::Region, 15.), (Line::Task, 15.), (Line::Goal, 13.)] {
             let header = matches!(role, Line::Region);
             if matches!(role, Line::Task) {
                 ui.spawn((
@@ -242,16 +235,6 @@ fn update(
                 GOLD,
             ),
             Line::Goal if matches!(scene, Scene::Trial(..)) => ("金标为机关或营地".into(), PAPER),
-            Line::Nearby => (
-                annotation(
-                    scene,
-                    focus,
-                    panels.mark.filter(|r| r.city().home() == scene.home()),
-                    destination,
-                    arena,
-                ),
-                JADE,
-            ),
             Line::Task => (
                 format!("◆  {quest}    [ {} ]", settings.key_label(16)),
                 quest_color,
@@ -324,74 +307,6 @@ fn origin(scene: Scene) -> Vec2 {
         Scene::Field(r) => r.origin().xz(),
         Scene::Trial(_, t) => t.origin().xz(),
         Scene::Court(_) => Vec2::ZERO,
-    }
-}
-
-fn annotation(
-    scene: Scene,
-    focus: Vec2,
-    mark: Option<Region>,
-    destination: Option<Npc>,
-    arena: &Arena,
-) -> String {
-    let distance = |name: &str, p: Vec2| format!("◆  {name}    {:.0} 米", p.distance(focus));
-    match scene {
-        Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => {
-            if let Some(npc) = destination {
-                return distance(npc.at(scene.home()).0, npc.position());
-            }
-            if let Some(r) = mark {
-                return distance(r.name(), r.gate());
-            }
-            if let Some(npc) = Npc::ALL
-                .into_iter()
-                .filter(|n| n.position().distance(focus) <= 14.)
-                .min_by(|a, b| {
-                    a.position()
-                        .distance_squared(focus)
-                        .total_cmp(&b.position().distance_squared(focus))
-                })
-            {
-                return distance(npc.at(scene.home()).0, npc.position());
-            }
-            if let Some(r) = scene.gate_at(focus) {
-                return format!("城门  ·  通往{}", r.name());
-            }
-            town::nearest_in(scene, focus).name.into()
-        }
-        Scene::Field(r) => {
-            if destination.is_some() || mark.is_some_and(|m| m != r) {
-                return distance(&format!("回{}", r.city().home().name()), r.entry());
-            }
-            if r == Region::Chama && focus.distance(residents::DRIVER) < 21. {
-                return distance("落铃驿马夫", residents::DRIVER);
-            }
-            if r == Region::Reed && focus.distance(residents::FERRY) < 16. {
-                return distance("渡船", residents::FERRY);
-            }
-            let count = arena
-                .mobs
-                .iter()
-                .filter(|m| {
-                    m.hp > 0 && (m.pos.xz() - origin(scene)).distance_squared(focus) <= 20. * 20.
-                })
-                .count();
-            // Keep delivery, transport and return-to-town guidance above
-            // nearby landmarks. Use the same local metres as the atlas.
-            if let Some(&(name, _)) = crate::terrain::stops(r)
-                .iter()
-                .filter(|(_, point)| point.distance_squared(focus) <= 20. * 20.)
-                .min_by(|(_, a), (_, b)| {
-                    a.distance_squared(focus)
-                        .total_cmp(&b.distance_squared(focus))
-                })
-            {
-                return format!("{name}  ·  20 米内敌人 {count}");
-            }
-            format!("方圆 20 米    敌人 {count}")
-        }
-        Scene::Trial(..) => format!("场上敌人   {}", arena.remaining()),
-        Scene::Court(_) => format!("演武场    守卫 {}", arena.remaining()),
     }
 }
 

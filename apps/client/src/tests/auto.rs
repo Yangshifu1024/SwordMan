@@ -301,12 +301,14 @@ fn exactly_one_dose_is_enough_but_one_coin_short_stops_in_town() {
 #[test]
 fn only_actual_overflow_triggers_retreat_and_preserves_unclaimed_loot() {
     let mut bag = Bag {
-        slots: vec![Stack::new(Item::RareGear, 1); CAPACITY - 1],
+        slots: vec![Stack::new(Item::Cake, Item::Cake.limit()); CAPACITY - 1],
         ..default()
     };
     bag.slots
         .push(Stack::new(Item::Sand, Item::Sand.limit() - 1));
-    bag.filter.blocked_items.insert(Item::Fang);
+    bag.filter
+        .blocked_qualities
+        .insert(crate::inventory::Quality::Common);
     let mut run = Hunt::start("overflow", Region::Chama, ANCHOR, 5, bag);
     let scene = run.scene();
     let feet = run.get::<Hero>().feet(1.);
@@ -324,8 +326,8 @@ fn only_actual_overflow_triggers_retreat_and_preserves_unclaimed_loot() {
     assert_eq!(run.pilot().stats.sand, 1);
     assert_eq!(run.get::<Bag>().count(Item::Sand), Item::Sand.limit());
     assert_eq!(
-        run.get::<Bag>().count(Item::RareGear),
-        (CAPACITY - 1) as u32
+        run.get::<Bag>().count(Item::Cake),
+        (CAPACITY - 1) as u32 * Item::Cake.limit()
     );
     assert!(
         run.get::<Journal>()
@@ -336,10 +338,10 @@ fn only_actual_overflow_triggers_retreat_and_preserves_unclaimed_loot() {
 }
 
 #[test]
-fn proactive_targeting_accepts_ten_levels_below_but_not_eleven() {
+fn proactive_targeting_accepts_four_levels_below_but_not_five() {
     // Keep the real level-one wolf pack; outside its 5.8 m alert and within
     // the 10 m hunt radius only the pilot can initiate this engagement.
-    for (level, label) in [(11, "ten"), (12, "eleven")] {
+    for (level, label) in [(5, "four"), (6, "five")] {
         let mut run = Hunt::start(
             label,
             Region::Chama,
@@ -360,7 +362,7 @@ fn proactive_targeting_accepts_ten_levels_below_but_not_eleven() {
             .map(|m| pos.distance(m.pos))
             .fold(f32::INFINITY, f32::min);
         assert!((5.8..10.).contains(&nearest), "nearest wolf at {nearest} m");
-        if level == 11 {
+        if level == 5 {
             run.until(600, |s| s.pilot().stats.kills > 0);
             assert!(run.pilot().stats.xp > 0);
             assert_eq!(run.get::<Progress>().xp, run.pilot().stats.xp);

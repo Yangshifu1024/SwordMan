@@ -346,7 +346,9 @@ pub(super) fn fresh() -> (App, u32) {
                 if killed.insert(m.id()) {
                     totals.kills += 1;
                     totals.elites += usize::from(m.kind.rank() == EnemyRank::Elite);
-                    rolls.field_loot(m.kind.rank(), m.level);
+                    if crate::balance::field_rewards_allowed(level, m.level) {
+                        rolls.field_loot(m.kind.rank(), m.level);
+                    }
                 }
             }
             assert!(totals.kills > before);

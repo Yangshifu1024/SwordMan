@@ -47,6 +47,17 @@ pub(super) fn mate_location(
     }
 }
 
+#[derive(Component)]
+pub(super) struct AppIcon {
+    normal: Handle<Image>,
+    disabled: Option<Handle<Image>>,
+}
+
+fn inactive(i: usize, scene: Scene) -> bool {
+    // 与 H 的输入门槛一致。秘境里不允许开启托管。
+    i == 5 && matches!(scene, Scene::Trial(..))
+}
+
 pub(super) fn setup(
     mut cmd: Commands,
     ink: Res<crate::hud::Ink>,
@@ -60,12 +71,12 @@ pub(super) fn setup(
         .chain((0..MENU.len()).map(Context));
     for tile in tiles {
         let (w, h) = match tile {
-            App(_) => (46, 62),
-            Member(_) => (216, 32),
-            Warp(_) => (46, 32),
-            Invite => (254, 34),
-            Answer(_) => (126, 32),
-            Context(_) => (148, 31),
+            App(_) => (layout::TILE, layout::TILE_HEIGHT),
+            Member(_) => (216., 32.),
+            Warp(_) => (46., 32.),
+            Invite => (layout::dock_width(true) - 102., 32.),
+            Answer(_) => (48., 32.),
+            Context(_) => (148., 31.),
         };
         cmd.spawn((
             tile,
@@ -89,13 +100,35 @@ pub(super) fn setup(
         ))
         .with_children(|b| {
             if let App(i) = tile {
+                let source = crate::hud::online_icon(i);
+                let disabled =
+                    (i == 5).then(|| images.add(crate::hud::inactive_icon(source.clone())));
+                let normal = images.add(source);
                 b.spawn((
-                    ImageNode::new(images.add(crate::hud::online_icon(i))),
+                    ImageNode::new(normal.clone()),
+                    AppIcon { normal, disabled },
                     Node {
-                        width: px(36),
-                        height: px(36),
+                        width: px(32),
+                        height: px(32),
+                        margin: UiRect::bottom(px(10)),
                         ..default()
                     },
+                    FocusPolicy::Pass,
+                ));
+                b.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: px(1),
+                        top: px(1),
+                        width: px(7),
+                        height: px(7),
+                        border_radius: BorderRadius::all(px(4)),
+                        border: UiRect::all(px(1)),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgb_u8(61, 30, 22)),
+                    BackgroundColor(Color::srgb_u8(255, 107, 68)),
                     FocusPolicy::Pass,
                 ));
             }
@@ -112,12 +145,22 @@ pub(super) fn setup(
                     FocusPolicy::Pass,
                 ));
             }
+            let label = if matches!(tile, App(_)) {
+                Node {
+                    position_type: PositionType::Absolute,
+                    bottom: px(0),
+                    ..default()
+                }
+            } else {
+                Node::default()
+            };
             b.spawn((
+                label,
                 Text::default(),
                 TextFont::from_font_size(if matches!(tile, Warp(_)) { 12.5 } else { 14. })
                     .with_font(ink.body.clone()),
                 TextColor(Color::srgb_u8(255, 226, 164)),
-                TextLayout::no_wrap(),
+                TextLayout::no_wrap().with_justify(Justify::Center),
                 FocusPolicy::Pass,
             ));
         });
@@ -278,6 +321,9 @@ pub(super) fn pointer(
             mouse.clear_just_pressed(MouseButton::Left);
             match *tile {
                 App(i) => {
+                    if inactive(i, v.scene) {
+                        return;
+                    }
                     let close = hall.open && !hall.chat() && hall.tab == i;
                     if close {
                         hall.close();
@@ -385,16 +431,18 @@ pub(super) fn draw(
     net: Res<Network>,
     window: Single<&Window>,
     mut tiles: Query<TileView>,
-    mut text: Query<(&mut Text, &mut TextFont)>,
+    mut text: Query<(&mut Text, &mut TextFont, &mut TextColor)>,
+    mut icons: Query<(&AppIcon, &mut ImageNode)>,
     mut bars: Query<&mut Node, Without<Tile>>,
     local: Single<(&Visit, &Hero, &Progress, &Character), With<LocalPlayer>>,
-    menu: Res<crate::settings::Menu>,
+    (menu, settings): (Res<crate::settings::Menu>, Res<crate::settings::Settings>),
     panels: Res<crate::panels::Panels>,
 ) {
     let (v, hero, progress, actor) = *local;
     let s = &net.social;
     let size = window.resolution.size();
     let layout = hall.layout(size);
+    let invite_top = layout.height - layout::BASE - layout::dock_height(true) - 40.;
     let k = layout.unit;
     let view = (size / k.max(0.001)).max(vec2(150., 226.));
     let local_pos = v.position(hero);
@@ -420,20 +468,45 @@ pub(super) fn draw(
             continue;
         }
         let mut active = rel.cursor_over;
-        let mut notify = false;
         let mut muted = false;
         let (x, y, label) = match *tile {
             App(i) => {
                 active |= hall.open && !hall.chat() && hall.tab == i;
-                notify = match i {
+                let notify = match i {
                     0 => invite.is_some(),
                     1 => s.roster.contacts.iter().any(|r| r.1 == "待确认"),
                     2 => s.roster.members.iter().any(|r| r.1 == "申请入会"),
                     5 => s.hosting,
                     _ => false,
                 };
+                muted = inactive(i, v.scene);
+                active &= !muted;
+                if let Ok((art, mut icon)) = icons.get_mut(kids[0]) {
+                    let next = if muted {
+                        art.disabled.as_ref().unwrap_or(&art.normal)
+                    } else {
+                        &art.normal
+                    };
+                    if icon.image != *next {
+                        icon.image = next.clone();
+                    }
+                }
+                if let Ok(mut dot) = bars.get_mut(kids[1]) {
+                    dot.display = if notify && !muted {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    };
+                }
                 let (x, y) = layout.tile(i);
-                (x, y, TABS[i].to_owned())
+                let name = if i == 5 {
+                    let key = settings.key_label(19);
+                    let sep = if key.chars().count() > 3 { "\n" } else { " " };
+                    format!("{}{sep}{key}", TABS[i])
+                } else {
+                    TABS[i].to_owned()
+                };
+                (x, y, name)
             }
             Member(i) => {
                 let Some((id, name)) = s.party.get(i) else {
@@ -491,11 +564,15 @@ pub(super) fn draw(
             }
             Invite => {
                 let Some(msg) = &invite else { continue };
-                (view.x - 269., view.y - 223., msg.clone())
+                (
+                    view.x - layout::MARGIN - layout::dock_width(true),
+                    invite_top,
+                    msg.clone(),
+                )
             }
             Answer(yes) if invite.is_some() => (
-                view.x - if yes { 269. } else { 141. },
-                view.y - 188.,
+                view.x - layout::MARGIN - if yes { 98. } else { 48. },
+                invite_top,
                 if yes { "接受" } else { "拒绝" }.into(),
             ),
             Context(i) => {
@@ -528,14 +605,33 @@ pub(super) fn draw(
         node.top = px(y * k - h * (1. - k) * 0.5);
         bg.0 = if active {
             Color::srgb_u8(18, 106, 106)
-        } else if notify {
-            Color::srgb_u8(141, 55, 44)
+        } else if matches!(tile, Answer(true)) {
+            Color::srgb_u8(16, 100, 94)
         } else if muted {
             Color::srgba_u8(12, 34, 42, 220)
         } else {
             Color::srgba_u8(6, 29, 37, 235)
         };
-        if let Ok((mut t, mut font)) = text.get_mut(*kids.last().unwrap()) {
+        if let Ok((mut t, mut font, mut color)) = text.get_mut(*kids.last().unwrap()) {
+            if matches!(tile, App(_)) {
+                let units = label
+                    .lines()
+                    .map(|line| {
+                        line.chars()
+                            .map(|c| if c.is_ascii() { 0.6 } else { 1. })
+                            .sum::<f32>()
+                    })
+                    .fold(1., f32::max);
+                let size = bevy::text::FontSize::Px((38. / units).clamp(7., 11.));
+                if font.font_size != size {
+                    font.font_size = size;
+                }
+                color.set_if_neq(TextColor(if muted {
+                    Color::srgb_u8(152, 162, 165)
+                } else {
+                    Color::srgb_u8(255, 226, 164)
+                }));
+            }
             if matches!(tile, Member(_)) {
                 let units: f32 = label
                     .chars()

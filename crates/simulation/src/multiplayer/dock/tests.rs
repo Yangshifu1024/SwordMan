@@ -34,3 +34,13 @@ fn context_menu_warp_targets_other_party_member() {
     context(&mut h, &mut n, 6, "隼".into());
     assert!(n.operations.is_empty());
 }
+
+#[test]
+fn only_hosting_is_inactive_during_trials() {
+    let trial = Scene::Trial(1, crate::endgame::Trial::Tower);
+    for i in 0..TABS.len() {
+        assert_eq!(inactive(i, trial), i == 5);
+        assert!(!inactive(i, Scene::Town));
+        assert!(!inactive(i, Scene::Court(0)));
+    }
+}

@@ -20,7 +20,6 @@ pub enum Category {
     Currency,
     Consumable,
     Material,
-    Equipment,
     Quest,
 }
 
@@ -44,7 +43,6 @@ pub enum Item {
     Fang,
     Arrow,
     Buckle,
-    RareGear,
     Quest,
 }
 
@@ -72,7 +70,6 @@ impl Item {
             Self::Fang => "旧狼牙",
             Self::Arrow => "破箭簇",
             Self::Buckle => "旧铜扣",
-            Self::RareGear => "青玉护腕",
             Self::Quest => "商队货签",
         }
     }
@@ -81,7 +78,6 @@ impl Item {
         match self {
             Self::Gold => Category::Currency,
             Self::Sand | Self::Fang | Self::Arrow | Self::Buckle => Category::Material,
-            Self::RareGear => Category::Equipment,
             Self::Quest => Category::Quest,
             _ => Category::Consumable,
         }
@@ -89,7 +85,7 @@ impl Item {
 
     pub fn quality(self) -> Quality {
         match self {
-            Self::Sand | Self::RareGear => Quality::Rare,
+            Self::Sand => Quality::Rare,
             _ => Quality::Common,
         }
     }
@@ -99,7 +95,6 @@ impl Item {
             Category::Currency => 0,
             Category::Consumable | Category::Quest => 99,
             Category::Material => 999,
-            Category::Equipment => 1,
         }
     }
 
@@ -133,16 +128,34 @@ impl Stack {
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Filter {
-    pub blocked_items: BTreeSet<Item>,
     pub blocked_categories: BTreeSet<Category>,
     pub blocked_qualities: BTreeSet<Quality>,
 }
 
 impl Filter {
     pub fn allows(&self, item: Item) -> bool {
-        !self.blocked_items.contains(&item)
-            && !self.blocked_categories.contains(&item.category())
+        !self.blocked_categories.contains(&item.category())
             && !self.blocked_qualities.contains(&item.quality())
+    }
+}
+
+// 只在读旧存档时移除已下架物品。未知物品仍由正常反序列化报错。
+// 旧版单品筛选字段由 Filter 忽略，锁定与拾取规则彼此独立。
+pub(crate) fn migrate_bag(profile: &mut serde_json::Value) {
+    let Some(bag) = profile.get_mut("bag") else {
+        return;
+    };
+    if let Some(slots) = bag.get_mut("slots").and_then(|v| v.as_array_mut()) {
+        slots.retain(|slot| slot["item"] != "RareGear");
+    }
+    if let Some(locked) = bag.get_mut("locked").and_then(|v| v.as_array_mut()) {
+        locked.retain(|item| item != "RareGear");
+    }
+    if let Some(categories) = bag
+        .pointer_mut("/filter/blocked_categories")
+        .and_then(|v| v.as_array_mut())
+    {
+        categories.retain(|category| category != "Equipment");
     }
 }
 

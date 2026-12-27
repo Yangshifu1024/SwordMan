@@ -46,7 +46,7 @@ fn control(app: &App, anchor: Vec2) -> Actions {
         .level;
     let target = mobs(app)
         .iter()
-        .filter(|m| m.hp > 0 && !m.elite() && level <= m.level + 10)
+        .filter(|m| m.hp > 0 && !m.elite() && crate::balance::field_rewards_allowed(level, m.level))
         .map(|m| (m.pos - r.origin()).xz())
         .filter(|&point| {
             point.distance_squared(anchor) <= f32::from(RADIUS).powi(2)

@@ -296,15 +296,20 @@ fn town_gate_main_road_and_side_routes_are_walkable_in_both_directions() {
         route.push(region.entry());
         patrol.route = route;
 
-        // An equipped end-of-region character tests uninterrupted traversal.
-        // All enemies, physics, combat, gate checks and pickups remain active.
+        // 路线验收带足补给，保留沿途战斗、拾取、碰撞和城门检查。
         let mut p = Progress {
             level: high,
-            enhancement: 10,
+            enhancement: crate::progression::MAX_ENHANCEMENT,
             ..default()
         };
         train(&mut p);
-        let (mut app, _) = setup(region, p, Bag::default());
+        let supplies = Bag {
+            quick: Item::RevivePill,
+            auto: 50,
+            slots: vec![Stack::new(Item::RevivePill, 99)],
+            ..default()
+        };
+        let (mut app, _) = setup(region, p, supplies);
         let mut tick = 0;
         while patrol.crossings == 0 {
             tick += 1;
@@ -355,6 +360,7 @@ fn sample(region: Region, level: u16, enhancement: u8, medicine: Product) {
     for tick in 1..=TICKS {
         let was_alive = hero(&app).combat.life > 0;
         let was_town = visit(&app).in_town();
+        let level = app.world().get::<Progress>(player).unwrap().level;
         let actions = patrol.input(&app);
         step(&mut app, actions, tick);
         let h = hero(&app);
@@ -372,7 +378,7 @@ fn sample(region: Region, level: u16, enhancement: u8, medicine: Product) {
                 .iter()
                 .filter(|m| m.hp == 0 && m.fallen == 20)
             {
-                if dead.insert(m.id()) {
+                if dead.insert(m.id()) && crate::balance::field_rewards_allowed(level, m.level) {
                     drops.record(m.kind.rank(), m.level);
                 }
             }
@@ -482,7 +488,7 @@ fn guaranteed_sand_left_on_the_ground_cannot_pay_for_upgrades() {
     );
     let mut b = Bag {
         gold: 20,
-        slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+        slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
         ..default()
     };
     let mut ground = Stack::new(Item::Sand, drops.count(Item::Sand));

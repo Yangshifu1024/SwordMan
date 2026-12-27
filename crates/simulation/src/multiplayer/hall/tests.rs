@@ -272,3 +272,20 @@ fn narrow_private_chat_owns_the_left_column_until_closed() {
         assert!(top >= crate::auto::overlay::top_for_party(4) + height);
     }
 }
+
+#[test]
+fn chat_releases_space_until_opened_and_keeps_the_selected_feed() {
+    let mut hall = Hall {
+        channel: 5,
+        ..default()
+    };
+    let b = hall.layout(vec2(1920., 1080.));
+    assert_eq!(visible_rows(&hall, &b, 0, 0.), 2);
+    assert_eq!(chat_height(&hall, 2), 89.);
+    hall.open = true;
+    assert_eq!(visible_rows(&hall, &b, 0, 0.), 6);
+    assert_eq!(hall.channel, 5);
+    hall.open = false;
+    hall.lines = Some(4);
+    assert_eq!(visible_rows(&hall, &b, 0, 0.), 4);
+}

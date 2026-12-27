@@ -4,29 +4,26 @@ use super::*;
 fn actions_follow_the_scene_and_the_court_entrance() {
     let town = Visit::start();
     let spawn = Hero::in_town(crate::town::SPAWN);
-    assert_eq!(Interact.title(&town, &spawn, false), Some("交互"));
+    assert_eq!(Interact.name(&town, &spawn), "交互");
     let hero = Hero::in_town(crate::town::COURT);
-    assert_eq!(Interact.title(&town, &hero, false), Some("挑战"));
-    assert_eq!(Leave.title(&town, &hero, false), None);
+    assert_eq!(Interact.name(&town, &hero), "挑战");
+    assert!(!Leave.available(&town, false));
     let court = Visit::default();
-    assert_eq!(Leave.title(&court, &hero, false), Some("回镇"));
-    assert_eq!(Map.title(&court, &hero, false), None);
-    assert_eq!(Map.title(&court, &hero, true), Some("地图"));
+    assert!(Leave.available(&court, false));
+    assert_eq!(Leave.name(&court, &hero), "回镇");
+    assert!(!Interact.available(&court, false));
+    assert!(!Map.available(&court, false));
+    assert!(Map.available(&court, true));
     let field = Visit {
         scene: Scene::Field(crate::scene::Region::Chama),
         ..default()
     };
-    for (visit, player) in [(&town, &spawn), (&town, &hero), (&field, &hero)] {
-        let visible: Vec<_> = BUTTONS
+    for visit in [&town, &field] {
+        let enabled: Vec<_> = BUTTONS
             .into_iter()
-            .filter(|action| action.title(visit, player, false).is_some())
+            .filter(|action| action.available(visit, false))
             .collect();
-        assert!(
-            visible
-                == [
-                    Interact, Character, Skills, Bag, Map, Training, Tasks, Settings
-                ]
-        );
+        assert!(enabled == [Character, Skills, Bag, Training, Tasks, Map, Interact]);
     }
     assert!(!bar::can_pickup_or_practice(&town, &spawn));
     assert!(bar::can_pickup_or_practice(&town, &hero));
@@ -59,7 +56,7 @@ fn clicks_follow_remaps_and_never_press_physical_keys() {
         .world_mut()
         .spawn((
             Map,
-            bar::shortcut_slot(),
+            bar::shortcut_slot(false),
             RelativeCursorPosition {
                 cursor_over: true,
                 ..default()
@@ -176,4 +173,89 @@ fn pickup_and_recall_clicks_follow_their_action_bar_bindings() {
     app.world_mut().get_mut::<Visit>(actor).unwrap().map = true;
     assert_eq!(click(&mut app, bar::PICKUP), None);
     assert_eq!(click(&mut app, bar::RECALL), None);
+}
+
+#[test]
+fn unavailable_map_keeps_its_remapped_key_and_ignores_clicks() {
+    let mut app = App::new();
+    let mut settings = crate::settings::Settings::default();
+    settings.extra.swap(9, 5);
+    app.insert_resource(settings)
+        .init_resource::<crate::waypoints::Travel>()
+        .init_resource::<Controls>()
+        .init_resource::<crate::panels::Panels>()
+        .init_resource::<crate::settings::Menu>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .add_systems(Update, (sync, pointer).chain());
+    app.world_mut().spawn(Window {
+        focused: true,
+        ..default()
+    });
+    let actor = app
+        .world_mut()
+        .spawn((
+            LocalPlayer,
+            Visit::default(),
+            Hero::default(),
+            crate::inventory::Bag::default(),
+        ))
+        .id();
+    app.world_mut().spawn((Row, bar::nav_frame(false)));
+    let button = app
+        .world_mut()
+        .spawn((
+            Map,
+            bar::shortcut_slot(false),
+            RelativeCursorPosition {
+                cursor_over: true,
+                ..default()
+            },
+        ))
+        .id();
+    let title = app.world_mut().spawn((Caption(Map), Text::default())).id();
+    let key = app.world_mut().spawn((Binding(Map), Text::default())).id();
+    for enabled in [false, true] {
+        if enabled {
+            *app.world_mut().get_mut::<Visit>(actor).unwrap() = Visit::start();
+        }
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.reset_all();
+        mouse.press(MouseButton::Left);
+        app.update();
+        let w = app.world();
+        assert_eq!(w.get::<Node>(button).unwrap().display, Display::Flex);
+        assert_eq!(w.get::<Text>(title).unwrap().0, "地图");
+        assert_eq!(w.get::<Text>(key).unwrap().0, "B");
+        assert_eq!(w.get::<TextColor>(title).unwrap().0 == DISABLED, !enabled);
+        assert_eq!(w.get::<TextColor>(key).unwrap().0 == DISABLED, !enabled);
+        assert_eq!(
+            w.resource::<Controls>().shortcut,
+            enabled.then_some(KeyCode::KeyB)
+        );
+    }
+}
+
+#[test]
+fn long_binding_gets_its_own_line_and_returns_to_inline_when_reset() {
+    let mut app = App::new();
+    app.init_resource::<crate::settings::Settings>()
+        .add_systems(
+            Update,
+            fit_labels.run_if(resource_changed::<crate::settings::Settings>),
+        );
+    let label = app.world_mut().spawn((KeyLabel(Map), Node::default())).id();
+    for (key, direction) in [
+        (KeyCode::KeyM, FlexDirection::Row),
+        (KeyCode::ShiftLeft, FlexDirection::Column),
+        (KeyCode::KeyM, FlexDirection::Row),
+    ] {
+        app.world_mut()
+            .resource_mut::<crate::settings::Settings>()
+            .extra[9] = key;
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(label).unwrap().flex_direction,
+            direction
+        );
+    }
 }

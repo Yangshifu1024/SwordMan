@@ -337,6 +337,7 @@ fn packs_alert_locally_and_release_targets_past_the_leash() {
 fn blocked_respawn_retries_then_assigns_a_new_life_independent_of_storage_order() {
     let mut arena = Arena::wild(Region::Chama);
     let old = arena.mobs[0].id();
+    let max_hp = arena.mobs[0].max;
     let point = arena.mobs[0].pos;
     arena.mobs[0].hp = 0;
     arena.vacant_tick();
@@ -379,7 +380,7 @@ fn blocked_respawn_retries_then_assigns_a_new_life_independent_of_storage_order(
     }
     let m = arena.mobs.last().unwrap();
     assert_ne!(old, m.id());
-    assert_eq!(m.hp, m.max);
+    assert_eq!((m.hp, m.max), (max_hp, max_hp));
     assert_eq!(arena.remaining(), 289);
 }
 

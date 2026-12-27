@@ -20,7 +20,6 @@ pub(in crate::hud) fn shortcut(action: Shortcut) -> Image {
         Map => landscape(&mut t),
         Training => taiji(&mut t),
         Tasks => edict(&mut t),
-        Settings => mechanism(&mut t),
         Leave => pavilion(&mut t),
     }
     t.finish()
@@ -292,25 +291,6 @@ fn edict(t: &mut Tile) {
     t.facet(SILK, [(46, 30), (52, 37), (46, 44), (40, 37)]);
 }
 
-// Eight brass teeth surround a faceted jade spindle.
-fn mechanism(t: &mut Tile) {
-    t.halo(32, 32, 23, 23, BRASS);
-    for i in 0..8 {
-        let axis = Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4);
-        let at = |d: f32, w: f32| {
-            let p = Vec2::splat(32.) + axis * d + axis.perp() * w;
-            (p.x.round() as i32, p.y.round() as i32)
-        };
-        t.facet(SILK, [at(16., -7.), at(28., -6.), at(30., 4.), at(16., 7.)]);
-        t.facet(BRASS, [at(16., 0.), at(30., 4.), at(16., 7.)]);
-    }
-    t.halo(32, 32, 18, 18, INK);
-    t.halo(32, 32, 14, 14, TEAL);
-    t.facet(JADE, [(19, 32), (32, 18), (45, 32), (32, 46)]);
-    t.facet(ICE, [(19, 32), (32, 18), (32, 32)]);
-    t.facet(DEEP, [(25, 32), (32, 25), (39, 32), (32, 39)]);
-}
-
 pub(in crate::hud) fn pickup() -> Image {
     let mut t = Tile::new(JADE_GLAZE);
     treasure(&mut t);
@@ -369,34 +349,61 @@ fn pavilion(t: &mut Tile) {
     band(t, RED, 29, 32, 6, 12);
 }
 
-// Online shortcuts share the same enamel ground as the local action row.
+// 密集排列时，让队伍、好友和托管与武功、气功有不同的轮廓。
 pub(crate) fn online_icon(index: usize) -> Image {
     let mut t = Tile::new(if index == 3 { CRIMSON } else { JADE_GLAZE });
     match index {
-        0 => blades(&mut t),
-        1 => {
-            for (x, y, c) in [(41, 22, GOLD), (23, 28, ICE)] {
+        0 => {
+            for (x, y, c) in [(14, 26, JADE), (50, 26, JADE), (32, 18, SUN)] {
                 t.halo(x, y, 10, 10, INK);
                 t.halo(x, y, 8, 8, c);
                 t.facet(
                     INK,
                     [
-                        (x - 16, y + 21),
-                        (x - 11, y + 10),
-                        (x + 11, y + 10),
-                        (x + 16, y + 21),
+                        (x - 14, y + 26),
+                        (x - 14, y + 17),
+                        (x - 7, y + 9),
+                        (x + 7, y + 9),
+                        (x + 14, y + 17),
+                        (x + 14, y + 26),
                     ],
                 );
                 t.facet(
                     c,
                     [
-                        (x - 13, y + 19),
-                        (x - 9, y + 12),
-                        (x + 9, y + 12),
-                        (x + 13, y + 19),
+                        (x - 12, y + 24),
+                        (x - 12, y + 18),
+                        (x - 6, y + 12),
+                        (x + 6, y + 12),
+                        (x + 12, y + 18),
+                        (x + 12, y + 24),
                     ],
                 );
             }
+            t.facet(
+                INK,
+                [(17, 52), (18, 38), (25, 29), (39, 29), (46, 38), (47, 52)],
+            );
+            t.facet(
+                GOLD,
+                [(19, 51), (20, 39), (26, 32), (38, 32), (44, 39), (45, 51)],
+            );
+            band(&mut t, SUN, 25, 52, 14, 3);
+        }
+        1 => {
+            t.halo(23, 21, 12, 12, INK);
+            t.halo(23, 21, 10, 10, ICE);
+            t.facet(
+                JADE,
+                [(5, 53), (7, 42), (16, 34), (30, 34), (39, 42), (41, 53)],
+            );
+            t.facet(
+                ICE,
+                [(5, 53), (7, 42), (16, 34), (23, 34), (17, 43), (16, 53)],
+            );
+            band(&mut t, GOLD, 45, 18, 6, 23);
+            band(&mut t, GOLD, 37, 26, 22, 6);
+            band(&mut t, SUN, 45, 19, 3, 21);
         }
         2 => {
             band(&mut t, GOLD, 13, 10, 4, 45);
@@ -433,7 +440,17 @@ pub(crate) fn online_icon(index: usize) -> Image {
                 band(&mut t, INK, x - 4, y - 6, 8, 8);
             }
         }
-        _ => taiji(&mut t),
+        _ => {
+            t.halo(32, 32, 25, 25, DEEP);
+            t.halo(32, 32, 23, 23, JADE);
+            t.halo(32, 32, 18, 18, INK);
+            t.facet(INK, [(43, 6), (59, 4), (60, 24), (45, 24)]);
+            t.facet(ICE, [(39, 5), (56, 7), (50, 22)]);
+            t.facet(INK, [(4, 41), (21, 41), (22, 58), (4, 60)]);
+            t.facet(JADE, [(24, 59), (8, 57), (14, 42)]);
+            t.facet(GOLD, [(25, 18), (46, 32), (25, 46)]);
+            t.facet(SUN, [(25, 18), (46, 32), (25, 32)]);
+        }
     }
     t.finish()
 }

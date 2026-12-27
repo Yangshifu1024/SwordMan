@@ -166,8 +166,8 @@ pub(crate) fn spawn(
     hp: i32,
 ) -> &mut Demon {
     let p = t.origin().xz() + local;
-    // Keep elites and bosses at least as tough as their final-chapter counterparts.
-    let hp = hp.max(kind.rank().life(crate::progression::MAX_LEVEL));
+    // 等级下限已含全局倍率，只有关卡配置的基础气血需要换算。
+    let hp = crate::balance::monster_life(hp).max(kind.rank().life(crate::progression::MAX_LEVEL));
     let mut m = Demon::new(p.x, p.y, hp, 25);
     m.kind = kind;
     m.level = 200;

@@ -290,6 +290,9 @@ pub struct Combat {
     pub tick: u64,
     pub chain: u16,
     pub kills: Vec<MobId>,
+    /// 同队共享经验与掉落，不计入个人击杀或委托进度。
+    #[serde(skip)]
+    pub(crate) party_loot: Vec<MobId>,
     #[serde(skip)]
     pub damage_log: Vec<(MobId, i32)>,
     chain_time: u8,
@@ -320,6 +323,7 @@ impl Default for Combat {
             tick: 0,
             chain: 0,
             kills: Vec::new(),
+            party_loot: Vec::new(),
             damage_log: vec![],
             chain_time: 0,
             held: None,

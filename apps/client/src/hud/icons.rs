@@ -8,6 +8,18 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 pub(crate) use navigation::online_icon;
+
+// 这些图标在上传 GPU 前即为 RGBA8，生成灰色版本后切换状态只需替换句柄。
+pub(crate) fn inactive_icon(mut icon: Image) -> Image {
+    if let Some(data) = icon.data.as_mut() {
+        for pixel in data.as_chunks_mut::<4>().0 {
+            let gray =
+                (u16::from(pixel[0]) * 3 + u16::from(pixel[1]) * 6 + u16::from(pixel[2])) / 14;
+            pixel[..3].fill(gray as u8);
+        }
+    }
+    icon
+}
 pub(super) use navigation::{character_icon, pickup, shortcut};
 
 const SIDE: usize = 128;

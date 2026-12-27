@@ -55,7 +55,7 @@ fn wolves_only_count_in_chama_and_full_bag_keeps_reward_available() {
     assert_eq!(q.destination(), Some(Npc::Inn));
     let mut p = Progress::default();
     let mut bag = Bag {
-        slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+        slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
         ..Bag::default()
     };
     let before = (q.clone(), p.clone(), bag.clone());
@@ -102,7 +102,7 @@ fn cargo_counts_collected_items_and_can_reuse_the_slot_freed_on_delivery() {
         ..Progress::default()
     };
     let mut bag = Bag {
-        slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+        slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
         ..Bag::default()
     };
     let mut cargo = Stack::new(Item::Quest, 3);

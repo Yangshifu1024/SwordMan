@@ -60,11 +60,13 @@ fn older_settings_keep_keys_and_video_and_gain_independent_audio_channels() {
     old.rebind(16, KeyCode::KeyY).unwrap();
     let mut json = serde_json::to_value(old).unwrap();
     json.as_object_mut().unwrap().remove("volumes");
+    json.as_object_mut().unwrap().remove("mute_in_background");
     json.as_object_mut().unwrap().remove("fullscreen");
     let mut current = decode_legacy(&json).unwrap();
     assert_eq!(current, old);
     assert_eq!(current.volumes, [25, 25, 45, 35]);
     current.volumes = [0, 100, 31, 76];
+    current.mute_in_background = true;
     assert_roundtrip(current);
     current.volumes[0] = 101;
     assert!(current.encode().is_err());
@@ -154,11 +156,19 @@ fn adding_auto_hunt_reuses_displaced_keys_without_taking_legacy_h_or_p() {
 }
 
 #[test]
-fn hud_presets_round_trip_and_old_configs_default_to_standard() {
-    let old = Settings::decode(b"{}").unwrap();
-    assert_eq!(old.hud, HudMode::Standard);
-    for hud in [HudMode::Standard, HudMode::Compact, HudMode::Focus] {
-        let s = Settings { hud, ..old };
-        assert_eq!(Settings::decode(&s.encode().unwrap()).unwrap(), s);
+fn legacy_layout_is_ignored_without_losing_other_settings() {
+    let mut prefs = Settings {
+        mute_in_background: true,
+        show_fps: false,
+        ..default()
+    };
+    prefs.extra.swap(0, 9);
+    let mut json = serde_json::to_value(prefs).unwrap();
+    for old in ["Standard", "Compact", "Focus"] {
+        json["hud"] = old.into();
+        let loaded = Settings::decode(&serde_json::to_vec(&json).unwrap()).unwrap();
+        assert_eq!(loaded, prefs);
+        let saved: serde_json::Value = serde_json::from_slice(&loaded.encode().unwrap()).unwrap();
+        assert!(saved.get("hud").is_none());
     }
 }

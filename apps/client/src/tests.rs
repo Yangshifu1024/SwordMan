@@ -471,6 +471,11 @@ fn arena_mut(app: &mut App) -> &mut Arena {
 fn battle_route() {
     let mut app = world();
     *arena_mut(&mut app) = Arena::battle();
+    let actor = local_entity(&app);
+    app.world_mut()
+        .get_mut::<crate::progression::Progress>(actor)
+        .unwrap()
+        .enhancement = demo::BATTLE_ENHANCEMENT;
     app.insert_resource(TimeUpdateStrategy::ManualDuration(demo::interval()));
     let mut seen = [false; 9];
     let mut most = 0;
@@ -1020,7 +1025,13 @@ fn town_gates_enter_real_fields_collect_and_recall_without_resetting_spawns() {
             Region::Chama,
             (target - Region::Chama.origin()).xz() - Vec2::Y * 1.,
         ));
-    advance(&mut app, 66, &[KeyJ]);
+    for _ in 0..300 {
+        advance(&mut app, 1, &[KeyJ]);
+        if mobs(&app)[0].hp == 0 {
+            break;
+        }
+    }
+    advance(&mut app, 8, &[]);
     assert!(app.world().get::<Progress>(actor).unwrap().xp >= 10);
     assert!(app.world().get::<Bag>(actor).unwrap().gold >= 2);
     app.world_mut()

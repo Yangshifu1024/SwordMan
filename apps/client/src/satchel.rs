@@ -24,38 +24,22 @@ pub fn install(app: &mut App) {
     ui::install(app);
 }
 
-const CATEGORIES: [Category; 5] = [
+const CATEGORIES: [Category; 4] = [
     Category::Currency,
     Category::Consumable,
     Category::Material,
-    Category::Equipment,
     Category::Quest,
 ];
 const QUALITIES: [Quality; 2] = [Quality::Common, Quality::Rare];
-const ITEMS: [Item; 13] = [
-    Item::Gold,
-    Item::Cake,
-    Item::Jinchuang,
-    Item::SmallPill,
-    Item::LargePill,
-    Item::JadePill,
-    Item::RevivePill,
-    Item::Sand,
-    Item::Fang,
-    Item::Arrow,
-    Item::Buckle,
-    Item::RareGear,
-    Item::Quest,
-];
 const THRESHOLDS: [u8; 5] = [0, 20, 30, 40, 50];
-const FILTER_ROWS: [usize; 5] = [5, 2, 5, 5, 3];
+const FILTER_ROWS: [usize; 3] = [2, 2, QUALITIES.len()];
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
     Category(usize),
     Cell(usize),
     Filters(bool),
-    ItemFilter,
+    CategoryRule,
     Toggle(usize),
     Reset,
     Sort,
@@ -81,10 +65,12 @@ fn toggle<T: Ord + Copy>(set: &mut BTreeSet<T>, item: T) {
 }
 
 fn rule_enabled(bag: &Bag, index: usize) -> bool {
-    match index {
-        0..5 => !bag.filter.blocked_categories.contains(&CATEGORIES[index]),
-        5..7 => !bag.filter.blocked_qualities.contains(&QUALITIES[index - 5]),
-        _ => !bag.filter.blocked_items.contains(&ITEMS[index - 7]),
+    if let Some(category) = CATEGORIES.get(index) {
+        !bag.filter.blocked_categories.contains(category)
+    } else {
+        !bag.filter
+            .blocked_qualities
+            .contains(&QUALITIES[index - CATEGORIES.len()])
     }
 }
 
@@ -132,15 +118,7 @@ impl Shortcuts {
         for (key, binding) in [(self.close, 13), (self.dose, 8)] {
             if matches!(
                 key,
-                Digit1
-                    | Digit2
-                    | Digit3
-                    | Digit4
-                    | Digit5
-                    | ArrowUp
-                    | ArrowDown
-                    | ArrowLeft
-                    | ArrowRight
+                Digit1 | Digit2 | Digit3 | Digit4 | ArrowUp | ArrowDown | ArrowLeft | ArrowRight
             ) {
                 hint.push_str(&format!(
                     "     {} 代替 {}",
@@ -192,7 +170,7 @@ impl Selection {
     ) -> Option<Action> {
         use KeyCode::*;
         let pressed = |key| keys.just_pressed(shortcuts.local(key, "").0);
-        if let Some(i) = [Digit1, Digit2, Digit3, Digit4, Digit5]
+        if let Some(i) = [Digit1, Digit2, Digit3, Digit4]
             .iter()
             .position(|&k| pressed(k))
         {
@@ -216,7 +194,7 @@ impl Selection {
         } else if self.filtering {
             pressed(KeyR).then_some(Action::Reset)
         } else if pressed(KeyF) {
-            Some(Action::ItemFilter)
+            Some(Action::CategoryRule)
         } else if pressed(KeyL) {
             Some(Action::Lock)
         } else if keys.just_pressed(shortcuts.dose) {
@@ -241,18 +219,24 @@ impl Selection {
                 self.filtering = false;
             }
             Action::Filters(active) => self.filtering = active,
-            Action::ItemFilter => {
-                if let Some(index) = ITEMS.iter().position(|&i| Some(i) == item) {
-                    self.rule = 7 + index;
+            Action::CategoryRule => {
+                if let Some(item) = item {
+                    self.rule = CATEGORIES
+                        .iter()
+                        .position(|&c| c == item.category())
+                        .unwrap();
                     self.filtering = true;
                 }
             }
             Action::Toggle(i) => {
                 self.rule = i;
-                match i {
-                    0..5 => toggle(&mut bag.filter.blocked_categories, CATEGORIES[i]),
-                    5..7 => toggle(&mut bag.filter.blocked_qualities, QUALITIES[i - 5]),
-                    _ => toggle(&mut bag.filter.blocked_items, ITEMS[i - 7]),
+                if let Some(&category) = CATEGORIES.get(i) {
+                    toggle(&mut bag.filter.blocked_categories, category);
+                } else {
+                    toggle(
+                        &mut bag.filter.blocked_qualities,
+                        QUALITIES[i - CATEGORIES.len()],
+                    );
                 }
             }
             Action::Reset => bag.filter = default(),

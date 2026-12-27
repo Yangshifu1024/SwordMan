@@ -62,8 +62,10 @@ fn three_chapter_save_keeps_inventory_and_northern_quest_when_opening_tianque() 
                 "id": 1, "name": "知秋", "city": "Beiming",
                 "progress": {"level":150,"xp":77,"prestige":0,"prestige_xp":0,
                     "qigong":vec![0;16],"enhancement":81},
-                "bag":{"gold":380,"slots":[{"item":"RevivePill","count":79}],
-                    "filter":{"blocked_items":["RareGear"]}},
+                "bag":{"gold":380,"slots":[{"item":"RareGear","count":1},{"item":"RevivePill","count":79}],
+                    "locked":["RareGear","Fang"],
+                    "filter":{"blocked_items":["RareGear","Sand","RevivePill"],
+                    "blocked_categories":["Equipment","Material"],"blocked_qualities":["Rare"]}},
                 "quests":{"active":{"EmptyBags":0},"selections":{"Beiming":"EmptyBags"}}
             }
         })
@@ -87,8 +89,17 @@ fn three_chapter_save_keeps_inventory_and_northern_quest_when_opening_tianque() 
             json!({"EmptyBags":0,"Receipt":0})
         );
         assert_eq!(saved["quests"]["selections"]["Beiming"], "EmptyBags");
-        assert_eq!(saved["bag"]["slots"][0]["count"], 79);
-        assert_eq!(saved["bag"]["filter"]["blocked_items"], json!(["RareGear"]));
+        assert_eq!(
+            saved["bag"]["slots"],
+            json!([{"item":"RevivePill","count":79}])
+        );
+        assert_eq!(saved["bag"]["locked"], json!(["Fang"]));
+        assert_eq!(
+            saved["bag"]["filter"],
+            json!({
+                "blocked_categories":["Material"],"blocked_qualities":["Rare"]
+            })
+        );
         assert_eq!(saved["progress"]["xp"], 77);
     });
 }

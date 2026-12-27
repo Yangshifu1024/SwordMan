@@ -77,7 +77,7 @@ fn filter_shortcut_respects_tab_and_remap_and_requires_confirmation() {
     let mut state = Selection::default();
     state.apply(Action::Category(2), &mut bag);
     let action = state.shortcuts(&keys, &bag, &layout).unwrap();
-    assert_eq!(action, Action::ItemFilter);
+    assert_eq!(action, Action::CategoryRule);
     state.apply(action, &mut bag);
     assert!(state.filtering && bag.filter.allows(Item::Sand));
     keys.reset_all();
@@ -85,6 +85,7 @@ fn filter_shortcut_respects_tab_and_remap_and_requires_confirmation() {
     let confirm = state.shortcuts(&keys, &bag, &layout).unwrap();
     state.apply(confirm, &mut bag);
     assert!(!bag.filter.allows(Item::Sand));
+    assert!(!bag.filter.allows(Item::Fang));
     assert!(bag.filter.allows(Item::Cake));
     assert_eq!(bag.count(Item::Sand), 2);
     state.apply(Action::Cell(1), &mut bag);
@@ -108,7 +109,8 @@ fn keyboard_reaches_all_pickup_rules_and_reset_enables_every_item() {
         state.navigate(0, 1);
     }
     assert_eq!(state.rule, 0);
-    assert_eq!(bag.filter.blocked_items.len(), ITEMS.len());
+    assert_eq!(bag.filter.blocked_categories.len(), CATEGORIES.len());
+    assert_eq!(bag.filter.blocked_qualities.len(), QUALITIES.len());
     state.apply(Action::Reset, &mut bag);
-    assert!(ITEMS.into_iter().all(|i| bag.filter.allows(i)));
+    assert_eq!(bag.filter, crate::inventory::Filter::default());
 }

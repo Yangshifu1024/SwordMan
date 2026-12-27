@@ -52,12 +52,41 @@ fn label_app() -> App {
 }
 
 #[test]
+fn enemy_levels_change_color_at_the_reward_and_danger_boundaries() {
+    let grey = Color::srgb_u8(177, 185, 193);
+    let green = Color::srgb_u8(130, 235, 148);
+    let orange = Color::srgb_u8(255, 173, 77);
+    let red = Color::srgb_u8(255, 103, 103);
+    for (level, color) in [
+        (1, grey),
+        (5, grey),
+        (6, green),
+        (10, green),
+        (11, orange),
+        (15, orange),
+        (16, red),
+        (200, red),
+    ] {
+        for rank in [Rank::Enemy, Rank::Elite, Rank::Boss] {
+            let (name, tint) = rank.colors(10, level);
+            assert_eq!(tint, color);
+            assert_eq!(name, rank.colors(1, level).0);
+        }
+        for rank in [Rank::Service, Rank::Citizen] {
+            assert_eq!(rank.colors(10, level), rank.colors(1, level));
+        }
+    }
+}
+
+#[test]
 fn crossing_death_and_scene_changes_do_not_shuffle_visible_names() {
     let mut app = label_app();
     let world = app.world_mut();
     let scene = Scene::default();
     *world.resource_mut::<Arenas>().get_mut(scene) = Arena::battle();
-    let player = world.spawn((LocalPlayer, Visit::default())).id();
+    let player = world
+        .spawn((LocalPlayer, Visit::default(), Progress::default()))
+        .id();
     world.spawn((WorldCamera, camera(2.), GlobalTransform::IDENTITY));
     let centre = GlobalTransform::from_translation(vec3(0., 0., 0.5));
     let normal = world.spawn((Guard(0), centre, Visibility::Visible)).id();
@@ -82,6 +111,13 @@ fn crossing_death_and_scene_changes_do_not_shuffle_visible_names() {
     let elite = find(&mut app, "精英守卫").unwrap();
     let guard = find(&mut app, "演武守卫").unwrap();
     assert_ne!(elite.0, guard.0);
+    let level_text = app.world().get::<Children>(guard.0).unwrap()[1];
+    let tint = |app: &App| app.world().get::<TextColor>(level_text).unwrap().0;
+    let original = tint(&app);
+    app.world_mut().get_mut::<Progress>(player).unwrap().level = 6;
+    app.update();
+    assert_ne!(original, tint(&app));
+    assert_eq!(tint(&app), crate::hud::enemy_level_color(6, 1));
     let outside = GlobalTransform::from_translation(vec3(-25., 0., 0.5));
     for pos in [outside, centre] {
         app.world_mut().entity_mut(normal).insert(pos);
@@ -120,8 +156,11 @@ fn moving_a_label_keeps_its_layout_and_text_clean_at_any_dpi() {
     );
     let scene = Scene::Field(Region::Chama);
     *app.world_mut().resource_mut::<Arenas>().get_mut(scene) = wild::capacity(1);
-    app.world_mut()
-        .spawn((LocalPlayer, Visit { scene, ..default() }));
+    app.world_mut().spawn((
+        LocalPlayer,
+        Visit { scene, ..default() },
+        Progress::default(),
+    ));
     let guard = app
         .world_mut()
         .spawn((

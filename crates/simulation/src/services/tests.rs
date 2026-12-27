@@ -188,7 +188,7 @@ fn quest_is_first_and_canceling_or_confirming_keeps_the_inn_open() {
 fn bundle_capacity_and_changed_quote_require_a_new_confirmation() {
     let mut p = Profile::default();
     p.bag.gold = 440;
-    p.bag.slots = vec![Stack::new(Item::RareGear, 1); CAPACITY - 1];
+    p.bag.slots = vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY - 1];
     let mut d = Dialogue::new(Npc::Trader);
     key(&mut d, &mut p, ArrowDown);
     key(&mut d, &mut p, ArrowDown);
@@ -419,6 +419,9 @@ fn numpad_enter_confirms_shop_purchases() {
         .expect("herbalist sells medicine");
     d.select(idx);
     key(&mut d, &mut p, NumpadEnter);
-    assert!(matches!(press(&mut d, &mut p, NumpadEnter), Ok(Effect::Save(_))));
+    assert!(matches!(
+        press(&mut d, &mut p, NumpadEnter),
+        Ok(Effect::Save(_))
+    ));
     assert!(p.bag.gold < 200);
 }

@@ -40,9 +40,12 @@ fn leader_chart_hides_unexplored_dens_and_rounds_the_last_tick_up() {
                 default()
             };
             arenas.restore_leaders(&waits);
-            let label = Territory::known(scene, &travel, &arenas).unwrap().label();
-            assert!(label.contains(kind.name()) && label.contains(&format!("Lv.{level}")));
-            assert!(label.ends_with(state));
+            let (name, shown_level, status) =
+                Territory::known(scene, &travel, &arenas).unwrap().label();
+            assert_eq!(
+                (name, shown_level, status.as_str()),
+                (kind.name(), level, state)
+            );
         }
     }
 }
@@ -135,17 +138,11 @@ fn has_color(pixels: &[u8], color: u32) -> bool {
 }
 
 #[test]
-fn ridge_landmarks_share_atlas_coordinates_and_yield_to_quest_guidance() {
+fn ridge_landmarks_share_atlas_coordinates() {
     let scene = Scene::Field(Region::Pine);
     let arena = Arena::default();
-    let (name, at) = crate::terrain::stops(Region::Pine)[1];
+    let (_, at) = crate::terrain::stops(Region::Pine)[1];
     let focus = at + vec2(7., 0.);
-    let note = annotation(scene, focus, None, None, &arena);
-    assert!(note.contains(name) && note.contains("20 米内敌人 0"));
-    for (mark, destination) in [(Some(Region::Reed), None), (None, Some(Npc::Ink))] {
-        let note = annotation(scene, focus, mark, destination, &arena);
-        assert!(note.contains("回青墨镇"));
-    }
     let mut data = vec![0; WIDTH * HEIGHT * 4];
     let mut chart = Map::new(&mut data, scene, focus);
     chart.ground();

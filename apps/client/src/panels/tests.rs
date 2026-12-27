@@ -372,7 +372,7 @@ fn milestone_and_rare_share_a_notice_and_the_map_keeps_it_available() {
     let w = ui.app.world_mut();
     let mut journal = w.get_mut::<crate::loot::Journal>(ui.actor).unwrap();
     journal.milestone = Some(message.clone());
-    journal.rare = Some(Item::RareGear);
+    journal.rare = Some(Item::Sand);
     w.get_mut::<Visit>(ui.actor).unwrap().map = true;
     w.resource_mut::<Time>()
         .advance_by(std::time::Duration::from_secs(6));
@@ -388,7 +388,7 @@ fn milestone_and_rare_share_a_notice_and_the_map_keeps_it_available() {
         .query_filtered::<&Text, With<NoticeBody>>()
         .single(w)
         .unwrap();
-    assert!(text.0.contains(&message) && text.0.contains(Item::RareGear.name()));
+    assert!(text.0.contains(&message) && text.0.contains(Item::Sand.name()));
     let heading = w
         .query_filtered::<&Text, With<NoticeHeading>>()
         .single(w)
@@ -405,8 +405,10 @@ fn a_full_bag_is_reported_in_the_journal_without_claiming_the_reward() {
     for _ in 0..Quest::Wolves.details().target {
         tasks.kill(crate::scene::Region::Chama, crate::wild::Kind::Wolf);
     }
-    ui.bag().slots =
-        vec![crate::inventory::Stack::new(Item::RareGear, 1); crate::inventory::CAPACITY];
+    ui.bag().slots = vec![
+        crate::inventory::Stack::new(Item::Buckle, Item::Buckle.limit());
+        crate::inventory::CAPACITY
+    ];
     ui.key(KeyT);
     let w = ui.app.world_mut();
     assert!(w.query::<&Text>().iter(w).any(|s| s.0.contains("行囊已满")));

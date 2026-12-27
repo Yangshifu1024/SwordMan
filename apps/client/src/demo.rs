@@ -68,6 +68,9 @@ pub fn keys_at(i: usize) -> ButtonInput<KeyCode> {
     keys
 }
 
+// 固定时长的剑客录像用强化武器，保持九招演示的收招时机。
+pub const BATTLE_ENHANCEMENT: u8 = 20;
+
 pub fn battle_keys(i: usize) -> ButtonInput<KeyCode> {
     use KeyCode::*;
     let mut keys = ButtonInput::default();
@@ -90,6 +93,8 @@ pub fn battle_keys(i: usize) -> ButtonInput<KeyCode> {
     keys
 }
 
+const THREAD_GUARD_HP: i32 = crate::balance::monster_life(24_000);
+
 // The review diagram rotated onto the default +X heading. Keep the fourth guard
 // outside the needle cone until the third hit, then bring it onto the swept line.
 pub(crate) fn thread_targets() -> Vec<crate::enemy::Demon> {
@@ -97,13 +102,13 @@ pub(crate) fn thread_targets() -> Vec<crate::enemy::Demon> {
         .into_iter()
         .map(|(x, z)| {
             let k = std::f32::consts::FRAC_1_SQRT_2;
-            crate::enemy::Demon::new((x + z) * k, (x - z) * k, 24000, 255)
+            crate::enemy::Demon::new((x + z) * k, (x - z) * k, THREAD_GUARD_HP, 255)
         })
         .collect()
 }
 pub(crate) fn fourth_guard() -> crate::enemy::Demon {
     let k = std::f32::consts::FRAC_1_SQRT_2;
-    crate::enemy::Demon::new(3.25 * k, 1.25 * k, 24000, 255)
+    crate::enemy::Demon::new(3.25 * k, 1.25 * k, THREAD_GUARD_HP, 255)
 }
 // In manual practice the fourth guard arrives after the third pin, independent
 // of the user's attack speed. F6 restarts just this isolated exercise.
@@ -232,7 +237,12 @@ fn record(
             }
             pressed
         }
-        Recording::Battle => battle_keys(i),
+        Recording::Battle => {
+            if i == 0 {
+                player.into_inner().1.enhancement = BATTLE_ENHANCEMENT;
+            }
+            battle_keys(i)
+        }
         Recording::Flip => {
             use KeyCode::*;
             let directions: [&[KeyCode]; 8] = [
@@ -389,7 +399,7 @@ fn journey_step(
                 Stack::new(Jinchuang, 40),
                 Stack::new(Sand, 12),
                 Stack::new(SmallPill, 3),
-                Stack::new(RareGear, 1),
+                Stack::new(Buckle, 2),
                 Stack::new(Fang, 7),
             ],
         )
@@ -453,9 +463,8 @@ type ReviewPointer<'w, 's> = (
 
 #[cfg(debug_assertions)]
 fn review_ui(
-    mut frame: Local<u32>,
+    (mut frame, mut clock): (Local<u32>, ResMut<Time<Virtual>>),
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut prefs: ResMut<crate::settings::Settings>,
     (mut window, mut mouse, slots): ReviewPointer,
     mut cmd: Commands,
     pending: Query<(), With<Screenshot>>,
@@ -473,39 +482,38 @@ fn review_ui(
             mouse.press(MouseButton::Left);
         }
         15 => window.set_physical_cursor_position(None),
-        24 => mouse.release(MouseButton::Left),
-        26 => prefs.hud = crate::settings::HudMode::Compact,
-        30 => prefs.hud = crate::settings::HudMode::Focus,
+        // 满弦后暂停，等蓄力界面绘制完成再截图。
+        22 => clock.pause(),
         34 => {
-            prefs.hud = crate::settings::HudMode::Standard;
+            clock.unpause();
+            mouse.release(MouseButton::Left);
             keys.press(KeyC);
         }
-        40 | 49 => keys.press(Escape),
+        40 | 53 => keys.press(Escape),
         44 => keys.press(KeyB),
-        53 => keys.press(Escape),
-        56 => keys.press(Tab),
-        62 => keys.press(Escape),
-        66 => {
+        49 | 59 => keys.press(Tab),
+        56 => keys.press(Escape),
+        65 => keys.press(Escape),
+        69 => {
             let (_, t) = slots.iter().find(|(s, _)| s.0 == 1).unwrap();
             window.set_physical_cursor_position(Some(t.translation.as_dvec2()));
             mouse.press(MouseButton::Right);
         }
-        67 => mouse.release(MouseButton::Right),
-        73.. if pending.is_empty() => {
+        70 => mouse.release(MouseButton::Right),
+        76.. if pending.is_empty() => {
             exit.write(AppExit::Success);
         }
         _ => (),
     }
     let name = match i {
-        4 => "standard",
+        4 => "overview",
         12 => "tooltip",
-        22 => "charge",
-        29 => "compact",
-        33 => "focus",
+        29 => "charge",
         39 => "character",
         48 => "bag",
-        60 => "settings",
-        70 => "binding",
+        52 => "filter",
+        63 => "settings",
+        73 => "binding",
         _ => return,
     };
     cmd.spawn(Screenshot::primary_window())

@@ -7,11 +7,11 @@ pub(super) const LINE: Color = Color::srgb_u8(62, 108, 108);
 const DEEP: Color = Color::srgb_u8(5, 23, 30);
 pub(super) const PICKUP: usize = 5;
 pub(super) const RECALL: usize = 6;
-const WIDTHS: [u16; 7] = [120, 120, 120, 111, 118, 82, 96];
+const WIDTHS: [u16; 7] = [112, 112, 112, 105, 106, 78, 92];
 pub(super) const BINDINGS: [usize; 7] = [5, 6, 7, 4, 8, 11, 9];
-const ICON: u16 = 46;
-const SMALL: u16 = 34;
-const SLOT_HEIGHT: u16 = 58;
+const ICON: u16 = 36;
+const SMALL: u16 = 30;
+const SLOT_HEIGHT: u16 = 46;
 const SLOT_PADDING: u16 = 2;
 const LABEL_GAP: u16 = 2;
 const SLOT_OVERHEAD: u16 = ICON + 2 * (SLOT_PADDING + EDGE) + LABEL_GAP;
@@ -20,14 +20,16 @@ const GEM: u16 = 6;
 const INSET: u16 = 5;
 const EDGE: u16 = 1;
 const ROW_HEIGHT: u16 = SLOT_HEIGHT + 2 * (INSET + EDGE);
-const NAV_HEIGHT: u16 = 38;
 const XP_HEIGHT: u16 = 17;
+pub(super) const ACTION_HEIGHT: u16 = ROW_HEIGHT + XP_HEIGHT;
 const BOTTOM: u16 = 8;
 pub(super) const SHORTCUT_LABEL_WIDTH: u16 = 31;
 
-// The separator adds one gap to the spaces between actions.
+// 主招居中，两侧各一组辅助动作。保留动作编号，鼠标操作和键位绑定共用原索引。
+const ORDER: [usize; 7] = [3, 4, 0, 1, 2, PICKUP, RECALL];
+
 pub(super) fn bar_width() -> u16 {
-    WIDTHS.iter().sum::<u16>() + GAP * WIDTHS.len() as u16 + GEM + 2 * (INSET + EDGE)
+    WIDTHS.iter().sum::<u16>() + GAP * 8 + 2 * GEM + 2 * (INSET + EDGE)
 }
 
 pub(super) fn framed_row() -> impl Bundle {
@@ -66,12 +68,27 @@ fn slot(width: u16, height: u16) -> impl Bundle {
     )
 }
 
-pub(super) fn shortcut_slot() -> impl Bundle {
+pub(super) fn shortcut_slot(corner: bool) -> impl Bundle {
+    let offset = if corner {
+        px(layout::PAD - 1.)
+    } else {
+        Val::Auto
+    };
     (
         Node {
-            flex_basis: px(84),
+            position_type: if corner {
+                PositionType::Absolute
+            } else {
+                PositionType::Relative
+            },
+            right: offset,
+            bottom: offset,
+            width: if corner { px(layout::TILE) } else { Val::Auto },
+            flex_basis: px(0),
+            min_width: px(0),
             flex_grow: 1.,
-            height: px(32),
+            height: px(layout::TILE_HEIGHT),
+            overflow: Overflow::clip(),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             column_gap: px(4),
@@ -84,16 +101,22 @@ pub(super) fn shortcut_slot() -> impl Bundle {
     )
 }
 
-pub(super) fn nav_frame() -> impl Bundle {
+pub(super) fn nav_frame(online: bool) -> impl Bundle {
     (
         Node {
-            width: percent(100),
-            height: px(NAV_HEIGHT),
-            padding: UiRect::axes(px(3), px(3)),
-            column_gap: px(3),
-            align_items: AlignItems::Center,
+            position_type: PositionType::Absolute,
+            right: px(layout::MARGIN),
+            bottom: px(layout::BASE),
+            width: px(layout::dock_width(online)),
+            height: px(layout::dock_height(online)),
+            padding: UiRect::all(px(layout::PAD - 1.)),
+            column_gap: px(layout::GUTTER),
+            align_items: AlignItems::Start,
+            border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(6)),
             ..default()
         },
+        BorderColor::all(TRIM),
         BackgroundColor(INK),
     )
 }
@@ -201,7 +224,6 @@ pub(super) struct ActionStack;
 pub(super) type StackFilter = (With<ActionStack>, Without<DisplayArea>);
 pub(super) fn fit(
     hall: Option<Res<crate::multiplayer::hall::Hall>>,
-    settings: Res<Settings>,
     stack: Single<(&mut Node, &mut UiTransform), StackFilter>,
     window: Single<&Window>,
     panels: Res<crate::panels::Panels>,
@@ -224,10 +246,7 @@ pub(super) fn fit(
     let bottom = layout::Bottom::new(view, hall.as_ref().map(|h| h.preferred_width()));
     stack.left = px(bottom.bar_center - size.x * 0.5);
     stack.bottom = px(BOTTOM);
-    let bar_scale = match settings.hud {
-        crate::settings::HudMode::Compact => bottom.bar_scale.min(0.84),
-        _ => bottom.bar_scale,
-    };
+    let bar_scale = bottom.bar_scale;
     transform.scale = Vec2::splat(bar_scale);
     // Compensate for Bevy's centre pivot even when a contextual row disappears.
     transform.translation.y = percent(50. * (1. - bar_scale));
@@ -315,7 +334,13 @@ fn meter(ui: &mut ChildSpawnerCommands, role: Meter, height: f32, color: Color) 
     ));
 }
 
-pub(super) fn spawn(cmd: &mut Commands, ink: &Ink, icons: &Emblems, images: &mut Assets<Image>) {
+pub(super) fn spawn(
+    cmd: &mut Commands,
+    ink: &Ink,
+    icons: &Emblems,
+    images: &mut Assets<Image>,
+    online: bool,
+) {
     cmd.spawn((
         Node {
             width: percent(100),
@@ -338,10 +363,16 @@ pub(super) fn spawn(cmd: &mut Commands, ink: &Ink, icons: &Emblems, images: &mut
             Pickable::IGNORE,
             FocusPolicy::Pass,
         ))
-        .with_children(|ui| build(ui, ink, icons, images));
+        .with_children(|ui| build(ui, ink, icons, images, online));
     });
 }
-fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut Assets<Image>) {
+fn build(
+    ui: &mut ChildSpawnerCommands,
+    ink: &Ink,
+    icons: &Emblems,
+    images: &mut Assets<Image>,
+    online: bool,
+) {
     crate::compass::setup(ui, ink.body.clone());
     super::duel::spawn(ui, ink);
     let label = |size: f32, color: Color| {
@@ -357,13 +388,11 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         border: UiRect::horizontal(px(2)),
         ..default()
     };
-    let mut portrait = ImageNode::new(ink.dawn.clone()).with_mode(NodeImageMode::Stretch);
-    portrait.rect = Some(SWORDSMAN_PORTRAIT);
     ui.spawn((
         Node {
             left: px(14),
             top: px(12),
-            width: px(286),
+            width: px(216),
             height: px(76),
             align_items: AlignItems::Center,
             padding: UiRect::axes(px(5), Val::ZERO),
@@ -375,18 +404,6 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         trim(),
     ))
     .with_children(|ui| {
-        ui.spawn((
-            Portrait,
-            portrait,
-            Node {
-                width: px(62),
-                height: px(62),
-                border_radius: BorderRadius::all(px(31)),
-                border: UiRect::all(px(1)),
-                ..default()
-            },
-            BorderColor::all(GOLD),
-        ));
         ui.spawn(Node {
             width: px(196),
             row_gap: px(5),
@@ -480,7 +497,7 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
         Field::History,
         Node {
             left: px(14),
-            bottom: px(BOTTOM + ROW_HEIGHT + NAV_HEIGHT + XP_HEIGHT + 6),
+            bottom: px(BOTTOM + ACTION_HEIGHT + 6),
             ..layer_with_padding()
         },
         trim(),
@@ -493,14 +510,15 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
             // The last two cached emblems are reserved for aerial attacks.
             let [first, second, third, jump, medicine, recall, ..] = &icons.0[0];
             let actions = [first, second, third, jump, medicine, &pickup, recall];
-            for (i, icon) in actions.into_iter().enumerate() {
-                if i == 3 {
+            for i in ORDER {
+                let icon = actions[i];
+                if i == 0 || i == PICKUP {
                     gem(ui, GEM as f32, GOLD);
                 }
                 let main = i < 3;
                 ui.spawn((
                     Slot(i),
-                    slot(WIDTHS[i], if main { SLOT_HEIGHT } else { 48 }),
+                    slot(WIDTHS[i], if main { SLOT_HEIGHT } else { 42 }),
                     RelativeCursorPosition::default(),
                 ))
                 .with_children(|ui| {
@@ -671,9 +689,9 @@ fn build(ui: &mut ChildSpawnerCommands, ink: &Ink, icons: &Emblems, images: &mut
                     },
                 ));
             });
-            shortcuts::spawn(ui, ink, images);
         });
     });
+    shortcuts::spawn(ui, ink, images, online);
 }
 fn layer_with_padding() -> Node {
     Node {

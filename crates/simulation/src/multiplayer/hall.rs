@@ -1,6 +1,6 @@
 //! One input owner and one HUD for the native clients.
 use super::*;
-use crate::hud::layout::{Bottom, DEFAULT_CHAT};
+use crate::hud::layout::{self, Bottom, DEFAULT_CHAT};
 use bevy::ui::RelativeCursorPosition;
 use bevy::{input::keyboard::KeyboardInput, window::Ime};
 #[path = "chat.rs"]
@@ -714,6 +714,7 @@ fn draw(
         let visible = match *part {
             Part::Title | Part::Fold | Part::Grip => true,
             _ if hall.folded => false,
+            Part::Feed(_) if !hall.open => false,
             Part::Target => hall.open && hall.channel == 3,
             Part::Entry | Part::Action(_) => hall.open,
             _ => true,
@@ -742,7 +743,7 @@ fn draw(
             _ => {}
         }
         if *part == Part::Log {
-            node.margin.top = px(29);
+            node.margin.top = px(if hall.open { 29 } else { 0 });
             node.align_items = AlignItems::End;
             node.height = px(rows * 21);
         }
@@ -862,7 +863,7 @@ fn draw(
 }
 
 fn line_count(h: &Hall) -> usize {
-    h.lines.unwrap_or(if h.open { 6 } else { 3 })
+    h.lines.unwrap_or(if h.open { 6 } else { 2 })
 }
 fn columns(width: f32) -> usize {
     ((width - 18.) / 8.).floor() as usize
@@ -884,12 +885,12 @@ fn chat_height(h: &Hall, rows: usize) -> f32 {
     if h.folded {
         return 42.;
     }
-    (76 + rows * 21
-        + if h.open {
-            60 + if h.channel == 3 { 29 } else { 0 }
-        } else {
-            0
-        }) as f32
+    let controls = match (h.open, h.channel) {
+        (false, _) => 47,
+        (true, 3) => 76 + 60 + 29,
+        (true, _) => 76 + 60,
+    };
+    (controls + rows * 21) as f32
 }
 fn tail(value: &str, limit: usize) -> &str {
     let offset = value

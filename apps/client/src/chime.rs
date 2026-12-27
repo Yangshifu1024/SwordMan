@@ -52,16 +52,18 @@ impl Playback {
         }
         self.state = next;
     }
-    fn set(&mut self, music: Music, location: Music, volumes: [u8; 4]) {
-        let Some(output) = &self.output else { return };
-        if self.levels != Some(volumes) && output.send(Sound::Levels(volumes)) {
+    fn set_levels(&mut self, volumes: [u8; 4]) {
+        if self.levels != Some(volumes) && self.send(Sound::Levels(volumes)) {
             self.levels = Some(volumes);
         }
+    }
+    fn set(&mut self, music: Music, location: Music, music_enabled: bool) {
+        let Some(output) = &self.output else { return };
         // Keep wind and water attached to the map during boss fights and while music is off.
         if self.ambience != Some(location) && output.send(Sound::Ambience(location)) {
             self.ambience = Some(location);
         }
-        let request = (volumes[0] != 0).then_some(music);
+        let request = music_enabled.then_some(music);
         if self.music != request && output.select(request) {
             self.music = request;
         }
@@ -176,7 +178,10 @@ fn nearby(scene: Scene, arena: &crate::enemy::Arena, feet: Vec3) -> (bool, Optio
 
 fn play(
     mut output: Local<Playback>,
-    settings: Res<Settings>,
+    (settings, window): (
+        Res<Settings>,
+        Single<&Window, With<bevy::window::PrimaryWindow>>,
+    ),
     login: Option<Res<crate::login::Login>>,
     (menu, panels): (Res<Menu>, Res<Panels>),
     (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
@@ -196,6 +201,9 @@ fn play(
             output.output = device::Output::open();
         }
     }
+    // 失焦只改变混音器输出，保持音乐进度和各路音量设置。
+    output.set_levels(settings.output_volumes(window.focused));
+    let music_enabled = settings.volumes[0] != 0;
     let now_open = panels.blocks() || menu.blocks_game();
     if now_open != output.menu {
         output.trigger(Cue::Open);
@@ -209,7 +217,7 @@ fn play(
     }
     if login.is_some() {
         output.encounter = Encounter::default();
-        output.set(Music::Login, Music::Login, settings.volumes);
+        output.set(Music::Login, Music::Login, music_enabled);
         output.set_state(None);
         return;
     }
@@ -226,7 +234,7 @@ fn play(
     }
     let (enemy, battle) = nearby(visit.scene, arenas.get(visit.scene), h.feet(1.));
     let track = output.encounter.select(visit, battle, time.delta_secs());
-    output.set(track, theme(visit), settings.volumes);
+    output.set(track, theme(visit), music_enabled);
     let now = Samples::observe(
         output.state.as_ref(),
         visit.scene,

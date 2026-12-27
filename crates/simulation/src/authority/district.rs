@@ -152,8 +152,7 @@ impl District {
         let id = event.actor;
         let old = self.routes.get(&id).copied();
         if let Change::Join { name, saved } = event.change {
-            let mut preferred =
-                serde_json::from_str::<Record>(&saved.profile).map_or(1, |r| r.line);
+            let mut preferred = Record::decode(&saved.profile).map_or(1, |r| r.line);
             if let Some(line) = old {
                 if self.player(id).binding.epoch >= event.epoch {
                     return Ok(());
