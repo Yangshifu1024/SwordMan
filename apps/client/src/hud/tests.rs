@@ -95,14 +95,27 @@ fn portraits_decode_all_schools_and_switch_with_character_school() {
         "embedded Qingmo dawn PNG",
     ));
     let portraits = load_portraits(&mut images, dawn.clone());
-    assert_eq!(
-        images.get(&portraits.archer).unwrap().size(),
-        UVec2::splat(320)
-    );
-    assert_eq!(
-        images.get(&portraits.umbrella).unwrap().size(),
-        UVec2::splat(320)
-    );
+    // A separately allocated copy of a shortcut icon also has a unique handle.
+    // Verify the art behind the handles before exercising live school changes.
+    for (school, png) in [
+        (
+            School::Archer,
+            &include_bytes!("../../../../assets/portraits/archer.png")[..],
+        ),
+        (
+            School::Umbrella,
+            &include_bytes!("../../../../assets/portraits/umbrella.png")[..],
+        ),
+        (
+            School::Embroiderer,
+            &include_bytes!("../../../../assets/portraits/embroiderer.png")[..],
+        ),
+    ] {
+        let image = images.get(portraits.avatar(school).0).unwrap();
+        let expected = load_portrait_png(png, "school portrait");
+        assert_eq!(image.size(), UVec2::splat(320), "{school:?} portrait size");
+        assert!(image.data == expected.data, "{school:?} portrait art");
+    }
     let expected = [
         (
             School::Swordsman,
@@ -124,7 +137,7 @@ fn portraits_decode_all_schools_and_switch_with_character_school() {
         ),
         (
             School::Embroiderer,
-            portraits.silk.clone(),
+            portraits.embroiderer.clone(),
             None,
             portraits.character_icons[3].clone(),
         ),
@@ -141,6 +154,12 @@ fn portraits_decode_all_schools_and_switch_with_character_school() {
         .insert_resource(LocalPlayer)
         .add_systems(Update, sync_portraits);
     let actor = app.world().resource_entity::<LocalPlayer>().unwrap();
+    app.world_mut().spawn(Character::new(
+        School::Umbrella,
+        CharacterId(2),
+        "同场玩家",
+        WeaponId(2),
+    ));
     app.world_mut().entity_mut(actor).insert(Character::new(
         School::Swordsman,
         CharacterId(1),

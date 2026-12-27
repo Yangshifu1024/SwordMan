@@ -917,7 +917,7 @@ fn moonshot(index: usize, tier: usize) -> Image {
     t.finish()
 }
 // Close-up of the silver shuttle and high bun. Draw in the same 2× grid as the bar.
-pub(super) fn embroiderer() -> Image {
+fn embroiderer_shortcut() -> Image {
     let mut t = Tile::new(0x36878b);
     let ink = 0x181d38;
     let gold = 0xf2cd83;
