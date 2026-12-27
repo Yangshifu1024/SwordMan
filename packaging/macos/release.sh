@@ -87,7 +87,7 @@ bash packaging/macos/build.sh --app-only "$app_dir"
 # Remove any previously downloaded Portable.zip while keeping prior nupkgs for deltas.
 rm -f "$velopack_dir"/*-Portable.zip
 
-# Inject UpdateMac and sq.version, sign inside-out, and generate full/delta nupkgs.
+# Inject UpdateMac and sq.version, sign inside-out, notarize, and generate full/delta nupkgs.
 vpk pack \
   --packId SwordMan \
   --packVersion "$pack_version" \
@@ -97,7 +97,9 @@ vpk pack \
   --outputDir "$velopack_dir" \
   --packTitle "SwordMan" \
   --noInst \
-  --signAppIdentity "$identity"
+  --signAppIdentity "$identity" \
+  --notaryProfile SwordMan \
+  --keychain "$keychain"
 
 shopt -s nullglob
 portables=("$velopack_dir"/*-Portable.zip)
@@ -106,7 +108,6 @@ if (( ${#portables[@]} != 1 )); then
   exit 1
 fi
 portable="${portables[0]}"
-notarize_and_wait "$portable" "Portable.zip"
 
 stage="$work/volume"
 mkdir -p "$stage"
@@ -116,6 +117,9 @@ if [[ ! -d "$stage/SwordMan.app" ]]; then
   exit 1
 fi
 codesign --verify --deep --strict "$stage/SwordMan.app"
+if ! xcrun stapler validate "$stage/SwordMan.app"; then
+  notarize_and_wait "$portable" "Portable.zip"
+fi
 ln -s /Applications "$stage/Applications"
 
 image="$work/${MACOS_PACKAGE:-SwordMan-v$PACKAGE_VERSION-macos-arm64.dmg}"
