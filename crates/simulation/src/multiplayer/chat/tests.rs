@@ -50,6 +50,32 @@ fn hidden_and_scrolled_logs_preserve_unread_and_anchor_at_capacity() {
 }
 
 #[test]
+fn combat_log_keeps_its_badge_without_inflating_chat_unread_counts() {
+    let mut h = Hall {
+        channel: 1,
+        ..default()
+    };
+    let mut n = Network::default();
+    n.logs[5].extend((0..100).map(|i| format!("获得经验 {i}")));
+    n.arrivals[5] = 100;
+    h.track(&n, true);
+    assert_eq!(h.inbox.unread[5], 100);
+    assert!(h.header(1).ends_with("Enter 聊天"));
+    h.folded = true;
+    assert!(h.header(1).ends_with("展开"));
+    for i in [2, 3, 4] {
+        n.logs[i].push_back("出发".into());
+        n.arrivals[i] += 1;
+    }
+    h.track(&n, true);
+    assert!(h.header(1).ends_with("未读 3"));
+    h.switch_feed(5);
+    h.track(&n, true);
+    assert_eq!(h.inbox.unread[5], 0);
+    assert!(h.header(1).ends_with("未读 3"));
+}
+
+#[test]
 fn newest_chat_is_at_the_bottom_and_each_wrapped_row_keeps_its_sender() {
     let log = std::collections::VecDeque::from(["一二".to_owned(), "三四五".to_owned()]);
     let lines = logged_lines(&log, 0, 3, 4);

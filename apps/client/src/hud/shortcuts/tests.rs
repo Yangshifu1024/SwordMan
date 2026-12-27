@@ -176,7 +176,7 @@ fn pickup_and_recall_clicks_follow_their_action_bar_bindings() {
 }
 
 #[test]
-fn unavailable_map_keeps_its_remapped_key_and_ignores_clicks() {
+fn unavailable_map_keeps_its_remapped_key_and_only_allows_rebinding() {
     let mut app = App::new();
     let mut settings = crate::settings::Settings::default();
     settings.extra.swap(9, 5);
@@ -205,6 +205,7 @@ fn unavailable_map_keeps_its_remapped_key_and_ignores_clicks() {
         .world_mut()
         .spawn((
             Map,
+            crate::hud::Rebind(Map.binding()),
             bar::shortcut_slot(false),
             RelativeCursorPosition {
                 cursor_over: true,
@@ -232,7 +233,18 @@ fn unavailable_map_keeps_its_remapped_key_and_ignores_clicks() {
             w.resource::<Controls>().shortcut,
             enabled.then_some(KeyCode::KeyB)
         );
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.reset_all();
+        mouse.press(MouseButton::Right);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Controls>().edit_binding,
+            Some(Map.binding())
+        );
     }
+    app.world_mut().get_mut::<Visit>(actor).unwrap().map = true;
+    app.update();
+    assert_eq!(app.world().resource::<Controls>().edit_binding, None);
 }
 
 #[test]

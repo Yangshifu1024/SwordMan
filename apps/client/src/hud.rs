@@ -107,6 +107,9 @@ enum Field {
 }
 #[derive(Component)]
 pub(crate) struct Slot(pub(crate) usize);
+/// 右键改键与按钮的左键可用状态相互独立。
+#[derive(Component)]
+pub(crate) struct Rebind(pub(crate) usize);
 #[derive(Component)]
 struct Shade(usize);
 #[derive(Component)]

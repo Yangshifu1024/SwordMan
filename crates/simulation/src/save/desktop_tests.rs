@@ -93,6 +93,43 @@ fn leader_waits_survive_exit_reload_and_paused_world_without_loading_fields() {
 }
 
 #[test]
+fn leader_death_and_respawn_each_save_before_the_periodic_checkpoint() {
+    use crate::scene::{Region, Scene};
+    let folder = std::env::temp_dir().join(format!("swordman-respawn-{}", std::process::id()));
+    let mut session = Session::open(folder.clone());
+    session.enter("知春").unwrap();
+    let mut app = App::new();
+    // 固定时钟，不触发三秒周期存档。角色的经验、金币和背包全程不变。
+    app.init_resource::<Time<Real>>()
+        .init_resource::<Panels>()
+        .init_resource::<Arenas>();
+    install_session(&mut app, session);
+    let actor = app
+        .world_mut()
+        .spawn((LocalPlayer, Character::swordsman(LOCAL, "", WeaponId(1))))
+        .id();
+    app.update();
+    let r = Region::Chama;
+    app.world_mut().get_mut::<Visit>(actor).unwrap().scene = Scene::Field(r);
+    let initial = app.world().resource::<Session>().revision();
+    for (wait, writes) in [(18000, 1), (1, 1), (60, 1), (0, 2), (18000, 3)] {
+        let waits = if wait == 0 {
+            default()
+        } else {
+            [(r, wait)].into()
+        };
+        app.world_mut()
+            .resource_mut::<Arenas>()
+            .restore_leaders(&waits);
+        app.update();
+        let saved = Session::open(folder.clone());
+        assert_eq!(saved.revision(), initial + writes, "wait={wait}");
+        assert_eq!(saved.data.leader_waits.contains_key(&r), wait > 0);
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn removed_inn_is_repaired_once_when_entering_and_progress_survives() {
     let folder = std::env::temp_dir().join(format!("swordman-inn-{}", std::process::id()));
     let old = Profile {

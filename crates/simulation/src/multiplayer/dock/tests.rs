@@ -36,6 +36,25 @@ fn context_menu_warp_targets_other_party_member() {
 }
 
 #[test]
+fn hosting_is_the_only_rebindable_online_tile() {
+    use crate::hud::{Ink, Rebind};
+    let mut app = bevy::prelude::App::new();
+    app.insert_resource(Ink {
+        body: default(),
+        serif: default(),
+        dawn: default(),
+        size: vec2(1920., 1080.),
+    })
+    .init_resource::<Assets<Image>>()
+    .add_systems(Startup, setup);
+    app.update();
+    let world = app.world_mut();
+    let (tile, binding) = world.query::<(&Tile, &Rebind)>().single(world).unwrap();
+    assert!(matches!(tile, Tile::App(5)));
+    assert_eq!(binding.0, 19);
+}
+
+#[test]
 fn only_hosting_is_inactive_during_trials() {
     let trial = Scene::Trial(1, crate::endgame::Trial::Tower);
     for i in 0..TABS.len() {

@@ -13,6 +13,7 @@ pub(super) enum Tile {
     Context(usize),
 }
 use Tile::*;
+const HOST_BINDING: usize = 19;
 const MENU: [&str; 7] = [
     "",
     "私聊",
@@ -78,7 +79,7 @@ pub(super) fn setup(
             Answer(_) => (48., 32.),
             Context(_) => (148., 31.),
         };
-        cmd.spawn((
+        let mut button = cmd.spawn((
             tile,
             GlobalZIndex(if matches!(tile, Context(_)) { 26 } else { 20 }),
             RelativeCursorPosition::default(),
@@ -97,8 +98,11 @@ pub(super) fn setup(
             },
             BorderColor::all(Color::srgb_u8(157, 127, 77)),
             BackgroundColor::default(),
-        ))
-        .with_children(|b| {
+        ));
+        if matches!(tile, App(5)) {
+            button.insert(crate::hud::Rebind(HOST_BINDING));
+        }
+        button.with_children(|b| {
             if let App(i) = tile {
                 let source = crate::hud::online_icon(i);
                 let disabled =
@@ -500,7 +504,7 @@ pub(super) fn draw(
                 }
                 let (x, y) = layout.tile(i);
                 let name = if i == 5 {
-                    let key = settings.key_label(19);
+                    let key = settings.key_label(HOST_BINDING);
                     let sep = if key.chars().count() > 3 { "\n" } else { " " };
                     format!("{}{sep}{key}", TABS[i])
                 } else {

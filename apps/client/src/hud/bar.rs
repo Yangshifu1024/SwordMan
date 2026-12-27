@@ -518,6 +518,7 @@ fn build(
                 let main = i < 3;
                 ui.spawn((
                     Slot(i),
+                    Rebind(BINDINGS[i]),
                     slot(WIDTHS[i], if main { SLOT_HEIGHT } else { 42 }),
                     RelativeCursorPosition::default(),
                 ))

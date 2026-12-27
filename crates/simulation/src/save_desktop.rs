@@ -191,9 +191,9 @@ fn checkpoint(
         || q != &session.data.quests
         || bag.gold != session.data.bag.gold
         || bag.slots != session.data.bag.slots
-        // 灰色首领不会改变经验和背包，重生计时的开始仍要立即存档。
+        // 灰色首领可能没有收益。阵亡和重生都要立即保存，倒计时递减和占点顺延则不用。
         || matches!(v.scene, crate::scene::Scene::Field(r)
-            if !session.data.leader_waits.contains_key(&r) && arenas.leader_wait(r) > 0);
+            if session.data.leader_waits.contains_key(&r) != (arenas.leader_wait(r) > 0));
     if !due && !city_changed && (session.error.is_some() || !changed) {
         return;
     }

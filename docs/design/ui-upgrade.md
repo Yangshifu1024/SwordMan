@@ -82,4 +82,4 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked --no-fail-fast
 ```
 
-该版本的历史截图包括[窄屏聊天](../ui/narrow.png)和[宽屏聊天](../ui/wide.png)。原生桌面交互、真实显卡帧耗及公网多人长时间运行仍需在目标环境验收。
+原生桌面交互、真实显卡帧耗及公网多人长时间运行仍需在目标环境验收。

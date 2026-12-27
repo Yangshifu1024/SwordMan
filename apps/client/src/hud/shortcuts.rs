@@ -108,6 +108,7 @@ pub(super) fn spawn(
         for action in BUTTONS {
             ui.spawn((
                 action,
+                super::Rebind(action.binding()),
                 RelativeCursorPosition::default(),
                 bar::shortcut_slot(online && action == Interact),
             ))
@@ -241,6 +242,8 @@ pub(super) fn sync(
     }
 }
 
+type BindingHit<'a> = (&'a super::Rebind, &'a Node, &'a RelativeCursorPosition);
+
 type ButtonHit<'a> = (
     &'a Shortcut,
     &'a Node,
@@ -266,7 +269,7 @@ pub(super) fn pointer(
         ResMut<Controls>,
         Option<Res<crate::waypoints::Travel>>,
     ),
-    mut buttons: Query<ButtonHit>,
+    (mut buttons, bindings): (Query<ButtonHit>, Query<BindingHit>),
     mut prompts: Prompts,
     actions: Query<(&super::Slot, &RelativeCursorPosition)>,
     local: Single<(&Visit, &Hero), With<LocalPlayer>>,
@@ -283,9 +286,9 @@ pub(super) fn pointer(
     let (visit, hero) = *local;
     controls.edit_binding = None;
     if enabled && !visit.map && mouse.just_pressed(MouseButton::Right) {
-        controls.edit_binding = actions
-            .iter()
-            .find_map(|(slot, cursor)| cursor.cursor_over.then(|| bar::BINDINGS[slot.0]));
+        controls.edit_binding = bindings.iter().find_map(|(binding, node, cursor)| {
+            (node.display != Display::None && cursor.cursor_over).then_some(binding.0)
+        });
     }
     if !enabled || visit.map || !mouse.pressed(MouseButton::Left) {
         controls.held_slot = None;
@@ -324,9 +327,6 @@ pub(super) fn pointer(
         let over = enabled && node.display != Display::None && cursor.cursor_over;
         if over && mouse.just_pressed(MouseButton::Left) {
             controls.shortcut = settings.bindings().nth(action.binding());
-        }
-        if over && mouse.just_pressed(MouseButton::Right) {
-            controls.edit_binding = Some(action.binding());
         }
         let held = over && mouse.pressed(MouseButton::Left);
         edge.set_if_neq(BorderColor::all(if held {

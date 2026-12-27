@@ -70,8 +70,14 @@ fn hud_prioritizes_three_attacks_over_utilities_and_navigation() {
         count += 1;
     }
     assert_eq!(count, 7 + 8);
-    let mut clickable = world.query_filtered::<&Slot, With<RelativeCursorPosition>>();
-    let mut slots: Vec<_> = clickable.iter(world).map(|slot| slot.0).collect();
+    let mut clickable = world.query_filtered::<(&Slot, &Rebind), With<RelativeCursorPosition>>();
+    let mut slots: Vec<_> = clickable
+        .iter(world)
+        .map(|(slot, binding)| {
+            assert_eq!(binding.0, BINDINGS[slot.0]);
+            slot.0
+        })
+        .collect();
     slots.sort_unstable();
     assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6]);
 }
@@ -117,6 +123,11 @@ fn navigation_stays_in_the_corner_across_scenes() {
                         Character, Skills, Bag, Training, Tasks, Leave, Map, Interact
                     ]
             );
+            let bindings: Vec<_> = kids
+                .iter()
+                .map(|id| w.get::<Rebind>(id).unwrap().0)
+                .collect();
+            assert_eq!(bindings, [14, 18, 13, 15, 16, 12, 17, 10]);
             let interact = w.get::<Node>(*kids.last().unwrap()).unwrap();
             assert_eq!(interact.position_type == PositionType::Absolute, online);
         }
