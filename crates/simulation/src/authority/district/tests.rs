@@ -666,3 +666,15 @@ fn watchers_refresh_matches_full_roster_after_join_and_leave() {
     }
 }
 
+#[test]
+fn renamed_character_updates_pending_requests_on_join() {
+    use game_core::community::Action;
+    let mut d = District::default();
+    d.directory.names.insert(1, "旧名".into());
+    d.directory.names.insert(2, "侠2".into());
+    d.directory.act(1, Action::Request, "侠2").unwrap();
+    d.step(vec![join(2)]).unwrap();
+    assert_eq!(d.player(2).social.roster.contacts[0].0, "旧名");
+    d.step(vec![join(1)]).unwrap();
+    assert_eq!(d.player(2).social.roster.contacts[0].0, "侠1");
+}

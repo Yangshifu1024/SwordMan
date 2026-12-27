@@ -176,8 +176,12 @@ impl District {
                 .get_mut(&line)
                 .unwrap()
                 .join(id, event.epoch, name.clone(), saved)?;
-            self.directory.names.insert(id, name.clone());
-            self.roster_dirty.insert(id);
+            // 改名还会影响申请、屏蔽等只显示名字的条目。
+            if let Some(previous_name) = self.directory.names.insert(id, name.clone())
+                && previous_name != name
+            {
+                self.refresh = true;
+            }
             self.roster_dirty.extend(self.directory.watchers(id));
             self.quota_dirty = true;
             self.routes.insert(id, line);
@@ -297,7 +301,10 @@ impl District {
             let dirty = std::mem::take(&mut self.roster_dirty);
             for id in dirty {
                 if let Some(&line) = self.routes.get(&id)
-                    && let Some(p) = self.lines.get_mut(&line).and_then(|r| r.players.get_mut(&id))
+                    && let Some(p) = self
+                        .lines
+                        .get_mut(&line)
+                        .and_then(|r| r.players.get_mut(&id))
                 {
                     p.social.roster = self.directory.roster(id, |i| self.routes.contains_key(&i));
                 }

@@ -511,24 +511,14 @@ pub(crate) fn navigation_blocks(scene: Scene) -> &'static [(Vec3, Vec3, f32)] {
     })
 }
 fn spawn_blocks(cmd: &mut Commands, blocks: &[(Vec3, Vec3, f32)], origin: Vec3) {
-    if blocks.is_empty() {
-        return;
+    // 保留独立碰撞体。合并为 compound 会改变贴墙滑动时的接触点和移动轨迹。
+    for &(p, size, a) in blocks {
+        cmd.spawn((
+            RigidBody::Static,
+            Collider::cuboid(size.x, size.y, size.z),
+            Transform::from_translation(origin + p).with_rotation(Quat::from_rotation_y(a)),
+        ));
     }
-    let parts = blocks
-        .iter()
-        .map(|&(p, size, a)| {
-            (
-                p,
-                Quat::from_rotation_y(a),
-                Collider::cuboid(size.x, size.y, size.z),
-            )
-        })
-        .collect();
-    cmd.spawn((
-        RigidBody::Static,
-        Collider::compound(parts),
-        Transform::from_translation(origin),
-    ));
 }
 #[cfg(not(headless))]
 fn animate(
@@ -597,3 +587,6 @@ pub(crate) fn simulation_colliders(mut cmd: Commands) {
         spawn_blocks(&mut cmd, navigation_blocks(scene), scene.origin());
     }
 }
+
+#[cfg(test)]
+mod tests;

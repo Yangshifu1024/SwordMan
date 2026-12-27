@@ -79,25 +79,12 @@ impl Directory {
         self.guild(id).is_some_and(|(_, g)| g.leader == id)
     }
 
-    /// 返回上下线可能影响其社交名册的角色集合（自身、同公会成员、申请人所在公会管理及包含该角色的联系人）。
-    pub fn watchers(&self, id: Id) -> BTreeSet<Id> {
-        let mut set = BTreeSet::new();
-        set.insert(id);
-        if let Some((_, g)) = self.guild(id) {
-            set.extend(&g.members);
-        }
-        for g in self.guilds.values() {
-            if g.applicants.contains(&id) {
-                set.insert(g.leader);
-                set.extend(&g.officers);
-            }
-        }
-        for (&owner, c) in &self.contacts {
-            if c.incoming.contains(&id) || c.friends.contains(&id) || c.blocked.contains(&id) {
-                set.insert(owner);
-            }
-        }
-        set
+    /// 只有双向好友和同公会成员的名册显示在线状态。由本步的脏集合统一去重。
+    pub fn watchers(&self, id: Id) -> impl Iterator<Item = Id> {
+        let friends = self.contacts.get(&id).into_iter().flat_map(|c| &c.friends);
+        std::iter::once(id)
+            .chain(friends.copied())
+            .chain(self.members(id).into_iter().flatten().copied())
     }
 
     /// 角色 ID 永不复用。同名新角色不能继承好友、屏蔽名单或公会身份。

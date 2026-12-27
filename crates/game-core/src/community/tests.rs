@@ -26,6 +26,24 @@ fn mutual_requests_are_unique_and_blocking_is_bidirectional() {
     assert!(d.roster(2, |_| true).contacts.is_empty());
 }
 #[test]
+fn presence_watchers_match_rosters_that_display_online_status_after_reload() {
+    let mut d = book();
+    d.act(1, Request, "侠2").unwrap();
+    d.act(2, Accept, "侠1").unwrap();
+    d.act(1, Request, "侠3").unwrap();
+    d.act(4, Block, "侠1").unwrap();
+    d.act(5, Found, "青墨").unwrap();
+    d.act(1, Apply, "青墨").unwrap();
+    let mut d: Directory = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+    assert_eq!(d.watchers(1).collect::<Set>(), Set::from([1, 2]));
+    d.act(5, Approve, "侠1").unwrap();
+    assert_eq!(d.watchers(1).collect::<Set>(), Set::from([1, 2, 5]));
+    d.act(1, Remove, "侠2").unwrap();
+    d.act(1, Leave, "").unwrap();
+    assert_eq!(d.watchers(1).collect::<Set>(), Set::from([1]));
+}
+
+#[test]
 fn guild_privileges_follow_membership_not_online_status() {
     let mut d = book();
     d.act(1, Found, "听雪").unwrap();

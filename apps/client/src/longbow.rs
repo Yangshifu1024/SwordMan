@@ -7,9 +7,12 @@ use crate::{
     progression::Progress,
     scene::Arenas,
     town::Visit,
-    view::Kestrel,
+    view::{Kestrel, RemoteView, WorldCamera},
 };
-use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
+use bevy::{
+    camera::{primitives::Frustum, visibility::NoFrustumCulling},
+    prelude::*,
+};
 
 const INK: u32 = 0x151833;
 const WHITE: u32 = 0xe5fbff;
@@ -268,6 +271,7 @@ fn flights(
     >,
     fixed: Res<Time<Fixed>>,
     settings: Res<crate::settings::Settings>,
+    camera: Query<&Frustum, With<WorldCamera>>,
     arenas: Res<Arenas>,
     (others, origin): (Query<(Entity, &Other)>, ModelRoot),
     network: Option<Res<crate::multiplayer::Network>>,
@@ -285,6 +289,7 @@ fn flights(
         fixed.overstep_fraction()
     };
     let local_feet = h.display_feet(alpha);
+    let view = RemoteView::new(local_feet, visit, &camera);
     let detail = !matches!(
         settings.quality.shadows,
         crate::settings::Shadows::Off | crate::settings::Shadows::Low
@@ -347,12 +352,11 @@ fn flights(
     );
     for (_, o) in &others {
         let peer_feet = o.hero.display_feet(1.);
-        if !visit.map
-            && peer_feet.distance_squared(local_feet) > 30. * 30.
+        if view.culled(peer_feet, 30.)
             && o.hero
                 .display_rain()
                 .and_then(|r| r.flight.map(|f| f.pos))
-                .is_none_or(|pos| pos.distance_squared(local_feet) > 30. * 30.)
+                .is_none_or(|pos| view.culled(pos, 30.))
         {
             continue;
         }
@@ -405,7 +409,7 @@ fn flights(
         }
     }
     for f in &arena.pictures {
-        if !visit.map && f.0 != actor.id && f.position().distance_squared(local_feet) > 32. * 32. {
+        if f.0 != actor.id && view.culled(f.position(), 32.) {
             continue;
         }
         effects::flight(s, f.position(), f.direction(), f.5, gear(f.0), detail);
@@ -413,14 +417,12 @@ fn flights(
     }
     for salvo in &arena.salvos {
         if let Some(anchor) = arena.pictures.get(usize::from(salvo.0)) {
-            if !visit.map
-                && anchor.0 != actor.id
-                && anchor.position().distance_squared(local_feet) > 32. * 32.
-            {
-                continue;
-            }
             let g = gear(anchor.0);
+            // 齐射只共享起点和距离，副箭可能与主箭反向飞行。
             for (pos, dir) in salvo.expand(anchor) {
+                if anchor.0 != actor.id && view.culled(pos, 32.) {
+                    continue;
+                }
                 effects::flight(s, pos, dir, anchor.5, g, detail);
                 active = true;
             }

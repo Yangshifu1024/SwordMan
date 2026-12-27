@@ -9,7 +9,10 @@ use avian3d::prelude::SpatialQuery;
 use bevy::animation::AnimationTargetId;
 use bevy::{
     asset::io::embedded::EmbeddedAssetRegistry,
-    camera::ScalingMode,
+    camera::{
+        ScalingMode,
+        primitives::{Frustum, Sphere as BoundingSphere},
+    },
     core_pipeline::tonemapping::Tonemapping,
     light::{CascadeShadowConfigBuilder, NotShadowCaster},
     prelude::*,
@@ -96,6 +99,41 @@ impl AvatarKind {
 )]
 #[cfg_attr(target_os = "macos", extract_app(bevy::render::RenderApp))]
 pub(crate) struct WorldCamera;
+
+/// 近处始终更新。远处还要检查世界相机，避免宽屏或镜头跟随时漏掉可见对象。
+pub(crate) struct RemoteView<'a> {
+    feet: Vec3,
+    frustum: Option<&'a Frustum>,
+}
+
+impl<'a> RemoteView<'a> {
+    pub(crate) fn new(
+        feet: Vec3,
+        visit: &Visit,
+        camera: &'a Query<&Frustum, With<WorldCamera>>,
+    ) -> Self {
+        Self {
+            feet,
+            frustum: if visit.map {
+                None
+            } else {
+                camera.single().ok()
+            },
+        }
+    }
+
+    pub(crate) fn culled(&self, position: Vec3, keep_distance: f32) -> bool {
+        position.distance_squared(self.feet) > keep_distance * keep_distance
+            && self.frustum.is_some_and(|frustum| {
+                // 为角色武器、箭尾及相邻两帧的镜头位移留出余量。
+                let bounds = BoundingSphere {
+                    center: position.into(),
+                    radius: 3.,
+                };
+                !frustum.intersects_sphere(&bounds, true)
+            })
+    }
+}
 
 #[derive(Component)]
 pub(crate) struct WorldSun;
@@ -764,12 +802,17 @@ pub(crate) fn pose(
     progress: Single<&crate::progression::Progress, With<LocalPlayer>>,
     hero: Single<&Hero, With<LocalPlayer>>,
     visit: Single<&Visit, With<LocalPlayer>>,
+    camera: Query<&Frustum, With<WorldCamera>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
     mut models: Query<(&mut Transform, Option<&crate::multiplayer::Other>), With<Kestrel>>,
     mut rigs: Query<(&mut Rig, &mut AnimationPlayer)>,
 ) {
-    let local_feet = hero.display_feet(fixed.overstep_fraction());
+    let view = RemoteView::new(
+        hero.display_feet(fixed.overstep_fraction()),
+        &visit,
+        &camera,
+    );
     for (mut rig, mut player) in &mut rigs {
         let Ok((mut model, remote)) = models.get_mut(rig.owner) else {
             continue;
@@ -834,10 +877,7 @@ pub(crate) fn pose(
             }
             continue;
         }
-        if remote.is_some()
-            && !visit.map
-            && next.translation.distance_squared(local_feet) > 24. * 24.
-        {
+        if remote.is_some() && view.culled(next.translation, 24.) {
             continue;
         }
         if rig.kind == AvatarKind::Raincaller {
@@ -1055,3 +1095,6 @@ pub(crate) fn measure_online(
         *elapsed = 0.;
     }
 }
+
+#[cfg(test)]
+mod tests;
