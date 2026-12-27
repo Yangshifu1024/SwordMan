@@ -141,7 +141,7 @@ pub(super) fn caption(
     chain: bool,
     stock: u32,
 ) -> String {
-    let key = settings.key_label(BINDINGS[slot]);
+    let key = settings.key_text(BINDINGS[slot]);
     match slot {
         0 => {
             let step = if let Some(draw) = hero
@@ -169,13 +169,15 @@ pub(super) fn caption(
             };
             if step > 0 {
                 format!("{key}{hint} {step}/3")
-            } else {
+            } else if !hint.is_empty() {
                 format!("{key}{hint}")
+            } else {
+                key.into_owned()
             }
         }
         1 if !hero.grounded && hero.combat.bow.is_none() => format!("{key}  震地"),
         4 if stock > 0 => format!("{key}  ×{stock}"),
-        _ => key,
+        _ => key.into_owned(),
     }
 }
 
@@ -222,15 +224,22 @@ pub(super) fn fit(
     let size = view / unit;
     let (mut stack, mut transform) = stack.into_inner();
     let bottom = layout::Bottom::new(view, hall.as_ref().map(|h| h.preferred_width()));
-    stack.left = px(bottom.bar_center - size.x * 0.5);
-    stack.bottom = px(BOTTOM);
+    let left = px(bottom.bar_center - size.x * 0.5);
+    if stack.left != left {
+        stack.left = left;
+    }
+    if stack.bottom != px(BOTTOM) {
+        stack.bottom = px(BOTTOM);
+    }
     let bar_scale = match settings.hud {
         crate::settings::HudMode::Compact => bottom.bar_scale.min(0.84),
         _ => bottom.bar_scale,
     };
-    transform.scale = Vec2::splat(bar_scale);
+    let mut next_transform = *transform;
+    next_transform.scale = Vec2::splat(bar_scale);
     // Compensate for Bevy's centre pivot even when a contextual row disappears.
-    transform.translation.y = percent(50. * (1. - bar_scale));
+    next_transform.translation.y = percent(50. * (1. - bar_scale));
+    transform.set_if_neq(next_transform);
     if (node.width, node.height) != (px(size.x), px(size.y)) {
         node.width = px(size.x);
         node.height = px(size.y);

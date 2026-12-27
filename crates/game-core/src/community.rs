@@ -76,7 +76,15 @@ impl Directory {
         self.guilds.get_key_value(index.get(&id)?)
     }
     pub fn is_leader(&self, id: Id) -> bool {
-        self.guilds.values().any(|g| g.leader == id)
+        self.guild(id).is_some_and(|(_, g)| g.leader == id)
+    }
+
+    /// 只有双向好友和同公会成员的名册显示在线状态。由本步的脏集合统一去重。
+    pub fn watchers(&self, id: Id) -> impl Iterator<Item = Id> {
+        let friends = self.contacts.get(&id).into_iter().flat_map(|c| &c.friends);
+        std::iter::once(id)
+            .chain(friends.copied())
+            .chain(self.members(id).into_iter().flatten().copied())
     }
 
     /// 角色 ID 永不复用。同名新角色不能继承好友、屏蔽名单或公会身份。
@@ -142,14 +150,23 @@ impl Directory {
             }
             for &i in &g.members {
                 let role = if i == g.leader {
-                    "会长"
+                    if online(i) {
+                        "会长 · 在线"
+                    } else {
+                        "会长 · 离线"
+                    }
                 } else if g.manages(i) {
-                    "管理"
+                    if online(i) {
+                        "管理 · 在线"
+                    } else {
+                        "管理 · 离线"
+                    }
+                } else if online(i) {
+                    "成员 · 在线"
                 } else {
-                    "成员"
+                    "成员 · 离线"
                 };
-                view.members
-                    .push((self.names[&i].clone(), format!("{role} · {}", status(i))));
+                view.members.push((self.names[&i].clone(), role.into()));
             }
         }
         view

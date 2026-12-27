@@ -103,6 +103,18 @@ impl Buffer {
     }
 }
 
+pub(super) struct Zones(Vec<Buffer>);
+
+impl Zones {
+    pub(super) fn contains(&self, p: Vec2) -> bool {
+        self.0.iter().any(|b| b.contains(p))
+    }
+
+    pub(super) fn clear(&self, scene: Scene, from: Vec2, to: Vec2) -> bool {
+        passable(scene, from, to) && self.0.iter().all(|b| b.permits(from, to))
+    }
+}
+
 fn buffers(scene: Scene, mobs: &[Demon]) -> impl Iterator<Item = Buffer> + '_ {
     let special = match scene {
         Scene::Field(Region::Chama) => Some((crate::residents::DRIVER, 2.4)),
@@ -161,10 +173,10 @@ fn buffers(scene: Scene, mobs: &[Demon]) -> impl Iterator<Item = Buffer> + '_ {
 
 // A hunt may evaluate dozens of nearby candidates on the same tick.
 // Resolve the live threats once, always discarding them before the next tick.
-pub(super) fn exclusions(scene: Scene, mobs: &[Demon]) -> impl Fn(Vec2) -> bool {
+pub(super) fn exclusions(scene: Scene, mobs: &[Demon]) -> Zones {
     let mut zones = Vec::with_capacity(14);
     zones.extend(buffers(scene, mobs));
-    move |p| zones.iter().any(|b| b.contains(p))
+    Zones(zones)
 }
 
 pub(super) fn protected(scene: Scene, local: Vec2, mobs: &[Demon]) -> bool {
@@ -373,6 +385,7 @@ pub(super) fn plan(
                 }
                 return Some(route);
             }
+            let hp = elevation(scene, p);
             for y in -1..=1 {
                 for x in -1..=1 {
                     if x == 0 && y == 0 {
@@ -392,7 +405,7 @@ pub(super) fn plan(
                     let q = next.as_vec2();
                     // Low ramp sides may differ by less than the one-metre slope
                     // threshold but are vertical steps. Check the interior as well.
-                    if elevation(scene, p) != elevation(scene, q) && !passable(scene, p, q)
+                    if hp != elevation(scene, q) && !passable(scene, p, q)
                         || zones.iter().any(|&z| {
                             !Buffer {
                                 radius: z.radius + 0.6,

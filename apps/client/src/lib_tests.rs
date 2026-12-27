@@ -47,7 +47,7 @@ fn json_and_binary_frames_propagate_tick_and_ack_and_ignore_stale_ticks() {
             xp: 0,
             gold: 0,
         },
-        durable: String::new(),
+        durable: "".into(),
         block: None,
         data: r#"{"x":4}"#.into(),
     });

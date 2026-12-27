@@ -11,7 +11,7 @@ use std::time::Instant;
 struct Checkpoint {
     epoch: u32,
     saved: Save,
-    durable: String,
+    durable: Arc<str>,
     tick: u64,
 }
 
@@ -19,7 +19,7 @@ impl Checkpoint {
     fn same_gameplay(&self, frame: &Update) -> bool {
         self.epoch == frame.epoch
             && !self.durable.is_empty()
-            && self.durable == frame.durable
+            && (Arc::ptr_eq(&self.durable, &frame.durable) || self.durable == frame.durable)
             && self.saved.gold == frame.saved.gold
             && self.saved.xp == frame.saved.xp
             && self.saved.level == frame.saved.level
@@ -273,7 +273,7 @@ impl Writer {
                     let last = self.last.get_mut(&f.actor).unwrap();
                     last.tick = f.tick;
                     last.saved.profile.clone_from(&f.saved.profile);
-                    last.durable.clone_from(&f.durable);
+                    last.durable = Arc::clone(&f.durable);
                 }
             }
             return Vec::new();
@@ -291,7 +291,7 @@ impl Writer {
                     Checkpoint {
                         epoch: f.epoch,
                         saved: f.saved.clone(),
-                        durable: f.durable.clone(),
+                        durable: Arc::clone(&f.durable),
                         tick: f.tick,
                     },
                 );

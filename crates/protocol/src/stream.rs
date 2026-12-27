@@ -4,7 +4,7 @@
 mod motion;
 use crate::{
     MAX_FRAME,
-    world::{Update, personal_delta, restore},
+    world::{Update, personal_delta, restore_into},
 };
 use miniz_oxide::{deflate::compress_to_vec, inflate::decompress_to_vec_with_limit};
 use motion::Motion;
@@ -320,25 +320,7 @@ impl Encoder {
             self.prior = None;
             (0, 0, &[][..])
         };
-        let body = if self.sparse {
-            match diff_personal(&self.personal, &state) {
-                Some(mut bytes) if bytes.len() <= 128 => {
-                    bytes.insert(0, 1);
-                    bytes
-                }
-                Some(bytes) if bytes.len() < state.len() / 2 => {
-                    let mut packed = compress_to_vec(&bytes, 1);
-                    packed.insert(0, 2);
-                    packed
-                }
-                _ => personal_delta(&self.personal, &state).into_bytes(),
-            }
-        } else {
-            personal_delta(&self.personal, &state).into_bytes()
-        };
-        self.personal.clear();
-        self.personal.push_str(&state);
-        let mut out = Vec::with_capacity(29 + body.len() + peers.len());
+        let mut out = Vec::with_capacity(30 + (state.len() / 4).max(160) + peers.len());
         out.extend_from_slice(if self.motion {
             b"SM04"
         } else if self.fields {
@@ -352,9 +334,28 @@ impl Encoder {
         out.extend_from_slice(&f.tick.to_le_bytes());
         out.extend_from_slice(&f.ack.to_le_bytes());
         out.extend_from_slice(&(at as u32).to_le_bytes());
-        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
         out.push(mode);
-        out.extend_from_slice(&body);
+        if self.sparse {
+            match diff_personal(&self.personal, &state) {
+                Some(bytes) if bytes.len() <= 128 => {
+                    out.push(1);
+                    out.extend_from_slice(&bytes);
+                }
+                Some(bytes) if bytes.len() < state.len() / 2 => {
+                    out.push(2);
+                    let packed = compress_to_vec(&bytes, 1);
+                    out.extend_from_slice(&packed);
+                }
+                _ => out.extend_from_slice(personal_delta(&self.personal, &state).as_bytes()),
+            }
+        } else {
+            out.extend_from_slice(personal_delta(&self.personal, &state).as_bytes());
+        }
+        let body_len = (out.len() - 29) as u32;
+        out[24..28].copy_from_slice(&body_len.to_le_bytes());
+        self.personal.clear();
+        self.personal.push_str(&state);
         out.extend_from_slice(peers);
         out
     }
@@ -441,6 +442,22 @@ fn slot(bytes: &[u8]) -> usize {
     let window = u64::from_le_bytes(bytes[..8].try_into().unwrap());
     (window.wrapping_mul(0x9e3779b97f4a7c15) >> 52) as usize
 }
+fn actor_header(span: &[u8]) -> Option<(usize, u64)> {
+    let (lead, rest) = if let Some(r) = span.strip_prefix(b"[[") {
+        (1, r)
+    } else {
+        (0, span.strip_prefix(b"[")?)
+    };
+    let digits = rest.strip_suffix(b",")?;
+    if !(1..=19).contains(&digits.len())
+        || (digits.len() > 1 && digits[0] == b'0')
+        || !digits.iter().all(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    let id = std::str::from_utf8(digits).ok()?.parse::<u64>().ok()?;
+    Some((lead, id))
+}
 struct Dictionary<'a> {
     old: &'a [u8],
     index: Vec<u16>,
@@ -448,8 +465,12 @@ struct Dictionary<'a> {
 impl<'a> Dictionary<'a> {
     fn new(old: &'a [u8]) -> Self {
         let mut index = vec![0; 4096];
-        for (i, w) in old[..old.len().min(16384)].windows(8).enumerate() {
-            index[slot(w)] = i as u16;
+        let limit = old.len().min(usize::from(u16::MAX) + 7);
+        let step = if limit > 16384 { 2 } else { 1 };
+        let mut i = 0;
+        while i + 8 <= limit && i <= usize::from(u16::MAX) {
+            index[slot(&old[i..i + 8])] = i as u16;
+            i += step;
         }
         Self { old, index }
     }
@@ -535,12 +556,68 @@ fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option
             break;
         };
         if before != part {
-            let (a, b) = (key(before), key(part));
-            if a != b {
-                if let Some(span) = extend_to(a, right, part, &mut current) {
-                    part = span;
-                } else if let Some(span) = extend_to(b, left, before, &mut prior) {
-                    before = span;
+            if fields
+                && let (Some((lead, id_old)), Some((lead_new, id_new))) =
+                    (actor_header(before), actor_header(part))
+                && lead == lead_new
+                && id_old != id_new
+            {
+                if id_old < id_new
+                    && let Some(ahead) = prior
+                        .clone()
+                        .take(2048)
+                        .position(|span| actor_header(span) == Some((0, id_new)))
+                {
+                    skip += lead;
+                    left = &left[lead..];
+                    right = &right[lead..];
+                    before = &before[lead..];
+                    part = &part[lead..];
+                    let removed_len =
+                        before.len() + prior.by_ref().take(ahead).map(<[u8]>::len).sum::<usize>();
+                    left = &left[removed_len..];
+                    before = prior.next().unwrap();
+                    literal(&mut out, skip, removed_len, b"", true);
+                    skip = 0;
+                    if out.len() > MAX_FRAME {
+                        return None;
+                    }
+                } else if id_new < id_old
+                    && let Some(ahead) = current
+                        .clone()
+                        .take(2048)
+                        .position(|span| actor_header(span) == Some((0, id_old)))
+                {
+                    skip += lead;
+                    left = &left[lead..];
+                    right = &right[lead..];
+                    before = &before[lead..];
+                    part = &part[lead..];
+                    let inserted_len =
+                        part.len() + current.by_ref().take(ahead).map(<[u8]>::len).sum::<usize>();
+                    let ins = &right[..inserted_len];
+                    right = &right[inserted_len..];
+                    part = current.next().unwrap();
+                    if ins.len() >= 96 {
+                        dict.get_or_insert_with(|| Dictionary::new(old.as_bytes()))
+                            .emit(&mut out, skip, 0, ins);
+                    } else {
+                        literal(&mut out, skip, 0, ins, true);
+                    }
+                    skip = 0;
+                    if out.len() > MAX_FRAME {
+                        return None;
+                    }
+                }
+            }
+            if before != part {
+                let (a, b) = (key(before), key(part));
+                if a != b {
+                    if let Some(span) = extend_to(a, right, part, &mut current) {
+                        part = span;
+                    } else if let Some(span) = extend_to(b, left, before, &mut prior) {
+                        before = span;
+                    }
                 }
             }
         }
@@ -592,12 +669,23 @@ fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option
     (out.len() <= MAX_FRAME).then_some(out)
 }
 
+fn relative_into(old: &str, patch: &[u8], out: &mut String) -> Option<()> {
+    apply_changes_into(old, patch, false, out)
+}
+#[cfg(test)]
 fn relative(old: &str, patch: &[u8]) -> Option<String> {
     apply_changes(old, patch, false)
 }
-fn apply_changes(old: &str, mut patch: &[u8], fields: bool) -> Option<String> {
+fn apply_changes_into(
+    old: &str,
+    mut patch: &[u8],
+    fields: bool,
+    target: &mut String,
+) -> Option<()> {
+    let mut out = std::mem::take(target).into_bytes();
+    out.clear();
+    out.reserve(old.len());
     let mut remaining = old.as_bytes();
-    let mut out = Vec::with_capacity(old.len());
     while !patch.is_empty() {
         fn number(input: &mut &[u8]) -> Option<usize> {
             let mut patch = *input;
@@ -669,13 +757,20 @@ fn apply_changes(old: &str, mut patch: &[u8], fields: bool) -> Option<String> {
         return None;
     }
     out.extend_from_slice(remaining);
-    String::from_utf8(out).ok()
+    *target = String::from_utf8(out).ok()?;
+    Some(())
+}
+fn apply_changes(old: &str, patch: &[u8], fields: bool) -> Option<String> {
+    let mut out = String::new();
+    apply_changes_into(old, patch, fields, &mut out)?;
+    Some(out)
 }
 fn word(bytes: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(i..i + 4)?.try_into().ok()?))
 }
-fn apply(old: &str, mut patch: &[u8]) -> Option<String> {
-    let mut out = String::new();
+fn apply_into(old: &str, mut patch: &[u8], out: &mut String) -> Option<()> {
+    out.clear();
+    out.reserve(old.len());
     let mut cursor = 0;
     while !patch.is_empty() {
         let at = word(patch, 0)? as usize;
@@ -690,21 +785,59 @@ fn apply(old: &str, mut patch: &[u8]) -> Option<String> {
         patch = patch.get(12 + inserted..)?;
     }
     out.push_str(old.get(cursor..)?);
-    (out.len() <= MAX_FRAME).then_some(out)
+    (out.len() <= MAX_FRAME).then_some(())
+}
+#[cfg(test)]
+fn apply(old: &str, patch: &[u8]) -> Option<String> {
+    let mut out = String::new();
+    apply_into(old, patch, &mut out)?;
+    Some(out)
 }
 #[derive(Default)]
 pub struct Decoder {
     motion: Option<Motion>,
     personal: String,
     peers: String,
+    personal_scratch: String,
+    peers_scratch: String,
     tick: u64,
     ack: u32,
+    peers_rev: u64,
+    last_at: usize,
+    last_mode: u8,
 }
 impl Decoder {
     pub fn ack(&self) -> u32 {
         self.ack
     }
-    pub fn decode(&mut self, packet: &[u8], epoch: u32) -> Option<(u64, String)> {
+    pub fn peers_revision(&self) -> u64 {
+        self.peers_rev
+    }
+    pub fn assemble(&self, omit_peers: bool) -> Option<String> {
+        if self.last_mode == 0 {
+            return Some(self.personal.clone());
+        }
+        if self.personal.get(self.last_at..self.last_at + 2) != Some("[]") || self.peers.is_empty()
+        {
+            return None;
+        }
+        if omit_peers {
+            let mut out = String::with_capacity(self.personal.len() + 2);
+            out.push_str(&self.personal[..self.last_at]);
+            out.push_str("null");
+            out.push_str(&self.personal[self.last_at + 2..]);
+            return Some(out);
+        }
+        if self.personal.len() + self.peers.len() - 2 > MAX_FRAME {
+            return None;
+        }
+        let mut out = String::with_capacity(self.personal.len() + self.peers.len() - 2);
+        out.push_str(&self.personal[..self.last_at]);
+        out.push_str(&self.peers);
+        out.push_str(&self.personal[self.last_at + 2..]);
+        Some(out)
+    }
+    pub fn decode_step(&mut self, packet: &[u8], epoch: u32) -> Option<u64> {
         let motion = packet.starts_with(b"SM04");
         let fields = motion || packet.starts_with(b"SM03");
         let sparse = fields || packet.starts_with(b"SM02");
@@ -723,16 +856,21 @@ impl Decoder {
         let at = word(packet, 20)? as usize;
         let end = 29 + word(packet, 24)? as usize;
         let body = packet.get(29..end)?;
-        let state = match body {
+        match body {
             [1, bytes @ ..] if sparse && !self.personal.is_empty() => {
-                relative(&self.personal, bytes)?
+                relative_into(&self.personal, bytes, &mut self.personal_scratch)?;
             }
-            [2, bytes @ ..] if sparse && !self.personal.is_empty() => relative(
+            [2, bytes @ ..] if sparse && !self.personal.is_empty() => relative_into(
                 &self.personal,
                 &decompress_to_vec_with_limit(bytes, MAX_FRAME).ok()?,
+                &mut self.personal_scratch,
             )?,
             [1 | 2, ..] => return None,
-            _ => restore(&self.personal, std::str::from_utf8(body).ok()?.into())?,
+            _ => restore_into(
+                &self.personal,
+                std::str::from_utf8(body).ok()?,
+                &mut self.personal_scratch,
+            )?,
         };
 
         let tail = &packet[end..];
@@ -741,61 +879,80 @@ impl Decoder {
         // boundaries and decompressed sizes have been validated.
         let mut projected = None;
         let mut repeat = false;
-        let changed = match packet[28] {
+        let wrote_peers = match packet[28] {
             mode @ (5 | 6) if motion => {
                 let data = inflate()?;
                 if mode == 6 && self.motion.as_ref()?.is_repeat(&data) {
                     repeat = true;
-                    None
+                    false
                 } else {
                     let next = if mode == 5 {
                         Motion::read_full(&data)?
                     } else {
                         self.motion.as_ref()?.apply(&data)?
                     };
-                    let raw = next.restore()?;
+                    next.restore_into(&mut self.peers_scratch)?;
                     projected = Some(next);
-                    Some(raw)
+                    true
                 }
             }
-            0 if tail.is_empty() => Some(String::new()),
-            1 => Some(String::from_utf8(inflate()?).ok()?),
-            4 if fields && !self.peers.is_empty() && tail.is_empty() => None,
-            4 if fields && !self.peers.is_empty() => {
-                Some(apply_changes(&self.peers, &inflate()?, true)?)
+            0 if tail.is_empty() => {
+                self.peers_scratch.clear();
+                true
             }
-            3 if sparse && !self.peers.is_empty() && tail.is_empty() => None,
-            3 if sparse && !self.peers.is_empty() => Some(relative(&self.peers, &inflate()?)?),
-            2 if !self.peers.is_empty() && tail.is_empty() => None,
-            2 if !self.peers.is_empty() => Some(apply(&self.peers, &inflate()?)?),
+            1 => {
+                self.peers_scratch = String::from_utf8(inflate()?).ok()?;
+                true
+            }
+            4 if fields && !self.peers.is_empty() && tail.is_empty() => false,
+            4 if fields && !self.peers.is_empty() => {
+                apply_changes_into(&self.peers, &inflate()?, true, &mut self.peers_scratch)?;
+                true
+            }
+            3 if sparse && !self.peers.is_empty() && tail.is_empty() => false,
+            3 if sparse && !self.peers.is_empty() => {
+                relative_into(&self.peers, &inflate()?, &mut self.peers_scratch)?;
+                true
+            }
+            2 if !self.peers.is_empty() && tail.is_empty() => false,
+            2 if !self.peers.is_empty() => {
+                apply_into(&self.peers, &inflate()?, &mut self.peers_scratch)?;
+                true
+            }
             _ => return None,
         };
-        let peers = changed.as_ref().unwrap_or(&self.peers);
-        let picture = if packet[28] == 0 {
-            state.clone()
+        let peers = if wrote_peers {
+            &self.peers_scratch
         } else {
-            if state.get(at..at + 2) != Some("[]")
-                || peers.is_empty()
-                || state.len() + peers.len() - 2 > MAX_FRAME
-            {
-                return None;
-            }
-            let mut out = String::with_capacity(state.len() + peers.len() - 2);
-            out.push_str(&state[..at]);
-            out.push_str(peers);
-            out.push_str(&state[at + 2..]);
-            out
+            &self.peers
         };
-        if let Some(new) = changed {
-            self.peers = new;
+        if packet[28] != 0
+            && (self.personal_scratch.get(at..at + 2) != Some("[]")
+                || peers.is_empty()
+                || self.personal_scratch.len() + peers.len() - 2 > MAX_FRAME)
+        {
+            return None;
+        }
+        let changed_peers = wrote_peers || packet[28] == 0;
+        if wrote_peers {
+            std::mem::swap(&mut self.peers, &mut self.peers_scratch);
         }
         if !repeat {
             self.motion = projected;
         }
+        if changed_peers {
+            self.peers_rev = self.peers_rev.wrapping_add(1).max(1);
+        }
         self.tick = tick;
         self.ack = ack;
-        self.personal = state;
-        Some((tick, picture))
+        self.last_at = at;
+        self.last_mode = packet[28];
+        std::mem::swap(&mut self.personal, &mut self.personal_scratch);
+        Some(tick)
+    }
+    pub fn decode(&mut self, packet: &[u8], epoch: u32) -> Option<(u64, String)> {
+        let tick = self.decode_step(packet, epoch)?;
+        Some((tick, self.assemble(false)?))
     }
 }
 

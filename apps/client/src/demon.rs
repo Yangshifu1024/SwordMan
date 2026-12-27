@@ -399,11 +399,13 @@ fn animate(
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
+        if m.hp == 0 && m.fallen == 0 {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         let online_pose = network.as_ref().map(|n| n.motion.pose(m));
         let position = online_pose.map_or(m.pos, |pose| pose.0);
-        if (m.hp == 0 && m.fallen == 0)
-            || (!visit.map && position.distance_squared(feet) >= 19. * 19.)
-        {
+        if !visit.map && position.distance_squared(feet) >= 19. * 19. {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
@@ -426,10 +428,15 @@ fn animate(
         } else {
             0.
         };
+        let yaw = Quat::from_rotation_y((-face.y).atan2(face.x));
+        let rotation = if dead == 0. {
+            yaw
+        } else {
+            yaw * Quat::from_rotation_z(dead * 1.43)
+        };
         root.set_if_neq(Transform {
             translation: position,
-            rotation: Quat::from_rotation_y((-face.y).atan2(face.x))
-                * Quat::from_rotation_z(dead * 1.43),
+            rotation,
             scale: Vec3::splat(0.9 * m.scale() * (1. - dead * dead)),
         });
         let kind = if m.kind == Kind::Guard {

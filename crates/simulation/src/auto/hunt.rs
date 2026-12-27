@@ -74,7 +74,7 @@ impl Pilot {
                 && !m.protected_pack()
                 && recommend::eligible(level, m.level)
                 && (m.pos.xz() - origin).distance_squared(camp.pos) <= radius * radius
-                && !occupied(m.pos.xz() - origin)
+                && !occupied.contains(m.pos.xz() - origin)
         };
         let eligible = |m: &&Demon| {
             let ordinary = safe(m);
@@ -118,7 +118,7 @@ impl Pilot {
                 && d.length() <= needle.reach
                 && m.in_archery_bounds(hero.feet(1.))
                 && (m.pos.y - hero.feet(1.).y).abs() < 1.8
-                && navigation::clear(scene, pos, target, mobs)
+                && occupied.clear(scene, pos, target)
             {
                 self.route = None;
                 self.blocked = 0;
@@ -130,6 +130,7 @@ impl Pilot {
                     pos,
                     radius,
                     mobs,
+                    zones: &occupied,
                 };
                 if let Some(input) = plan.choose(m, safe) {
                     return input;
@@ -138,7 +139,7 @@ impl Pilot {
             } else if let Some(r) = &hero.combat.rain
                 && d.length() <= 4.8
                 && (m.pos.y - hero.feet(1.).y).abs() < 2.7
-                && navigation::clear(scene, pos, target, mobs)
+                && occupied.clear(scene, pos, target)
             {
                 self.blocked = 0;
                 self.route = None;
@@ -147,7 +148,7 @@ impl Pilot {
                 if d.length() < 1.8
                     && hero.combat.cooldown[2] == 0
                     && end.distance(camp.pos) <= radius
-                    && navigation::clear(scene, pos, end, mobs)
+                    && occupied.clear(scene, pos, end)
                 {
                     action.direction = -aim;
                     action.slots[2].pressed = true;
@@ -161,9 +162,7 @@ impl Pilot {
                     let range = r.radius();
                     let score = |axis: Vec2| {
                         let point = pos + axis.normalize_or_zero() * 4.8;
-                        if point.distance(target) > range
-                            || !navigation::clear(scene, pos, point, mobs)
-                        {
+                        if point.distance(target) > range || !occupied.clear(scene, pos, point) {
                             return 0;
                         }
                         mobs.iter()
@@ -208,7 +207,7 @@ impl Pilot {
                 && d.length() <= 7.35
                 && (m.pos.y - hero.feet(1.).y).abs() < 2.7
                 && m.in_archery_bounds(hero.feet(1.))
-                && navigation::clear(scene, pos, target, mobs)
+                && occupied.clear(scene, pos, target)
             {
                 self.blocked = 0;
                 self.route = None;
@@ -218,7 +217,7 @@ impl Pilot {
                 let safe = |distance: f32| {
                     let end = pos + away * distance;
                     end.distance(camp.pos) <= radius
-                        && navigation::clear(scene, pos, end, mobs)
+                        && occupied.clear(scene, pos, end)
                         && !mobs.iter().any(|other| {
                             let v = other.pos.xz() - origin - pos;
                             other.hp > 0
@@ -227,17 +226,6 @@ impl Pilot {
                         })
                 };
                 let charge = b.draw.filter(|draw| draw.kind.slot() == 1 && !draw.fired);
-                let pack = mobs
-                    .iter()
-                    .filter(|other| {
-                        let v = other.pos.xz() - origin - pos;
-                        other.hp > 0
-                            && !other.protected_pack()
-                            && other.in_archery_bounds(hero.feet(1.))
-                            && v.length_squared() <= 11.5 * 11.5
-                            && navigation::clear(scene, pos, other.pos.xz() - origin, mobs)
-                    })
-                    .count();
                 // Finish a draw while the pack closes. A genuine
                 // melee threat still takes priority over the charge.
                 let close = d.length() < if charge.is_some() { 1.55 } else { 2.1 };
@@ -249,10 +237,23 @@ impl Pilot {
                     } else {
                         action.slots[1].held = true;
                     }
-                } else if pack >= 2
+                } else if !close
                     && d.length() >= 3.8
                     && hero.combat.cooldown[1] == 0
                     && b.draw.is_none()
+                    && mobs
+                        .iter()
+                        .filter(|other| {
+                            let v = other.pos.xz() - origin - pos;
+                            other.hp > 0
+                                && !other.protected_pack()
+                                && other.in_archery_bounds(hero.feet(1.))
+                                && v.length_squared() <= 11.5 * 11.5
+                                && occupied.clear(scene, pos, other.pos.xz() - origin)
+                        })
+                        .take(2)
+                        .count()
+                        >= 2
                 {
                     action.slots[1] = SlotInput {
                         pressed: true,
@@ -273,7 +274,7 @@ impl Pilot {
                 && hero.combat.silk.is_none()
                 && d.length() < 3.1
                 && (m.pos.y - hero.feet(1.).y).abs() < 1.4
-                && navigation::clear(scene, pos, target, mobs)
+                && occupied.clear(scene, pos, target)
             {
                 self.blocked = 0;
                 self.route = None;

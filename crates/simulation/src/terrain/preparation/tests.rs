@@ -1,4 +1,5 @@
 use super::*;
+use bevy::camera::primitives::MeshAabb;
 
 #[test]
 #[ignore = "Field mesh generation only, excludes ECS insertion, rendering and presentation"]

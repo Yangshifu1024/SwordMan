@@ -33,7 +33,7 @@ pub struct Update {
     pub ack: u32,
     pub saved: Save,
     #[serde(skip)]
-    pub durable: String,
+    pub durable: std::sync::Arc<str>,
     #[serde(skip)]
     pub block: Option<(usize, usize, std::sync::Arc<crate::stream::Block>)>,
     pub data: String,
@@ -51,16 +51,19 @@ pub fn compact(data: &str) -> String {
         data.to_owned()
     }
 }
-pub fn expand(data: String) -> Option<String> {
+fn expand_payload(payload: &str) -> Option<String> {
     use base64::Engine;
-    let Some(payload) = data.strip_prefix('~') else {
-        return Some(data);
-    };
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(payload)
         .ok()?;
     let raw = miniz_oxide::inflate::decompress_to_vec_with_limit(&bytes, super::MAX_FRAME).ok()?;
     String::from_utf8(raw).ok()
+}
+pub fn expand(data: String) -> Option<String> {
+    let Some(payload) = data.strip_prefix('~') else {
+        return Some(data);
+    };
+    expand_payload(payload)
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -131,25 +134,44 @@ fn difference(previous: &str, current: &str, personal: bool) -> String {
     };
     format!("+{start}:{end}:{body}")
 }
-pub fn restore(previous: &str, data: String) -> Option<String> {
+pub(crate) fn restore_into(previous: &str, data: &str, out: &mut String) -> Option<()> {
     let Some(patch) = data.strip_prefix('+') else {
-        return expand(data);
+        let Some(payload) = data.strip_prefix('~') else {
+            out.clear();
+            out.push_str(data);
+            return Some(());
+        };
+        *out = expand_payload(payload)?;
+        return Some(());
     };
     let (prefix, rest) = patch.split_once(':')?;
     let (suffix, encoded) = rest.split_once(':')?;
     let start = prefix.parse::<usize>().ok()?;
     let end = previous.len().checked_sub(suffix.parse::<usize>().ok()?)?;
-    let mid = expand(encoded.to_string())?;
+    let owned;
+    let mid = if let Some(payload) = encoded.strip_prefix('~') {
+        owned = expand_payload(payload)?;
+        owned.as_str()
+    } else {
+        encoded
+    };
     let mid = mid.strip_prefix('=')?;
     if start > end || start + mid.len() + previous.len() - end > super::MAX_FRAME {
         return None;
     }
-    Some(format!(
-        "{}{}{}",
-        previous.get(..start)?,
-        mid,
-        previous.get(end..)?
-    ))
+    let head = previous.get(..start)?;
+    let tail = previous.get(end..)?;
+    out.clear();
+    out.reserve(head.len() + mid.len() + tail.len());
+    out.push_str(head);
+    out.push_str(mid);
+    out.push_str(tail);
+    Some(())
+}
+pub fn restore(previous: &str, data: String) -> Option<String> {
+    let mut out = String::new();
+    restore_into(previous, &data, &mut out)?;
+    Some(out)
 }
 
 #[cfg(test)]

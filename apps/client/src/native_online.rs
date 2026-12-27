@@ -118,7 +118,7 @@ enum Event {
     Error(String),
     SignedOut,
 }
-pub(crate) type WireFrame = (u64, u32, Box<crate::multiplayer::Snapshot>);
+pub(crate) type WireFrame = (u64, u32, u64, Box<crate::multiplayer::Snapshot>);
 
 #[derive(Default, Clone, Copy)]
 struct Latency {
@@ -145,6 +145,7 @@ impl Latency {
 struct Transport {
     latency: Latency,
     epoch: u32,
+    applied_peers_rev: u64,
     frame: Option<WireFrame>,
     pending: Vec<String>,
     leave: bool,
@@ -200,6 +201,12 @@ impl Bridge {
     pub fn frame(&self) -> (u32, Option<WireFrame>) {
         let mut t = self.0.lock().unwrap();
         (t.epoch, t.frame.take())
+    }
+    pub fn set_applied_peers_rev(&self, epoch: u32, rev: u64) {
+        let mut t = self.0.lock().unwrap();
+        if t.epoch == epoch {
+            t.applied_peers_rev = rev;
+        }
     }
     // 检查代次和容量后才消费输入，避免网络线程在检查与入队之间替换连接。
     pub fn try_send<T>(
@@ -343,14 +350,14 @@ impl Api {
                 }
             };
         loop {
-            let mut latest_frame = String::new();
+            let mut got_frame = false;
             let mut draining = false;
             for i in 0..32 {
                 match ws.read() {
                     Ok(message @ (Message::Text(_) | Message::Binary(_))) => {
                         match message {
                             Message::Text(text) => link.receive(text.as_str())?,
-                            Message::Binary(packet) => link.binary(&packet)?,
+                            Message::Binary(packet) => link.binary_step(&packet)?,
                             _ => unreachable!(),
                         }
                         last = Instant::now();
@@ -373,10 +380,7 @@ impl Api {
                             ready = true;
                             break;
                         }
-                        let data = link.take_frame();
-                        if !data.is_empty() {
-                            latest_frame = data;
-                        }
+                        got_frame = true;
                         if i == 0 {
                             set_nonblocking(&mut ws, true).map_err(|_| closed)?;
                             draining = true;
@@ -402,25 +406,30 @@ impl Api {
             if draining {
                 set_nonblocking(&mut ws, false).map_err(|_| closed)?;
             }
-            if !latest_frame.is_empty() {
-                // Decode on the transport thread, outside the critical section.
-                // Only the newest complete picture in a burst crosses into ECS.
-                match serde_json::from_str::<crate::multiplayer::Snapshot>(&latest_frame) {
-                    Ok(frame) => {
-                        let parsed = Box::new(frame);
-                        let mut t = leave.lock().unwrap();
-                        if t.epoch == 0 {
-                            crate::diagnostics::step("收到首帧");
-                            crate::diagnostics::entering(&parsed.0.progress);
-                            out.send(Event::Connected).map_err(|_| closed)?;
+            if got_frame {
+                let applied_rev = leave.lock().unwrap().applied_peers_rev;
+                let (latest_frame, peers_rev) = link.take_frame_with_baseline(applied_rev);
+                if !latest_frame.is_empty() {
+                    // Decode on the transport thread, outside the critical section.
+                    // Only the newest complete picture in a burst crosses into ECS.
+                    match serde_json::from_str::<crate::multiplayer::Snapshot>(&latest_frame) {
+                        Ok(frame) => {
+                            let parsed = Box::new(frame);
+                            let mut t = leave.lock().unwrap();
+                            if t.epoch == 0 {
+                                crate::diagnostics::step("收到首帧");
+                                crate::diagnostics::entering(&parsed.0.progress);
+                                out.send(Event::Connected).map_err(|_| closed)?;
+                            }
+                            t.latency.last = Some(last);
+                            t.epoch = link.epoch;
+                            let obsolete =
+                                t.frame.replace((link.tick, link.ack, peers_rev, parsed));
+                            drop(t);
+                            drop(obsolete);
                         }
-                        t.latency.last = Some(last);
-                        t.epoch = link.epoch;
-                        let obsolete = t.frame.replace((link.tick, link.ack, parsed));
-                        drop(t);
-                        drop(obsolete);
+                        Err(e) => error!("World frame rejected: {e}"),
                     }
-                    Err(e) => error!("World frame rejected: {e}"),
                 }
             }
             if last.elapsed() > Duration::from_secs(8) {
@@ -1187,7 +1196,12 @@ fn replay(app: &mut App) {
                 let mut bus = link.0.lock().unwrap();
                 bus.epoch = 1;
                 bus.pending.clear();
-                bus.frame = Some((*tick, *ack, Box::new(serde_json::from_str(data).unwrap())));
+                bus.frame = Some((
+                    *tick,
+                    *ack,
+                    0,
+                    Box::new(serde_json::from_str(data).unwrap()),
+                ));
                 if n >= 55 {
                     cmd.spawn(Screenshot::primary_window())
                         .observe(save_to_disk(format!("{dir}/{t:03}.png")));

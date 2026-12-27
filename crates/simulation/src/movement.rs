@@ -62,6 +62,8 @@ pub struct Hero {
     pub air_step_origin: Option<(Vec3, u8)>,
     /// Last successful jump (simulation tick, stage), independent of buffered inputs and launches.
     pub(crate) takeoff: Option<(u64, u8)>,
+    #[serde(skip)]
+    last_sweep: crate::simulation::SweepMemo<(MoveAndSlideOutput, bool)>,
 }
 
 fn hero_shape() -> Collider {
@@ -96,6 +98,7 @@ impl Default for Hero {
             placement: 0,
             air_step_origin: None,
             takeoff: None,
+            last_sweep: default(),
         }
     }
 }
@@ -387,10 +390,12 @@ pub(crate) fn step(
     mut arenas: ResMut<Arenas>,
     input: Res<InputQueue>,
     mut costs: Option<ResMut<crate::simulation::Costs>>,
+    collider_epoch: Option<Res<crate::simulation::ColliderEpoch>>,
     slide: MoveAndSlide,
     time: Res<Time<Fixed>>,
 ) {
     let start = std::time::Instant::now();
+    let epoch = collider_epoch.map_or(0, |e| e.0);
     let mut ai = 0;
     // Keep stopped players targetable while a teammate is still moving.
     // If everyone in a court is stopped, freeze that court's guards too.
@@ -445,14 +450,20 @@ pub(crate) fn step(
         arena.flashes.retain_mut(|(f, t)| {
             *t = t.saturating_sub(1);
             *t > 0
-                && group.iter().any(|p| {
-                    p.id == f.anchor.0 && p.hero.placement == f.anchor.1 && p.hero.combat.life > 0
-                })
+                && group
+                    .binary_search_by_key(&f.anchor.0, |p| p.id)
+                    .is_ok_and(|i| {
+                        let p = &group[i];
+                        p.hero.placement == f.anchor.1 && p.hero.combat.life > 0
+                    })
         });
         arena.arrows.retain(|a| {
-            group.iter().any(|p| {
-                p.id == a.owner && p.hero.placement == a.placement && p.hero.combat.life > 0
-            })
+            group
+                .binary_search_by_key(&a.owner, |p| p.id)
+                .is_ok_and(|i| {
+                    let p = &group[i];
+                    p.hero.placement == a.placement && p.hero.combat.life > 0
+                })
         });
         if !group.iter().any(|p| p.advancing) {
             for m in &mut arena.mobs {
@@ -471,7 +482,7 @@ pub(crate) fn step(
                 })
                 .collect();
             let t = std::time::Instant::now();
-            arena.advance(&mut targets, &slide, time.delta());
+            arena.advance(&mut targets, &slide, time.delta(), epoch);
             ai += t.elapsed().as_micros() as u64;
         }
         // 同一固定步、同一场景只查询静态地形。只共享完全相同的胶囊扫掠，
@@ -482,7 +493,7 @@ pub(crate) fn step(
             if !player.advancing || h.combat.life == 0 {
                 continue;
             }
-            integrate_motion(h, &arena.mobs, &slide, &time, sweeps.as_mut());
+            integrate_motion(h, &arena.mobs, &slide, &time, sweeps.as_mut(), epoch);
             h.resolve(&mut arena.mobs);
             crate::rain::step(h, &mut arena.mobs, &slide);
             crate::silk::step(h, &mut arena.mobs, &slide);
@@ -533,12 +544,26 @@ fn sweep_key(start: Vec3, velocity: Vec3) -> [[u32; 3]; 2] {
     [start, velocity].map(|v| v.to_array().map(f32::to_bits))
 }
 
+fn memo_key(epoch: u32, dt: std::time::Duration, start: Vec3, velocity: Vec3) -> [u32; 8] {
+    [
+        epoch,
+        dt.subsec_nanos(),
+        start.x.to_bits(),
+        start.y.to_bits(),
+        start.z.to_bits(),
+        velocity.x.to_bits(),
+        velocity.y.to_bits(),
+        velocity.z.to_bits(),
+    ]
+}
+
 fn integrate_motion(
     h: &mut Hero,
     mobs: &[Demon],
     slide: &MoveAndSlide,
     time: &Time<Fixed>,
     sweeps: Option<&mut Sweeps>,
+    epoch: u32,
 ) {
     let dt = time.delta_secs();
     h.steer(dt, mobs);
@@ -615,29 +640,40 @@ fn integrate_motion(
     };
     sweep.y -= lift / dt;
     let start = h.center + Vec3::Y * lift;
-    let query = || {
-        let mut floor = false;
-        let out = slide.move_and_slide(
-            &h.shape,
-            start,
-            Quat::IDENTITY,
-            sweep,
-            time.delta(),
-            &MoveAndSlideConfig {
-                skin_width: SKIN,
-                ..default()
-            },
-            &default(),
-            |hit| {
-                floor |= hit.normal.y > 0.78;
-                MoveAndSlideHitResponse::Accept
-            },
-        );
+    let mkey = (epoch != 0).then(|| memo_key(epoch, time.delta(), start, sweep));
+    let (out, floor) = if let Some(key) = mkey
+        && let Some((out, floor)) = h.last_sweep.get(&key)
+    {
         (out, floor)
-    };
-    let (out, floor) = match sweeps {
-        Some(cache) => *cache.entry(sweep_key(start, sweep)).or_insert_with(query),
-        None => query(),
+    } else {
+        let query = || {
+            let mut floor = false;
+            let out = slide.move_and_slide(
+                &h.shape,
+                start,
+                Quat::IDENTITY,
+                sweep,
+                time.delta(),
+                &MoveAndSlideConfig {
+                    skin_width: SKIN,
+                    ..default()
+                },
+                &default(),
+                |hit| {
+                    floor |= hit.normal.y > 0.78;
+                    MoveAndSlideHitResponse::Accept
+                },
+            );
+            (out, floor)
+        };
+        let result = match sweeps {
+            Some(cache) => *cache.entry(sweep_key(start, sweep)).or_insert_with(query),
+            None => query(),
+        };
+        if let Some(key) = mkey {
+            h.last_sweep.insert(key, result);
+        }
+        result
     };
     let supported = floor && h.velocity.y <= 0.;
     h.center = out.position;
@@ -731,7 +767,7 @@ impl Hero {
             );
             self.update_flip();
             self.buffered = self.buffered.saturating_sub(1);
-            integrate_motion(self, mobs, slide, time, None);
+            integrate_motion(self, mobs, slide, time, None, 0);
             self.advance_swing_visual();
             crate::rain::step(self, &mut [], slide);
             crate::silk::predict(self, mobs, slide);

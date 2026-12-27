@@ -268,6 +268,22 @@ pub(crate) fn observe_actor(
     (h, v, q, p): (&Hero, &Visit, &Quests, &Progress),
     automatic: bool,
     arenas: &Arenas,
+    notify: impl FnMut(String),
+) {
+    let hostile_mob = matches!(v.scene, Scene::Field(_))
+        && arenas
+            .get(v.scene)
+            .mobs
+            .iter()
+            .any(|m| m.hp > 0 && (m.windup > 0 || m.slash > 0 || m.can_target(h.feet(1.))));
+    observe_actor_with_threat(travel, (h, v, q, p), automatic, hostile_mob, notify);
+}
+
+pub(crate) fn observe_actor_with_threat(
+    travel: &mut Travel,
+    (h, v, q, p): (&Hero, &Visit, &Quests, &Progress),
+    automatic: bool,
+    hostile_mob: bool,
     mut notify: impl FnMut(String),
 ) {
     if travel.tour {
@@ -283,16 +299,7 @@ pub(crate) fn observe_actor(
     let struck = h.combat.invulnerable > travel.previous_invulnerability;
     travel.previous_invulnerability = h.combat.invulnerable;
     let near = h.grounded && point.near(v.position(h));
-    let hostile = h.combat.busy()
-        || h.combat.wave.is_some()
-        || struck
-        || h.combat.stop > 0
-        || matches!(v.scene, Scene::Field(_))
-            && arenas
-                .get(v.scene)
-                .mobs
-                .iter()
-                .any(|m| m.hp > 0 && (m.windup > 0 || m.slash > 0 || m.can_target(h.feet(1.))));
+    let hostile = h.combat.busy() || h.combat.wave.is_some() || struck || h.combat.stop > 0 || hostile_mob;
     travel.tick(hostile);
     if travel
         .discovery

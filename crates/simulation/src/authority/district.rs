@@ -19,6 +19,8 @@ pub(super) struct District {
     pub(super) directory: game_core::community::Directory,
     pub(super) dirty: bool,
     pub(super) directory_wait: Option<std::collections::BTreeSet<u64>>,
+    roster_dirty: std::collections::BTreeSet<u64>,
+    quota_dirty: bool,
     refresh: bool,
     serial: u64,
     votes: BTreeMap<u64, parties::Vote>,
@@ -174,8 +176,14 @@ impl District {
                 .get_mut(&line)
                 .unwrap()
                 .join(id, event.epoch, name.clone(), saved)?;
-            self.directory.names.insert(id, name.clone());
-            self.refresh = true;
+            // 改名还会影响申请、屏蔽等只显示名字的条目。
+            if let Some(previous_name) = self.directory.names.insert(id, name.clone())
+                && previous_name != name
+            {
+                self.refresh = true;
+            }
+            self.roster_dirty.extend(self.directory.watchers(id));
+            self.quota_dirty = true;
             self.routes.insert(id, line);
             self.party_dirty |= old.is_some();
             self.edit(id).social = Community {
@@ -247,13 +255,14 @@ impl District {
             self.depart(id);
             self.pending.remove(&id);
             self.routes.remove(&id);
-            self.refresh = true;
+            self.roster_dirty.extend(self.directory.watchers(id));
         }
         self.lines.get_mut(&line).unwrap().command(event)
     }
     pub(super) fn step(&mut self, events: Vec<Event>) -> io::Result<Vec<Report>> {
         let now = commerce::now();
-        if now != self.second {
+        let second_changed = now != self.second;
+        if second_changed {
             self.second = now;
             // 离线账号不会再调用 reserve。每小时清一次过期额度，随下一次正常结算落盘。
             if now >= self.next_prune {
@@ -275,6 +284,7 @@ impl District {
         self.tick += 1;
         self.resolve_votes();
         if std::mem::take(&mut self.refresh) {
+            self.roster_dirty.clear();
             for r in self.lines.values_mut() {
                 for (&id, p) in &mut r.players {
                     let roster = self.directory.roster(id, |i| self.routes.contains_key(&i));
@@ -287,9 +297,26 @@ impl District {
                     p.social.roster = roster;
                 }
             }
+        } else if !self.roster_dirty.is_empty() {
+            let dirty = std::mem::take(&mut self.roster_dirty);
+            for id in dirty {
+                if let Some(&line) = self.routes.get(&id)
+                    && let Some(p) = self
+                        .lines
+                        .get_mut(&line)
+                        .and_then(|r| r.players.get_mut(&id))
+                {
+                    p.social.roster = self.directory.roster(id, |i| self.routes.contains_key(&i));
+                }
+            }
         }
         // 启停可能发生在同一步，或在断线后已不在 hosts/routes 中。保留原角色与同账号角色。
         // 删角等无法完整枚举的变更仍由目录的全区屏障保护。
+        let refresh_quota = second_changed
+            || renewed
+            || self.meter_dirty
+            || !self.meter_changes.is_empty()
+            || std::mem::take(&mut self.quota_dirty);
         self.meter_dirty |= renewed;
         self.meter_wait = (renewed || !self.meter_changes.is_empty()).then(|| {
             let mut affected = std::mem::take(&mut self.meter_changes);
@@ -319,13 +346,15 @@ impl District {
             for (&id, p) in &mut r.players {
                 p.social.nonce = self.book.next(id);
                 p.social.hosting = self.hosts.contains_key(&id);
-                p.social.remaining = self
-                    .book
-                    .usage
-                    .get(self.owners.get(&id).unwrap_or(&id))
-                    .map_or(43200, |q| q.remaining(now));
-                if let Some(report) = self.book.reports.get(&id) {
-                    p.social.report.clone_from(report)
+                if refresh_quota {
+                    p.social.remaining = self
+                        .book
+                        .usage
+                        .get(self.owners.get(&id).unwrap_or(&id))
+                        .map_or(43200, |q| q.remaining(now));
+                    if let Some(report) = self.book.reports.get(&id) {
+                        p.social.report.clone_from(report)
+                    }
                 }
                 if self.tick >= p.social.expires {
                     p.social.invite = None;

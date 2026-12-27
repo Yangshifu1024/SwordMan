@@ -604,10 +604,14 @@ pub(super) struct LobbyUi<'w, 's> {
 pub(super) fn draw(state: Res<Panel>, window: Single<&Window>, mut ui: LobbyUi) {
     let (screen, mut root, mut image) = ui.root.into_inner();
     if state.step == Step::Connected {
-        root.display = Display::None;
+        if root.display != Display::None {
+            root.display = Display::None;
+        }
         return;
     }
-    root.display = Display::Flex;
+    if root.display != Display::Flex {
+        root.display = Display::Flex;
+    }
     let view = window.resolution.size().max(Vec2::ONE);
     let size = view * (screen.0 / view).min_element();
     let start = (screen.0 - size) * vec2(0.64, 0.5);

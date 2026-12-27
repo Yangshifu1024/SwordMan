@@ -299,11 +299,13 @@ pub struct Arrow {
 }
 
 pub fn wall(slide: &MoveAndSlide, origin: Vec3, delta: Vec3) -> Option<f32> {
+    static SPHERE: std::sync::LazyLock<Collider> =
+        std::sync::LazyLock::new(|| Collider::sphere(RADIUS));
     let (dir, len) = Dir3::new_and_length(delta).ok()?;
     slide
         .spatial_query
         .cast_shape(
-            &Collider::sphere(RADIUS),
+            &SPHERE,
             origin,
             Quat::IDENTITY,
             dir,
@@ -590,23 +592,28 @@ impl Arrow {
             let delta = direction * len;
             let wall_distance = wall(slide, pos, delta);
             let mut contacts = vec![];
+            let check_others = self.bolts.len() > 1;
             for (i, m) in mobs.iter().enumerate() {
-                let id = m.id();
-                if m.hp <= 0 || self.hit.contains(&id) || !m.in_archery_bounds(feet) {
-                    continue;
-                }
-                if self
-                    .bolts
-                    .iter()
-                    .enumerate()
-                    .any(|(j, other)| j != bi && other.alive && other.target == Some(id))
-                {
+                if m.hp <= 0 {
                     continue;
                 }
                 let origin = pos - m.previous;
                 let relative = delta - (m.pos - m.previous);
                 if origin.xz().length_squared()
                     > (relative.xz().length() + m.scale() * 0.33 + RADIUS).powi(2)
+                {
+                    continue;
+                }
+                let id = m.id();
+                if self.hit.contains(&id) || !m.in_archery_bounds(feet) {
+                    continue;
+                }
+                if check_others
+                    && self
+                        .bolts
+                        .iter()
+                        .enumerate()
+                        .any(|(j, other)| j != bi && other.alive && other.target == Some(id))
                 {
                     continue;
                 }

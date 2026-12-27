@@ -578,14 +578,18 @@ struct BagWidgets<'w, 's> {
     icons: Query<'w, 's, (&'static Icon, &'static mut ImageNode)>,
 }
 
+type BagPlayer<'a> = (Ref<'a, Bag>, Ref<'a, Progress>, &'a Hero, Ref<'a, Quests>);
+
+#[allow(clippy::too_many_arguments)]
 fn draw(
     settings: Res<crate::settings::Settings>,
     panels: Res<Panels>,
     state: Res<Selection>,
-    local: Single<(&Bag, &Progress, &Hero, &Quests), With<LocalPlayer>>,
+    local: Single<BagPlayer, With<LocalPlayer>>,
     window: Single<&Window>,
     art: Res<icons::Icons>,
     mut ui: BagWidgets,
+    mut last_drawn: Local<Option<i32>>,
 ) {
     let opened = panels.bag_open();
     let visible = |yes| if yes { Display::Flex } else { Display::None };
@@ -593,6 +597,7 @@ fn draw(
         ui.sheet.display = visible(opened);
     }
     if !opened {
+        *last_drawn = None;
         return;
     }
     let scale = book_scale(window.resolution.size());
@@ -605,13 +610,9 @@ fn draw(
             node.display = display;
         }
     }
-    let (bag, progress, hero, quests) = *local;
+    let (bag, progress, hero, quests) = local.into_inner();
     let life = hero.combat.life;
-    let shortcuts = Shortcuts::new(&settings);
-    let hotkey = |key, label| shortcuts.local(key, label).1;
-    let stock = bag.count(bag.quick);
-    let stats = progress.stats();
-    let mut occupied = state.visible(bag);
+    let mut occupied = state.visible(&bag);
     let slots: [Option<Stack>; CAPACITY] = std::array::from_fn(|_| occupied.next());
     let selected = slots[state.cell];
     let item = selected.map(|s| s.item);
@@ -624,7 +625,7 @@ fn draw(
             Action::Cell(i) => (false, state.cell == i && !state.filtering, false),
             Action::Auto(t) => (bag.auto == t, false, false),
             Action::Quick(m) => (bag.quick == m, bag.quick == m, false),
-            Action::Toggle(i) => (rule_enabled(bag, i), state.rule == i, false),
+            Action::Toggle(i) => (rule_enabled(&bag, i), state.rule == i, false),
             Action::Equip => (item == Some(bag.quick), false, !medicine),
             Action::Lock => (locked, false, item.is_none()),
             Action::ItemFilter => (false, false, item.is_none()),
@@ -656,6 +657,24 @@ fn draw(
         edge.set_if_neq(BorderColor::all(border));
         surface.set_if_neq(BackgroundColor(color));
     }
+    if *last_drawn == Some(life)
+        && !panels.is_changed()
+        && !state.is_changed()
+        && !settings.is_changed()
+        && !bag.is_changed()
+        && !progress.is_changed()
+        && !quests.is_changed()
+    {
+        return;
+    }
+    *last_drawn = Some(life);
+    let bag = &*bag;
+    let progress = &*progress;
+    let quests = &*quests;
+    let shortcuts = Shortcuts::new(&settings);
+    let hotkey = |key, label| shortcuts.local(key, label).1;
+    let stock = bag.count(bag.quick);
+    let stats = progress.stats();
     for (icon, mut image) in &mut ui.icons {
         let entry = match *icon {
             Icon::Cell(i) => slots[i].map(|s| s.item),

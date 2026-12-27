@@ -15,7 +15,6 @@ use crate::{
 };
 use bevy::{
     asset::RenderAssetUsages,
-    camera::primitives::MeshAabb,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready},
 };
@@ -36,12 +35,13 @@ struct Part {
 
 impl Part {
     fn new(geometry: Stonework, cover: Option<Cover>) -> Self {
+        // Supply bounds for culling even before the first extraction.
+        let final_aabb = geometry.aabb().map(Into::into);
         let mut mesh = geometry.finish();
         // Collision uses the independent lot plan. The render world can
         // take the vertex buffers instead of cloning them on extraction.
         mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
-        // Supply bounds for culling even before the first extraction.
-        mesh.final_aabb = mesh.get_aabb().map(Into::into);
+        mesh.final_aabb = final_aabb;
         Self { mesh, cover }
     }
 }
@@ -50,7 +50,15 @@ impl Part {
 // batches. Each possible camera obstruction needs an independent material.
 fn generate(region: Region) -> Vec<Part> {
     let mut parts = Vec::new();
-    let mut land = Stonework::default();
+    let land_cap = if matches!(
+        region,
+        Region::Reed | Region::Dunes | Region::Chama | Region::Pine | Region::Stars | Region::Empyrean
+    ) {
+        524_288
+    } else {
+        327_680
+    };
+    let mut land = Stonework::with_capacity(land_cap);
     ground::draw(&mut land, region);
     crate::waypoints::landmark(&mut land, Scene::Field(region));
     for &lot in region.lots() {
@@ -61,7 +69,13 @@ fn generate(region: Region) -> Vec<Part> {
             scenery::draw(&mut land, lot, region);
             continue;
         }
-        let mut model = Stonework::default();
+        let capacity = match lot.kind {
+            Pine | SnowFir => 1152,
+            Gold | Shed => 2304,
+            Rock | Cliff | Crystal | IceShard | SunColumn | Watchtower => 1024,
+            _ => 512,
+        };
+        let mut model = Stonework::with_capacity(capacity);
         scenery::draw(&mut model, lot, region);
         let width = if matches!(lot.kind, Pine | Gold | Palm | SnowFir) {
             lot.height * 0.84
