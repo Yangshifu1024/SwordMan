@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
 trap 'rm -f "$tmp/index"; rmdir "$tmp"' EXIT
 export GIT_INDEX_FILE="$tmp/index"
 git read-tree "$source_commit:website"
-for asset in assets/icon.png assets/portraits/archer.png assets/portraits/umbrella.png docs/ui/qingmo-dawn.png docs/world/chama-slope.png docs/art/air-chain.png docs/world/m17/sky-town.png; do
+for asset in assets/icon.png assets/portraits/archer.png assets/portraits/umbrella.png assets/portraits/embroiderer.png docs/ui/qingmo-dawn.png docs/world/chama-slope.png docs/art/air-chain.png docs/world/m17/sky-town.png; do
   blob=$(git rev-parse "$source_commit:$asset")
   git update-index --add --cacheinfo "100644,$blob,$asset"
 done

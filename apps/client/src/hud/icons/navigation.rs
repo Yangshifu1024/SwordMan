@@ -33,7 +33,7 @@ pub(in crate::hud) fn character_icon(school: crate::character::School) -> Image 
         School::Swordsman => swordsman(&mut t),
         School::Archer => archer(&mut t),
         School::Umbrella => umbrella(&mut t),
-        School::Embroiderer => return super::embroiderer(),
+        School::Embroiderer => return embroiderer_shortcut(),
     }
     t.finish()
 }

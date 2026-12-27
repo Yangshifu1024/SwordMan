@@ -119,7 +119,7 @@ struct Portraits {
     swordsman: Handle<Image>,
     archer: Handle<Image>,
     umbrella: Handle<Image>,
-    silk: Handle<Image>,
+    embroiderer: Handle<Image>,
     character_icons: [Handle<Image>; 4],
 }
 
@@ -130,7 +130,7 @@ impl Portraits {
             School::Swordsman => (&self.swordsman, Some(SWORDSMAN_PORTRAIT)),
             School::Archer => (&self.archer, None),
             School::Umbrella => (&self.umbrella, None),
-            School::Embroiderer => (&self.silk, None),
+            School::Embroiderer => (&self.embroiderer, None),
         }
     }
 
@@ -319,15 +319,33 @@ fn load_png(bytes: &[u8], label: &str) -> Image {
     .expect(label)
 }
 
+// The website shares the original artwork. Filter large illustrations once at
+// startup so the 62-pixel HUD circle doesn't sample isolated points of detail.
+fn load_portrait_png(bytes: &[u8], label: &str) -> Image {
+    const SIDE: u32 = 320;
+    let image = load_png(bytes, label);
+    if image.size().max_element() <= SIDE {
+        return image;
+    }
+    let thumbnail = image.try_into_dynamic().expect(label).thumbnail(SIDE, SIDE);
+    let mut portrait = Image::from_dynamic(thumbnail, true, RenderAssetUsages::RENDER_WORLD);
+    portrait.sampler = ImageSampler::linear();
+    portrait
+}
+
 fn load_portraits(images: &mut Assets<Image>, dawn: Handle<Image>) -> Portraits {
     use crate::character::School;
-    let archer = images.add(load_png(
+    let archer = images.add(load_portrait_png(
         include_bytes!("../../../assets/portraits/archer.png"),
         "embedded archer portrait PNG",
     ));
-    let umbrella = images.add(load_png(
+    let umbrella = images.add(load_portrait_png(
         include_bytes!("../../../assets/portraits/umbrella.png"),
         "embedded umbrella portrait PNG",
+    ));
+    let embroiderer = images.add(load_portrait_png(
+        include_bytes!("../../../assets/portraits/embroiderer.png"),
+        "embedded embroiderer portrait PNG",
     ));
     let character_icons = [
         School::Swordsman,
@@ -340,7 +358,7 @@ fn load_portraits(images: &mut Assets<Image>, dawn: Handle<Image>) -> Portraits 
         swordsman: dawn,
         archer,
         umbrella,
-        silk: images.add(icons::embroiderer()),
+        embroiderer,
         character_icons,
     }
 }
