@@ -1,49 +1,47 @@
-"""Synthesize needle, taut thread, silk snap and clasp foley. No external samples."""
-import wave
-from pathlib import Path
-
-import numpy as np
-
-RATE = 24000
-OUT = Path(__file__).resolve().parents[1] / 'assets/foley'
+"""千丝引的飞针、针脚、绷线、收线与花扣。"""
+from foley import Clip
 
 
-def render(name, ms, seed, peak):
-    rng = np.random.default_rng(seed)
-    t = np.arange(ms*24) / RATE
-    noise = rng.normal(size=len(t))
-    soft = np.convolve(noise, np.hanning(14)/6.5, mode="same")
-    rustle = soft - np.convolve(soft, np.hanning(44)/21.5, mode="same")
+def silk():
+    # 三段出针依次缩短、放长气流；针脚另由实际命中触发。
+    for i, (name, hz, ms, level) in enumerate([
+        ("needle", 1684, 117, .072), ("needle-back", 1872, 104, .071),
+        ("needle-last", 1512, 151, .086)
+    ]):
+        c = Clip(name, ms, 400 + i)
+        c.knock(.63, 2, hz, 13 + 2 * i, .10)
+        c.air(.83, 22, 17, 7, 22)
+        c.air(.54, 41, ms / 4, 14, 43)
+        if i == 2:
+            c.knock(.43, 19, 726, 27, -.34)
+        c.save(level, .36)
 
-    def burst(at, length):
-        return np.exp(-((t-at)/length)**2)
+    c = Clip("stitch", 98, 410)
+    c.air(.58, 8, 6, 7, 37)
+    c.knock(.79, 2, 364, 17, .72)
+    c.knock(.36, 11, 963, 17, -.14)
+    c.save(.062, .32)
 
-    def impact(at, frequency, tail):
-        u = np.maximum(t-at, 0)
-        modes = [(1, 1), (2.67, .35), (4.15, .2)]
-        return np.exp(-u/tail)*sum(weight*np.sin(2*np.pi*frequency*f*u) for f, weight in modes)
+    c = Clip("weave", 208, 411)
+    c.take("flip", .78, 1.45, 18)
+    c.air(.83, 54, 39, 9, 52)
+    c.knock(.62, 11, 559, 54, -.53)
+    c.save(.094, .43)
 
-    if name == 'needle':
-        # A brief metallic contact followed by the narrow hiss of the shaft.
-        x = .56*impact(.002, 1820, .014) + .15*(noise-soft)*burst(.026, .02)
-        x += rustle*burst(.041, .03)
-    elif name == 'weave':
-        x = rustle*burst(.061, .049) + .53*impact(.012, 407, .071)
-        x += .21*noise*burst(.021, .01)
-    elif name == 'cinch':
-        x = .61*rustle*burst(.023, .02) + .36*noise*burst(.04, .006)
-        x += .63*impact(.04, 304, .022) + rustle*burst(.085, .029)
-    else:
-        x = .69*impact(.002, 1337, .039) + .33*impact(.014, 1802, .034)
-        x += .12*noise*burst(.006, .003)
-    x *= np.clip(t/.0015, 0, 1) * np.clip((t[-1]-t)/.022, 0, 1)
-    with wave.open(str(OUT / (name+'.wav')), 'wb') as f:
-        f.setparams((1, 2, RATE, 0, 'NONE', ''))
-        f.writeframes(np.rint(x * (peak*32767 / np.max(np.abs(x)))).astype('<i2').tobytes())
+    c = Clip("cinch", 206, 412)
+    c.air(.52, 18, 16, 15, 56)
+    c.air(.85, 35, 7, 5, 26)
+    c.knock(.75, 35, 215, 26, .7)
+    c.air(.61, 79, 35, 11, 49)
+    c.save(.112, .52)
+
+    # 错开收线的脆响，给成花的双扣留出清晰的起音。
+    c = Clip("clasp", 214, 413)
+    c.knock(.51, 7, 1249, 19)
+    c.knock(.72, 76, 1625, 37)
+    c.air(.27, 76, 6, 6, 27)
+    c.save(.075, .36)
 
 
-if __name__ == '__main__':
-    render('needle', 114, 157, .36)
-    render('weave', 211, 208, .46)
-    render('cinch', 179, 309, .54)
-    render('clasp', 164, 774, .34)
+if __name__ == "__main__":
+    silk()

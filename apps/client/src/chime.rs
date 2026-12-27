@@ -44,6 +44,14 @@ impl Playback {
     fn trigger(&self, c: Cue) {
         self.send(Sound::Trigger(c));
     }
+    fn set_state(&mut self, next: Option<Samples>) {
+        if self.state.as_ref().is_some_and(|s| s.draw.is_some())
+            && next.as_ref().is_none_or(|s| s.draw.is_none())
+        {
+            self.send(Sound::EndDraw);
+        }
+        self.state = next;
+    }
     fn set(&mut self, music: Music, location: Music, volumes: [u8; 4]) {
         let Some(output) = &self.output else { return };
         if self.levels != Some(volumes) && output.send(Sound::Levels(volumes)) {
@@ -201,11 +209,11 @@ fn play(
     if login.is_some() {
         output.encounter = Encounter::default();
         output.set(Music::Login, Music::Login, settings.volumes);
-        output.state = None;
+        output.set_state(None);
         return;
     }
     let Ok((visit, h, p, mut log)) = player.single_mut() else {
-        output.state = None;
+        output.set_state(None);
         return;
     };
     if log.sand_chime {
@@ -228,7 +236,7 @@ fn play(
             output.trigger(cue);
         },
     );
-    output.state = Some(now);
+    output.set_state(Some(now));
 }
 
 #[cfg(test)]
