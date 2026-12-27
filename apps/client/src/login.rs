@@ -422,6 +422,7 @@ fn interact(
                 }
                 Ok(()) => {
                     input.focus.clear();
+                    crate::diagnostics::step("单机进入游戏");
                     cmd.entity(*screen).despawn();
                     cmd.remove_resource::<Login>();
                     return;

@@ -252,14 +252,8 @@ fn frame_rate(
     }
 }
 
-fn setup(
-    mut cmd: Commands,
-    mut fonts: ResMut<Assets<Font>>,
-    mut images: ResMut<Assets<Image>>,
-    visit: Single<&Visit, With<LocalPlayer>>,
-    boot: Option<Res<crate::loading::Loading>>,
-) {
-    let font = [
+pub(crate) fn body_font() -> Option<Vec<u8>> {
+    [
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "C:/Windows/Fonts/msyh.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -267,7 +261,16 @@ fn setup(
     ]
     .into_iter()
     .find_map(|p| std::fs::read(p).ok())
-    .map(|b| fonts.add(Font::from_bytes(b)));
+}
+
+fn setup(
+    mut cmd: Commands,
+    mut fonts: ResMut<Assets<Font>>,
+    mut images: ResMut<Assets<Image>>,
+    visit: Single<&Visit, With<LocalPlayer>>,
+    boot: Option<Res<crate::loading::Loading>>,
+) {
+    let font = body_font().map(|b| fonts.add(Font::from_bytes(b)));
     cmd.insert_resource(Language(font.is_some()));
     let serif = [
         "/System/Library/Fonts/Supplemental/Songti.ttc",

@@ -613,3 +613,50 @@ fn archer_tassel_and_honor_trophies_attach_and_clear_cleanly() {
         0
     );
 }
+
+#[test]
+fn changed_look_only_dresses_new_slots_after_replacing_world_and_preview_rigs() {
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>();
+    app.world_mut().spawn((
+        LocalPlayer,
+        Progress {
+            level: 5,
+            ..default()
+        },
+        Bag::default(),
+    ));
+    let old = [false, true].map(|preview| {
+        let mut slot = app.world_mut().spawn((Slot::Chest, Transform::default()));
+        if preview {
+            slot.insert(RenderLayers::layer(1));
+        }
+        slot.id()
+    });
+    app.add_systems(
+        Update,
+        (move |mut commands: Commands| {
+            for id in old {
+                commands.entity(id).despawn();
+            }
+            commands.spawn((Slot::Chest, Transform::default(), RenderLayers::layer(1)));
+            commands.spawn((UmbrellaSlot::UChest, Transform::default()));
+            commands.spawn((ArcherSlot::AChest, Transform::default()));
+        })
+        .in_set(SyncRigs),
+    );
+    install(&mut app);
+    app.update();
+    let world = app.world_mut();
+    for id in old {
+        assert!(world.get_entity(id).is_err());
+    }
+    assert_eq!(world.query::<&Worn>().single(world).unwrap().step, 1);
+    assert_eq!(
+        world.query::<&UmbrellaWorn>().single(world).unwrap().step,
+        1
+    );
+    assert_eq!(world.query::<&ArcherWorn>().single(world).unwrap().step, 1);
+}

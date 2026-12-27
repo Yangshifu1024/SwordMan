@@ -188,6 +188,7 @@ fn advance(
                 "Startup stalled: models={models}, pipelines={}, scene={}",
                 boot.pipelines, boot.scene
             );
+            crate::diagnostics::step("启动加载超时");
             boot.failed = true;
         }
         update(
@@ -206,6 +207,7 @@ fn advance(
         }
         cmd.entity(screen.camera.single().unwrap()).despawn();
         world.is_active = true;
+        crate::diagnostics::step("模型加载完成");
         boot.scene = true;
         boot.last_progress = Instant::now();
         boot.stable = 0;
@@ -243,6 +245,7 @@ fn advance(
             cmd.entity(probe).despawn();
         }
         cmd.entity(*screen.cover).despawn();
+        crate::diagnostics::step("启动加载完成");
         cmd.remove_resource::<Loading>();
         clock.unpause();
     }
