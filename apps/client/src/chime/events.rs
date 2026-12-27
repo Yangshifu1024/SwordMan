@@ -1,6 +1,10 @@
 //! Read confirmed simulation changes once, even across hit stop or extra render frames.
 use super::{Cue, Hero, Region, Scene};
-use crate::combat::Strike;
+use crate::{
+    archery::Bow,
+    combat::{Combat, Strike},
+    rain::Flight,
+};
 
 pub(super) struct Samples {
     scene: Scene,
@@ -10,9 +14,12 @@ pub(super) struct Samples {
     step: u32,
     takeoff: Option<(u64, u8)>,
     landing: u8,
-    bow: (Option<u64>, bool, u64, u16),
-    silk: Option<(u64, u8, bool)>,
-    rain: Option<(u64, u8, bool)>,
+    pub(super) draw: Option<u64>,
+    full: bool,
+    shot: u64,
+    flower: bool,
+    flight: Option<FlightSample>,
+    chain: u16,
     strike: Option<u64>,
     hit: Option<u64>,
     enemy: bool,
@@ -33,32 +40,115 @@ fn footstep(scene: Scene) -> Cue {
     }
 }
 
-fn swing(kind: Strike) -> Cue {
-    match kind {
-        Strike::Light | Strike::Air1 => Cue::Blade,
-        Strike::Return | Strike::Air2 => Cue::Return,
-        Strike::Rising | Strike::Air3 => Cue::Rising,
-        Strike::Heavy => Cue::Heavy,
-        Strike::Plunge => Cue::Plunge,
-        Strike::Needle
-        | Strike::SkyNeedle
-        | Strike::Cinch
-        | Strike::SkyCinch
-        | Strike::Weave
-        | Strike::SkyWeave
-        | Strike::Ink
-        | Strike::SkyInk
-        | Strike::Vortex
-        | Strike::SkyVortex
-        | Strike::Breeze
-        | Strike::SkyBreeze
-        | Strike::Dash
-        | Strike::Volley
-        | Strike::SkyVolley
-        | Strike::Retreat
-        | Strike::SkyRetreat
-        | Strike::Pierce
-        | Strike::SkyPierce => Cue::Rush,
+// 位移技能同样累加步幅，滑行时没有交替落脚。走射和普通移动仍保留脚步。
+fn walking(c: &Combat) -> bool {
+    c.swing.is_none()
+        && c.bow.as_ref().is_none_or(|b| b.retreat(c.tick).is_none())
+        && c.rain.as_ref().is_none_or(|r| r.slide().is_none())
+        && c.silk.as_ref().is_none_or(|s| s.slide().is_none())
+}
+
+// 挥剑、挥伞和针线动作同一时刻只能有一个。飞伞和箭矢则可在下一招期间命中。
+fn action(c: &Combat) -> Option<(u64, Cue)> {
+    if let Some(s) = &c.swing {
+        let frame = s.frame();
+        // 低帧率可能越过整个有效窗口，收势时仍补一次。
+        if !s.active(frame) && !s.traveling(frame) && frame < s.kind.data().end {
+            return None;
+        }
+        let cue = match s.kind {
+            Strike::Light => Cue::Blade,
+            Strike::Return => Cue::Return,
+            Strike::Rising => Cue::Rising,
+            Strike::Air1 => Cue::AirBlade,
+            Strike::Air2 => Cue::AirReturn,
+            Strike::Air3 => Cue::AirFinish,
+            Strike::Heavy => Cue::Heavy,
+            Strike::Plunge => Cue::Plunge,
+            Strike::Dash => Cue::Rush,
+            _ => return None,
+        };
+        return Some((s.started_at, cue));
+    }
+    let (age, at, cue) = if let Some(r) = &c.rain {
+        let a = r.action?;
+        match a.slot {
+            0 => {
+                let cue = if r.flight.is_some() {
+                    Cue::Ink
+                } else if a.index == 2 {
+                    Cue::Unfurl
+                } else {
+                    Cue::Canopy
+                };
+                (a.age, a.duration / 2, cue)
+            }
+            2 => (a.age, 3, Cue::Breeze),
+            _ => return None, // 掷伞只在成功生成飞伞时发声。
+        }
+    } else {
+        let a = c.silk.as_ref()?.action?;
+        match a.slot {
+            0 => {
+                let cue = match a.index {
+                    0 => Cue::Needle,
+                    1 => Cue::NeedleBack,
+                    _ => Cue::NeedleLast,
+                };
+                (a.age, a.duration / 2, cue)
+            }
+            1 => (a.age, 3, Cue::Weave),
+            2 => (a.age, 7, Cue::Cinch),
+            _ => return None,
+        }
+    };
+    (age >= at).then_some((c.tick.saturating_sub(u64::from(age)), cue))
+}
+
+fn release(bow: &Bow) -> Cue {
+    match bow.draw.filter(|d| d.fired) {
+        Some(d) if d.kind.slot() == 1 && d.full => Cue::FullPierce,
+        Some(d) if d.kind.slot() == 1 => Cue::Pierce,
+        Some(d) if d.kind.slot() == 2 => Cue::Retreat,
+        _ => Cue::BowLoose,
+    }
+}
+
+struct FlightSample {
+    start: u64,
+    pulses: u8,
+    extended: bool,
+}
+
+impl From<&Flight> for FlightSample {
+    fn from(f: &Flight) -> Self {
+        // 与 rain::Flight::pulse 一致。跳帧时只补最近一次，回程不再切割。
+        let age = f.age.min(f.returning() - 1);
+        let pulses = if age < 22 { 0 } else { 1 + (age - 22) / 18 };
+        Self {
+            start: f.start,
+            pulses,
+            extended: f.extended,
+        }
+    }
+}
+
+impl FlightSample {
+    fn advance(&mut self, old: Option<&Self>, emit: &mut impl FnMut(Cue)) {
+        if old.is_none() {
+            emit(Cue::Cast);
+        }
+        if self.extended && old.is_none_or(|old| !old.extended) {
+            emit(Cue::Extend);
+        }
+        if self.pulses > old.map_or(0, |old| old.pulses) {
+            emit(Cue::Spin);
+        }
+        // 快照校正可能暂时回到上一个切割窗口。
+        if let Some(old) = old {
+            self.pulses = self.pulses.max(old.pulses);
+            self.extended |= old.extended;
+        }
     }
 }
 
@@ -71,12 +161,15 @@ impl Samples {
         enemy: bool,
         mut emit: impl FnMut(Cue),
     ) -> Self {
-        let attack = h.combat.swing.as_ref().filter(|s| {
-            let frame = s.frame();
-            // A slow render frame may have skipped the entire active window.
-            s.active(frame) || s.traveling(frame) || frame >= s.kind.data().end
-        });
-        let now = Self {
+        let c = &h.combat;
+        let attack = action(c);
+        let contact = c.swing.as_ref().filter(|s| s.has_hit());
+        let draw = c
+            .bow
+            .as_ref()
+            .and_then(|b| b.draw)
+            .filter(|d| d.kind.slot() == 1 && !d.fired);
+        let mut now = Self {
             scene,
             placement: h.placement,
             level,
@@ -87,43 +180,18 @@ impl Samples {
             step: (h.stride_at(1.) * 12. / 14.) as u32,
             takeoff: h.takeoff,
             landing: h.landing,
-            bow: h.combat.bow.as_ref().map_or(Default::default(), |b| {
-                (
-                    b.draw
-                        .filter(|d| d.kind.slot() == 1 && !d.fired)
-                        .map(|d| d.start),
-                    b.draw.is_some_and(|d| d.full && !d.fired),
-                    b.last_shot,
-                    h.combat.chain,
-                )
-            }),
-            silk: h.combat.silk.as_ref().and_then(|s| {
-                let a = s.action?;
-                let at = [a.duration / 2, 3, 7][a.slot as usize];
-                (a.age >= at).then_some((
-                    h.combat.tick.saturating_sub(u64::from(a.age)),
-                    a.slot,
-                    s.flower.is_some(),
-                ))
-            }),
-            rain: h
-                .combat
+            draw: draw.map(|d| d.start),
+            full: draw.is_some_and(|d| d.full),
+            shot: c.bow.as_ref().map_or(0, |b| b.last_shot),
+            flower: c.silk.as_ref().is_some_and(|s| s.flower.is_some()),
+            flight: c
                 .rain
                 .as_ref()
                 .and_then(|r| r.flight.as_ref())
-                .map(|f| {
-                    (
-                        f.start,
-                        if f.age < 22 {
-                            0
-                        } else {
-                            ((f.age - 22) / 18 + 1).min(if f.extended { 5 } else { 4 })
-                        },
-                        f.extended,
-                    )
-                }),
-            strike: attack.map(|s| s.started_at),
-            hit: attack.filter(|s| s.has_hit()).map(|s| s.started_at),
+                .map(FlightSample::from),
+            chain: c.chain,
+            strike: attack.map(|(start, _)| start),
+            hit: contact.map(|s| s.started_at),
             enemy,
         };
         let Some(prev) = previous.filter(|p| p.scene == scene && p.placement == now.placement)
@@ -131,37 +199,54 @@ impl Samples {
             return now;
         };
 
-        if let Some((start, slot, flower)) = now.silk {
-            if prev.silk.is_none_or(|(t, _, _)| t != start) {
-                emit(match slot {
-                    0 => Cue::Needle,
-                    1 => Cue::Weave,
-                    _ => Cue::Cinch,
-                });
-            }
-            if flower && prev.silk.is_none_or(|(_, _, was_open)| !was_open) {
-                emit(Cue::Clasp);
-            }
-        }
-        match (prev.rain, now.rain) {
-            (None, Some(_)) => emit(Cue::Rush),
-            (Some(_), None) if h.combat.life > 0 => emit(Cue::Return),
-            (Some(a), Some(b)) if b.2 && !a.2 => emit(Cue::BowFull),
-            (Some(a), Some(b)) if b.1 > a.1 => emit(Cue::Blade),
-            _ => {}
-        }
-        if now.bow.0.is_some() && now.bow.0 != prev.bow.0 {
+        if now.draw.is_some() && now.draw != prev.draw {
             emit(Cue::BowDraw);
         }
-        if now.bow.1 && !prev.bow.1 {
+        if now.full && (!prev.full || now.draw != prev.draw) {
             emit(Cue::BowFull);
         }
-        if now.bow.2 > prev.bow.2 {
-            emit(Cue::BowLoose);
+        if now.shot > prev.shot
+            && let Some(bow) = &c.bow
+        {
+            emit(release(bow));
         }
-        if now.bow.3 > prev.bow.3 {
-            emit(Cue::BowHit);
+        // 旋伞延长和切割可以同帧发生，也可与指诀、滑步并行。
+        if let Some(f) = &mut now.flight {
+            let old = prev.flight.as_ref().filter(|old| old.start == f.start);
+            f.advance(old, &mut emit);
+        } else if prev.flight.is_some() && c.life > 0 && c.rain.is_some() {
+            emit(Cue::Catch);
         }
+        if let Some((start, cue)) = attack
+            && Some(start) > prev.strike
+        {
+            emit(cue);
+        }
+        if let Some(s) = contact
+            && now.hit > prev.hit
+        {
+            emit(match s.kind {
+                Strike::Heavy | Strike::Plunge => Cue::HeavyHit,
+                _ => Cue::Hit,
+            });
+        }
+        // 连击数只在实际伤害结算时增加，多目标同一步共用一次命中声。
+        if now.chain > prev.chain {
+            if c.bow.is_some() {
+                emit(Cue::BowHit);
+            } else if c.rain.is_some() {
+                emit(Cue::RainHit);
+            } else if c.silk.is_some() {
+                emit(Cue::Stitch);
+            }
+        }
+        if now.flower && !prev.flower {
+            emit(Cue::Clasp);
+        }
+        // 短暂回退到起手帧再重演时，保留已经听过的招式与命中。
+        now.strike = now.strike.max(prev.strike);
+        now.hit = now.hit.max(prev.hit);
+        now.shot = now.shot.max(prev.shot);
         if now.invulnerable > prev.invulnerable {
             emit(Cue::Hurt);
         }
@@ -181,20 +266,11 @@ impl Samples {
                 _ => Cue::Flip,
             });
         } else if now.landing > prev.landing {
-            if attack.is_none_or(|s| s.kind != Strike::Plunge) {
+            if !matches!(attack, Some((_, Cue::Plunge))) {
                 emit(Cue::Land);
             }
-        } else if h.running() && now.step > prev.step && h.landing == 0 && h.combat.swing.is_none()
-        {
+        } else if h.running() && now.step > prev.step && h.landing == 0 && walking(c) {
             emit(footstep(scene));
-        }
-        if let Some(s) = attack
-            && now.strike != prev.strike
-        {
-            emit(swing(s.kind));
-        }
-        if now.hit.is_some() && now.hit != prev.hit {
-            emit(Cue::Hit);
         }
         now
     }

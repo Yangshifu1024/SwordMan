@@ -121,3 +121,27 @@ fn stereo_and_simultaneous_cues_stay_bounded_when_muted_or_saturated() {
     mixer.apply(Message::Levels([0; 4]));
     assert_eq!(mixer.sample(1., [0.; 2])[0], 0.);
 }
+
+#[test]
+fn cancelling_a_draw_fades_only_the_string_at_device_rate() {
+    for rate in [24_000, 44_100, 48_000] {
+        let step = RATE as f32 / rate as f32;
+        let mut mixer = Mixer::new();
+        mixer.apply(Message::Levels([0, 0, 100, 0]));
+        mixer.apply(Message::Trigger(BowDraw));
+        for _ in 0..rate / 10 {
+            mixer.sample(step, [0.; 2]);
+        }
+        mixer.apply(Message::Trigger(Retreat));
+        mixer.apply(Message::EndDraw);
+        for _ in 0..rate / 200 {
+            mixer.sample(step, [0.; 2]);
+        }
+        assert!((0.55..0.61).contains(&mixer.voices[0].unwrap().fade.unwrap()));
+        for _ in 0..rate / 100 {
+            mixer.sample(step, [0.; 2]);
+        }
+        assert!(mixer.voices[0].is_none());
+        assert!(mixer.voices[1].unwrap().fade.is_none());
+    }
+}

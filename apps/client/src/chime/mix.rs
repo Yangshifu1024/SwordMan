@@ -9,8 +9,7 @@ use std::sync::mpsc::Receiver;
 // Attenuate only repeated footfalls, before the user effects level and limiter.
 const FOOTSTEP_GAIN: f32 = 0.30;
 
-// tools/bake-foley.py writes canonical 44-byte WAV headers followed by 24 kHz
-// mono PCM16. No startup decoding.
+// 离线烘焙统一写入 44 字节 WAV 头和 24 kHz 单声道 PCM16。
 macro_rules! bank {
     ($($cue:ident => [$($name:literal),+]),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,18 +41,37 @@ bank! {
     Blade => ["blade"],
     Return => ["return"],
     Rising => ["rising"],
+    AirBlade => ["air0"],
+    AirReturn => ["air1"],
+    AirFinish => ["air2"],
     Heavy => ["heavy"],
     Plunge => ["plunge"],
     Rush => ["rush"],
-    BowDraw=>["bow-draw"],
-    BowLoose=>["bow-loose"],
-    BowFull=>["bow-full"],
-    BowHit=>["bow-hit"],
+    Hit => ["steel0", "steel1"],
+    HeavyHit => ["cleave0", "cleave1"],
+    BowDraw => ["bow-draw"],
+    BowLoose => ["bow-loose", "bow-loose-alt"],
+    BowFull => ["bow-full"],
+    Pierce => ["bow-pierce"],
+    FullPierce => ["bow-pierce-full"],
+    Retreat => ["bow-retreat"],
+    BowHit => ["bow-hit", "bow-hit-alt"],
+    Canopy => ["canopy0", "canopy1"],
+    Unfurl => ["unfurl"],
+    Ink => ["ink0", "ink1"],
+    Cast => ["cast"],
+    Spin => ["spin0", "spin1"],
+    Extend => ["extend"],
+    Catch => ["catch"],
+    Breeze => ["breeze"],
+    RainHit => ["rain-hit"],
     Needle => ["needle"],
+    NeedleBack => ["needle-back"],
+    NeedleLast => ["needle-last"],
+    Stitch => ["stitch"],
     Weave => ["weave"],
     Cinch => ["cinch"],
     Clasp => ["clasp"],
-    Hit => ["hit0", "hit1"],
     Hurt => ["hurt"],
     Enemy => ["enemy"],
     Confirm => ["confirm"],
@@ -68,6 +86,7 @@ pub(super) enum Message {
     Ambience(Music),
     Levels([u8; 4]),
     Trigger(Cue),
+    EndDraw,
 }
 
 fn pcm(bytes: [u8; 2]) -> f32 {
@@ -79,6 +98,7 @@ struct Voice {
     cue: Cue,
     samples: &'static [[u8; 2]],
     cursor: f32,
+    fade: Option<f32>,
 }
 
 impl Voice {
@@ -88,6 +108,14 @@ impl Voice {
         let b = self.samples.get(i + 1).copied().map_or(0., pcm);
         let sample = a + (b - a) * (self.cursor - i as f32);
         self.cursor += step;
+        if let Some(gain) = &mut self.fade {
+            if *gain <= 0. {
+                return None;
+            }
+            let out = sample * *gain;
+            *gain -= step / (RATE as f32 * 0.012);
+            return Some(out);
+        }
         Some(sample)
     }
 }
@@ -135,6 +163,17 @@ impl Mixer {
                 }
             }
             Message::Levels(v) => self.levels = v.map(|x| f32::from(x.min(100)) / 100.),
+            // 提前松弦、弃蓄或切场时，让残余的弓臂摩擦声平滑退出。
+            Message::EndDraw => {
+                for v in self
+                    .voices
+                    .iter_mut()
+                    .flatten()
+                    .filter(|v| v.cue == BowDraw)
+                {
+                    v.fade.get_or_insert(1.);
+                }
+            }
             Message::Trigger(cue) => {
                 // One blade sound per swing and at most two tails per cue,
                 // independent of how many enemies a single hit reaches.
@@ -157,6 +196,7 @@ impl Mixer {
                         cue,
                         samples,
                         cursor: 0.,
+                        fade: None,
                     });
                 }
             }
