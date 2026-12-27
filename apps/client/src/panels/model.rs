@@ -38,8 +38,10 @@ struct Idle(AnimationNodeIndex);
 pub(crate) struct PreviewPart;
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(PostStartup, setup)
-        .add_systems(Update, (sync_preview_rig, display).chain());
+    app.add_systems(PostStartup, setup).add_systems(
+        Update,
+        (sync_preview_rig.in_set(crate::outfit::SyncRigs), display).chain(),
+    );
 }
 
 pub(super) fn target() -> Image {

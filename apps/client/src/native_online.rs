@@ -79,6 +79,10 @@ pub fn install(app: &mut App) {
         })
         .add_systems(PostStartup, lobby::setup)
         .add_systems(
+            Last,
+            crate::diagnostics::scene.run_if(|panel: Res<Panel>| panel.step == Step::Connected),
+        )
+        .add_systems(
             Update,
             (lobby::draw, lobby::switch_page, lobby::draw_roster),
         )
@@ -254,6 +258,7 @@ impl Api {
     ) -> Result<Event> {
         match cmd {
             Command::Login(username, password, register) => {
+                crate::diagnostics::step("请求登录");
                 self.request(
                     if register { "register" } else { "login" },
                     Some(json!({ "username":username, "password":password })),
@@ -278,11 +283,13 @@ impl Api {
             }
             Command::Refresh => {}
             Command::Select(id, confirm) => {
+                crate::diagnostics::step("选择角色");
                 let pass = self.request("play", Some(json!({"id":id,"confirm":confirm})))?;
                 if let Some(epoch) = pass["confirm"].as_i64() {
                     return Ok(Event::Confirm(id, epoch as i32));
                 }
                 let ticket = pass["ticket"].as_str().ok_or("缺少连接票据")?;
+                crate::diagnostics::step("建立游戏连接");
                 self.connect(ticket, out, leave)?;
             }
         }
@@ -398,6 +405,8 @@ impl Api {
                         let parsed = Box::new(frame);
                         let mut t = leave.lock().unwrap();
                         if t.epoch == 0 {
+                            crate::diagnostics::step("收到首帧");
+                            crate::diagnostics::entering(&parsed.0.progress);
                             out.send(Event::Connected).map_err(|_| closed)?;
                         }
                         t.latency.last = Some(last);
@@ -829,6 +838,7 @@ impl Panel {
             }
             Event::Confirm(id, epoch) => self.step = Step::Confirm(id, epoch),
             Event::Roster(rows) => {
+                crate::diagnostics::step("显示角色列表");
                 self.password.clear();
                 self.repeat.clear();
                 self.preedit.clear();
@@ -856,7 +866,10 @@ impl Panel {
                 self.step = Step::Create(slot);
                 self.notice = e;
             }
-            Event::Error(e) => self.notice = e,
+            Event::Error(e) => {
+                crate::diagnostics::step("联网请求失败或连接中断");
+                self.notice = e;
+            }
         }
     }
 

@@ -200,6 +200,10 @@ struct Worn {
     extras: Vec<Entity>,
 }
 
+/// 先切换场景与角色面板的模型，等旧挂点移除后再更新装备。
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SyncRigs;
+
 pub fn install(app: &mut App) {
     app.add_systems(
         Update,
@@ -207,7 +211,8 @@ pub fn install(app: &mut App) {
             (equip, drift).chain(),
             (equip_umbrella, drift_umbrella).chain(),
             (equip_archer, drift_archer).chain(),
-        ),
+        )
+            .after(SyncRigs),
     );
 }
 

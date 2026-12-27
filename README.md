@@ -69,6 +69,20 @@
 | macOS | `~/Library/Application Support/SwordMan` |
 | Linux | `$XDG_CONFIG_HOME/SwordMan`（未设置时为 `~/.config/SwordMan`） |
 
+## 异常退出与反馈
+
+> 本节适用于含本地诊断功能的新构建。已发布的 v0.8.0 安装包尚未包含此功能。
+
+如果游戏意外关闭，在「青墨行 · 本地诊断」窗口点 **复制反馈信息**，粘贴给开发者，附上退出前的操作即可。也可点 **打开日志目录** 找到窗口中显示的 `swordman-crash-*.log` 文件。无需提供账号、密码或存档。
+
+| 系统 | 默认日志目录 |
+| --- | --- |
+| Windows | 按 `Win + R`，输入 `%LOCALAPPDATA%\SwordMan\logs` |
+| macOS | `~/Library/Logs/SwordMan` |
+| Linux | `$XDG_STATE_HOME/SwordMan/logs`，未设置时为 `~/.local/state/SwordMan/logs` |
+
+报告仅在本机保存，每个目录保留最近 10 份。内容包括版本、平台、图形设备类型与编号、最近操作阶段、职业、等级、场景和可用的错误位置。客户端不会自动上传报告。若写入失败，仍可在关闭窗口前复制反馈信息。
+
 ---
 
 [游玩指南](docs/playing.md) · [联网指南](docs/online.md) · [源码构建与测试](docs/development.md) · [文档索引](docs/README.md) · [变更记录](docs/CHANGELOG.md)
