@@ -176,29 +176,57 @@ impl Silk {
         points
     }
     fn trim(&mut self, feet: Vec3, air: bool, mobs: &[Demon], clear: &impl Fn(Vec3, Vec3) -> bool) {
-        let hand = feet + HEIGHT;
-        self.pins.retain(|&(id, _)| {
-            mobs.iter()
-                .any(|m| m.id() == id && within(m, feet, air) && clear(hand, m.pos + HEIGHT))
-        });
-        // The hot path runs on every fixed tick, including a full raid focusing one boss.
-        let Some(&(first, _)) = self.pins.first() else {
+        if self.pins.is_empty() {
             return;
-        };
-        let mut ids = [first; 3];
-        let mut count = 1;
+        }
+        // The hot path runs on every fixed tick, including a full raid focusing one boss.
+        let mut ids = [self.pins[0].0; 3];
+        let mut count = 1usize;
         for &(id, _) in &self.pins[1..] {
-            if !ids[..count].contains(&id) {
+            if !ids[..count].contains(&id) && count < 3 {
                 ids[count] = id;
                 count += 1;
             }
         }
-        let distinct = &ids[..count];
-        for i in (1..distinct.len()).rev() {
-            let pos = |id| mobs.iter().find(|m| m.id() == id).unwrap().pos + HEIGHT;
-            let (a, b) = (pos(distinct[i - 1]), pos(distinct[i]));
+        let hand = feet + HEIGHT;
+        let mut resolved = [None::<Vec3>; 3];
+        let mut remaining = count;
+        for m in mobs {
+            let mid = m.id();
+            if let Some(slot) = ids[..count].iter().position(|&id| id == mid)
+                && resolved[slot].is_none()
+            {
+                if within(m, feet, air) {
+                    let pos = m.pos + HEIGHT;
+                    if clear(hand, pos) {
+                        resolved[slot] = Some(pos);
+                    }
+                }
+                remaining -= 1;
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+        self.pins
+            .retain(|&(id, _)| ids[..count].iter().position(|&x| x == id).is_some_and(|i| resolved[i].is_some()));
+        let Some(&(first, _)) = self.pins.first() else {
+            return;
+        };
+        let mut distinct = [(first, Vec3::ZERO); 3];
+        let mut dcount = 0usize;
+        for &(id, _) in &self.pins {
+            if !distinct[..dcount].iter().any(|&(x, _)| x == id) {
+                let slot = ids[..count].iter().position(|&x| x == id).unwrap();
+                distinct[dcount] = (id, resolved[slot].unwrap());
+                dcount += 1;
+            }
+        }
+        let kept = &distinct[..dcount];
+        for i in (1..kept.len()).rev() {
+            let (a, b) = (kept[i - 1].1, kept[i].1);
             if a.xz().distance_squared(b.xz()) > 81. || !clear(a, b) {
-                self.pins.retain(|p| distinct[i..].contains(&p.0));
+                self.pins.retain(|p| kept[i..].iter().any(|&(x, _)| x == p.0));
                 break;
             }
         }

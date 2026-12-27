@@ -41,6 +41,12 @@ impl Drop {
         self.ttl = u16::from(self.ttl != 0);
         self.pulled = false;
     }
+    #[cfg(any(headless, test))]
+    pub(crate) fn matches_durable(&self, other: &Self) -> bool {
+        self.scene == other.scene
+            && self.stack == other.stack
+            && u16::from(self.ttl != 0) == other.ttl
+    }
 }
 
 // Count the accepted portion only. Neither filtering nor surplus quest cargo

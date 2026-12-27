@@ -417,7 +417,12 @@ pub fn build(
         (Scene::Tianque, tianque::layout()),
     ] {
         let origin = scene.origin();
-        spawn_blocks(&mut cmd, &town, origin);
+        if let Some(cache) = block_cache(scene) {
+            let _ = cache.set(std::mem::take(&mut town.blocks));
+            spawn_blocks(&mut cmd, cache.get().unwrap(), origin);
+        } else {
+            spawn_blocks(&mut cmd, &town.blocks, origin);
+        }
         crate::waypoints::landmark(&mut town.ground, scene);
         let solid = finishes.solid(scene);
         let root = cmd
@@ -479,29 +484,51 @@ pub(crate) fn arrivals_clear(scene: Scene, p: Vec2) -> bool {
                     < 0.50 * 0.50
             })
 }
-pub(crate) fn navigation_blocks(scene: Scene) -> &'static [(Vec3, Vec3, f32)] {
-    use std::sync::OnceLock;
-    type Blocks = Vec<(Vec3, Vec3, f32)>;
-    static EAST: OnceLock<Blocks> = OnceLock::new();
-    static WEST: OnceLock<Blocks> = OnceLock::new();
-    static NORTH: OnceLock<Blocks> = OnceLock::new();
-    static SKY: OnceLock<Blocks> = OnceLock::new();
+type BlockCache = std::sync::OnceLock<Vec<(Vec3, Vec3, f32)>>;
+fn block_cache(scene: Scene) -> Option<&'static BlockCache> {
+    static EAST: BlockCache = std::sync::OnceLock::new();
+    static WEST: BlockCache = std::sync::OnceLock::new();
+    static NORTH: BlockCache = std::sync::OnceLock::new();
+    static SKY: BlockCache = std::sync::OnceLock::new();
     match scene {
-        Scene::Town => EAST.get_or_init(|| Town::landscape().blocks),
-        Scene::Chixia => WEST.get_or_init(|| chixia::layout().blocks),
-        Scene::Beiming => NORTH.get_or_init(|| beiming::layout().blocks),
-        Scene::Tianque => SKY.get_or_init(|| tianque::layout().blocks),
-        _ => &[],
+        Scene::Town => Some(&EAST),
+        Scene::Chixia => Some(&WEST),
+        Scene::Beiming => Some(&NORTH),
+        Scene::Tianque => Some(&SKY),
+        _ => None,
     }
 }
-fn spawn_blocks(cmd: &mut Commands, t: &Town, origin: Vec3) {
-    for &(p, size, a) in &t.blocks {
-        cmd.spawn((
-            RigidBody::Static,
-            Collider::cuboid(size.x, size.y, size.z),
-            Transform::from_translation(origin + p).with_rotation(Quat::from_rotation_y(a)),
-        ));
+pub(crate) fn navigation_blocks(scene: Scene) -> &'static [(Vec3, Vec3, f32)] {
+    let Some(cache) = block_cache(scene) else {
+        return &[];
+    };
+    cache.get_or_init(|| match scene {
+        Scene::Town => Town::landscape().blocks,
+        Scene::Chixia => chixia::layout().blocks,
+        Scene::Beiming => beiming::layout().blocks,
+        Scene::Tianque => tianque::layout().blocks,
+        _ => unreachable!(),
+    })
+}
+fn spawn_blocks(cmd: &mut Commands, blocks: &[(Vec3, Vec3, f32)], origin: Vec3) {
+    if blocks.is_empty() {
+        return;
     }
+    let parts = blocks
+        .iter()
+        .map(|&(p, size, a)| {
+            (
+                p,
+                Quat::from_rotation_y(a),
+                Collider::cuboid(size.x, size.y, size.z),
+            )
+        })
+        .collect();
+    cmd.spawn((
+        RigidBody::Static,
+        Collider::compound(parts),
+        Transform::from_translation(origin),
+    ));
 }
 #[cfg(not(headless))]
 fn animate(
@@ -566,8 +593,7 @@ impl Plugin for Qingmo {
 
 #[cfg(any(test, headless))]
 pub(crate) fn simulation_colliders(mut cmd: Commands) {
-    spawn_blocks(&mut cmd, &Town::landscape(), ORIGIN);
-    spawn_blocks(&mut cmd, &chixia::layout(), Scene::Chixia.origin());
-    spawn_blocks(&mut cmd, &beiming::layout(), Scene::Beiming.origin());
-    spawn_blocks(&mut cmd, &tianque::layout(), Scene::Tianque.origin());
+    for scene in [Scene::Town, Scene::Chixia, Scene::Beiming, Scene::Tianque] {
+        spawn_blocks(&mut cmd, navigation_blocks(scene), scene.origin());
+    }
 }

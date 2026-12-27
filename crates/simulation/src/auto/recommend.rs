@@ -54,7 +54,7 @@ fn best(camp: Camp, level: u16, north_open: bool, mobs: &[Demon]) -> Option<Stop
         });
     planned
         .filter(|stop| eligible(level, stop.level))
-        .filter(|stop| stop.region != camp.region || !occupied(stop.pos))
+        .filter(|stop| stop.region != camp.region || !occupied.contains(stop.pos))
         .min_by_key(|stop| {
             (
                 stop.level.abs_diff(level),

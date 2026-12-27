@@ -399,11 +399,13 @@ fn animate(
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
+        if m.hp == 0 && m.fallen == 0 {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         let online_pose = network.as_ref().map(|n| n.motion.pose(m));
         let position = online_pose.map_or(m.pos, |pose| pose.0);
-        if (m.hp == 0 && m.fallen == 0)
-            || (!visit.map && position.distance_squared(feet) >= 19. * 19.)
-        {
+        if !visit.map && position.distance_squared(feet) >= 19. * 19. {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }

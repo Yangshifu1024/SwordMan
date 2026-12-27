@@ -167,42 +167,104 @@ impl Settings {
         Ok(other.is_some_and(|i| i != index))
     }
 
-    pub fn key_label(&self, index: usize) -> String {
-        let name = format!("{:?}", self.bindings().nth(index).unwrap());
+    pub(crate) fn key_text(&self, index: usize) -> std::borrow::Cow<'static, str> {
+        fn key_code_str(key: KeyCode) -> Option<&'static str> {
+            use KeyCode::*;
+            Some(match key {
+                KeyA => "A",
+                KeyB => "B",
+                KeyC => "C",
+                KeyD => "D",
+                KeyE => "E",
+                KeyF => "F",
+                KeyG => "G",
+                KeyH => "H",
+                KeyI => "I",
+                KeyJ => "J",
+                KeyK => "K",
+                KeyL => "L",
+                KeyM => "M",
+                KeyN => "N",
+                KeyO => "O",
+                KeyP => "P",
+                KeyQ => "Q",
+                KeyR => "R",
+                KeyS => "S",
+                KeyT => "T",
+                KeyU => "U",
+                KeyV => "V",
+                KeyW => "W",
+                KeyX => "X",
+                KeyY => "Y",
+                KeyZ => "Z",
+                Digit0 => "0",
+                Digit1 => "1",
+                Digit2 => "2",
+                Digit3 => "3",
+                Digit4 => "4",
+                Digit5 => "5",
+                Digit6 => "6",
+                Digit7 => "7",
+                Digit8 => "8",
+                Digit9 => "9",
+                F1 => "F1",
+                F2 => "F2",
+                F3 => "F3",
+                F4 => "F4",
+                F5 => "F5",
+                F6 => "F6",
+                F7 => "F7",
+                F8 => "F8",
+                F9 => "F9",
+                F10 => "F10",
+                F11 => "F11",
+                F12 => "F12",
+                ArrowUp => "↑",
+                ArrowDown => "↓",
+                ArrowLeft => "←",
+                ArrowRight => "→",
+                ControlLeft => "L Ctrl",
+                ControlRight => "R Ctrl",
+                ShiftLeft => "L Shift",
+                ShiftRight => "R Shift",
+                AltLeft => "L Alt",
+                AltRight => "R Alt",
+                Backspace => "Bksp",
+                NumpadEnter => "Num Enter",
+                PageDown => "PgDn",
+                PageUp => "PgUp",
+                Space => "Space",
+                Backquote => "\u{0060}",
+                Backslash => "\\",
+                BracketLeft => "[",
+                BracketRight => "]",
+                Semicolon => ";",
+                Comma => ",",
+                Period => ".",
+                Slash => "/",
+                Quote => "'",
+                Minus => "-",
+                Equal => "=",
+                Tab => "Tab",
+                Enter => "Enter",
+                Escape => "Escape",
+                _ => return None,
+            })
+        }
+        let key = self.bindings().nth(index).unwrap();
+        if let Some(label) = key_code_str(key) {
+            return std::borrow::Cow::Borrowed(label);
+        }
+        let name = format!("{key:?}");
         let label = name
             .strip_prefix("Key")
             .or_else(|| name.strip_prefix("Digit"))
             .unwrap_or(&name);
-        match label {
-            "ArrowUp" => "↑",
-            "ArrowDown" => "↓",
-            "ArrowLeft" => "←",
-            "ArrowRight" => "→",
-            "ControlLeft" => "L Ctrl",
-            "ControlRight" => "R Ctrl",
-            "ShiftLeft" => "L Shift",
-            "ShiftRight" => "R Shift",
-            "AltLeft" => "L Alt",
-            "AltRight" => "R Alt",
-            "Backspace" => "Bksp",
-            "NumpadEnter" => "Num Enter",
-            "PageDown" => "PgDn",
-            "PageUp" => "PgUp",
-            "Space" => "Space",
-            "Backquote" => "\u{0060}",
-            "Backslash" => "\\",
-            "BracketLeft" => "[",
-            "BracketRight" => "]",
-            "Semicolon" => ";",
-            "Comma" => ",",
-            "Period" => ".",
-            "Slash" => "/",
-            "Quote" => "'",
-            "Minus" => "-",
-            "Equal" => "=",
-            _ => label,
-        }
-        .to_owned()
+        std::borrow::Cow::Owned(label.to_owned())
+    }
+
+    pub fn key_label(&self, index: usize) -> String {
+        self.key_text(index).into_owned()
     }
 
     fn load(path: &Path) -> io::Result<Self> {

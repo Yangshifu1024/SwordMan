@@ -20,8 +20,11 @@ fn patch(s: &mut Stonework, [a, b, c, d]: [Vec3; 4], color: u32) {
 }
 
 fn grass(s: &mut Stonework, p: Vec3, colors: [u32; 2]) {
-    for i in 0..5 {
-        let d = polar(i as f32 * 2.4);
+    static GRASS_DIRS: std::sync::LazyLock<[Vec3; 5]> =
+        std::sync::LazyLock::new(|| std::array::from_fn(|i| polar(i as f32 * 2.4)));
+    let dirs = &*GRASS_DIRS;
+    s.reserve(15);
+    for (i, &d) in dirs.iter().enumerate() {
         let w = vec3(-d.z, 0., d.x) * 0.052;
         let top = p + d * (0.12 + s.random() * 0.18) + y(0.19 + s.random() * 0.23);
         s.up([p - w, p + w, top], colors[i % 2]);
@@ -222,7 +225,7 @@ pub(super) fn draw(s: &mut Stonework, region: Region) {
         if waters.iter().any(|lot| lot.contains(p, 0.35)) {
             continue;
         }
-        if on_quay(region, p) || clearing(region, p) || road_distance(region, p) < 0.3 {
+        if on_quay(region, p) || clearing(region, p) || near_road(region, p, 0.3) {
             continue;
         }
         let q = at(p.x, p.y) - y(0.071);

@@ -35,12 +35,13 @@ pub(super) struct Plan<'a> {
     pub pos: Vec2,
     pub radius: f32,
     pub mobs: &'a [Demon],
+    pub zones: &'a navigation::Zones,
 }
 
 impl Plan<'_> {
     fn can_move(&self, end: Vec2) -> bool {
         end.distance(self.camp.pos) <= self.radius
-            && navigation::clear(Scene::Field(self.camp.region), self.pos, end, self.mobs)
+            && self.zones.clear(Scene::Field(self.camp.region), self.pos, end)
     }
 
     fn pinned(&self, m: &Demon) -> bool {
@@ -110,11 +111,10 @@ impl Plan<'_> {
             if allowed
                 && (d.y.abs() > 1.8
                     || !m.in_archery_bounds(feet)
-                    || !navigation::clear(
+                    || !self.zones.clear(
                         Scene::Field(self.camp.region),
                         self.pos,
                         m.pos.xz() - self.camp.region.origin().xz(),
-                        self.mobs,
                     ))
             {
                 continue;
@@ -160,9 +160,27 @@ impl Plan<'_> {
         }
         let weave = Strike::Weave.resolve(self.needle.tier, self.hero.stats);
         let cinch = Strike::Cinch.resolve(self.needle.tier, self.hero.stats);
+        let max_width = weave.reach.max(cinch.reach);
+        let pad = weave.distance + max_width + 0.5;
+        let (mut min_xz, mut max_xz) = (line[0].xz(), line[0].xz());
+        for p in &line[1..] {
+            min_xz = min_xz.min(p.xz());
+            max_xz = max_xz.max(p.xz());
+        }
+        min_xz -= Vec2::splat(pad);
+        max_xz += Vec2::splat(pad);
+        let nearby_mobs: Vec<&Demon> = self
+            .mobs
+            .iter()
+            .filter(|m| {
+                m.hp > 0
+                    && (self.pinned(m)
+                        || (m.pos.xz().cmpge(min_xz).all() && m.pos.xz().cmple(max_xz).all()))
+            })
+            .collect();
         let score = |line: &[Vec3], width: f32| {
             let mut extra = 0;
-            for m in self.mobs.iter().filter(|m| m.hp > 0) {
+            for &m in &nearby_mobs {
                 let pinned = self.pinned(m);
                 if pinned
                     || crate::silk::near(line, m.pos + Vec3::Y * 0.9, width, |_, _| true).is_some()
@@ -190,7 +208,7 @@ impl Plan<'_> {
                 }
                 *line.last_mut().unwrap() = hand + vec3(shift.x, 0., shift.y);
                 let retreat = target.distance(self.pos) < 1.6 && target.distance(end) > 2.5;
-                if let Some(rating) = score(&line, weave.reach.max(cinch.reach))
+                if let Some(rating) = score(&line, max_width)
                     && rating + i32::from(retreat) > best.unwrap_or(0)
                     && self.can_move(end)
                 {

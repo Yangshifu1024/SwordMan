@@ -1419,3 +1419,214 @@ fn parallel_snapshot_preserves_actor_order_and_serial_bytes() {
     }
     assert!(batches >= 3);
 }
+
+#[test]
+fn record_ref_and_profile_ref_match_owned_json_byte_for_byte() {
+    use crate::inventory::{Item, Product, Stack};
+    let mut realm = party();
+    let entity = realm.players[&1].entity;
+    let mut e = realm.app.world_mut().entity_mut(entity);
+    {
+        let mut bag = e.get_mut::<Bag>().unwrap();
+        bag.gold = 9876;
+        bag.slots = vec![Stack::new(Item::Cake, 5), Stack::new(Item::Sand, 3)];
+        bag.locked.insert(Item::Sand);
+        bag.unlocked.insert(Product::Tassel);
+        bag.medicine_cd = 17;
+        bag.pity = 4;
+        bag.rng = 0x1234_5678_9abc_def0;
+    }
+    *e.get_mut::<Quests>().unwrap() = Quests::tour();
+    {
+        let mut log = e.get_mut::<Journal>().unwrap();
+        log.scatter(Scene::Town, vec3(1., 0., 2.), vec![Stack::new(Item::Fang, 2)]);
+    }
+    {
+        let mut h = e.get_mut::<Hero>().unwrap();
+        h.combat.life = 42;
+        h.combat.cooldown = [3, 0, 9];
+    }
+    let player = realm.players.get_mut(&1).unwrap();
+    player.last_raid = 321;
+    player.travel.discovery = crate::waypoints::Discovery::tour();
+    player.ledger.clears[0] = 2;
+    player.ledger.best_floor = 5;
+    player.ledger.title = Some(crate::endgame::Honor::Ink);
+    player.ledger.ornament = Some(crate::endgame::Honor::Ink);
+
+    let e = realm.app.world().entity(entity);
+    let c = e.get::<Character>().unwrap();
+    let h = e.get::<Hero>().unwrap();
+    let v = e.get::<Visit>().unwrap();
+    let p = e.get::<Progress>().unwrap();
+    let bag = e.get::<Bag>().unwrap();
+    let q = e.get::<Quests>().unwrap();
+    let log = e.get::<Journal>().unwrap();
+    let player = &realm.players[&1];
+    let scene = v.scene;
+    let region = if let Scene::Field(r) = scene {
+        Some(r)
+    } else {
+        None
+    };
+    let city = if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
+        v.scene.home()
+    } else {
+        v.home()
+    };
+    let safe = v.return_point.unwrap_or(player.safe).to_array();
+    let mut owned_profile = services::snapshot(c, h, v, p, bag, q, None);
+    owned_profile.discovery = player.travel.discovery.clone();
+    owned_profile.endgame = player.ledger.clone();
+    owned_profile.safe = safe;
+    let owned_record = Record {
+        last_raid: player.last_raid,
+        profile: owned_profile.clone(),
+        scene,
+        point: v.position(h).map(metres),
+        line: realm.line,
+        peace: player.travel.combat,
+        life: h.combat.life,
+        cooldown: h.combat.cooldown,
+        height: Some(metres(h.feet(1.).y)),
+        drops: log.drops.clone(),
+    };
+    let empty_waits = crate::scene::LeaderWaits::default();
+    let default_auto = crate::auto::History::default();
+    let record_ref = RecordRef {
+        last_raid: player.last_raid,
+        profile: ProfileRef {
+            endgame: &player.ledger,
+            discovery: &player.travel.discovery,
+            leader_waits: &empty_waits,
+            auto: &default_auto,
+            id: c.id,
+            name: &c.name,
+            school: c.school,
+            weapon: c.weapon,
+            inn: c.inn,
+            progress: p,
+            life: h.combat.life.max(1),
+            bag: BagRef {
+                gold: bag.gold,
+                slots: &bag.slots,
+                filter: &bag.filter,
+                locked: &bag.locked,
+                unlocked: &bag.unlocked,
+                quick: bag.quick,
+                auto: bag.auto,
+                medicine_cd: bag.medicine_cd,
+                pity: bag.pity,
+                rng: bag.rng,
+            },
+            quests: q,
+            region,
+            city,
+            safe,
+        },
+        scene,
+        point: v.position(h).map(metres),
+        line: realm.line,
+        peace: player.travel.combat,
+        life: h.combat.life,
+        cooldown: h.combat.cooldown,
+        height: Some(metres(h.feet(1.).y)),
+        drops: &log.drops,
+    };
+    assert_eq!(
+        serde_json::to_string(&record_ref).unwrap(),
+        serde_json::to_string(&owned_record).unwrap()
+    );
+    let mut owned_client = owned_profile;
+    owned_client.bag.rng = 0;
+    let client_ref = ProfileRef {
+        bag: BagRef {
+            rng: 0,
+            ..record_ref.profile.bag
+        },
+        ..record_ref.profile
+    };
+    assert_eq!(
+        serde_json::to_string(&client_ref).unwrap(),
+        serde_json::to_string(&owned_client).unwrap()
+    );
+}
+
+#[test]
+fn durable_cache_hits_on_transient_ticks_and_invalidates_on_state_change() {
+    use crate::inventory::{Item, Stack};
+    let mut realm = party();
+    let entity = realm.players[&1].entity;
+    realm
+        .app
+        .world_mut()
+        .entity_mut(entity)
+        .get_mut::<Journal>()
+        .unwrap()
+        .scatter(Scene::Town, vec3(2., 0., 3.), vec![Stack::new(Item::Fang, 1)]);
+    let base = next_all(&mut realm).remove(0).durable;
+
+    // Position delta, non-lethal HP delta, and drop countdown/position stay on cache.
+    {
+        let mut e = realm.app.world_mut().entity_mut(entity);
+        let mut h = e.get_mut::<Hero>().unwrap();
+        let life = (h.combat.life - 5).max(1);
+        h.relocate(Hero::in_town(vec2(1.5, 50.5)));
+        h.combat.life = life;
+        let mut log = e.get_mut::<Journal>().unwrap();
+        log.drops[0].position += vec3(0.4, 0., 0.2);
+    }
+    assert_eq!(next_all(&mut realm).remove(0).durable, base);
+
+    // Gold mutation invalidates cache immediately.
+    realm
+        .app
+        .world_mut()
+        .entity_mut(entity)
+        .get_mut::<Bag>()
+        .unwrap()
+        .gold += 10;
+    let after_gold = next_all(&mut realm).remove(0).durable;
+    assert_ne!(after_gold, base);
+
+    // XP mutation invalidates cache immediately.
+    realm
+        .app
+        .world_mut()
+        .entity_mut(entity)
+        .get_mut::<Progress>()
+        .unwrap()
+        .xp += 1;
+    let after_xp = next_all(&mut realm).remove(0).durable;
+    assert_ne!(after_xp, after_gold);
+
+    // Drop removal invalidates cache immediately.
+    realm
+        .app
+        .world_mut()
+        .entity_mut(entity)
+        .get_mut::<Journal>()
+        .unwrap()
+        .drops
+        .clear();
+    let after_drop = next_all(&mut realm).remove(0).durable;
+    assert_ne!(after_drop, after_xp);
+
+    // Lethal HP transition invalidates cache immediately.
+    realm
+        .app
+        .world_mut()
+        .entity_mut(entity)
+        .get_mut::<Hero>()
+        .unwrap()
+        .combat
+        .life = 0;
+    let after_death = next_all(&mut realm).remove(0).durable;
+    assert_ne!(after_death, after_drop);
+
+    // Scene change invalidates cache immediately.
+    field(&mut realm, 1);
+    let after_scene = next_all(&mut realm).remove(0).durable;
+    assert_ne!(after_scene, after_death);
+}
+

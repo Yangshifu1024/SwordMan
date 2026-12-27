@@ -115,7 +115,9 @@ fn pointer(
         &mut BorderColor,
     )>,
 ) {
-    panels.clicked = None;
+    if panels.clicked.is_some() {
+        panels.clicked = None;
+    }
     if panels.page.is_none()
         && mouse.just_pressed(MouseButton::Left)
         && challenge.iter().any(|p| p.cursor_over)
@@ -161,7 +163,9 @@ pub fn input(
     local: Single<Components, With<LocalPlayer>>,
 ) {
     let (mut c, mut h, mut v, mut p, mut b, mut q) = local.into_inner();
-    panels.closing = false;
+    if panels.closing {
+        panels.closing = false;
+    }
     if menu.blocks_game() || v.map {
         return;
     }

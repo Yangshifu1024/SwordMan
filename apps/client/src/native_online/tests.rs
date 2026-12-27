@@ -21,7 +21,7 @@ impl Bridge {
     ) {
         let mut t = self.0.lock().unwrap();
         t.epoch = epoch;
-        t.frame = Some((tick, ack, Box::new(snapshot)));
+        t.frame = Some((tick, ack, 0, Box::new(snapshot)));
     }
     pub(crate) fn take_pending(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap().pending)

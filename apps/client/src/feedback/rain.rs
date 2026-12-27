@@ -188,23 +188,26 @@ impl Paint {
                 );
             } else if back {
                 // Multi-sample curved ink return ribbon trail
-                let mut path = Vec::with_capacity(samples.len() + 1);
+                let mut buf = [Vec3::ZERO; 12];
+                let mut len;
                 if samples.is_empty() {
                     let tail = (center - hand).normalize_or_zero();
-                    path.push(center + tail * 1.0);
-                    path.push(center);
+                    buf[0] = center + tail * 1.0;
+                    buf[1] = center;
+                    len = 2;
                 } else {
-                    path.extend_from_slice(samples);
-                    if path
-                        .last()
-                        .is_none_or(|p| p.distance_squared(center) > 0.0001)
-                    {
-                        path.push(center);
+                    let take = samples.len().min(buf.len() - 1);
+                    buf[..take].copy_from_slice(&samples[samples.len() - take..]);
+                    len = take;
+                    if buf[len - 1].distance_squared(center) > 0.0001 {
+                        buf[len] = center;
+                        len += 1;
                     }
                 }
-                self.ink_ribbon(&path, 0.42, Vec3::Y, fade(INK, 0.48));
-                self.ink_ribbon(&path, 0.24, Vec3::Y, fade(JADE, 0.78));
-                self.ink_ribbon(&path, 0.09, Vec3::Y, fade(accent, 0.96));
+                let path = &buf[..len];
+                self.ink_ribbon(path, 0.42, Vec3::Y, fade(INK, 0.48));
+                self.ink_ribbon(path, 0.24, Vec3::Y, fade(JADE, 0.78));
+                self.ink_ribbon(path, 0.09, Vec3::Y, fade(accent, 0.96));
             } else {
                 // Fast outgoing throw streak
                 let tail = (hand - center).normalize_or_zero();

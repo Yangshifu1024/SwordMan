@@ -576,7 +576,10 @@ fn sync_archer_parts(
         if pitch.angle.abs() < 1e-4 && target == 0. {
             pitch.angle = 0.;
         }
-        tr.rotation = Quat::from_rotation_z(pitch.angle);
+        let rot = Quat::from_rotation_z(pitch.angle);
+        if tr.rotation != rot {
+            tr.rotation = rot;
+        }
     }
 }
 
@@ -756,14 +759,17 @@ fn apply_layer(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pose(
     progress: Single<&crate::progression::Progress, With<LocalPlayer>>,
     hero: Single<&Hero, With<LocalPlayer>>,
+    visit: Single<&Visit, With<LocalPlayer>>,
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
     mut models: Query<(&mut Transform, Option<&crate::multiplayer::Other>), With<Kestrel>>,
     mut rigs: Query<(&mut Rig, &mut AnimationPlayer)>,
 ) {
+    let local_feet = hero.display_feet(fixed.overstep_fraction());
     for (mut rig, mut player) in &mut rigs {
         let Ok((mut model, remote)) = models.get_mut(rig.owner) else {
             continue;
@@ -817,6 +823,23 @@ pub(crate) fn pose(
         }
 
         model.set_if_neq(next);
+        if progress.school == crate::character::School::Embroiderer {
+            for layer in &mut rig.layers {
+                for (&node, weight) in layer.clips.iter().zip(layer.weights.iter_mut()) {
+                    if *weight != 0. {
+                        player.stop(node);
+                        *weight = 0.;
+                    }
+                }
+            }
+            continue;
+        }
+        if remote.is_some()
+            && !visit.map
+            && next.translation.distance_squared(local_feet) > 24. * 24.
+        {
+            continue;
+        }
         if rig.kind == AvatarKind::Raincaller {
             pose_raincaller(hero, &time, alpha, flip, &mut rig, &mut player);
             continue;
@@ -936,39 +959,57 @@ fn markers(
         &MeshMaterial3d<StandardMaterial>,
     )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cached_floor: Local<Option<(Vec2, u64, f32)>>,
 ) {
     let feet = hero.display_feet(fixed.overstep_fraction());
-    let origin = feet + Vec3::Y * 0.12;
-    let floor = query
-        .cast_ray(origin, Dir3::NEG_Y, 12., false, &default())
-        .map(|hit| origin.y - hit.distance)
-        .unwrap_or(0.);
+    let key = (feet.xz(), hero.placement);
+    let floor = match *cached_floor {
+        Some((xz, placement, y)) if xz == key.0 && placement == key.1 => y,
+        _ => {
+            let origin = feet + Vec3::Y * 0.12;
+            let y = query
+                .cast_ray(origin, Dir3::NEG_Y, 12., false, &default())
+                .map(|hit| origin.y - hit.distance)
+                .unwrap_or(0.);
+            *cached_floor = Some((key.0, key.1, y));
+            y
+        }
+    };
     for (kind, mut transform, mut visibility, material) in &mut marks {
-        transform.translation = feet.with_y(floor + 0.032);
-        *visibility = Visibility::Visible;
+        let mut next_tr = *transform;
+        next_tr.translation = feet.with_y(floor + 0.032);
+        let mut next_vis = Visibility::Visible;
         match kind {
             Marker::Foot => {}
             Marker::Landing => {
-                transform.translation.y += 0.004;
+                next_tr.translation.y += 0.004;
                 if hero.grounded {
-                    *visibility = Visibility::Hidden;
+                    next_vis = Visibility::Hidden;
                 }
             }
             Marker::AirStep => {
                 if let Some((pos, age)) = hero.air_step_origin {
                     let phase = age as f32 / 16.;
-                    transform.translation = pos + Vec3::Y * 0.05;
-                    transform.scale = Vec3::splat(0.75 + phase * 1.2);
-                    materials
-                        .get_mut(&material.0)
-                        .unwrap()
-                        .base_color
-                        .set_alpha(1. - phase);
+                    next_tr.translation = pos + Vec3::Y * 0.05;
+                    next_tr.scale = Vec3::splat(0.75 + phase * 1.2);
+                    let alpha = 1. - phase;
+                    if materials
+                        .get(&material.0)
+                        .is_some_and(|m| m.base_color.alpha() != alpha)
+                    {
+                        materials
+                            .get_mut(&material.0)
+                            .unwrap()
+                            .base_color
+                            .set_alpha(alpha);
+                    }
                 } else {
-                    *visibility = Visibility::Hidden;
+                    next_vis = Visibility::Hidden;
                 }
             }
         }
+        transform.set_if_neq(next_tr);
+        visibility.set_if_neq(next_vis);
     }
 }
 

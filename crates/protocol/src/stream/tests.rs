@@ -250,3 +250,204 @@ fn replay_recorded_stream() {
         us(99)
     );
 }
+
+fn actor_entry(id: u64, name: &str, x: f32) -> String {
+    let x = serde_json::to_string(&x).unwrap();
+    format!(
+        r#"[{id},"{name}",{{"center":[{x},0.1,1.0],"previous":[{x},0.1,1.0],"velocity":[0.0,0.0,0.0],"combat":{{"swing":null,"cooldown":[0,0],"tick":12,"chain_time":0,"ttl":0}},"stride":0.5,"support_y":0.0}}]"#
+    )
+}
+
+fn crowd_json(ids: &[u64], name_for: impl Fn(u64) -> String) -> String {
+    let mut out = String::from("[");
+    for (i, &id) in ids.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&actor_entry(id, &name_for(id), id as f32 * 0.25));
+    }
+    out.push(']');
+    out
+}
+
+fn test_frame(tick: u64, ack: u32, block: Arc<Block>) -> Update {
+    let data = format!(r#"["我","x",{tick}]"#);
+    Update {
+        durable: String::new(),
+        actor: 1,
+        epoch: 11,
+        tick,
+        ack,
+        saved: Save {
+            school: "Swordsman".into(),
+            profile: String::new(),
+            level: 1,
+            xp: 0,
+            gold: 0,
+        },
+        block: Some((data.find("\"x\"").unwrap(), 3, block)),
+        data,
+    }
+}
+
+#[test]
+fn hundred_actor_realignment_keeps_sm03_and_sm04_compact() {
+    let all: Vec<u64> = (10..110).collect();
+    let drop_head: Vec<u64> = all[1..].to_vec();
+    let drop_mid: Vec<u64> = all.iter().copied().filter(|&id| id != 60).collect();
+    let drop_tail: Vec<u64> = all[..99].to_vec();
+    let drop_two: Vec<u64> = all
+        .iter()
+        .copied()
+        .filter(|&id| id != 10 && id != 60)
+        .collect();
+    let base_98: Vec<u64> = all
+        .iter()
+        .copied()
+        .filter(|&id| id != 15 && id != 65)
+        .collect();
+    let add_two: Vec<u64> = [5_u64, 59_u64]
+        .into_iter()
+        .chain(base_98.iter().copied())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let seq = [
+        all.clone(),
+        drop_head,
+        all.clone(),
+        drop_mid,
+        all.clone(),
+        drop_tail,
+        all.clone(),
+        drop_two,
+        base_98,
+        add_two,
+    ];
+    for (name, mut encoder, delta_mode) in [
+        ("SM03", Encoder::fields(), 4),
+        ("SM04", Encoder::motion(), 6),
+    ] {
+        let mut decoder = Decoder::default();
+        let mut prev: Option<Arc<Block>> = None;
+        let full_len = crowd_json(&seq[0], |id| format!("侠客{id}")).len();
+        for (i, ids) in seq.iter().enumerate() {
+            let tick = (i + 1) as u64;
+            let raw = crowd_json(ids, |id| format!("侠客{id}"));
+            let block = Arc::new(Block::new(raw.clone(), prev.as_deref()));
+            prev = Some(block.clone());
+            let packet = encoder.encode(&test_frame(tick, tick as u32, block));
+            if i > 0 {
+                assert_eq!(
+                    encoder.fallback(),
+                    None,
+                    "{name} step {i} unexpectedly fell back"
+                );
+                assert_eq!(packet[28], delta_mode, "{name} step {i} mode mismatch");
+                assert!(
+                    packet.len() < full_len / 5,
+                    "{name} step {i} delta too large: {} vs full {full_len}",
+                    packet.len()
+                );
+            }
+            assert_eq!(
+                decoder.decode(&packet, 11),
+                Some((tick, format!(r#"["我",{raw},{tick}]"#))),
+                "{name} step {i} decode mismatch"
+            );
+        }
+    }
+}
+
+#[test]
+fn special_actor_names_roundtrip_without_corruption() {
+    let weird = [
+        (1, r#"甲,乙"#),
+        (2, r#"[123,丙]"#),
+        (3, r#"a,[123,b]"#),
+        (4, r#"[[99,丁]]"#),
+    ];
+    let raw_a = crowd_json(&[1, 2, 4], |id| {
+        weird.iter().find(|(k, _)| *k == id).unwrap().1.to_owned()
+    });
+    let raw_b = crowd_json(&[1, 2, 3, 4], |id| {
+        weird.iter().find(|(k, _)| *k == id).unwrap().1.to_owned()
+    });
+    let raw_c = crowd_json(&[2, 3, 4], |id| {
+        weird.iter().find(|(k, _)| *k == id).unwrap().1.to_owned()
+    });
+    for mut encoder in [Encoder::fields(), Encoder::motion()] {
+        let mut decoder = Decoder::default();
+        let mut prev: Option<Arc<Block>> = None;
+        for (i, raw) in [&raw_a, &raw_b, &raw_c, &raw_b].into_iter().enumerate() {
+            let tick = (i + 1) as u64;
+            let block = Arc::new(Block::new(raw.clone(), prev.as_deref()));
+            prev = Some(block.clone());
+            let packet = encoder.encode(&test_frame(tick, tick as u32, block));
+            assert_eq!(
+                decoder.decode(&packet, 11),
+                Some((tick, format!(r#"["我",{raw},{tick}]"#)))
+            );
+        }
+    }
+}
+
+#[test]
+fn decode_step_batches_assemble_and_tracks_peers_revision() {
+    let raw_1 = crowd_json(&[1, 2], |id| format!("角{id}"));
+    let raw_2 = crowd_json(&[1, 2, 3], |id| format!("角{id}"));
+    let b1 = Arc::new(Block::new(raw_1.clone(), None));
+    let b2 = Arc::new(Block::new(raw_2.clone(), Some(&b1)));
+    let mut enc = Encoder::motion();
+    let p1 = enc.encode(&test_frame(1, 10, b1.clone()));
+    let p2 = enc.encode(&test_frame(2, 11, b1.clone()));
+    let p3 = enc.encode(&test_frame(3, 12, b2));
+    let p4 = enc.encode(&Update {
+        durable: String::new(),
+        actor: 1,
+        epoch: 11,
+        tick: 4,
+        ack: 13,
+        saved: Save {
+            school: "Swordsman".into(),
+            profile: String::new(),
+            level: 1,
+            xp: 0,
+            gold: 0,
+        },
+        block: None,
+        data: r#"["我",[],4]"#.into(),
+    });
+
+    let mut step_dec = Decoder::default();
+    let mut full_dec = Decoder::default();
+    assert_eq!(step_dec.peers_revision(), 0);
+
+    assert_eq!(step_dec.decode_step(&p1, 11), Some(1));
+    let rev1 = step_dec.peers_revision();
+    assert!(rev1 > 0);
+    let f1 = full_dec.decode(&p1, 11).unwrap();
+    assert_eq!(step_dec.assemble(false), Some(f1.1));
+    assert_eq!(step_dec.assemble(true), Some(r#"["我",null,1]"#.into()));
+
+    // Repeated held block keeps peers_revision unchanged.
+    assert_eq!(step_dec.decode_step(&p2, 11), Some(2));
+    assert_eq!(step_dec.peers_revision(), rev1);
+    let f2 = full_dec.decode(&p2, 11).unwrap();
+    assert_eq!(step_dec.assemble(false), Some(f2.1));
+    assert_eq!(step_dec.assemble(true), Some(r#"["我",null,2]"#.into()));
+
+    // Changed peers advances peers_revision and final assemble matches decode.
+    assert_eq!(step_dec.decode_step(&p3, 11), Some(3));
+    let rev3 = step_dec.peers_revision();
+    assert_ne!(rev3, rev1);
+    let f3 = full_dec.decode(&p3, 11).unwrap();
+    assert_eq!(step_dec.assemble(false), Some(f3.1));
+
+    // Mode 0 frame updates revision and returns personal payload directly.
+    assert_eq!(step_dec.decode_step(&p4, 11), Some(4));
+    assert_ne!(step_dec.peers_revision(), rev3);
+    let f4 = full_dec.decode(&p4, 11).unwrap();
+    assert_eq!(step_dec.assemble(false).as_deref(), Some(f4.1.as_str()));
+    assert_eq!(step_dec.assemble(true).as_deref(), Some(f4.1.as_str()));
+}

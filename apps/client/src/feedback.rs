@@ -331,6 +331,7 @@ impl Paint {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw(
     player: Single<
         (
@@ -351,6 +352,7 @@ fn draw(
         Local<Paint>,
         Local<rain::RainTrails>,
     ),
+    mut live_visible: Local<Vec<(usize, Vec3)>>,
 ) {
     let (mesh, mut vis, mut trail) = batch.into_inner();
     let (hero, visit, journal, progress) = player.into_inner();
@@ -375,9 +377,11 @@ fn draw(
             (m.pos.distance_squared(feet) < 19. * 19.).then(|| m.previous.lerp(m.pos, alpha))
         }
     };
-    for m in &arena.mobs {
+    live_visible.clear();
+    for (idx, m) in arena.mobs.iter().enumerate() {
         let Some(p) = visible(m) else { continue };
         if m.hp > 0 {
+            live_visible.push((idx, p));
             let floor = match visit.scene {
                 Scene::Field(region) => crate::terrain::height(region, (p - region.origin()).xz()),
                 _ => court::height(p.xz()),
@@ -588,8 +592,8 @@ fn draw(
             fade(RED, c.invulnerable as f32 / 48.),
         );
     }
-    for m in arena.mobs.iter().filter(|m| m.hp > 0) {
-        let Some(pos) = visible(m) else { continue };
+    for &(idx, pos) in &*live_visible {
+        let m = &arena.mobs[idx];
         let p = pos + Vec3::Y * m.bar_height() + up * 0.14;
         let width = 1.03 * m.scale();
         let fill = m.hp as f32 / m.max as f32;

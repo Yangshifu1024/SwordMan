@@ -441,6 +441,22 @@ fn slot(bytes: &[u8]) -> usize {
     let window = u64::from_le_bytes(bytes[..8].try_into().unwrap());
     (window.wrapping_mul(0x9e3779b97f4a7c15) >> 52) as usize
 }
+fn actor_header(span: &[u8]) -> Option<(usize, u64)> {
+    let (lead, rest) = if let Some(r) = span.strip_prefix(b"[[") {
+        (1, r)
+    } else {
+        (0, span.strip_prefix(b"[")?)
+    };
+    let digits = rest.strip_suffix(b",")?;
+    if !(1..=19).contains(&digits.len())
+        || (digits.len() > 1 && digits[0] == b'0')
+        || !digits.iter().all(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    let id = std::str::from_utf8(digits).ok()?.parse::<u64>().ok()?;
+    Some((lead, id))
+}
 struct Dictionary<'a> {
     old: &'a [u8],
     index: Vec<u16>,
@@ -448,8 +464,12 @@ struct Dictionary<'a> {
 impl<'a> Dictionary<'a> {
     fn new(old: &'a [u8]) -> Self {
         let mut index = vec![0; 4096];
-        for (i, w) in old[..old.len().min(16384)].windows(8).enumerate() {
-            index[slot(w)] = i as u16;
+        let limit = old.len().min(usize::from(u16::MAX) + 7);
+        let step = if limit > 16384 { 2 } else { 1 };
+        let mut i = 0;
+        while i + 8 <= limit && i <= usize::from(u16::MAX) {
+            index[slot(&old[i..i + 8])] = i as u16;
+            i += step;
         }
         Self { old, index }
     }
@@ -535,12 +555,68 @@ fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option
             break;
         };
         if before != part {
-            let (a, b) = (key(before), key(part));
-            if a != b {
-                if let Some(span) = extend_to(a, right, part, &mut current) {
-                    part = span;
-                } else if let Some(span) = extend_to(b, left, before, &mut prior) {
-                    before = span;
+            if fields
+                && let (Some((lead, id_old)), Some((lead_new, id_new))) =
+                    (actor_header(before), actor_header(part))
+                && lead == lead_new
+                && id_old != id_new
+            {
+                if id_old < id_new
+                    && let Some(ahead) = prior
+                        .clone()
+                        .take(2048)
+                        .position(|span| actor_header(span) == Some((0, id_new)))
+                {
+                    skip += lead;
+                    left = &left[lead..];
+                    right = &right[lead..];
+                    before = &before[lead..];
+                    part = &part[lead..];
+                    let removed_len =
+                        before.len() + prior.by_ref().take(ahead).map(<[u8]>::len).sum::<usize>();
+                    left = &left[removed_len..];
+                    before = prior.next().unwrap();
+                    literal(&mut out, skip, removed_len, b"", true);
+                    skip = 0;
+                    if out.len() > MAX_FRAME {
+                        return None;
+                    }
+                } else if id_new < id_old
+                    && let Some(ahead) = current
+                        .clone()
+                        .take(2048)
+                        .position(|span| actor_header(span) == Some((0, id_old)))
+                {
+                    skip += lead;
+                    left = &left[lead..];
+                    right = &right[lead..];
+                    before = &before[lead..];
+                    part = &part[lead..];
+                    let inserted_len =
+                        part.len() + current.by_ref().take(ahead).map(<[u8]>::len).sum::<usize>();
+                    let ins = &right[..inserted_len];
+                    right = &right[inserted_len..];
+                    part = current.next().unwrap();
+                    if ins.len() >= 96 {
+                        dict.get_or_insert_with(|| Dictionary::new(old.as_bytes()))
+                            .emit(&mut out, skip, 0, ins);
+                    } else {
+                        literal(&mut out, skip, 0, ins, true);
+                    }
+                    skip = 0;
+                    if out.len() > MAX_FRAME {
+                        return None;
+                    }
+                }
+            }
+            if before != part {
+                let (a, b) = (key(before), key(part));
+                if a != b {
+                    if let Some(span) = extend_to(a, right, part, &mut current) {
+                        part = span;
+                    } else if let Some(span) = extend_to(b, left, before, &mut prior) {
+                        before = span;
+                    }
                 }
             }
         }
@@ -699,12 +775,42 @@ pub struct Decoder {
     peers: String,
     tick: u64,
     ack: u32,
+    peers_rev: u64,
+    last_at: usize,
+    last_mode: u8,
 }
 impl Decoder {
     pub fn ack(&self) -> u32 {
         self.ack
     }
-    pub fn decode(&mut self, packet: &[u8], epoch: u32) -> Option<(u64, String)> {
+    pub fn peers_revision(&self) -> u64 {
+        self.peers_rev
+    }
+    pub fn assemble(&self, omit_peers: bool) -> Option<String> {
+        if self.last_mode == 0 {
+            return Some(self.personal.clone());
+        }
+        if self.personal.get(self.last_at..self.last_at + 2) != Some("[]") || self.peers.is_empty()
+        {
+            return None;
+        }
+        if omit_peers {
+            let mut out = String::with_capacity(self.personal.len() + 2);
+            out.push_str(&self.personal[..self.last_at]);
+            out.push_str("null");
+            out.push_str(&self.personal[self.last_at + 2..]);
+            return Some(out);
+        }
+        if self.personal.len() + self.peers.len() - 2 > MAX_FRAME {
+            return None;
+        }
+        let mut out = String::with_capacity(self.personal.len() + self.peers.len() - 2);
+        out.push_str(&self.personal[..self.last_at]);
+        out.push_str(&self.peers);
+        out.push_str(&self.personal[self.last_at + 2..]);
+        Some(out)
+    }
+    pub fn decode_step(&mut self, packet: &[u8], epoch: u32) -> Option<u64> {
         let motion = packet.starts_with(b"SM04");
         let fields = motion || packet.starts_with(b"SM03");
         let sparse = fields || packet.starts_with(b"SM02");
@@ -771,31 +877,33 @@ impl Decoder {
             _ => return None,
         };
         let peers = changed.as_ref().unwrap_or(&self.peers);
-        let picture = if packet[28] == 0 {
-            state.clone()
-        } else {
-            if state.get(at..at + 2) != Some("[]")
+        if packet[28] != 0
+            && (state.get(at..at + 2) != Some("[]")
                 || peers.is_empty()
-                || state.len() + peers.len() - 2 > MAX_FRAME
-            {
-                return None;
-            }
-            let mut out = String::with_capacity(state.len() + peers.len() - 2);
-            out.push_str(&state[..at]);
-            out.push_str(peers);
-            out.push_str(&state[at + 2..]);
-            out
-        };
+                || state.len() + peers.len() - 2 > MAX_FRAME)
+        {
+            return None;
+        }
+        let changed_peers = changed.is_some() || packet[28] == 0;
         if let Some(new) = changed {
             self.peers = new;
         }
         if !repeat {
             self.motion = projected;
         }
+        if changed_peers {
+            self.peers_rev = self.peers_rev.wrapping_add(1).max(1);
+        }
         self.tick = tick;
         self.ack = ack;
+        self.last_at = at;
+        self.last_mode = packet[28];
         self.personal = state;
-        Some((tick, picture))
+        Some(tick)
+    }
+    pub fn decode(&mut self, packet: &[u8], epoch: u32) -> Option<(u64, String)> {
+        let tick = self.decode_step(packet, epoch)?;
+        Some((tick, self.assemble(false)?))
     }
 }
 

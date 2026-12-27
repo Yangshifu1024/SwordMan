@@ -100,6 +100,120 @@ impl LineWorld {
         self.0.clear_trackers();
     }
 }
+// 仅用于序列化与 durable 比较，字段顺序与 serde 属性必须与 Bag、Profile、Record 严格一致。
+#[derive(Serialize)]
+struct BagRef<'a> {
+    gold: u64,
+    slots: &'a [crate::inventory::Stack],
+    filter: &'a crate::inventory::Filter,
+    locked: &'a std::collections::BTreeSet<crate::inventory::Item>,
+    unlocked: &'a std::collections::BTreeSet<crate::inventory::Product>,
+    quick: crate::inventory::Item,
+    auto: u8,
+    medicine_cd: u16,
+    pity: u16,
+    rng: u64,
+}
+#[derive(Serialize)]
+struct ProfileRef<'a> {
+    #[serde(skip_serializing_if = "crate::endgame::Ledger::empty")]
+    endgame: &'a crate::endgame::Ledger,
+    discovery: &'a crate::waypoints::Discovery,
+    #[serde(skip_serializing_if = "crate::scene::LeaderWaits::is_empty")]
+    leader_waits: &'a crate::scene::LeaderWaits,
+    auto: &'a crate::auto::History,
+    id: CharacterId,
+    name: &'a str,
+    school: crate::character::School,
+    weapon: crate::character::Weapon,
+    inn: crate::character::InnId,
+    progress: &'a Progress,
+    life: i32,
+    bag: BagRef<'a>,
+    quests: &'a Quests,
+    region: Option<crate::scene::Region>,
+    city: crate::scene::City,
+    safe: [f32; 2],
+}
+#[derive(Serialize)]
+struct RecordRef<'a> {
+    last_raid: u64,
+    profile: ProfileRef<'a>,
+    scene: Scene,
+    point: Vec2,
+    peace: u16,
+    line: u16,
+    life: i32,
+    cooldown: [u8; 3],
+    height: Option<f32>,
+    drops: &'a [crate::loot::Drop],
+}
+#[allow(clippy::too_many_arguments)]
+fn same_durable(
+    cached: &Record,
+    last_raid: u64,
+    c: &Character,
+    h: &Hero,
+    v: &Visit,
+    p: &Progress,
+    bag: &Bag,
+    q: &Quests,
+    log: &Journal,
+    travel: &crate::waypoints::Travel,
+    ledger: &crate::endgame::Ledger,
+    line: u16,
+) -> bool {
+    let region = if let Scene::Field(r) = v.scene {
+        Some(r)
+    } else {
+        None
+    };
+    let city = if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
+        v.scene.home()
+    } else {
+        v.home()
+    };
+    let cp = &cached.profile;
+    cached.last_raid == last_raid
+        && cached.scene == v.scene
+        && cached.point == Vec2::ZERO
+        && cached.peace == u16::from(travel.combat != 0)
+        && cached.line == line
+        && cached.life == i32::from(h.combat.life > 0)
+        && cached.cooldown == h.combat.cooldown.map(|n| u8::from(n != 0))
+        && cached.height.is_none()
+        && cp.endgame == *ledger
+        && cp.discovery == travel.discovery
+        && cp.leader_waits.is_empty()
+        && cp.auto == crate::auto::History::default()
+        && cp.id == c.id
+        && cp.name == c.name
+        && cp.school == c.school
+        && cp.weapon == c.weapon
+        && cp.inn == c.inn
+        && cp.progress == *p
+        && cp.life == i32::from(h.combat.life.max(1) > 0)
+        && cp.bag.gold == bag.gold
+        && cp.bag.slots == bag.slots
+        && cp.bag.filter == bag.filter
+        && cp.bag.locked == bag.locked
+        && cp.bag.unlocked == bag.unlocked
+        && cp.bag.quick == bag.quick
+        && cp.bag.auto == bag.auto
+        && cp.bag.medicine_cd == u16::from(bag.medicine_cd != 0)
+        && cp.bag.pity == bag.pity
+        && cp.bag.rng == bag.rng
+        && cp.quests == *q
+        && cp.region == region
+        && cp.city == city
+        && cp.safe == [0.; 2]
+        && cached.drops.len() == log.drops.len()
+        && log
+            .drops
+            .iter()
+            .zip(&cached.drops)
+            .all(|(live, old)| live.matches_durable(old))
+}
 type Cell = (Scene, i32, i32);
 fn peer_view(hero: &Hero) -> std::borrow::Cow<'_, Hero> {
     if let Some(s) = hero.combat.silk.as_ref() {
@@ -477,21 +591,60 @@ impl Realm {
         self.advance_raid();
         self.advance_challenges();
         let state = self.app.world_mut();
+        let mut field_threat = BTreeMap::<Scene, (bool, Vec<usize>)>::new();
+        if self.players.len() >= 4 {
+            let arenas = state.resource::<Arenas>();
+            for player in self.players.values() {
+                let scene = state.get::<Visit>(player.entity).unwrap().scene;
+                if matches!(scene, Scene::Field(_)) && !field_threat.contains_key(&scene) {
+                    let mobs = &arenas.get(scene).mobs;
+                    let mut attacking = false;
+                    let mut chasing = Vec::new();
+                    for (i, m) in mobs.iter().enumerate() {
+                        if m.hp <= 0 {
+                            continue;
+                        }
+                        if m.windup > 0 || m.slash > 0 {
+                            attacking = true;
+                            chasing.clear();
+                            break;
+                        }
+                        if m.home.is_none_or(|home| home.chase) {
+                            chasing.push(i);
+                        }
+                    }
+                    field_threat.insert(scene, (attacking, chasing));
+                }
+            }
+        }
         for player in self.players.values_mut() {
             let e = state.entity(player.entity);
+            let h: &Hero = e.get().unwrap();
+            let v: &Visit = e.get().unwrap();
+            let q: &Quests = e.get().unwrap();
+            let p: &Progress = e.get().unwrap();
             let mut notice = None;
-            crate::waypoints::observe_actor(
-                &mut player.travel,
-                (
-                    e.get().unwrap(),
-                    e.get().unwrap(),
-                    e.get().unwrap(),
-                    e.get().unwrap(),
-                ),
-                false,
-                state.resource::<Arenas>(),
-                |msg| notice = Some(msg),
-            );
+            if let Some(&(attacking, ref chasing)) = field_threat.get(&v.scene) {
+                let arenas = state.resource::<Arenas>();
+                let mobs = &arenas.get(v.scene).mobs;
+                let feet = h.feet(1.);
+                let hostile_mob = attacking || chasing.iter().any(|&i| mobs[i].can_target(feet));
+                crate::waypoints::observe_actor_with_threat(
+                    &mut player.travel,
+                    (h, v, q, p),
+                    false,
+                    hostile_mob,
+                    |msg| notice = Some(msg),
+                );
+            } else {
+                crate::waypoints::observe_actor(
+                    &mut player.travel,
+                    (h, v, q, p),
+                    false,
+                    state.resource::<Arenas>(),
+                    |msg| notice = Some(msg),
+                );
+            }
             if let Some(msg) = notice {
                 state.get_mut::<Journal>(player.entity).unwrap().notice = Some((self.tick, msg));
             }
@@ -554,7 +707,7 @@ impl Realm {
                 .push((
                     c.id,
                     &c.name,
-                    peer_view(e.get::<Hero>().unwrap()),
+                    e.get::<Hero>().unwrap(),
                     e.get::<Progress>().unwrap(),
                     e.get::<Bag>()
                         .unwrap()
@@ -573,19 +726,45 @@ impl Realm {
             BTreeMap::new()
         };
 
-        for (&scene, group) in &mut groups {
+        let mut peer_views: BTreeMap<Scene, Vec<_>> = BTreeMap::new();
+        type RawPeer<'a> = (
+            CharacterId,
+            &'a String,
+            &'a Hero,
+            &'a Progress,
+            bool,
+            Option<crate::endgame::Honor>,
+        );
+        type PeerView<'a> = (
+            CharacterId,
+            &'a String,
+            std::borrow::Cow<'a, Hero>,
+            &'a Progress,
+            bool,
+            Option<crate::endgame::Honor>,
+        );
+        fn build_views<'a>(group: &[RawPeer<'a>], compact: bool) -> Vec<PeerView<'a>> {
+            group
+                .iter()
+                .map(|&(id, name, hero, progress, tassel, ornament)| {
+                    let mut view = peer_view(hero);
+                    if compact {
+                        view.to_mut().compact_peer_motion();
+                    }
+                    (id, name, view, progress, tassel, ornament)
+                })
+                .collect()
+        }
+
+        for (&scene, group) in &groups {
             if group.len() <= 6 {
+                peer_views.insert(scene, build_views(group, false));
                 continue;
             }
             let dense = group.len() >= 48;
-            if dense {
-                for player in group.iter_mut() {
-                    player.2.to_mut().compact_peer_motion();
-                }
-            }
-            let mut audiences = BTreeMap::new();
+            let mut need_views = false;
             for player in group.iter() {
-                let (x, z) = cell(&player.2);
+                let (x, z) = cell(player.2);
                 let key = (scene, x, z);
                 if self.blocks.contains_key(&key) || !cadence && !due(&player.0.0) {
                     continue;
@@ -602,7 +781,20 @@ impl Realm {
                     self.blocks.insert(key, block.clone());
                     continue;
                 }
-                let peers: Vec<_> = group
+                need_views = true;
+            }
+            if !need_views {
+                continue;
+            }
+            let views = build_views(group, dense);
+            let mut audiences = BTreeMap::new();
+            for player in &views {
+                let (x, z) = cell(&player.2);
+                let key = (scene, x, z);
+                if self.blocks.contains_key(&key) || !cadence && !due(&player.0.0) {
+                    continue;
+                }
+                let peers: Vec<_> = views
                     .iter()
                     .filter(|p| {
                         let (i, j) = cell(&p.2);
@@ -626,8 +818,8 @@ impl Realm {
                 self.blocks.insert(key, block);
             }
         }
-        // All recipients see the same monster state for this tick. Lazily
-        // serialize each visible monster once, preserving per-observer culling.
+        // All recipients see the same monster and projectile state for this tick.
+        // Lazily serialize each visible monster and build arrow pictures once per scene.
         let arenas = world.resource::<Arenas>();
         let mob_cache: BTreeMap<_, _> = groups
             .keys()
@@ -636,6 +828,18 @@ impl Realm {
                     .map(|_| std::sync::OnceLock::new())
                     .collect();
                 (scene, cache)
+            })
+            .collect();
+        let shot_cache: BTreeMap<_, Vec<_>> = groups
+            .keys()
+            .map(|&scene| {
+                let pics = arenas
+                    .get(scene)
+                    .arrows
+                    .iter()
+                    .filter_map(|a| a.picture(false))
+                    .collect();
+                (scene, pics)
             })
             .collect();
         let private_start = std::time::Instant::now();
@@ -662,14 +866,77 @@ impl Realm {
             let bag = e.get::<Bag>().unwrap();
             let q = e.get::<Quests>().unwrap();
             let log = e.get::<Journal>().unwrap();
-            let mut profile = services::snapshot(c, h, v, p, bag, q, None);
-            if v.in_town() && h.grounded && h.support_y.abs() < 0.15 {
-                player.safe = profile.safe.map(metres).into();
+            let grounded_town = v.in_town() && h.grounded && h.support_y.abs() < 0.15;
+            if grounded_town {
+                player.safe = v.position(h).map(metres);
             }
-            profile.safe = v.return_point.unwrap_or(player.safe).to_array();
-            profile.discovery = player.travel.discovery.clone();
-            profile.endgame = player.ledger.clone();
+            let safe = v.return_point.unwrap_or(player.safe).to_array();
+            let city = if grounded_town {
+                v.scene.home()
+            } else {
+                v.home()
+            };
+            let region = if let Scene::Field(r) = v.scene {
+                Some(r)
+            } else {
+                None
+            };
             let scene = v.scene;
+            let empty_waits = crate::scene::LeaderWaits::default();
+            let default_auto = crate::auto::History::default();
+            let record_ref = RecordRef {
+                last_raid: player.last_raid,
+                profile: ProfileRef {
+                    endgame: &player.ledger,
+                    discovery: &player.travel.discovery,
+                    leader_waits: &empty_waits,
+                    auto: &default_auto,
+                    id: c.id,
+                    name: &c.name,
+                    school: c.school,
+                    weapon: c.weapon,
+                    inn: c.inn,
+                    progress: p,
+                    life: h.combat.life.max(1),
+                    bag: BagRef {
+                        gold: bag.gold,
+                        slots: &bag.slots,
+                        filter: &bag.filter,
+                        locked: &bag.locked,
+                        unlocked: &bag.unlocked,
+                        quick: bag.quick,
+                        auto: bag.auto,
+                        medicine_cd: bag.medicine_cd,
+                        pity: bag.pity,
+                        rng: bag.rng,
+                    },
+                    quests: q,
+                    region,
+                    city,
+                    safe,
+                },
+                scene,
+                point: v.position(h).map(metres),
+                line: self.line,
+                peace: player.travel.combat,
+                life: h.combat.life,
+                cooldown: h.combat.cooldown,
+                height: Some(metres(h.feet(1.).y)),
+                drops: &log.drops,
+            };
+            let saved = Save {
+                school: match c.school {
+                    crate::character::School::Archer => "Archer",
+                    crate::character::School::Embroiderer => "Embroiderer",
+                    crate::character::School::Umbrella => "Umbrella",
+                    crate::character::School::Swordsman => "Swordsman",
+                }
+                .into(),
+                profile: serde_json::to_string(&record_ref)?,
+                level: p.level.into(),
+                xp: p.xp as i64,
+                gold: bag.gold as i64,
+            };
             player.social.run = world.resource::<Arenas>().get(scene).trial.clone();
             if let Some(run) = player.social.run.as_mut().filter(|r| r.raid) {
                 run.contribution = self.raid.damage(actor);
@@ -677,67 +944,64 @@ impl Realm {
             let mobs = &world.resource::<Arenas>().get(scene).mobs;
             let (x, z) = cell(h);
             let key = (scene, x, z);
-            let point = v.position(h).map(metres);
-            let mut record = Record {
-                last_raid: player.last_raid,
-                profile,
-                scene,
-                point,
-                line: self.line,
-                peace: player.travel.combat,
-                life: h.combat.life,
-                cooldown: h.combat.cooldown,
-                height: Some(metres(h.feet(1.).y)),
-                drops: log.drops.clone(),
-            };
-            let saved = Save {
-                school: match record.profile.school {
-                    crate::character::School::Archer => "Archer",
-                    crate::character::School::Embroiderer => "Embroiderer",
-                    crate::character::School::Umbrella => "Umbrella",
-                    crate::character::School::Swordsman => "Swordsman",
-                }
-                .into(),
-                profile: serde_json::to_string(&record)?,
-                level: p.level.into(),
-                xp: p.xp as i64,
-                gold: bag.gold as i64,
-            };
             // Coalesce position, drop countdown/magnet ticks, medicine cooldown
             // ticks, and non-lethal combat HP ticks. Persist transitions to/from
             // active/alive and drop spawn/pickup/expiry immediately. All new
             // fields default to durable.
-            let safe = record.profile.safe;
-            let profile_life = record.profile.life;
-            let medicine_cd = record.profile.bag.medicine_cd;
-            record.profile.safe = [0.; 2];
-            record.profile.life = i32::from(record.profile.life > 0);
-            record.profile.bag.medicine_cd = u16::from(record.profile.bag.medicine_cd != 0);
-            record.point = Vec2::ZERO;
-            record.height = None;
-            record.peace = u16::from(record.peace != 0);
-            record.life = i32::from(record.life > 0);
-            record.cooldown = record.cooldown.map(|n| u8::from(n != 0));
-            for drop in &mut record.drops {
-                drop.coalesce_for_durable();
-            }
             let durable = if let Some(cached) = &player.durable_cache
-                && cached.0 == record
-            {
+                && same_durable(
+                    &cached.0,
+                    player.last_raid,
+                    c,
+                    h,
+                    v,
+                    p,
+                    bag,
+                    q,
+                    log,
+                    &player.travel,
+                    &player.ledger,
+                    self.line,
+                ) {
                 cached.1.clone()
             } else {
+                let mut profile = services::snapshot(c, h, v, p, bag, q, None);
+                profile.safe = [0.; 2];
+                profile.life = i32::from(profile.life > 0);
+                profile.bag.medicine_cd = u16::from(profile.bag.medicine_cd != 0);
+                profile.discovery = player.travel.discovery.clone();
+                profile.endgame = player.ledger.clone();
+                let mut drops = log.drops.clone();
+                for drop in &mut drops {
+                    drop.coalesce_for_durable();
+                }
+                let record = Record {
+                    last_raid: player.last_raid,
+                    profile,
+                    scene,
+                    point: Vec2::ZERO,
+                    line: self.line,
+                    peace: u16::from(player.travel.combat != 0),
+                    life: i32::from(h.combat.life > 0),
+                    cooldown: h.combat.cooldown.map(|n| u8::from(n != 0)),
+                    height: None,
+                    drops,
+                };
                 let json = serde_json::to_string(&record)?;
-                player.durable_cache = Some(Box::new((record.clone(), json.clone())));
+                player.durable_cache = Some(Box::new((record, json.clone())));
                 json
             };
-            record.profile.safe = safe;
-            record.profile.life = profile_life;
-            record.profile.bag.medicine_cd = medicine_cd;
-            record.profile.bag.rng = 0;
+            let client_profile = ProfileRef {
+                bag: BagRef {
+                    rng: 0,
+                    ..record_ref.profile.bag
+                },
+                ..record_ref.profile
+            };
             // Build the array in parts, recording the exact byte offset. This
             // avoids copying and searching a base64 crowd string per recipient.
             let mut data = Vec::with_capacity(saved.profile.len() + 4096);
-            serde_json::to_writer(&mut data, &(&record.profile, v, h, log))?;
+            serde_json::to_writer(&mut data, &(&client_profile, v, h, log))?;
             data.pop();
             data.push(b',');
             let block = if let Some(shared) = self.blocks.get(&key) {
@@ -745,7 +1009,10 @@ impl Realm {
                 data.extend_from_slice(b"[]");
                 Some((pos, 2, shared.clone()))
             } else {
-                let peers: Vec<_> = groups[&scene].iter().filter(|x| x.0 != c.id).collect();
+                let peers: Vec<_> = peer_views[&scene]
+                    .iter()
+                    .filter(|x| x.0 != c.id)
+                    .collect();
                 serde_json::to_writer(&mut data, &peers)?;
                 None
             };
@@ -774,11 +1041,9 @@ impl Realm {
             let arena = world.resource::<Arenas>().get(scene);
             player.social.flights.clear();
             player.social.salvos.clear();
-            for pic in arena
-                .arrows
+            for pic in shot_cache[&scene]
                 .iter()
-                .filter_map(|a| a.picture(false))
-                .chain(arena.flashes.iter().map(|(pic, _)| pic.clone()))
+                .chain(arena.flashes.iter().map(|(pic, _)| pic))
             {
                 if !pic.anchor.near(feet) {
                     continue;
@@ -789,7 +1054,7 @@ impl Realm {
                     player.social.salvos.push(crate::archery::Salvo(
                         index,
                         pic.dist_cm,
-                        pic.extras,
+                        pic.extras.clone(),
                     ));
                 }
             }

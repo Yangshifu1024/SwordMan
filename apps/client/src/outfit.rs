@@ -260,6 +260,15 @@ fn equip(
             Some(other) => (&other.progress, other.tassel, other.ornament),
             None => (local, bag.unlocked.contains(&Product::Tassel), honor),
         };
+        if progress.school != crate::character::School::Swordsman {
+            if let Some(old) = old {
+                for &child in &old.extras {
+                    cmd.entity(child).despawn();
+                }
+                cmd.entity(id).remove::<Worn>();
+            }
+            continue;
+        }
         let step = if slot == Slot::Aura {
             u16::from(progress.glow())
         } else {
@@ -384,8 +393,14 @@ fn gem(m: &mut Stonework, p: Vec3, x: Vec3, y: Vec3, color: u32) {
 #[derive(Component)]
 struct Drift(u8);
 
-fn drift(time: Res<Time>, mut lights: Query<(&Drift, &mut Transform)>) {
-    for (&Drift(glow), mut tr) in &mut lights {
+fn drift(
+    time: Res<Time>,
+    mut lights: Query<(&Drift, &mut Transform, Option<&InheritedVisibility>)>,
+) {
+    for (&Drift(glow), mut tr, vis) in &mut lights {
+        if vis.is_some_and(|v| !v.get()) {
+            continue;
+        }
         let a = time.elapsed_secs() * (2.1 + f32::from(glow) * 0.17);
         tr.translation.x = a.sin() * 0.047;
         tr.scale.z = 1. + a.cos() * 0.089;
@@ -707,8 +722,14 @@ fn equip_umbrella(
     }
 }
 
-fn drift_umbrella(time: Res<Time>, mut lights: Query<(&UmbrellaDrift, &mut Transform)>) {
-    for (&UmbrellaDrift(glow), mut tr) in &mut lights {
+fn drift_umbrella(
+    time: Res<Time>,
+    mut lights: Query<(&UmbrellaDrift, &mut Transform, Option<&InheritedVisibility>)>,
+) {
+    for (&UmbrellaDrift(glow), mut tr, vis) in &mut lights {
+        if vis.is_some_and(|v| !v.get()) {
+            continue;
+        }
         let a = time.elapsed_secs() * (1.8 + f32::from(glow) * 0.14);
         tr.translation.y = a.sin() * 0.032;
         tr.rotation = Quat::from_rotation_y(a * 0.9);
@@ -950,8 +971,14 @@ fn equip_archer(
     }
 }
 
-fn drift_archer(time: Res<Time>, mut lights: Query<(&ArcherDrift, &mut Transform)>) {
-    for (&ArcherDrift(glow), mut tr) in &mut lights {
+fn drift_archer(
+    time: Res<Time>,
+    mut lights: Query<(&ArcherDrift, &mut Transform, Option<&InheritedVisibility>)>,
+) {
+    for (&ArcherDrift(glow), mut tr, vis) in &mut lights {
+        if vis.is_some_and(|v| !v.get()) {
+            continue;
+        }
         let a = time.elapsed_secs() * (2.0 + f32::from(glow) * 0.14);
         tr.translation.x = a.sin() * 0.025;
         tr.rotation = Quat::from_rotation_x(a * 0.85);

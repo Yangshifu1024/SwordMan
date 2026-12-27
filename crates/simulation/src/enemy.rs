@@ -125,7 +125,13 @@ impl Arena {
         self.mobs.iter().filter(|m| m.hp > 0).count()
     }
 
-    pub fn advance(&mut self, targets: &mut [Target<'_>], slide: &MoveAndSlide, dt: Duration) {
+    pub fn advance(
+        &mut self,
+        targets: &mut [Target<'_>],
+        slide: &MoveAndSlide,
+        dt: Duration,
+        epoch: u32,
+    ) {
         if let Some(pop) = &mut self.wild {
             pop.prepare(&mut self.mobs, targets);
         }
@@ -146,24 +152,48 @@ impl Arena {
             let pull = m.pull.clamp_length_max(0.14);
             m.pull -= pull;
             let vel = m.vel + vec3(pull.x, 0., pull.y) * 60.;
-            let mut landed = false;
-            let result = slide.move_and_slide(
-                &self.body,
-                m.pos + Vec3::Y * HALF,
-                Quat::IDENTITY,
-                vel,
-                dt,
-                &MoveAndSlideConfig {
-                    skin_width: 0.003,
-                    ..default()
-                },
-                &default(),
-                |hit| {
-                    landed |= hit.normal.y > 0.78 && vel.y <= 0.;
-                    MoveAndSlideHitResponse::Accept
-                },
-            );
-            m.pos = result.position - Vec3::Y * HALF;
+            let start = m.pos + Vec3::Y * HALF;
+            let key = (epoch != 0).then(|| {
+                [
+                    epoch,
+                    dt.subsec_nanos(),
+                    start.x.to_bits(),
+                    start.y.to_bits(),
+                    start.z.to_bits(),
+                    vel.x.to_bits(),
+                    vel.y.to_bits(),
+                    vel.z.to_bits(),
+                ]
+            });
+            let (pos, landed) = if let Some(k) = key
+                && let Some((cached, pos, landed)) = m.last_sweep
+                && cached == k
+            {
+                (pos, landed)
+            } else {
+                let mut landed = false;
+                let result = slide.move_and_slide(
+                    &self.body,
+                    start,
+                    Quat::IDENTITY,
+                    vel,
+                    dt,
+                    &MoveAndSlideConfig {
+                        skin_width: 0.003,
+                        ..default()
+                    },
+                    &default(),
+                    |hit| {
+                        landed |= hit.normal.y > 0.78 && vel.y <= 0.;
+                        MoveAndSlideHitResponse::Accept
+                    },
+                );
+                if let Some(k) = key {
+                    m.last_sweep = Some((k, result.position, landed));
+                }
+                (result.position, landed)
+            };
+            m.pos = pos - Vec3::Y * HALF;
             self.neighbors.moved(i, m.pos);
             m.grounded = landed;
             if landed {
@@ -212,6 +242,8 @@ pub struct Demon {
     hang_y: f32,
     rest: u8,
     traversing: bool,
+    #[serde(skip)]
+    last_sweep: Option<([u32; 8], Vec3, bool)>,
 }
 
 impl Demon {
@@ -253,6 +285,7 @@ impl Demon {
             hang_y: 0.,
             rest: delay,
             traversing: false,
+            last_sweep: None,
         }
     }
     pub fn id(&self) -> MobId {
