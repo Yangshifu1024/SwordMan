@@ -115,7 +115,12 @@ impl Arena {
                 .iter()
                 .map(|spawn| Demon {
                     elite: spawn.elite,
-                    ..Demon::new(spawn.pos.x, spawn.pos.y, spawn.hp, spawn.delay)
+                    ..Demon::new(
+                        spawn.pos.x,
+                        spawn.pos.y,
+                        crate::balance::monster_life(spawn.hp),
+                        spawn.delay,
+                    )
                 })
                 .collect(),
             ..default()

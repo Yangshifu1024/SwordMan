@@ -167,11 +167,13 @@ fn leader_travel_death_victory_reload_and_same_instance_respawn() {
         );
         let reward = disk();
         assert_eq!(reward.leader_waits[&r], start);
-        assert_eq!(reward.progress.current_xp(), 180);
+        // 满级挑战全部领地，只有天外秘境的 199 级首领仍在奖励等级范围。
+        let rewarded = r == Region::Empyrean;
+        assert_eq!(reward.progress.current_xp(), if rewarded { 180 } else { 0 });
         assert_eq!(reward.bag.pity, 149);
         assert_eq!(reward.quests, before);
         advance(&mut app, 30, &[]);
-        assert_eq!(bag(&app).gold, 35, "{r:?}");
+        assert_eq!(bag(&app).gold, if rewarded { 35 } else { 0 }, "{r:?}");
         // A trade between automatic checkpoints must include the live clock.
         let mut session = app.world_mut().remove_resource::<Session>().unwrap();
         order(&mut app, &mut session, None, Order::Train(0));

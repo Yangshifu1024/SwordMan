@@ -272,6 +272,9 @@ fn run(mode: Mode, goal: Goal) {
                 }
                 let rank = m.kind.rank();
                 elite += u32::from(rank == EnemyRank::Elite);
+                if !crate::balance::field_rewards_allowed(level, m.level) {
+                    continue;
+                }
                 for stack in rolls.field_loot(rank, m.level) {
                     match stack.item {
                         Item::Jinchuang => potions += stack.count,

@@ -5,6 +5,16 @@ use crate::inventory::{EnemyRank, Item, Product};
 mod builds;
 
 pub const PITY_LIMIT: u16 = 150;
+pub(crate) const FIELD_REWARD_CUTOFF: u16 = 5;
+
+pub(crate) fn field_rewards_allowed(hero: u16, enemy: u16) -> bool {
+    hero.saturating_sub(enemy) < FIELD_REWARD_CUTOFF
+}
+
+/// 只对配置的基础气血应用一次，重生和脱战回满时不再叠加。
+pub(crate) const fn monster_life(base: i32) -> i32 {
+    base * 3
+}
 
 pub struct Encounter {
     pub hp_factor: i32,
@@ -14,12 +24,10 @@ pub struct Encounter {
     pub sand: (u32, u32, u32), // chance, minimum, maximum
     pub medicine: u32,
     pub junk: u32,
-    pub gear: u32,
 }
 
 impl EnemyRank {
-    /// Reward is attached to the defeated enemy. Manual and unattended
-    /// play use the same table, independent of the winner's level.
+    /// 通过个人等级差检查后，手动与挂机都按同一张表结算。
     pub const fn experience(self, level: u16) -> u64 {
         match self {
             Self::Elite if level >= 35 => 118,
@@ -44,12 +52,12 @@ impl EnemyRank {
 
     pub const fn encounter(self) -> Encounter {
         use EnemyRank::*;
-        let (hp_factor, respawn_seconds, xp, gold, sand, medicine, junk, gear) = match self {
-            Normal => (1, Some((10, 15)), 10, 2, (1, 1, 1), 25, 100, 1),
-            Enhanced => (2, Some((20, 30)), 18, 4, (3, 1, 1), 50, 150, 2),
-            Elite => (6, Some((60, 120)), 95, 12, (15, 1, 2), 150, 300, 10),
-            Leader => (13, Some((180, 300)), 180, 35, (50, 1, 3), 350, 500, 30),
-            Boss => (16, None, 450, 100, (100, 3, 5), 1000, 1000, 100),
+        let (hp_factor, respawn_seconds, xp, gold, sand, medicine, junk) = match self {
+            Normal => (1, Some((10, 15)), 10, 2, (1, 1, 1), 25, 100),
+            Enhanced => (2, Some((20, 30)), 18, 4, (3, 1, 1), 50, 150),
+            Elite => (6, Some((60, 120)), 95, 12, (15, 1, 2), 150, 300),
+            Leader => (13, Some((180, 300)), 180, 35, (50, 1, 3), 350, 500),
+            Boss => (16, None, 450, 100, (100, 3, 5), 1000, 1000),
         };
         Encounter {
             hp_factor,
@@ -59,7 +67,6 @@ impl EnemyRank {
             sand,
             medicine,
             junk,
-            gear,
         }
     }
 }
@@ -72,7 +79,7 @@ impl Encounter {
         (min + (roll % u32::from(max - min + 1)) as u16) * 60
     }
     pub fn life(&self, level: u16) -> i32 {
-        (25 + 4 * i32::from(level)) * self.hp_factor
+        monster_life((25 + 4 * i32::from(level)) * self.hp_factor)
     }
 }
 

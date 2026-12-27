@@ -1,7 +1,26 @@
 use super::*;
 
 #[test]
-fn online_hud_fits_at_both_chat_limits() {
+fn default_chat_and_navigation_flank_the_actions_at_full_hd_and_above() {
+    for (w, h) in [
+        (1920., 1080.),
+        (2560., 1440.),
+        (3440., 1440.),
+        (3840., 2160.),
+    ] {
+        let b = Bottom::new(vec2(w, h), Some(DEFAULT_CHAT));
+        assert_eq!(b.chat_bottom, BASE);
+        let half = f32::from(bar::bar_width()) * b.bar_scale * 0.5;
+        assert!(b.bar_center - half >= MARGIN + b.chat + GAP - 0.1);
+        assert!(b.bar_center + half <= b.width - MARGIN - dock_width(true) - GAP + 0.1);
+        // 托管右边只留一格交互按钮。
+        let end = b.tile(5).0 + TILE + GUTTER + TILE + PAD + MARGIN;
+        assert!((end - b.width).abs() < 0.1);
+    }
+}
+
+#[test]
+fn action_bar_never_covers_the_dock_or_chat() {
     for (w, h) in [
         (360., 640.),
         (640., 360.),
@@ -16,19 +35,27 @@ fn online_hud_fits_at_both_chat_limits() {
         (3440., 1440.),
         (3840., 2160.),
     ] {
-        for requested in [0., DEFAULT_CHAT, 900.] {
-            let b = Bottom::new(vec2(w, h), Some(requested));
-            let half = bar::bar_width() as f32 * b.bar_scale / 2.;
-            assert!(b.bar_scale >= 0.739 && b.bar_scale <= 1.);
-            assert!(b.bar_center - half >= MARGIN - 0.1);
-            assert!(b.chat_bottom >= 160. || b.bar_center - half >= MARGIN + b.chat + GAP - 0.1);
+        for requested in [None, Some(0.), Some(DEFAULT_CHAT), Some(900.)] {
+            let b = Bottom::new(vec2(w, h), requested);
             assert!((MIN_CHAT..=MAX_CHAT).contains(&b.chat));
-            for i in 0..6 {
-                let (x, y) = b.tile(i);
-                assert!(x > b.bar_center + half && x + 46. <= b.width && y + 62. <= b.height);
+            let width = f32::from(bar::bar_width()) * b.bar_scale;
+            let left = b.bar_center - width / 2.;
+            let right = b.bar_center + width / 2.;
+            assert!(left >= MARGIN - 0.1);
+            assert!(width >= f32::from(bar::bar_width()) * 0.74);
+            assert!(right < b.width - MARGIN - dock_width(requested.is_some()));
+            if requested.is_some() {
+                let action_top = BASE + f32::from(bar::ACTION_HEIGHT) * b.bar_scale;
+                assert!(
+                    b.chat_bottom >= action_top + PROMPT_SPACE - 0.1
+                        || left >= MARGIN + b.chat + GAP - 0.1
+                );
+                for i in 0..6 {
+                    let (x, y) = b.tile(i);
+                    assert!(x > right && x + TILE < b.width - MARGIN - TILE);
+                    assert!(y + TILE_HEIGHT + PAD <= b.height - BASE + 0.1);
+                }
             }
-            assert!((b.tile(5).0 + 46. + MARGIN - b.width).abs() < 0.1);
-            assert!((b.tile(5).1 + 62. + 8. - b.height).abs() < 0.1);
         }
     }
 }

@@ -151,7 +151,7 @@ fn every_contract_is_replayable_after_early_hunting_in_either_branch_order() {
             assert_eq!(book.stage(task, p.level), Stage::Deliver);
             assert_eq!(book.ready_at(Beiming, d.npc), Some(task));
             let mut full = Bag {
-                slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+                slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
                 ..Bag::default()
             };
             let before = (book.clone(), p.clone(), full.clone());

@@ -57,7 +57,7 @@ impl Store for FileStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("角色存档读取失败（{e}）")),
         };
-        let file: Envelope<serde_json::Value> =
+        let mut file: Envelope<serde_json::Value> =
             serde_json::from_slice(&bytes).map_err(|_| "角色存档格式损坏")?;
         if file.version > VERSION
             && !(file.version == 5 && file.data["school"] == "Embroiderer")
@@ -78,12 +78,14 @@ impl Store for FileStore {
             return Err("存档版本与职业不符".into());
         }
         let missing_inn = file.data.get("inn").is_none();
-        let data: Profile = serde_json::from_value(file.data)
+        crate::inventory::migrate_bag(&mut file.data);
+        let mut data: Profile = serde_json::from_value(file.data)
             .map_err(|_| "无法读取角色资料，请检查存档或更新游戏")?;
         if data.id != id || data.school != data.progress.school || !data.school.accepts(data.weapon)
         {
             return Err("角色身份与存档不符".into());
         }
+        data.quests.migrate_cargo(&mut data.bag);
         Ok(Some(Record {
             missing_inn,
             revision: file.revision,

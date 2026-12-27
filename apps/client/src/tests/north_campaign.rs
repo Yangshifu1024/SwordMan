@@ -82,7 +82,7 @@ fn supplies(app: &mut App, s: &mut Session) {
     }
     let item = Item::RevivePill;
     // A continuous character can fill more than forty stacks with unused
-    // medicine. Use the same item filter as the inventory screen before
+    // medicine. Use the same category filter as the inventory screen before
     // going out again. Keep every stack and all quest rewards already held.
     if visit(app).scene == Scene::Tianque && bag(app).count(item) >= 500 {
         let id = local_entity(app);
@@ -90,8 +90,8 @@ fn supplies(app: &mut App, s: &mut Session) {
             .get_mut::<crate::inventory::Bag>(id)
             .unwrap()
             .filter
-            .blocked_items
-            .insert(item);
+            .blocked_categories
+            .insert(crate::inventory::Category::Consumable);
     }
     let product = Product::ALL
         .into_iter()
@@ -294,7 +294,7 @@ fn chapter(mut app: App, mixed: bool, city: City) -> (Profile, u32) {
                         .relocate(Hero::in_city(city.scene(), vec2(-14., -4.)));
                     act(Travel::Interact)
                 } else {
-                    if bag(&app).junk_value(&Item::JUNK) > 0 {
+                    if bag(&app).sale_value(&Item::JUNK) > 0 {
                         order(
                             &mut app,
                             &mut s,
@@ -414,7 +414,9 @@ fn chapter(mut app: App, mixed: bool, city: City) -> (Profile, u32) {
                         EnemyRank::Elite | EnemyRank::Leader => 2,
                         EnemyRank::Boss => 3,
                     }] += 1;
-                    combat_xp += rank.experience(m.level);
+                    if crate::balance::field_rewards_allowed(lv, m.level) {
+                        combat_xp += rank.experience(m.level);
+                    }
                     last_kill = tick;
                 }
             }

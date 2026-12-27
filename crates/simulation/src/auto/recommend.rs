@@ -5,9 +5,7 @@ use bevy::prelude::*;
 
 pub(super) const RELOCATE: &str = "本处无适级目标";
 
-pub(super) fn eligible(hero: u16, enemy: u16) -> bool {
-    enemy.saturating_add(10) >= hero
-}
+pub(super) use crate::balance::field_rewards_allowed as eligible;
 
 // A dead or chasing enemy can still return. Use its spawn point, not its
 // current position, and the same radius as the running hunt.

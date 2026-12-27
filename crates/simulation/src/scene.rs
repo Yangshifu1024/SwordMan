@@ -334,7 +334,8 @@ impl Arenas {
         }
         self.rooms
             .get(&Scene::Field(r))
-            .and_then(|a| a.mobs.iter().find(|m| m.kind.is_leader() && m.hp == 0))
+            .and_then(|a| a.mobs.iter().rfind(|m| m.kind.is_leader()))
+            .filter(|m| m.hp == 0)
             .and_then(|m| m.home)
             .map_or(0, |home| home.wait)
     }

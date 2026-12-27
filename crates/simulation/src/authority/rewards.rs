@@ -1,6 +1,10 @@
 use super::*;
 use crate::enemy::MobId;
 use std::collections::HashMap;
+
+const CONTRIBUTION_RANGE_SQ: f32 = 20. * 20.;
+const PARTY_REWARD_RANGE_SQ: f32 = 60. * 60.;
+
 #[derive(Resource, Default)]
 pub(super) struct Credit {
     pub teams: BTreeMap<u64, u64>,
@@ -40,9 +44,12 @@ pub(super) fn distribute(
             continue;
         };
         let mut totals = BTreeMap::<u64, i64>::new();
-        let mut eligible = vec![];
+        let mut contributors = vec![];
         for (c, v, h) in &actors {
-            if v.scene != scene || h.combat.life <= 0 || h.feet(1.).distance_squared(d.pos) > 400. {
+            if v.scene != scene
+                || h.combat.life <= 0
+                || h.feet(1.).distance_squared(d.pos) > CONTRIBUTION_RANGE_SQ
+            {
                 continue;
             }
             let Some(&(damage, at)) = hits.get(&c.id.0) else {
@@ -53,15 +60,21 @@ pub(super) fn distribute(
             }
             let team = book.teams.get(&c.id.0).copied().unwrap_or(c.id.0);
             *totals.entry(team).or_default() += damage;
-            eligible.push((c.id, team));
+            contributors.push((c.id, team));
         }
         if let Some((&winner, _)) = totals
             .iter()
             .max_by_key(|(id, sum)| (**sum, std::cmp::Reverse(**id)))
         {
-            for (c, _, mut h) in &mut actors {
-                if eligible.contains(&(c.id, winner)) {
+            for (c, v, mut h) in &mut actors {
+                if contributors.contains(&(c.id, winner)) {
                     h.combat.kills.push(mob);
+                } else if v.scene == scene
+                    && h.combat.life > 0
+                    && book.teams.get(&c.id.0) == Some(&winner)
+                    && h.feet(1.).distance_squared(d.pos) <= PARTY_REWARD_RANGE_SQ
+                {
+                    h.combat.party_loot.push(mob);
                 }
             }
         }

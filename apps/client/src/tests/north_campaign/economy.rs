@@ -162,6 +162,7 @@ fn sample(r: Region, hunt_elite: bool) {
             crossings += u32::from(!returning && patrol.back);
             actions
         };
+        let level = progress(&app).level;
         step(&mut app, tick, actions, false);
         assert_eq!(visit(&app).scene, Scene::Field(r));
         assert!(hero(&app).combat.life > 0, "{r:?} death at {tick}");
@@ -182,7 +183,9 @@ fn sample(r: Region, hunt_elite: bool) {
                     }
                     _ => panic!("unexpected rank {rank:?}"),
                 }
-                generated.record(&mut rolls, rank, m.level);
+                if crate::balance::field_rewards_allowed(level, m.level) {
+                    generated.record(&mut rolls, rank, m.level);
+                }
             }
         }
         assert_eq!((b.rng, b.pity), (rolls.rng, rolls.pity));

@@ -243,7 +243,9 @@ fn raid_payout(mut d: District) {
     assert!((1..=100).all(|id| d.scene(id) == scene));
     let r = d.lines.get_mut(&1).unwrap();
     let w = r.app.world_mut();
-    let key = w.resource::<Arenas>().get(scene).mobs[0].id();
+    let boss = &w.resource::<Arenas>().get(scene).mobs[0];
+    assert_eq!((boss.hp, boss.max), (540_000, 540_000));
+    let key = boss.id();
     for id in 1..=99 {
         let mut h = w.get_mut::<Hero>(r.players[&id].entity).unwrap();
         h.combat.damage_log.push((key, id as i32));

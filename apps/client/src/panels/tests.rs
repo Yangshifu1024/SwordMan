@@ -21,7 +21,9 @@ struct Ui {
 impl Ui {
     fn new() -> Self {
         let mut app = App::new();
-        let items = Item::MEDICINES.into_iter().chain([Item::Gold, Item::Quest]);
+        let items = Item::MEDICINES
+            .into_iter()
+            .chain([Item::Gold, Item::Quest, Item::Sand]);
         app.init_resource::<Menu>()
             .init_resource::<Settings>()
             .init_resource::<crate::scene::Arenas>()
@@ -36,7 +38,12 @@ impl Ui {
                 size: vec2(1600., 960.),
             })
             .insert_resource(Emblems(default()))
-            .insert_resource(Icons(items.map(|i| (Some(i), default())).collect()))
+            .insert_resource(Icons(
+                items
+                    .map(|i| (Some(i), default()))
+                    .chain([(None, default())])
+                    .collect(),
+            ))
             .add_systems(Startup, |mut cmd: Commands| setup(&mut cmd, default()));
         install(&mut app);
         app.world_mut().spawn(Window::default());
@@ -232,6 +239,41 @@ fn quest_inspection_and_tracking_are_distinct_and_close_resets_inspection() {
 }
 
 #[test]
+fn trader_supply_rows_are_clickable_through_sand_but_the_subtotal_is_not() {
+    use crate::inventory::Stack;
+    let mut ui = Ui::new();
+    ui.app
+        .world_mut()
+        .get_mut::<Hero>(ui.actor)
+        .unwrap()
+        .relocate(Hero::in_town(Npc::Trader.position() + Vec2::Y * 1.3));
+    ui.bag()
+        .grant(
+            0,
+            &[Stack::new(Item::Jinchuang, 2), Stack::new(Item::Sand, 4)],
+        )
+        .unwrap();
+    ui.key(KeyE);
+    ui.click(Action::Option(3));
+    let sand = Item::MEDICINES.len();
+    assert!(ui.hover(Action::Supply(sand + 1, None)).is_none());
+    assert!(ui.hover(Action::Supply(0, Some(ArrowRight))).is_none());
+    assert!(ui.hover(Action::Supply(sand, Some(ArrowLeft))).is_none());
+    ui.click(Action::Supply(sand, Some(End)));
+    assert!(ui.hover(Action::Supply(sand, Some(ArrowRight))).is_none());
+    ui.click(Action::Supply(sand, Some(ArrowLeft)));
+    ui.click(Action::Supply(1, Some(ArrowRight)));
+    ui.click(Action::Supply(1, Some(Home)));
+    ui.click(Action::Supply(1, None));
+    ui.key(Digit1);
+    assert_eq!(ui.bag().gold, 0);
+    ui.click(Action::Key(Enter));
+    assert_eq!(ui.bag().gold, 34);
+    assert_eq!(ui.bag().count(Item::Sand), 1);
+    assert_eq!(ui.bag().count(Item::Jinchuang), 1);
+}
+
+#[test]
 fn trade_failure_survives_idle_frames_until_the_player_revises_the_order() {
     let mut ui = Ui::new();
     let price = Product::SmallPill.price();
@@ -372,7 +414,7 @@ fn milestone_and_rare_share_a_notice_and_the_map_keeps_it_available() {
     let w = ui.app.world_mut();
     let mut journal = w.get_mut::<crate::loot::Journal>(ui.actor).unwrap();
     journal.milestone = Some(message.clone());
-    journal.rare = Some(Item::RareGear);
+    journal.rare = Some(Item::Sand);
     w.get_mut::<Visit>(ui.actor).unwrap().map = true;
     w.resource_mut::<Time>()
         .advance_by(std::time::Duration::from_secs(6));
@@ -388,7 +430,7 @@ fn milestone_and_rare_share_a_notice_and_the_map_keeps_it_available() {
         .query_filtered::<&Text, With<NoticeBody>>()
         .single(w)
         .unwrap();
-    assert!(text.0.contains(&message) && text.0.contains(Item::RareGear.name()));
+    assert!(text.0.contains(&message) && text.0.contains(Item::Sand.name()));
     let heading = w
         .query_filtered::<&Text, With<NoticeHeading>>()
         .single(w)
@@ -405,8 +447,10 @@ fn a_full_bag_is_reported_in_the_journal_without_claiming_the_reward() {
     for _ in 0..Quest::Wolves.details().target {
         tasks.kill(crate::scene::Region::Chama, crate::wild::Kind::Wolf);
     }
-    ui.bag().slots =
-        vec![crate::inventory::Stack::new(Item::RareGear, 1); crate::inventory::CAPACITY];
+    ui.bag().slots = vec![
+        crate::inventory::Stack::new(Item::Buckle, Item::Buckle.limit());
+        crate::inventory::CAPACITY
+    ];
     ui.key(KeyT);
     let w = ui.app.world_mut();
     assert!(w.query::<&Text>().iter(w).any(|s| s.0.contains("行囊已满")));

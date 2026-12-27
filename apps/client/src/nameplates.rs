@@ -5,6 +5,7 @@ use crate::{
     demon::Guard,
     enemy::Demon,
     panels::Panels,
+    progression::Progress,
     residents::Resident,
     scene::Arenas,
     settings::Menu,
@@ -45,13 +46,14 @@ enum Rank {
 }
 
 impl Rank {
-    fn colors(self) -> (Color, Color) {
+    fn colors(self, hero: u16, level: u16) -> (Color, Color) {
         let ivory = Color::srgb_u8(255, 244, 219);
         let gold = Color::srgb_u8(255, 214, 136);
+        let threat = crate::hud::enemy_level_color(hero, level);
         match self {
-            Self::Boss => (gold, Color::srgb_u8(255, 144, 109)),
-            Self::Elite => (Color::srgb_u8(255, 191, 210), gold),
-            Self::Enemy => (ivory, Color::srgb_u8(255, 159, 133)),
+            Self::Boss => (gold, threat),
+            Self::Elite => (Color::srgb_u8(255, 191, 210), threat),
+            Self::Enemy => (ivory, threat),
             Self::Service => (Color::srgb_u8(120, 249, 216), gold),
             Self::Citizen => (Color::srgb_u8(190, 230, 225), Color::srgb_u8(169, 197, 208)),
         }
@@ -96,7 +98,7 @@ impl Label {
 #[derive(Component)]
 struct Plate {
     slot: usize,
-    shown: Option<(Label, f32)>,
+    shown: Option<(Label, f32, Color)>,
 }
 
 pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
@@ -201,7 +203,7 @@ struct WorldActors<'w, 's> {
 }
 
 fn project(
-    visit: Single<&Visit, With<LocalPlayer>>,
+    player: Single<(&Visit, &Progress), With<LocalPlayer>>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     actors: WorldActors,
     mut slots: Local<Vec<Option<(Label, Vec2)>>>,
@@ -214,6 +216,7 @@ fn project(
     )>,
     mut texts: Query<(&mut Text, &mut TextColor, &mut TextFont)>,
 ) {
+    let (visit, progress) = *player;
     let (cam, transform) = *camera;
     let viewport = cam.logical_viewport_rect().unwrap_or_default();
     let screen = viewport.size();
@@ -297,9 +300,10 @@ fn project(
             }
             continue;
         };
-        if plate.shown != Some((label, unit)) {
-            let previous = plate.shown.replace((label, unit));
-            let last = previous.map(|(label, _)| label);
+        let (name_color, level_color) = label.rank.colors(progress.level, label.level);
+        let shown = (label, unit, level_color);
+        if plate.shown != Some(shown) {
+            let last = plate.shown.replace(shown).map(|old| old.0);
             let size = label.size(unit);
             if (node.width, node.height, node.column_gap) != (px(size.x), px(size.y), px(5. * unit))
             {
@@ -307,7 +311,6 @@ fn project(
                 node.height = px(size.y);
                 node.column_gap = px(5. * unit);
             }
-            let (name_color, level_color) = label.rank.colors();
             for (i, color, size) in [(0, name_color, 13.), (1, level_color, 11.)] {
                 let (mut text, mut tint, mut font) = texts.get_mut(children[i]).unwrap();
                 if i == 0 && last.is_none_or(|old| old.name != label.name) {

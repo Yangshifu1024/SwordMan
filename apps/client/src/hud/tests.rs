@@ -86,73 +86,15 @@ fn action_art_is_cached_once_per_form_and_quick_item() {
 }
 
 #[test]
-fn portraits_decode_all_schools_and_switch_with_character_school() {
+fn character_shortcut_follows_the_local_players_school() {
     use crate::character::{CharacterId, School, WeaponId};
 
     let mut images = Assets::default();
-    let dawn = images.add(load_png(
-        include_bytes!("../../../../docs/ui/qingmo-dawn.png"),
-        "embedded Qingmo dawn PNG",
-    ));
-    let portraits = load_portraits(&mut images, dawn.clone());
-    // A separately allocated copy of a shortcut icon also has a unique handle.
-    // Verify the art behind the handles before exercising live school changes.
-    for (school, png) in [
-        (
-            School::Archer,
-            &include_bytes!("../../../../assets/portraits/archer.png")[..],
-        ),
-        (
-            School::Umbrella,
-            &include_bytes!("../../../../assets/portraits/umbrella.png")[..],
-        ),
-        (
-            School::Embroiderer,
-            &include_bytes!("../../../../assets/portraits/embroiderer.png")[..],
-        ),
-    ] {
-        let image = images.get(portraits.avatar(school).0).unwrap();
-        let expected = load_portrait_png(png, "school portrait");
-        assert_eq!(image.size(), UVec2::splat(320), "{school:?} portrait size");
-        assert!(image.data == expected.data, "{school:?} portrait art");
-    }
-    let expected = [
-        (
-            School::Swordsman,
-            dawn,
-            Some(SWORDSMAN_PORTRAIT),
-            portraits.character_icons[0].clone(),
-        ),
-        (
-            School::Archer,
-            portraits.archer.clone(),
-            None,
-            portraits.character_icons[1].clone(),
-        ),
-        (
-            School::Umbrella,
-            portraits.umbrella.clone(),
-            None,
-            portraits.character_icons[2].clone(),
-        ),
-        (
-            School::Embroiderer,
-            portraits.embroiderer.clone(),
-            None,
-            portraits.character_icons[3].clone(),
-        ),
-        (
-            School::Swordsman,
-            portraits.swordsman.clone(),
-            Some(SWORDSMAN_PORTRAIT),
-            portraits.character_icons[0].clone(),
-        ),
-    ];
-
+    let icons = load_character_icons(&mut images);
     let mut app = App::new();
-    app.insert_resource(portraits)
+    app.insert_resource(icons)
         .insert_resource(LocalPlayer)
-        .add_systems(Update, sync_portraits);
+        .add_systems(Update, sync_character_icon);
     let actor = app.world().resource_entity::<LocalPlayer>().unwrap();
     app.world_mut().spawn(Character::new(
         School::Umbrella,
@@ -166,18 +108,24 @@ fn portraits_decode_all_schools_and_switch_with_character_school() {
         "测试",
         WeaponId(1),
     ));
-    let avatar = app.world_mut().spawn((Portrait, ImageNode::default())).id();
     let shortcut_icon = app
         .world_mut()
         .spawn((shortcuts::CharacterIcon, ImageNode::default()))
         .id();
 
-    for (school, image, rect, icon) in expected {
+    for school in [
+        School::Swordsman,
+        School::Archer,
+        School::Umbrella,
+        School::Embroiderer,
+        School::Swordsman,
+    ] {
         app.world_mut().get_mut::<Character>(actor).unwrap().school = school;
         app.update();
-        let av = app.world().get::<ImageNode>(avatar).unwrap();
-        assert_eq!((&av.image, av.rect), (&image, rect), "{school:?} avatar");
-        let ic = app.world().get::<ImageNode>(shortcut_icon).unwrap();
-        assert_eq!(ic.image, icon, "{school:?} character shortcut icon");
+        let icon = app.world().get::<ImageNode>(shortcut_icon).unwrap();
+        assert!(
+            images.get(&icon.image).unwrap().data == icons::character_icon(school).data,
+            "{school:?}"
+        );
     }
 }

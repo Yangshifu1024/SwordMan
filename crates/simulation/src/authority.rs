@@ -62,6 +62,27 @@ struct Record {
     #[serde(default)]
     drops: Vec<crate::loot::Drop>,
 }
+impl Record {
+    fn decode(data: &str) -> serde_json::Result<Self> {
+        let mut record: serde_json::Value = serde_json::from_str(data)?;
+        if let Some(profile) = record.get_mut("profile") {
+            crate::inventory::migrate_bag(profile);
+        }
+        if let Some(drops) = record.get_mut("drops").and_then(|v| v.as_array_mut()) {
+            drops.retain(|drop| drop["stack"]["item"] != "RareGear");
+        }
+        let mut record: Self = serde_json::from_value(record)?;
+        let profile = &mut record.profile;
+        profile.quests.migrate_cargo(&mut profile.bag);
+        if !profile.quests.needs_cargo() {
+            record
+                .drops
+                .retain(|d| d.stack.item != crate::inventory::Item::Quest);
+        }
+        Ok(record)
+    }
+}
+
 mod challenges;
 mod district;
 mod rewards;
@@ -427,7 +448,7 @@ impl Realm {
                 drops: vec![],
             }
         } else {
-            serde_json::from_str::<Record>(&saved.profile)?
+            Record::decode(&saved.profile)?
         };
         let p = record.profile;
         p.progress.validate().map_err(io::Error::other)?;

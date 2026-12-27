@@ -51,10 +51,11 @@ impl Hall {
         }
     }
     pub(super) fn header(&self, line: impl std::fmt::Display) -> String {
-        let count = self.inbox.unread.iter().sum::<usize>();
+        // 只读的「信息」频道保留自己的未读标记，不占用聊天标题的未读数。
+        let count = self.inbox.unread[..5].iter().sum::<usize>();
         let hint = if self.history > 0 {
             "回到最新".to_owned()
-        } else if self.folded {
+        } else if self.folded || (!self.open && count > 0) {
             if count > 0 {
                 format!("未读 {count}")
             } else {

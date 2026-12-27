@@ -269,6 +269,146 @@ fn party_members_get_personal_loot_for_one_shared_kill() {
 }
 
 #[test]
+fn idle_party_leader_gets_full_xp_and_personal_loot_but_no_quest_kill() {
+    use crate::{
+        inventory::Item,
+        quests::{Quest, Stage},
+    };
+
+    let mut r = party();
+    for id in [1, 2] {
+        r.players.get_mut(&id).unwrap().social.party = vec![(1, "甲".into()), (2, "乙".into())];
+        field(&mut r, id);
+    }
+    let leader = r.players[&1].entity;
+    let fighter = r.players[&2].entity;
+    let w = r.app.world_mut();
+    w.get_mut::<Bag>(leader).unwrap().pity = crate::balance::PITY_LIMIT;
+    {
+        let mut wolf = Demon::new(0., 102.2, 1, 240);
+        wolf.kind = Kind::Wolf;
+        let mut arenas = w.resource_mut::<Arenas>();
+        let arena = arenas.get_mut(FIELD);
+        arena.wild = None;
+        arena.mobs = vec![wolf];
+    }
+    r.command(keys(2, 1, 1)).unwrap();
+    for _ in 0..12 {
+        r.step(vec![]).unwrap();
+    }
+    let w = r.app.world();
+    for (entity, kills) in [(leader, 0), (fighter, 1)] {
+        assert_eq!(w.get::<Progress>(entity).unwrap().xp, 10);
+        assert_eq!(w.get::<Bag>(entity).unwrap().gold, 2);
+        assert_eq!(
+            w.get::<Quests>(entity).unwrap().stage(Quest::Wolves, 1),
+            Stage::Active(kills)
+        );
+    }
+    let bag = w.get::<Bag>(leader).unwrap();
+    assert_eq!((bag.count(Item::Sand), bag.pity), (1, 0));
+}
+
+#[test]
+fn party_sharing_is_measured_from_the_mob_and_does_not_extend_damage_credit() {
+    use crate::inventory::{Item, Stack};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut host = TestAuthority::new();
+    for id in 1..=5 {
+        host.join(id, 1, &format!("行者{id}"));
+        field(&mut host.0, id);
+    }
+    let r = &mut host.0;
+    let actor = |id| r.players[&id].entity;
+    let w = r.app.world_mut();
+    w.resource_mut::<rewards::Credit>().teams = (1..=4).map(|id| (id, 1)).collect();
+    w.get_mut::<Hero>(actor(3)).unwrap().combat.life = 0;
+    w.get_mut::<Visit>(actor(4)).unwrap().scene = Scene::Town;
+
+    // 甲在怪物西侧 2 米，乙在东侧。第三次乙的远距离伤害不能帮队伍反超独行者。
+    for (distance, rival_damage, expected_xp) in [
+        (60., 9, [10, 10, 0, 0, 0]),
+        (60.1, 9, [20, 10, 0, 0, 0]),
+        (59., 11, [20, 10, 0, 0, 10]),
+    ] {
+        let mut mob = Demon::new(0., 101., 100, 240);
+        mob.kind = Kind::Wolf;
+        mob.hp = 0;
+        let key = mob.id();
+        w.resource_mut::<Arenas>().get_mut(FIELD).mobs = vec![mob];
+        let mut fighter = Hero::field(Region::Chama, vec2(-2., 5.));
+        fighter.combat.damage_log.push((key, 10));
+        fighter.combat.kills.push(key);
+        w.entity_mut(actor(1)).insert(fighter);
+        let mut teammate = Hero::field(Region::Chama, vec2(distance, 5.));
+        if rival_damage > 10 {
+            teammate.combat.damage_log.push((key, 20));
+        }
+        w.entity_mut(actor(2)).insert(teammate);
+        w.get_mut::<Hero>(actor(5)).unwrap().combat.damage_log = vec![(key, rival_damage)];
+        w.run_system_once(rewards::distribute).unwrap();
+        w.run_system_once(crate::loot::settle).unwrap();
+
+        let xp = [1, 2, 3, 4, 5].map(|id| w.get::<Progress>(actor(id)).unwrap().xp);
+        assert_eq!(xp, expected_xp, "distance={distance}");
+    }
+    let drops = &w.get::<Journal>(actor(2)).unwrap().drops;
+    assert_eq!(drops[0].stack, Stack::new(Item::Gold, 2));
+    assert_eq!(w.get::<Bag>(actor(2)).unwrap().gold, 0);
+}
+
+#[test]
+fn supply_sale_uses_requested_counts_once_and_persists_the_remainder() {
+    use crate::{
+        inventory::{Item, Stack},
+        quests::Npc,
+        services::Order,
+    };
+    let mut r = party();
+    let id = r.players[&1].entity;
+    r.app
+        .world_mut()
+        .get_mut::<Bag>(id)
+        .unwrap()
+        .grant(
+            0,
+            &[Stack::new(Item::Sand, 1001), Stack::new(Item::Jinchuang, 8)],
+        )
+        .unwrap();
+    r.app
+        .world_mut()
+        .get_mut::<Hero>(id)
+        .unwrap()
+        .relocate(Hero::in_town(Npc::Trader.position()));
+    let sale = |sequence, count| Event {
+        actor: 1,
+        epoch: 1,
+        change: Change::Operation {
+            sequence,
+            data: serde_json::to_string(&Operation::Order(Order::SellSupplies(vec![
+                Stack::new(Item::Jinchuang, 3),
+                Stack::new(Item::Sand, count),
+            ])))
+            .unwrap(),
+        },
+    };
+    r.command(sale(1, 1002)).unwrap();
+    assert_eq!(
+        r.app.world().get::<Bag>(id).unwrap().count(Item::Jinchuang),
+        8
+    );
+    r.command(sale(2, 4)).unwrap();
+    r.command(sale(2, 4)).unwrap();
+    let saved = next(&mut r).remove(0).saved;
+    assert_eq!(saved.gold, 52);
+    r.join(1, 2, "行者1".into(), saved).unwrap();
+    let restored = r.app.world().get::<Bag>(r.players[&1].entity).unwrap();
+    assert_eq!(restored.count(Item::Sand), 997);
+    assert_eq!(restored.count(Item::Jinchuang), 5);
+}
+
+#[test]
 fn smith_checks_proximity_spends_once_and_restores_equipped_weapon() {
     use crate::{
         inventory::{Item, Stack},
@@ -609,7 +749,7 @@ fn compare_gates(school: crate::character::School) {
 #[test]
 fn continuous_campaign_matches_local_rewards_after_each_claim() {
     use crate::{
-        inventory::{Item, Stack},
+        inventory::Item,
         quests::{Npc, Quest, Quest::*},
         scene::City,
         services::Order,
@@ -680,8 +820,7 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
                     None
                 }
                 Cargo => {
-                    let mut st = Stack::new(Item::Quest, d.target.into());
-                    q.collect(Item::Quest, b.pickup(&mut st, false));
+                    q.collect(Item::Quest, d.target.into());
                     None
                 }
                 Pine => Some((Region::Pine, Kind::Beast)),
@@ -1421,6 +1560,68 @@ fn parallel_snapshot_preserves_actor_order_and_serial_bytes() {
 }
 
 #[test]
+fn retired_gear_is_removed_from_online_bags_and_pending_drops_only() {
+    use crate::inventory::{Item, Stack};
+    use serde_json::json;
+    let mut r = party();
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&next_all(&mut r)[0].saved.profile).unwrap();
+    raw["line"] = json!(4);
+    raw["profile"]["bag"] = json!({
+        "slots":[{"item":"RareGear","count":1},{"item":"Sand","count":3}],
+        "locked":["RareGear","Sand"],"filter":{"blocked_items":["RareGear","Sand"]}
+    });
+    let mut journal = crate::loot::Journal::default();
+    journal.scatter(Scene::Town, Vec3::ZERO, vec![Stack::new(Item::Sand, 5); 2]);
+    raw["drops"] = json!(journal.drops);
+    raw["drops"][0]["stack"]["item"] = json!("RareGear");
+    let record = Record::decode(&raw.to_string()).unwrap();
+    assert_eq!(record.line, 4);
+    assert_eq!(record.profile.bag.slots, [Stack::new(Item::Sand, 3)]);
+    assert!(record.profile.bag.locked.contains(&Item::Sand));
+    assert!(record.profile.bag.filter.allows(Item::Sand));
+    assert_eq!(record.drops.len(), 1);
+    assert_eq!(record.drops[0].stack, Stack::new(Item::Sand, 5));
+    let saved = serde_json::to_string(&record).unwrap();
+    assert!(!saved.contains("RareGear") && !saved.contains("blocked_items"));
+    raw["profile"]["bag"]["slots"][0]["item"] = json!("UnknownItem");
+    assert!(Record::decode(&raw.to_string()).is_err());
+}
+
+#[test]
+fn online_load_reconciles_legacy_cargo_and_removes_unneeded_drops() {
+    use crate::inventory::{Item, Stack};
+    let mut r = party();
+    let mut saved = Record::decode(&next_all(&mut r)[0].saved.profile).unwrap();
+    let loot = vec![Stack::new(Item::Quest, 1), Stack::new(Item::Sand, 3)];
+    let mut log = Journal::default();
+    log.scatter(Scene::Town, Vec3::ZERO, loot.clone());
+    saved.drops = log.drops;
+    saved.profile.bag.slots = loot.clone();
+    saved.profile.progress.level = 5;
+    saved.profile.quests.refresh(5);
+    saved.profile.quests.collect(Item::Quest, 1);
+    let partial = Record::decode(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert_eq!(partial.profile.bag.slots, [loot[1]]);
+    assert_eq!(partial.profile.quests.cargo_remaining(), 2);
+    assert_eq!(partial.drops.len(), 2);
+    saved.profile.bag.slots[0].count = 8;
+    let ready = Record::decode(&serde_json::to_string(&saved).unwrap()).unwrap();
+    assert_eq!(
+        ready.profile.quests.ready(crate::quests::Npc::Boatman),
+        Some(crate::quests::Quest::Cargo)
+    );
+    assert_eq!(ready.drops.len(), 1);
+    let mut raw = serde_json::to_value(&saved).unwrap();
+    raw["profile"]["quests"] = serde_json::json!({"claimed":["Cargo"]});
+    let cleared = Record::decode(&raw.to_string()).unwrap();
+    assert_eq!(cleared.profile.bag.slots, [loot[1]]);
+    assert_eq!(cleared.profile.quests.cargo_remaining(), 0);
+    assert_eq!(cleared.drops.len(), 1);
+    assert_eq!(cleared.drops[0].stack, loot[1]);
+}
+
+#[test]
 fn record_ref_and_profile_ref_match_owned_json_byte_for_byte() {
     use crate::inventory::{Item, Product, Stack};
     let mut realm = party();
@@ -1722,5 +1923,3 @@ fn build_record_json_matches_record_ref_with_adversarial_name_and_rng() {
         assert_eq!(built, expected);
     }
 }
-
-

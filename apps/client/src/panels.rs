@@ -215,6 +215,18 @@ pub fn input(
                 pointer_keys.press(ShiftLeft);
                 pointer_keys.press(settings.extra[0]);
             }
+            Action::Supply(i, key) => {
+                if let Some(dialogue) = &mut panels.dialogue {
+                    dialogue.select(i);
+                }
+                if let Some(k) = key {
+                    pointer_keys.press(k);
+                } else {
+                    panels.status.clear();
+                    panels.failed = false;
+                    return;
+                }
+            }
             Action::Option(i) | Action::Adjust(i) => {
                 if let Some(dialogue) = &mut panels.dialogue {
                     dialogue.select(i);

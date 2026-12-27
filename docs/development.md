@@ -71,6 +71,7 @@ cargo test --workspace --locked --no-fail-fast
 | `--settings-preview --battle` | 暂停、改键和各档画质，截图和隔离配置写入 `target/settings-preview/` |
 | `--character-preview` | 旋转角色模型，四组装备的八向截图写入 `target/character/` |
 | `--service-preview` | 强化、修炼、购买与读档 |
+| `--sale-preview` | 1920×1080 行商按量出售药品与淬锋砂，核对跨堆扣除、余额和读档 |
 | `--field-preview` | 青墨镇周边四地遭遇与高等级战斗 |
 | `--journey-preview` | 行囊、服药、武功和归燕诀 |
 | `--sky-preview` | 天阙城、五处野外和章末首领 |

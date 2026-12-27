@@ -121,7 +121,7 @@ fn six_independent_hand_ins_keep_one_first_kill_and_restore_the_water_only_at_th
             assert_eq!(q.ready_at(Qingmo, npc), None);
             assert!(q.status(quest, p.level).contains(npc.at(Chixia).0));
             let mut full = Bag {
-                slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+                slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
                 ..Bag::default()
             };
             let before = (q.clone(), p.clone(), bag.clone(), full.clone());

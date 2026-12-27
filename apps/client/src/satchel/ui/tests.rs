@@ -48,16 +48,19 @@ fn space_counts_stacks_not_quantities_and_clears_after_freeing_space() {
         ],
     )
     .unwrap();
-    bag.slots
-        .resize(CAPACITY - 11, Stack::new(Item::RareGear, 1));
+    bag.slots.resize(
+        CAPACITY - 11,
+        Stack::new(Item::Buckle, Item::Buckle.limit()),
+    );
     assert_eq!(bag.space_warning(), None);
     assert_eq!(
         occupancy(&bag),
-        "占格最多    青玉护腕 86 格   ·   桂花米糕 1 格   ·   淬锋砂 1 格"
+        "占格最多    旧铜扣 86 格   ·   桂花米糕 1 格   ·   淬锋砂 1 格"
     );
     bag.slots.push(Stack::new(Item::Cake, 1));
     assert_eq!(bag.space_warning(), Some("将满"));
-    bag.slots.resize(CAPACITY, Stack::new(Item::RareGear, 1));
+    bag.slots
+        .resize(CAPACITY, Stack::new(Item::Buckle, Item::Buckle.limit()));
     assert_eq!(bag.space_warning(), Some("已满"));
     bag.slots.truncate(3);
     assert_eq!(bag.space_warning(), None);
@@ -67,7 +70,6 @@ fn space_counts_stacks_not_quantities_and_clears_after_freeing_space() {
 fn detail_explains_overheal_lock_and_combined_filters_without_consuming() {
     let p = Progress::default();
     let stats = p.stats();
-    let q = Quests::default();
     let mut bag = Bag::default();
     bag.grant(
         0,
@@ -75,15 +77,15 @@ fn detail_explains_overheal_lock_and_combined_filters_without_consuming() {
     )
     .unwrap();
     bag.locked.insert(Item::Fang);
-    assert!(description(Item::Fang, &bag, &p, &q, 80, &stats).contains("已锁定"));
-    let heal = description(Item::Jinchuang, &bag, &p, &q, stats.max_life - 7, &stats);
+    assert!(description(Item::Fang, &bag, &p, 80, &stats).contains("已锁定"));
+    let heal = description(Item::Jinchuang, &bag, &p, stats.max_life - 7, &stats);
     assert!(heal.contains("当前可回 7"));
     assert!(heal.contains("溢出 43"));
-    let i = ITEMS.iter().position(|&item| item == Item::Sand).unwrap() + 7;
-    bag.filter.blocked_items.insert(Item::Sand);
-    bag.filter.blocked_categories.insert(Category::Material);
-    bag.filter.blocked_qualities.insert(Quality::Rare);
-    assert!(filter_hint(&bag, i).contains("类别、品质、物品"));
+    assert!(filter_hint(&bag).contains("4 / 4"));
+    bag.filter.blocked_categories.insert(Category::Quest);
+    assert!(filter_hint(&bag).contains("手动拾取"));
+    bag.filter.blocked_qualities.extend(QUALITIES);
+    assert!(filter_hint(&bag).contains("暂停"));
     assert_eq!(bag.count(Item::Fang), 4);
     assert_eq!(bag.count(Item::Jinchuang), 1);
 }

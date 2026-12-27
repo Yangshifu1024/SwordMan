@@ -208,6 +208,55 @@ fn row(ui: &mut Canvas, line: &Line, y: f32, h: f32, selected: Option<bool>) {
     );
 }
 
+fn supply_row(ui: &mut Canvas, line: &Line, i: usize, y: f32, h: f32, active: bool) {
+    let (Some(Icon::Item(item)), Some((count, stock))) = (line.icon, line.sale) else {
+        return;
+    };
+    let enabled = line.tone != Tone::Muted;
+    let highlight = if enabled { JADE } else { LINE };
+    ui.rect(LEFT, y, W, h, if active && enabled { ACTIVE } else { INK });
+    if active {
+        ui.rect(LEFT, y, 3., h, highlight);
+    }
+    ui.item(LEFT + 7., y + (h - 22.) / 2., 22., item);
+    ui.text(LEFT + 36., y + 4., 15., color(line.tone), &line.label);
+    ui.right(
+        [LEFT + 160., y, 80., h],
+        14.,
+        if enabled { GOLD } else { MUTED },
+        &line.value,
+    );
+
+    let x = LEFT + 252.;
+    ui.rect(x, y + 1., 65., h - 2., DARK);
+    if active && enabled {
+        ui.frame(x, y + 1., 65., h - 2., JADE);
+    }
+    ui.center([x, y, 65., h], 16., color(line.tone), count.to_string());
+    if enabled {
+        ui.hit(LEFT, y, 317., h, Action::Supply(i, None));
+    }
+    for (offset, width, label, key, usable) in [
+        (321., 30., "－", KeyCode::ArrowLeft, count > 0),
+        (355., 30., "＋", KeyCode::ArrowRight, count < stock),
+        (390., 64., "全部", KeyCode::End, count < stock),
+        (458., 64., "清零", KeyCode::Home, count > 0),
+    ] {
+        let x = LEFT + offset;
+        let usable = enabled && usable;
+        ui.rect(x, y + 1., width, h - 2., if usable { PANEL } else { DARK });
+        ui.center(
+            [x, y, width, h],
+            15.,
+            if usable { JADE } else { LINE },
+            label,
+        );
+        if usable {
+            ui.hit(x, y, width, h, Action::Supply(i, Some(key)));
+        }
+    }
+}
+
 fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
     let quote = offer.quote;
     let mut y = 132.;
@@ -220,9 +269,21 @@ fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
     );
     ui.rect(LEFT, 122., W, 1., LINE);
     let mut selling = None;
+    let mut supplies = None;
     let caption = match offer.controls {
         Controls::Read => "返回",
         Controls::Confirm(caption) => caption,
+        Controls::Supplies { row } => {
+            supplies = Some(row);
+            ui.text(
+                30.,
+                458.,
+                15.,
+                MUTED,
+                "↑ ↓ 选行    ← → 加减 1    Shift 加减 10    数字键输入数量",
+            );
+            "确认出售"
+        }
         Controls::Sell { row } => {
             selling = Some(row);
             ui.key(30., 456., 49., "↑  ↓");
@@ -270,7 +331,16 @@ fn detail(ui: &mut Canvas, offer: Offer) -> &'static str {
     let note_room = if quote.note.is_empty() { 0. } else { 30. };
     let step = ((370. - y - note_room) / quote.rows.len().max(1) as f32).min(45.);
     for (i, line) in quote.rows.iter().enumerate() {
-        let select = selling.filter(|_| i < Item::JUNK.len()).map(|r| r == i);
+        if let Some(focus) = supplies
+            && line.sale.is_some()
+        {
+            supply_row(ui, line, i, y, step - 3., i == focus);
+            y += step;
+            continue;
+        }
+        let select = selling
+            .filter(|_| matches!(line.icon, Some(Icon::Item(_))))
+            .map(|r| r == i);
         row(ui, line, y, step - 3., select);
         if select.is_some() {
             ui.hit(LEFT, y, W, step - 3., Action::Adjust(i));

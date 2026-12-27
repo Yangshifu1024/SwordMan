@@ -234,13 +234,16 @@ impl View {
         let (a, b) = p.grade;
         if let Some(territory) = self.territory {
             ui.right([628., 84., 194., 24.], 13., MUTED, format!("Lv.{a}–{b}"));
+            let (name, level, status) = territory.label();
+            ui.text(628., 211., 14., GOLD, format!("首领   {name}"));
             ui.text(
-                628.,
+                734.,
                 211.,
                 14.,
-                GOLD,
-                format!("首领   {}", territory.label()),
+                crate::hud::enemy_level_color(self.level, level),
+                format!("Lv.{level}"),
             );
+            ui.text(786., 211., 14., GOLD, status);
         } else {
             ui.text(628., 211., 14., MUTED, format!("推荐   Lv.{a}–{b}"));
         }

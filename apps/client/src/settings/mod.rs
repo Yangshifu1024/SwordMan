@@ -60,14 +60,6 @@ impl Quality {
     };
 }
 
-#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum HudMode {
-    #[default]
-    Standard,
-    Compact,
-    Focus,
-}
-
 #[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -77,12 +69,12 @@ pub struct Settings {
     pub extra: [KeyCode; 12],
     pub fps_limit: u16,
     pub show_fps: bool,
-    pub hud: HudMode,
     pub vsync: bool,
     pub fullscreen: bool,
     pub quality: Quality,
     /// Music, ambience, effects, interface. Zero silences a channel.
     pub volumes: [u8; 4],
+    pub mute_in_background: bool,
 }
 
 impl Default for Settings {
@@ -95,11 +87,11 @@ impl Default for Settings {
             ],
             fps_limit: 90,
             show_fps: true,
-            hud: HudMode::Standard,
             vsync: true,
             fullscreen: false,
             quality: Quality::HIGH,
             volumes: [25, 25, 45, 35],
+            mute_in_background: false,
         }
     }
 }
@@ -127,6 +119,14 @@ fn reserved(key: KeyCode) -> bool {
 }
 
 impl Settings {
+    pub(crate) fn output_volumes(&self, focused: bool) -> [u8; 4] {
+        if self.mute_in_background && !focused {
+            [0; 4]
+        } else {
+            self.volumes
+        }
+    }
+
     pub fn bindings(&self) -> impl Iterator<Item = KeyCode> + '_ {
         self.keys.iter().chain(&self.extra).copied()
     }
@@ -515,6 +515,7 @@ fn preview_inputs(
         165 => Some(Mute(0)),
         167 => Some(Volume(1)),
         171 => Some(Mute(3)),
+        172 => Some(BackgroundMute(true)),
         173 => Some(Apply),
         _ => None,
     };
@@ -547,6 +548,7 @@ fn preview_inputs(
         assert_eq!(active.vsync, i >= 159);
         if i == 180 {
             assert_eq!(active.volumes, [0, 55, 45, 0]);
+            assert!(active.mute_in_background);
         }
         assert_eq!(
             *active,

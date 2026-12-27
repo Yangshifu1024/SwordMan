@@ -40,7 +40,6 @@ fn a_second_claim_can_be_chosen_without_forcing_the_first() {
         p.quests.kill(Region::Reed, Kind::Hook);
     }
     p.quests.collect(Item::Quest, 3);
-    p.bag.grant(0, &[Stack::new(Item::Quest, 3)]).unwrap();
     let mut boat = Dialogue::new(Npc::Boatman);
     assert_eq!(
         &boat.menu(&p)[..2],
@@ -52,7 +51,7 @@ fn a_second_claim_can_be_chosen_without_forcing_the_first() {
     assert!(matches!(submit(&mut boat, &mut p), Ok(Effect::Save(_))));
     assert!(p.quests.ferry_open() && !p.quests.caravan_open());
     assert_eq!(p.quests.ready(Npc::Boatman), Some(Quest::Cargo));
-    assert_eq!(p.bag.count(Item::Quest), 3);
+    assert_eq!(p.bag.count(Item::Quest), 0);
 }
 
 #[test]
@@ -99,7 +98,9 @@ fn cargo_sails_only_after_a_successful_final_claim_in_either_order() {
         }
         p.quests.kill(Region::Gorge, Kind::Boss);
         assert!(!p.quests.caravan_open());
-        p.bag.slots.resize(CAPACITY, Stack::new(Item::RareGear, 1));
+        p.bag
+            .slots
+            .resize(CAPACITY, Stack::new(Item::Buckle, Item::Buckle.limit()));
         let mut d = keeper.clone();
         assert_eq!(submit(&mut d, &mut p), Ok(Effect::None));
         let before = p.clone();

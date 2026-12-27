@@ -67,14 +67,12 @@ pub(super) fn loaded(full_updates: bool, p: Progress, gold: u64, sand: u32) -> A
     p.validate().unwrap();
     let mut h = Hero::in_town(town::SPAWN);
     h.combat.life = p.stats().max_life;
-    let mut b = Bag {
+    let b = Bag {
         gold,
         slots: vec![Stack::new(Item::Sand, sand)],
         auto: 50,
         ..default()
     };
-    // Leave non-stackable gear on the ground. No inventory edits mid-run.
-    b.filter.blocked_items.insert(Item::RareGear);
     app.world_mut().spawn((
         LocalPlayer,
         Character::swordsman(ACTOR, "隼", WeaponId(1)),
@@ -202,7 +200,14 @@ fn medicine_slot(i: Item) -> usize {
 }
 
 impl Account {
-    fn audit(&mut self, app: &App, seen: &mut HashSet<MobId>, before: Scene, hp: i32) -> bool {
+    fn audit(
+        &mut self,
+        app: &App,
+        seen: &mut HashSet<MobId>,
+        before: Scene,
+        hp: i32,
+        level: u16,
+    ) -> bool {
         let scene = visit(app).scene;
         self.returns += u32::from(matches!(before, Scene::Field(_)) && scene == Scene::Chixia);
         self.deaths += u32::from(hp > 0 && hero(app).combat.life == 0);
@@ -230,7 +235,9 @@ impl Account {
                 EnemyRank::Elite | EnemyRank::Leader => 2,
                 EnemyRank::Boss => 3,
             };
-            self.xp[i] += rank.experience(m.level);
+            if crate::balance::field_rewards_allowed(level, m.level) {
+                self.xp[i] += rank.experience(m.level);
+            }
             self.kills[i] += 1;
             credit = true;
         }
@@ -265,7 +272,7 @@ impl Account {
 
     fn supplies(&mut self, app: &mut App, s: &mut Session) {
         assert_eq!(visit(app).scene, Scene::Chixia);
-        let sale = bag(app).junk_value(&Item::JUNK);
+        let sale = bag(app).sale_value(&Item::JUNK);
         if sale > 0 {
             order(app, s, Some(Npc::Trader), Order::Sell(Item::JUNK.to_vec()));
             self.sale += sale;
@@ -605,12 +612,6 @@ pub(super) fn second(mixed: bool) -> (Profile, u32) {
     app.world_mut()
         .entity_mut(id)
         .insert((h, Visit::in_city(saved.city)));
-    app.world_mut()
-        .get_mut::<Bag>(id)
-        .unwrap()
-        .filter
-        .blocked_items
-        .insert(Item::RareGear);
     let (_, duration, saved, _) = run_from(
         if mixed { Route::Mixed } else { Route::Bypass },
         false,
@@ -708,7 +709,7 @@ fn run_from(
         if scene == Scene::Chixia {
             assert!(matches!(visit(&app).scene, Scene::Field(_)));
         }
-        if account.audit(&app, &mut seen, scene, hp) {
+        if account.audit(&app, &mut seen, scene, hp, lv) {
             credit = tick;
         }
         if route == Route::Smoke {

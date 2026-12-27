@@ -1,4 +1,19 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sale {
+    Junk,
+    Supplies,
+}
+
+impl Sale {
+    fn items(self) -> Vec<Item> {
+        match self {
+            Self::Junk => Item::JUNK.to_vec(),
+            Self::Supplies => Item::MEDICINES.into_iter().chain([Item::Sand]).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Claim(Quest),
     Bind,
@@ -8,7 +23,7 @@ enum Action {
     Enhance,
     Preview,
     Buy(Product),
-    Sell,
+    Sell(Sale),
     Mark(Region),
     Ferry,
     Rescue,
@@ -26,6 +41,8 @@ pub struct Dialogue {
     quantity: usize,
     row: usize,
     selling: Vec<Item>,
+    amounts: [u32; Item::MEDICINES.len() + 1],
+    typing: bool,
     medicine: KeyCode,
     medicine_label: String,
     // Freeze the displayed terms until confirmed, including a "max" order.
@@ -42,6 +59,8 @@ impl Dialogue {
             quantity: 0,
             row: 0,
             selling: Vec::new(),
+            amounts: [0; Item::MEDICINES.len() + 1],
+            typing: false,
             medicine: KeyCode::KeyQ,
             medicine_label: "Q".into(),
             quote: Quote::default(),
@@ -103,7 +122,7 @@ impl Dialogue {
             Npc::Ink | Npc::Boatman if !home => {}
             Npc::Ink => options.push(Mark(Pine)),
             Npc::Herbalist => {}
-            Npc::Trader => options.push(Sell),
+            Npc::Trader => options.push(Sell(Sale::Junk)),
             Npc::Boatman => options.push(Ferry),
             Npc::Driver => options.push(if p.quests.rescued() {
                 SouthGate
@@ -118,6 +137,9 @@ impl Dialogue {
                 .filter(|product| *product != Product::PineSeal || p.quests.pine_unlocked())
                 .map(Buy),
         );
+        if self.npc == Npc::Trader {
+            options.push(Sell(Sale::Supplies));
+        }
         options.push(Talk);
         options
     }
@@ -131,9 +153,86 @@ impl Dialogue {
             Some(Action::Buy(product)) if !product.cosmetic() => {
                 self.quantity = (index % 3 + 2) % 3
             }
-            Some(Action::Sell) => self.row = index % Item::JUNK.len(),
+            Some(Action::Sell(sale)) => {
+                self.row = index % sale.items().len();
+                self.typing = false;
+            }
             _ => {}
         }
+    }
+
+    fn supply_order(&self) -> Vec<crate::inventory::Stack> {
+        Sale::Supplies
+            .items()
+            .into_iter()
+            .zip(self.amounts)
+            .filter(|&(_, count)| count > 0)
+            .map(|(item, count)| crate::inventory::Stack::new(item, count))
+            .collect()
+    }
+
+    fn edit_supplies(
+        &mut self,
+        keys: &ButtonInput<KeyCode>,
+        p: &Profile,
+        vertical: isize,
+        horizontal: isize,
+        confirm: bool,
+    ) -> bool {
+        use KeyCode::*;
+        let digit = [
+            Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+        ]
+        .into_iter()
+        .zip([
+            Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8,
+            Numpad9,
+        ])
+        .position(|(a, b)| keys.any_just_pressed([a, b]));
+        let editing = vertical != 0
+            || horizontal != 0
+            || digit.is_some()
+            || keys.any_just_pressed([Home, End, Delete, Backspace]);
+        if !editing && !confirm {
+            return false;
+        }
+
+        self.row = wrap(self.row, vertical, self.amounts.len());
+        // 库存减少或锁定时收紧上限。新增库存不扩大之前确认的数量。
+        for (i, item) in Sale::Supplies.items().into_iter().enumerate() {
+            let max = if p.bag.locked.contains(&item) {
+                0
+            } else {
+                p.bag.count(item)
+            };
+            let amount = &mut self.amounts[i];
+            if i == self.row && editing {
+                let step = if keys.any_pressed([ShiftLeft, ShiftRight]) {
+                    10
+                } else {
+                    1
+                };
+                if let Some(n) = digit {
+                    let prefix = if self.typing && vertical == 0 {
+                        *amount
+                    } else {
+                        0
+                    };
+                    *amount = prefix * 10 + n as u32;
+                } else if keys.just_pressed(Backspace) {
+                    *amount /= 10;
+                } else if keys.just_pressed(End) {
+                    *amount = max;
+                } else if keys.any_just_pressed([Home, Delete]) {
+                    *amount = 0;
+                } else {
+                    *amount = amount.saturating_add_signed(horizontal as i32 * step);
+                }
+            }
+            *amount = (*amount).min(max);
+        }
+        self.typing = digit.is_some() || keys.just_pressed(Backspace);
+        editing
     }
 
     fn order_size(&self, p: &Profile, product: Product) -> u32 {
@@ -164,6 +263,12 @@ impl Dialogue {
         let confirm = keys.any_just_pressed([Enter, NumpadEnter]);
         let quick = keys.just_pressed(self.medicine)
             && (!self.medicine_conflicts() || keys.any_pressed([ShiftLeft, ShiftRight]));
+        if self.detail == Some(Sell(Sale::Supplies))
+            && self.edit_supplies(keys, staged, vertical, horizontal, confirm)
+        {
+            self.quote = self.terms(Sell(Sale::Supplies), staged);
+            return Ok(Effect::None);
+        }
         if !confirm && !quick && horizontal == 0 && vertical == 0 {
             return Ok(Effect::None);
         }
@@ -186,10 +291,22 @@ impl Dialogue {
             self.detail = Some(action);
             self.quantity = 0;
             self.row = 0;
-            self.selling = Item::JUNK
-                .into_iter()
-                .filter(|i| !staged.bag.locked.contains(i) && staged.bag.count(*i) > 0)
-                .collect();
+            self.amounts.fill(0);
+            self.typing = false;
+            self.selling.clear();
+            if action == Sell(Sale::Supplies) {
+                self.row = Sale::Supplies
+                    .items()
+                    .iter()
+                    .position(|i| !staged.bag.locked.contains(i) && staged.bag.count(*i) > 0)
+                    .unwrap_or(0);
+            } else if action == Sell(Sale::Junk) {
+                self.selling.extend(
+                    Item::JUNK
+                        .into_iter()
+                        .filter(|i| !staged.bag.locked.contains(i) && staged.bag.count(*i) > 0),
+                );
+            }
             self.quote = self.terms(action, staged);
             return Ok(Effect::None);
         };
@@ -209,9 +326,10 @@ impl Dialogue {
                 Buy(product) if !product.cosmetic() => {
                     self.quantity = wrap(self.quantity, horizontal, 3)
                 }
-                Sell => {
-                    self.row = wrap(self.row, vertical, Item::JUNK.len());
-                    let item = Item::JUNK[self.row];
+                Sell(Sale::Junk) => {
+                    let items = Item::JUNK;
+                    self.row = wrap(self.row, vertical, items.len());
+                    let item = items[self.row];
                     if horizontal != 0
                         && !staged.bag.locked.contains(&item)
                         && staged.bag.count(item) > 0
@@ -244,7 +362,8 @@ impl Dialogue {
             Respec => Order::Respec,
             Enhance => Order::Enhance,
             Buy(product) => Order::Buy(product, self.order_size(staged, product)),
-            Sell => Order::Sell(self.selling.clone()),
+            Sell(Sale::Junk) => Order::Sell(self.selling.clone()),
+            Sell(Sale::Supplies) => Order::SellSupplies(self.supply_order()),
             Ferry => Order::Ferry,
             Rescue => Order::Rescue,
             CoachRide(ride) => Order::CoachRide(ride.to),

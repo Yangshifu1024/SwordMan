@@ -3,7 +3,7 @@
 use super::{Effect, FARE};
 use crate::{
     character::{Character, CharacterId},
-    inventory::{Bag, Item, Product},
+    inventory::{Bag, Item, Product, Stack},
     movement::Hero,
     progression::Progress,
     quests::{Npc, Quest, Quests},
@@ -81,6 +81,7 @@ pub(crate) enum Order {
     SouthGate,
     CoachRide(City),
     Train(usize),
+    SellSupplies(Vec<Stack>),
 }
 
 impl Order {
@@ -91,7 +92,7 @@ impl Order {
         }
         match *self {
             Self::Buy(product, _) | Self::Quick(product) => stock(npc, scene).contains(&product),
-            Self::Sell(_) => npc == Npc::Trader,
+            Self::Sell(_) | Self::SellSupplies(_) => npc == Npc::Trader,
             Self::Claim(q) => scene.is_city() && q.city() == scene.home() && npc == q.details().npc,
             Self::Bind | Self::Rest => npc == Npc::Inn,
             Self::Respec => npc == Npc::Coach,
@@ -119,7 +120,11 @@ impl Order {
             }
             Sell(ref selected) => {
                 let received = p.bag.sell(selected)?;
-                format!("出售杂物得 {received} 金")
+                format!("出售物品获得 {received} 金")
+            }
+            SellSupplies(ref selected) => {
+                let received = p.bag.sell_supplies(selected)?;
+                format!("出售物品获得 {received} 金")
             }
             Claim(q) => {
                 p.quests

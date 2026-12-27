@@ -3,6 +3,26 @@
 use super::{City, Quest, Quests, Region};
 
 impl Quests {
+    /// 旧版同时写入格位和收集进度。取两者较大值，不重复累计或重开已交付的委托。
+    pub(crate) fn migrate_cargo(&mut self, bag: &mut crate::inventory::Bag) {
+        use crate::inventory::Item;
+        let mut held = 0u32;
+        bag.slots.retain(|slot| {
+            if slot.item == Item::Quest {
+                held = held.saturating_add(slot.count);
+                false
+            } else {
+                true
+            }
+        });
+        bag.locked.remove(&Item::Quest);
+        if held > 0 && !self.claimed.contains(&Quest::Cargo) {
+            let count = self.active.entry(Quest::Cargo).or_default();
+            let target = Quest::Cargo.details().target;
+            *count = (*count).max(held.min(u32::from(target)) as u16);
+        }
+    }
+
     pub(crate) fn visited_region(&self, region: Region) -> bool {
         use Quest::*;
         let progressed = |quest| {

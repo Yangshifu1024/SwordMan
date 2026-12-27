@@ -10,6 +10,7 @@ use crate::{
 pub(super) enum Piece {
     Boss,
     Name,
+    Level,
     Life,
     Health,
     Charge,
@@ -62,7 +63,15 @@ pub(super) fn spawn(ui: &mut ChildSpawnerCommands, ink: &Ink) {
             ..default()
         })
         .with_children(|ui| {
-            ui.spawn((Piece::Name, text(&ink.serif, 18., GOLD)));
+            ui.spawn(Node {
+                align_items: AlignItems::Center,
+                column_gap: px(12.),
+                ..default()
+            })
+            .with_children(|ui| {
+                ui.spawn((Piece::Name, text(&ink.serif, 18., GOLD)));
+                ui.spawn((Piece::Level, text(&ink.serif, 18., GOLD)));
+            });
             ui.spawn((Piece::Life, text(&ink.body, 15., PAPER)));
         });
         ui.spawn((Piece::Rail, line(8.), BackgroundColor(EMPTY)))
@@ -110,6 +119,7 @@ fn windup(m: &Demon) -> f32 {
 
 struct Gauge {
     title: String,
+    level: u16,
     hp: i32,
     max: i32,
     charge: f32,
@@ -125,17 +135,13 @@ impl Gauge {
             } else {
                 "野外首领"
             };
-            format!("{status}   ·   {}   Lv.{}", m.kind.name(), m.level)
+            format!("{status}   ·   {}", m.kind.name())
         } else {
-            format!(
-                "{}   ·   Lv.{}    第 {} 式",
-                m.kind.name(),
-                m.level,
-                m.boss_phase()
-            )
+            format!("{}   ·   第 {} 式", m.kind.name(), m.boss_phase())
         };
         Self {
             title,
+            level: m.level,
             hp: m.hp,
             max: m.max,
             charge: windup(m),
@@ -184,6 +190,7 @@ impl Duel {
                 .map(|r| r.leader().0.name())
                 .chain(["野外首领玄冰减伤   ·   Lv.0123456789"])
                 .collect(),
+            level: 200,
             hp: 56789,
             max: 123490,
             charge: 0.5,
@@ -219,7 +226,7 @@ pub(super) fn engaged(arena: &crate::enemy::Arena, feet: Vec3) -> Option<&Demon>
 }
 
 pub(super) fn sync(
-    player: Single<(&Hero, &Visit), With<LocalPlayer>>,
+    player: Single<(&Hero, &Visit, &Progress), With<LocalPlayer>>,
     arenas: Res<Arenas>,
     settings: Res<Settings>,
     time: Res<Time<Real>>,
@@ -227,7 +234,7 @@ pub(super) fn sync(
     mut duel: Local<Duel>,
     mut parts: Query<Parts>,
 ) {
-    let (h, v) = player.into_inner();
+    let (h, v, progress) = player.into_inner();
     let region = match v.scene {
         Scene::Field(r) if !v.map => Some(r),
         _ => None,
@@ -272,7 +279,7 @@ pub(super) fn sync(
         if matches!(part, Piece::Boss) {
             border.set_if_neq(BorderColor::all(GOLD.with_alpha(duel.alpha)));
         }
-        if !matches!(part, Piece::Name | Piece::Life) {
+        if !matches!(part, Piece::Name | Piece::Level | Piece::Life) {
             let color = match part {
                 Piece::Boss => INK,
                 Piece::Rail => EMPTY,
@@ -284,17 +291,22 @@ pub(super) fn sync(
         }
         match part {
             Piece::Notch(mark) => set_display(&mut node, (mark == 50) == bar.leader),
-            Piece::Name | Piece::Life => {
-                let name = matches!(part, Piece::Name);
+            Piece::Name | Piece::Level | Piece::Life => {
                 if let Some(mut tint) = tint {
-                    let color = if name { GOLD } else { PAPER };
+                    let color = match part {
+                        Piece::Name => GOLD,
+                        Piece::Level => enemy_level_color(progress.level, bar.level),
+                        _ => PAPER,
+                    };
                     tint.set_if_neq(TextColor(color.with_alpha(duel.alpha)));
                 }
                 if let Some(mut text) = text {
-                    if name {
+                    if matches!(part, Piece::Name) {
                         if text.0 != bar.title {
                             text.0.clone_from(&bar.title);
                         }
+                    } else if matches!(part, Piece::Level) {
+                        text.set_if_neq(Text::new(format!("Lv.{}", bar.level)));
                     } else {
                         text.set_if_neq(Text::new(format!("{} / {}", bar.hp, bar.max)));
                     }

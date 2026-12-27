@@ -342,7 +342,7 @@ type BorderFilter = (
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn landscape(
-    player: Single<(&Hero, &Visit, &Character), With<LocalPlayer>>,
+    player: Single<(&Hero, &Visit, &Character, &crate::progression::Progress), With<LocalPlayer>>,
     mut layout: Local<FieldLabels>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     (panels, travel, arenas): (
@@ -351,14 +351,23 @@ pub(super) fn landscape(
         Res<crate::scene::Arenas>,
     ),
     net: Option<Res<crate::multiplayer::Network>>,
-    mut labels: Query<(&Stop, &mut Text, &mut Node, &mut BackgroundColor), StopFilter>,
+    mut labels: Query<
+        (
+            &Stop,
+            &mut Text,
+            &mut TextColor,
+            &mut Node,
+            &mut BackgroundColor,
+        ),
+        StopFilter,
+    >,
     mut mates: Query<(&Mate, &mut Text, &mut Node, &mut BorderColor), MateFilter>,
     mut sides: Query<(&Border, &mut Node), BorderFilter>,
     mut stems: Query<(&mut Node, &mut UiTransform), StemFilter>,
     mut mate_stems: Query<(&mut Node, &mut UiTransform), MateStemFilter>,
 ) {
     let (cam, tr) = *camera;
-    let (hero, player, actor) = player.into_inner();
+    let (hero, player, actor, progress) = player.into_inner();
     let region = match player.scene {
         Scene::Field(r) if player.map => Some(r),
         _ => None,
@@ -452,13 +461,15 @@ pub(super) fn landscape(
     }
     let den = region.and_then(|r| {
         crate::compass::Territory::known(player.scene, &travel, &arenas).map(|t| {
+            let (name, level, state) = t.label();
             (
-                format!("首领   {}", t.label()),
+                format!("首领   {name}  Lv.{level}   {state}"),
                 crate::wild::sites::leader(r),
+                crate::hud::enemy_level_color(progress.level, level),
             )
         })
     });
-    for (Stop(i, stem), mut label, mut node, mut background) in &mut labels {
+    for (Stop(i, stem), mut label, mut color, mut node, mut background) in &mut labels {
         let (mut stem, mut rotation) = stems.get_mut(*stem).unwrap();
         if stem.display != Display::None {
             stem.display = Display::None;
@@ -466,7 +477,7 @@ pub(super) fn landscape(
         let dest = if let Some(r) = region {
             let field = match *i {
                 0 => crate::waypoints::Point::at(player.scene).map(|p| (p.name, p.pos)),
-                1 => den.as_ref().map(|(label, pos)| (label.as_str(), *pos)),
+                1 => den.as_ref().map(|(label, pos, _)| (label.as_str(), *pos)),
                 n => stop(r, n - 2),
             };
             field.map(|(n, p)| (n, r.origin() + at(p.x, p.y), *i == 0))
@@ -488,8 +499,11 @@ pub(super) fn landscape(
         {
             node.display = Display::Flex;
             if *i == 1 {
+                color.set_if_neq(TextColor(
+                    den.as_ref().map_or(Color::srgb_u8(245, 212, 134), |d| d.2),
+                ));
                 background.set_if_neq(BackgroundColor(if region.is_some() {
-                    Color::srgb_u8(103, 42, 27)
+                    Color::srgb_u8(48, 24, 22)
                 } else {
                     Color::srgba_u8(8, 29, 32, 221)
                 }));

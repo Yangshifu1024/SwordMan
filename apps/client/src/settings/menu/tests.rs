@@ -112,6 +112,10 @@ fn sidebar_follows_visible_pages_and_skips_hidden_restart() {
         (ArrowLeft, Keyboard, Page::Keys),
         (ArrowDown, Graphics, Page::Video),
         (ArrowRight, Rate(60), Page::Video),
+        (ArrowUp, Reset, Page::Video),
+        (ArrowUp, Fullscreen(false), Page::Video),
+        (ArrowUp, Shadow(Shadows::Off), Page::Video),
+        (ArrowDown, Fullscreen(false), Page::Video),
         (ArrowLeft, Graphics, Page::Video),
         (ArrowDown, Sound, Page::Audio),
         (ArrowDown, Quit, Page::Audio),
@@ -334,6 +338,34 @@ fn audio_mute_restores_the_draft_and_only_apply_changes_the_saved_mix() {
 }
 
 #[test]
+fn background_mute_applies_to_all_channels_and_restores_the_saved_mix_on_focus() {
+    let (mut app, _) = menu_app();
+    let file = std::env::temp_dir().join(format!("swordman-focus-{}.json", std::process::id()));
+    app.insert_resource(Store(file.clone()));
+    let mix = [33, 0, 75, 41];
+    app.world_mut().resource_mut::<Settings>().volumes = mix;
+    for key in [
+        Escape, Tab, Tab, ArrowRight, ArrowDown, ArrowDown, ArrowDown, ArrowDown, Enter,
+    ] {
+        press(&mut app, key);
+    }
+    assert!(app.world().resource::<Menu>().draft.mute_in_background);
+    assert_eq!(
+        app.world().resource::<Settings>().output_volumes(false),
+        mix
+    );
+    for key in [ArrowDown, Enter] {
+        press(&mut app, key);
+    }
+    let settings = *app.world().resource::<Settings>();
+    assert_eq!(Settings::load(&file).unwrap(), settings);
+    assert_eq!(settings.output_volumes(true), mix);
+    assert_eq!(settings.output_volumes(false), [0; 4]);
+    assert_eq!(settings.output_volumes(true), mix);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
 fn slider_clamps_drag_motion_and_stops_when_changing_pages() {
     let (mut app, _) = menu_app();
     let slider = app
@@ -381,13 +413,16 @@ fn resetting_one_page_cannot_reset_audio_or_custom_keys_on_another() {
     m.draft.keys[1] = KeyU;
     m.draft.quality = Quality::LOW;
     m.draft.volumes = [2, 100, 0, 30];
+    m.draft.mute_in_background = true;
     m.page = Page::Video;
     m.reset_page();
     assert_eq!(m.draft.volumes, [2, 100, 0, 30]);
+    assert!(m.draft.mute_in_background);
     m.page = Page::Audio;
     m.draft.quality = Quality::MEDIUM;
     m.reset_page();
     assert_eq!(m.draft.volumes, Settings::default().volumes);
+    assert!(!m.draft.mute_in_background);
     assert_eq!(m.draft.keys[1], KeyU);
     assert_eq!(m.draft.quality, Quality::MEDIUM);
 }

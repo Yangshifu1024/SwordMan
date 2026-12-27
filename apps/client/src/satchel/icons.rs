@@ -1,6 +1,5 @@
 //! Small faceted inventory illustrations. Rasterize once so the grid can
 //! share the same textures as the larger detail view.
-use super::ITEMS;
 use crate::inventory::Item;
 use bevy::{
     asset::RenderAssetUsages,
@@ -14,8 +13,10 @@ pub(crate) struct Icons(pub BTreeMap<Option<Item>, Handle<Image>>);
 
 pub(super) fn load(mut cmd: Commands, mut images: ResMut<Assets<Image>>) {
     cmd.insert_resource(Icons(
-        ITEMS
+        Item::MEDICINES
             .into_iter()
+            .chain(Item::JUNK)
+            .chain([Item::Gold, Item::Sand, Item::Quest])
             .map(Some)
             .chain([None])
             .map(|item| (item, images.add(paint(item))))
@@ -129,17 +130,6 @@ fn paint(item: Option<Item>) -> Image {
             if item == Some(Buckle) {
                 c.facet(LIGHT, &[(21, 21), (36, 21), (36, 26), (21, 26)]);
             }
-        }
-        Some(RareGear) => {
-            c.facet(0x268182, &[(8, 6), (40, 6), (36, 42), (12, 42)]);
-            c.facet(JADE, &[(8, 6), (24, 6), (24, 42), (12, 42)]);
-            for y in [6, 36] {
-                c.facet(GOLD, &[(7, y), (41, y), (40, y + 6), (8, y + 6)]);
-                c.facet(LIGHT, &[(7, y), (41, y), (40, y + 2), (8, y + 2)]);
-            }
-            c.diamond(INK, 24, 24, 10);
-            c.diamond(LIGHT, 24, 24, 7);
-            c.diamond(0x159791, 24, 24, 4);
         }
         Some(Quest) => {
             c.facet(LIGHT, &[(7, 5), (34, 5), (41, 43), (14, 43)]);

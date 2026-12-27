@@ -25,7 +25,6 @@ pub(super) enum Action {
     Bind(usize),
     Rate(u16),
     Show(bool),
-    Layout(HudMode),
     Sync(bool),
     Fullscreen(bool),
     Preset(Quality),
@@ -33,6 +32,7 @@ pub(super) enum Action {
     Shadow(Shadows),
     Mute(usize),
     Volume(usize),
+    BackgroundMute(bool),
     Reset,
     Launcher,
     Apply,
@@ -111,10 +111,10 @@ impl Menu {
             Graphics => self.page == Page::Video,
             Sound => self.page == Page::Audio,
             Mute(i) => v.volumes[i] == 0,
+            BackgroundMute(b) => v.mute_in_background == b,
             Bind(i) => self.capture == Some(i),
             Rate(n) => v.fps_limit == n,
             Show(b) => v.show_fps == b,
-            Layout(layout) => v.hud == layout,
             Sync(b) => v.vsync == b,
             Fullscreen(b) => v.fullscreen == b,
             Preset(q) => v.quality == q,
@@ -147,10 +147,14 @@ impl Menu {
                     keys: self.draft.keys,
                     extra: self.draft.extra,
                     volumes: self.draft.volumes,
+                    mute_in_background: self.draft.mute_in_background,
                     ..defaults
                 };
             }
-            Page::Audio => self.draft.volumes = defaults.volumes,
+            Page::Audio => {
+                self.draft.volumes = defaults.volumes;
+                self.draft.mute_in_background = defaults.mute_in_background;
+            }
         }
     }
 
@@ -201,6 +205,7 @@ impl Menu {
                 .collect(),
             Page::Audio => (0..CHANNELS.len())
                 .map(|i| vec![Mute(i), Volume(i)])
+                .chain([vec![BackgroundMute(false), BackgroundMute(true)]])
                 .collect(),
         };
         rows.push(vec![Reset, Apply, Action::Launcher]);
@@ -460,12 +465,12 @@ pub(super) fn input(
         }
         Rate(n) => menu.draft.fps_limit = n,
         Show(b) => menu.draft.show_fps = b,
-        Layout(layout) => menu.draft.hud = layout,
         Sync(b) => menu.draft.vsync = b,
         Fullscreen(b) => menu.draft.fullscreen = b,
         Preset(q) => menu.draft.quality = q,
         Anti(a) => menu.draft.quality.aa = a,
         Shadow(s) => menu.draft.quality.shadows = s,
+        BackgroundMute(b) => menu.draft.mute_in_background = b,
         Mute(i) | Volume(i) => {
             let value = if menu.draft.volumes[i] == 0 {
                 menu.unmuted[i]
@@ -576,7 +581,7 @@ const KEY_NAMES: [(&str, &str); 20] = [
     ("自动挂机", "Auto hunt"),
 ];
 type VideoRow = (&'static str, &'static str, &'static [Choice]);
-fn video_rows() -> [VideoRow; 8] {
+fn video_rows() -> [VideoRow; 7] {
     [
         (
             "帧率上限",
@@ -623,15 +628,6 @@ fn video_rows() -> [VideoRow; 8] {
                 (Shadow(Shadows::Low), "低", "Low"),
                 (Shadow(Shadows::Medium), "中", "Medium"),
                 (Shadow(Shadows::High), "高", "High"),
-            ],
-        ),
-        (
-            "战斗界面",
-            "HUD layout",
-            &[
-                (Layout(HudMode::Standard), "标准", "Standard"),
-                (Layout(HudMode::Compact), "紧凑", "Compact"),
-                (Layout(HudMode::Focus), "专注", "Focus"),
             ],
         ),
         (
@@ -754,7 +750,7 @@ fn audio(body: &mut ChildSpawnerCommands, s: &Style) {
                 GOLD,
             ));
             for (i, (zh, en, detail, hint)) in CHANNELS.into_iter().enumerate() {
-                ui.spawn(row(564., 51.)).with_children(|r| {
+                ui.spawn(row(564., 46.)).with_children(|r| {
                     r.spawn(Node {
                         align_items: AlignItems::Start,
                         ..column(132., 40.)
@@ -820,6 +816,23 @@ fn audio(body: &mut ChildSpawnerCommands, s: &Style) {
                     .with_children(|amount| s.caption(amount, Caption::Volume(i), 16., JADE));
                 });
             }
+            ui.spawn(row(564., 40.)).with_children(|r| {
+                r.spawn(Node {
+                    align_items: AlignItems::Start,
+                    ..column(380., 40.)
+                })
+                .with_children(|label| {
+                    label.spawn(s.text("后台静音", "Mute in background", 16., PAPER));
+                    label.spawn(s.text(
+                        "切出游戏时静音，切回后恢复原音量",
+                        "Mute all channels while the window is out of focus.",
+                        12.,
+                        MUTED,
+                    ));
+                });
+                s.button(r, (BackgroundMute(false), "关闭", "Off"), 84., 33.);
+                s.button(r, (BackgroundMute(true), "开启", "On"), 84., 33.);
+            });
         });
 }
 
@@ -1237,10 +1250,6 @@ pub(super) fn draw(
                     Notice::Hint if menu.capture.is_some() => tr(
                         "按下新键。已占用的按键会互换，Esc 取消。",
                         "Press a new key. Conflicts swap bindings. Esc cancels.",
-                    ),
-                    Notice::Hint if menu.page == Page::Video => tr(
-                        "紧凑缩小动作条，专注收起导航。按 Esc 可切换回来。",
-                        "Compact shrinks actions. Focus hides navigation. Esc opens settings.",
                     ),
                     Notice::Hint
                         if matches!(

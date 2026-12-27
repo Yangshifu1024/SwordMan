@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn monster_life_triples_all_field_ranks_and_practice_guards() {
+    use EnemyRank::*;
+    for (rank, level, base) in [
+        (Normal, 1, 29),
+        (Enhanced, 20, 210),
+        (Elite, 35, 990),
+        (Leader, 14, 2025),
+        (Leader, 50, 4725),
+        (Leader, 100, 6800),
+        (Leader, 150, 8125),
+        (Boss, 200, 13_200),
+    ] {
+        assert_eq!(rank.life(level), base * 3, "{rank:?} Lv.{level}");
+    }
+    let court = crate::enemy::Arena::battle();
+    let hp: Vec<_> = court.mobs.iter().map(|m| m.hp).collect();
+    assert_eq!(hp, [288, 396, 240, 240]);
+    assert!(court.mobs.iter().all(|m| m.hp == m.max));
+}
+
+#[test]
 fn tables_reference_valid_rewards_and_resolvable_merchants() {
     use crate::quests::{Npc, Quest};
     use EnemyRank::*;
@@ -9,7 +30,7 @@ fn tables_reference_valid_rewards_and_resolvable_merchants() {
         let (chance, min, max) = row.sand;
         assert!(row.hp_factor > 0 && row.xp > 0 && row.gold > 0);
         assert!(chance <= 100 && min > 0 && min <= max);
-        assert!(row.medicine.max(row.junk).max(row.gear) <= 1000);
+        assert!(row.medicine.max(row.junk) <= 1000);
         assert_eq!(row.respawn_seconds.is_none(), rank == Boss);
         if let Some((min, max)) = row.respawn_seconds {
             assert!(0 < min && min <= max && max < u16::MAX / 60);

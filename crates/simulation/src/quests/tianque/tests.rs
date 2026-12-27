@@ -109,7 +109,7 @@ fn delivery_through_level_cap_is_atomic_and_preserves_prestige_on_reload() {
         q.inspect_sky(None, vec2(-14., -4.)).unwrap();
     }
     let mut b = Bag {
-        slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+        slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
         ..Default::default()
     };
     let snapshot = (p.clone(), q.clone(), b.clone());

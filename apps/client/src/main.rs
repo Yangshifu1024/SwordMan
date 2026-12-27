@@ -85,6 +85,7 @@ fn game() -> AppExit {
     let practice = flag("--practice");
     let battle = flag("--battle");
     let skills = flag("--skills-preview");
+    let ui_preview = cfg!(debug_assertions) && flag("--ui-preview") && !connected;
     let background = flag("--auto-background");
     diagnostics::step("初始化图形与音频");
     let mut app = App::new();
@@ -103,7 +104,9 @@ fn game() -> AppExit {
                     } else {
                         "青墨行 · 逐月   /   青墨镇 · 赤霞城 · 北溟关 · 天阙城".into()
                     },
-                    resolution: if (flag("--service-preview") || flag("--social-preview"))
+                    resolution: if ui_preview || flag("--sale-preview") {
+                        (1920, 1080)
+                    } else if (flag("--service-preview") || flag("--social-preview"))
                         && flag("--narrow")
                     {
                         (800, 600)
@@ -180,10 +183,9 @@ fn game() -> AppExit {
     let journey = flag("--journey-preview");
     let field = expedition::requested();
     let residents = flag("--residents-preview");
-    let service = flag("--service-preview") || flag("--city-preview");
+    let service = flag("--service-preview") || flag("--city-preview") || flag("--sale-preview");
     let wardrobe = flag("--wardrobe-preview");
     let character = flag("--character-preview");
-    let ui_preview = cfg!(debug_assertions) && flag("--ui-preview") && !connected;
     let king = flag("--king-preview");
     let bestiary = flag("--bestiary-preview");
     let benchmark = flag("--field-profile");

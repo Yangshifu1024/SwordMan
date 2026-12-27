@@ -320,14 +320,14 @@ impl Ledger {
         interact()
     }
 
-    fn audit(&mut self, app: &App, tick: u32, life: i32, scene: Scene) {
+    fn audit(&mut self, app: &App, tick: u32, life: i32, scene: Scene, level: u16) {
         let player = local_entity(app);
         let b = app.world().get::<Bag>(player).unwrap();
         self.used += u32::from(b.medicine_cd == MEDICINE_TICKS);
         self.deaths += u32::from(life > 0 && hero(app).combat.life == 0);
         self.returns += u32::from(matches!(scene, Scene::Field(_)) && visit(app).in_town());
         for m in mobs(app).iter().filter(|m| m.hp == 0 && m.fallen == 20) {
-            if self.dead.insert(m.id()) {
+            if self.dead.insert(m.id()) && crate::balance::field_rewards_allowed(level, m.level) {
                 self.last_credit = tick;
                 let rank = m.kind.rank();
                 let bucket = match rank {
@@ -454,7 +454,7 @@ fn run(goal: u16, full_updates: bool) -> (Vec<Frame>, App, u32) {
             time.advance_by(dt);
             app.world_mut().run_schedule(FixedUpdate);
         }
-        ledger.audit(&app, tick, life, scene);
+        ledger.audit(&app, tick, life, scene, level);
         let p = app.world().get::<Progress>(player).unwrap();
         if p.level != level
             || tick.is_multiple_of(5 * MINUTE)

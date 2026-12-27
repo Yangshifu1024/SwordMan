@@ -16,6 +16,8 @@ pub(crate) struct Line {
     pub value: String,
     pub tone: Tone,
     pub icon: Option<Icon>,
+    // 冻结本次出售数量与可用库存，逐项核对，即使总价不变也须重新确认。
+    pub sale: Option<(u32, u32)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
@@ -30,6 +32,7 @@ impl Line {
             value: value.into(),
             tone,
             icon: None,
+            sale: None,
         }
     }
     fn item(mut self, item: Item) -> Self {
@@ -88,6 +91,9 @@ pub(crate) enum Controls<'a> {
     Sell {
         row: usize,
     },
+    Supplies {
+        row: usize,
+    },
 }
 
 pub(crate) struct Offer<'a> {
@@ -126,7 +132,14 @@ impl Dialogue {
                         }
                     }
                 }
-                Action::Sell => Controls::Sell { row: self.row },
+                Action::Sell(Sale::Supplies) => {
+                    title.value = "按件出售 · 数量为 0 时保留".into();
+                    Controls::Supplies { row: self.row }
+                }
+                Action::Sell(Sale::Junk) => {
+                    title.value = "按所选种类全部出售".into();
+                    Controls::Sell { row: self.row }
+                }
                 Action::Enhance => Controls::Confirm("确认强化"),
                 Action::Respec => Controls::Confirm("确认重修"),
                 Action::Bind => Controls::Confirm("登记客栈"),
@@ -182,7 +195,8 @@ impl Dialogue {
                 };
                 Line::new(product.name(), price, Gold).product(product)
             }
-            Sell => Line::new("出售普通杂物", "收购", Jade),
+            Sell(Sale::Junk) => Line::new("出售普通杂物", "收购", Jade),
+            Sell(Sale::Supplies) => Line::new("出售药品与淬锋砂", "收购", Jade),
             Mark(region) => {
                 let gate = match region {
                     Region::Chama => "南门",
@@ -314,31 +328,48 @@ impl Dialogue {
         }
     }
 
-    fn sale(&self, p: &Profile) -> Quote {
+    fn sale(&self, p: &Profile, sale: Sale) -> Quote {
         let mut rows = Vec::new();
-        for item in Item::JUNK {
+        for (i, item) in sale.items().into_iter().enumerate() {
+            let count = p.bag.count(item);
             let (state, tone) = if p.bag.locked.contains(&item) {
                 ("已锁", Tone::Muted)
+            } else if count == 0 {
+                ("未持有", Tone::Muted)
+            } else if sale == Sale::Supplies {
+                (
+                    "",
+                    if self.amounts[i] > 0 {
+                        Tone::Jade
+                    } else {
+                        Tone::Paper
+                    },
+                )
             } else if self.selling.contains(&item) {
                 ("出售", Tone::Jade)
             } else {
                 ("保留", Tone::Paper)
             };
-            rows.push(
-                Line::new(
-                    format!("{} × {}", item.name(), p.bag.count(item)),
-                    format!("每件 {} 金        {state}", item.sell_price().unwrap()),
-                    tone,
-                )
-                .item(item),
-            );
+            let price = item.sell_price().unwrap();
+            let value = match sale {
+                Sale::Junk => format!("每件 {price} 金        {state}"),
+                Sale::Supplies if tone == Tone::Muted => state.into(),
+                Sale::Supplies => format!("{price} 金/件"),
+            };
+            let mut line = Line::new(format!("{} × {count}", item.name()), value, tone).item(item);
+            if sale == Sale::Supplies {
+                line.sale = Some((self.amounts[i], count));
+            }
+            rows.push(line);
         }
-        let value = p.bag.junk_value(&self.selling);
-        rows.push(Line::new("共得", format!("{value} 金"), Tone::Gold));
+        let value = match sale {
+            Sale::Junk => p.bag.sale_value(&self.selling),
+            Sale::Supplies => p.bag.supply_value(&self.supply_order()).unwrap_or_default(),
+        };
         rows.push(Line::new(
-            "预计余额",
-            format!("{} 金", p.bag.gold.saturating_add(value)),
-            Tone::Jade,
+            format!("共得 {value} 金"),
+            format!("预计余额 {} 金", p.bag.gold.saturating_add(value)),
+            Tone::Gold,
         ));
         Quote::new(rows, "")
     }
@@ -350,7 +381,14 @@ impl Dialogue {
             Claim(q) => {
                 let mut rows = Vec::new();
                 if q == Quest::Cargo {
-                    rows.push(Line::new("交付物品", "商队货签 × 3", Gold).item(Item::Quest));
+                    rows.push(
+                        Line::new(
+                            "任务进度",
+                            format!("商队货签 × {}    交付后清除", q.details().target),
+                            Gold,
+                        )
+                        .item(Item::Quest),
+                    );
                 }
                 rows.push(Line::new("酬谢", q.reward(), Jade));
                 let mut next = p.progress.clone();
@@ -409,7 +447,7 @@ impl Dialogue {
             ),
             Enhance | Preview => forge(p, action == Preview),
             Buy(product) => self.purchase(p, product),
-            Sell => self.sale(p),
+            Sell(sale) => self.sale(p, sale),
             Ferry if !p.quests.ferry_open() => {
                 Quote::note("水路未通，请先查明空船红绳的来历。\n东门陆路照常通行。")
             }

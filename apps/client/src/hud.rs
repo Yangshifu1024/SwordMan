@@ -2,7 +2,7 @@ mod bar;
 mod duel;
 mod icons;
 pub(crate) mod layout;
-pub(crate) use icons::online_icon;
+pub(crate) use icons::{inactive_icon, online_icon};
 mod shortcuts;
 use crate::{
     character::{Character, LocalPlayer},
@@ -25,6 +25,18 @@ use bevy::{
     ui::{AngularColorStop, ConicGradient},
 };
 use std::collections::BTreeMap;
+
+pub(crate) fn enemy_level_color(hero: u16, enemy: u16) -> Color {
+    if !crate::balance::field_rewards_allowed(hero, enemy) {
+        Color::srgb_u8(177, 185, 193)
+    } else if enemy <= hero {
+        Color::srgb_u8(130, 235, 148)
+    } else if enemy - hero <= 5 {
+        Color::srgb_u8(255, 173, 77)
+    } else {
+        Color::srgb_u8(255, 103, 103)
+    }
+}
 
 /// Logical pixels per design unit for the action strip, chart and labels.
 pub(crate) fn scale(view: Vec2) -> f32 {
@@ -55,8 +67,9 @@ impl Plugin for Hud {
                 (
                     update,
                     bar::fit,
+                    shortcuts::fit_labels.run_if(resource_changed::<Settings>),
                     shortcuts::sync,
-                    sync_portraits,
+                    sync_character_icon,
                     duel::sync,
                     sync_player_name,
                     numbers,
@@ -94,6 +107,9 @@ enum Field {
 }
 #[derive(Component)]
 pub(crate) struct Slot(pub(crate) usize);
+/// 右键改键与按钮的左键可用状态相互独立。
+#[derive(Component)]
+pub(crate) struct Rebind(pub(crate) usize);
 #[derive(Component)]
 struct Shade(usize);
 #[derive(Component)]
@@ -109,65 +125,28 @@ pub(crate) struct Ink {
     pub dawn: Handle<Image>,
     pub size: Vec2,
 }
-const SWORDSMAN_PORTRAIT: Rect = Rect::new(1091., 186., 1409., 504.);
-
-#[derive(Component)]
-struct Portrait;
 
 #[derive(Resource)]
-struct Portraits {
-    swordsman: Handle<Image>,
-    archer: Handle<Image>,
-    umbrella: Handle<Image>,
-    embroiderer: Handle<Image>,
-    character_icons: [Handle<Image>; 4],
-}
+struct CharacterIcons([Handle<Image>; 4]);
 
-impl Portraits {
-    fn avatar(&self, school: crate::character::School) -> (&Handle<Image>, Option<Rect>) {
-        use crate::character::School;
-        match school {
-            School::Swordsman => (&self.swordsman, Some(SWORDSMAN_PORTRAIT)),
-            School::Archer => (&self.archer, None),
-            School::Umbrella => (&self.umbrella, None),
-            School::Embroiderer => (&self.embroiderer, None),
-        }
-    }
-
-    fn character_icon(&self, school: crate::character::School) -> &Handle<Image> {
-        use crate::character::School;
-        let index = match school {
-            School::Swordsman => 0,
-            School::Archer => 1,
-            School::Umbrella => 2,
-            School::Embroiderer => 3,
-        };
-        &self.character_icons[index]
-    }
-}
-
-fn sync_portraits(
+fn sync_character_icon(
     actor: Single<&Character, With<LocalPlayer>>,
-    portraits: Res<Portraits>,
-    mut avatar: Query<&mut ImageNode, (With<Portrait>, Without<shortcuts::CharacterIcon>)>,
-    mut icon: Query<&mut ImageNode, (With<shortcuts::CharacterIcon>, Without<Portrait>)>,
+    icons: Res<CharacterIcons>,
+    mut icon: Single<&mut ImageNode, With<shortcuts::CharacterIcon>>,
 ) {
-    let (image, rect) = portraits.avatar(actor.school);
-    for mut node in &mut avatar {
-        if &node.image != image {
-            node.image = image.clone();
-        }
-        if node.rect != rect {
-            node.rect = rect;
-        }
-    }
-    let handle = portraits.character_icon(actor.school);
-    for mut node in &mut icon {
-        if &node.image != handle {
-            node.image = handle.clone();
-        }
+    use crate::character::School;
+    let index = match actor.school {
+        School::Swordsman => 0,
+        School::Archer => 1,
+        School::Umbrella => 2,
+        School::Embroiderer => 3,
+    };
+    let handle = &icons.0[index];
+    if &icon.image != handle {
+        icon.image = handle.clone();
     }
 }
+
 #[derive(Component)]
 enum Meter {
     Life,
@@ -332,6 +311,7 @@ fn setup(
     mut images: ResMut<Assets<Image>>,
     visit: Single<&Visit, With<LocalPlayer>>,
     boot: Option<Res<crate::loading::Loading>>,
+    hall: Option<Res<crate::multiplayer::hall::Hall>>,
 ) {
     let font = body_font().map(|b| fonts.add(Font::from_bytes(b)));
     cmd.insert_resource(Language(font.is_some()));
@@ -355,12 +335,12 @@ fn setup(
     crate::settings::spawn(&mut cmd, font.clone());
     damage_numbers(&mut cmd, &ink.body);
     let (icons, medicines) = load_icons(&mut images);
-    let portraits = load_portraits(&mut images, ink.dawn.clone());
-    bar::spawn(&mut cmd, &ink, &icons, &mut images);
+    let characters = load_character_icons(&mut images);
+    bar::spawn(&mut cmd, &ink, &icons, &mut images, hall.is_some());
     cmd.insert_resource(ink);
     cmd.insert_resource(icons);
     cmd.insert_resource(medicines);
-    cmd.insert_resource(portraits);
+    cmd.insert_resource(characters);
 }
 
 fn load_png(bytes: &[u8], label: &str) -> Image {
@@ -375,34 +355,8 @@ fn load_png(bytes: &[u8], label: &str) -> Image {
     .expect(label)
 }
 
-// The website shares the original artwork. Filter large illustrations once at
-// startup so the 62-pixel HUD circle doesn't sample isolated points of detail.
-fn load_portrait_png(bytes: &[u8], label: &str) -> Image {
-    const SIDE: u32 = 320;
-    let image = load_png(bytes, label);
-    if image.size().max_element() <= SIDE {
-        return image;
-    }
-    let thumbnail = image.try_into_dynamic().expect(label).thumbnail(SIDE, SIDE);
-    let mut portrait = Image::from_dynamic(thumbnail, true, RenderAssetUsages::RENDER_WORLD);
-    portrait.sampler = ImageSampler::linear();
-    portrait
-}
-
-fn load_portraits(images: &mut Assets<Image>, dawn: Handle<Image>) -> Portraits {
+fn load_character_icons(images: &mut Assets<Image>) -> CharacterIcons {
     use crate::character::School;
-    let archer = images.add(load_portrait_png(
-        include_bytes!("../../../assets/portraits/archer.png"),
-        "embedded archer portrait PNG",
-    ));
-    let umbrella = images.add(load_portrait_png(
-        include_bytes!("../../../assets/portraits/umbrella.png"),
-        "embedded umbrella portrait PNG",
-    ));
-    let embroiderer = images.add(load_portrait_png(
-        include_bytes!("../../../assets/portraits/embroiderer.png"),
-        "embedded embroiderer portrait PNG",
-    ));
     let character_icons = [
         School::Swordsman,
         School::Archer,
@@ -410,13 +364,7 @@ fn load_portraits(images: &mut Assets<Image>, dawn: Handle<Image>) -> Portraits 
         School::Embroiderer,
     ]
     .map(|school| images.add(icons::character_icon(school)));
-    Portraits {
-        swordsman: dawn,
-        archer,
-        umbrella,
-        embroiderer,
-        character_icons,
-    }
+    CharacterIcons(character_icons)
 }
 
 // Share one camera target and stacking root per pool. Each FixedNode still

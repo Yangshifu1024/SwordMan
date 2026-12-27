@@ -122,15 +122,19 @@ impl Journal {
                 continue;
             }
             let coin = d.stack.item == Item::Gold;
-            let quest_room = d.stack.item != Item::Quest || quests.cargo_remaining() > 0;
-            let can_fit = quest_room && bag.can_accept(d.stack.item);
+            let quest_item = d.stack.item.category() == crate::inventory::Category::Quest;
+            let can_fit = if quest_item {
+                quests.needs_cargo()
+            } else {
+                bag.can_accept(d.stack.item)
+            };
             if manual && can_fit {
                 d.pulled = true;
             }
             let bypass = manual || d.pulled;
             let collect_sq = if coin { COIN_COLLECT_SQ } else { COLLECT_SQ };
             if distance > collect_sq {
-                if (coin || bypass || bag.filter.allows(d.stack.item)) && can_fit {
+                if (bypass || bag.filter.allows(d.stack.item)) && can_fit {
                     let moved = d.position.xz().move_towards(pos.xz(), PULL_SPEED);
                     d.position.x = moved.x;
                     d.position.z = moved.y;
@@ -142,13 +146,15 @@ impl Journal {
             if !bypass && !bag.filter.allows(d.stack.item) {
                 continue;
             }
-            // Several foxes can drop tags in one swing. Credit each successful
-            // pickup before checking the next, including stacks from older kills.
-            let mut offered = d.stack;
-            if offered.item == Item::Quest {
-                offered.count = offered.count.min(quests.cargo_remaining());
-            }
-            let count = bag.pickup(&mut offered, bypass);
+            // 多只赤尾狐同时掉落时，逐份核对剩余目标，满包不影响任务进度。
+            let count = if quest_item {
+                quests.collect(d.stack.item, d.stack.count)
+            } else {
+                let mut offered = d.stack;
+                let accepted = bag.pickup(&mut offered, bypass);
+                pickup.overflow |= offered.count > 0;
+                accepted
+            };
             if count > 0 {
                 match d.stack.item {
                     Item::Gold => pickup.gold += u64::from(count),
@@ -156,19 +162,15 @@ impl Journal {
                     _ => {}
                 }
                 d.stack.count -= count;
-                quests.collect(d.stack.item, count);
                 received[next] = Some(Stack::new(d.stack.item, count));
                 next = (next + 1) % received.len();
-                if d.stack.item.quality() == crate::inventory::Quality::Rare
-                    || d.stack.item == Item::Sand
-                {
+                if d.stack.item.quality() == crate::inventory::Quality::Rare {
                     self.rare = Some(d.stack.item);
                 }
             }
             if d.stack.count > 0 {
                 d.pulled = false;
             }
-            pickup.overflow |= offered.count > 0;
         }
         let needs_cargo = quests.needs_cargo();
         self.drops.retain(|d| {
@@ -246,23 +248,48 @@ pub fn settle(
         q.refresh_at(v.home(), p.level);
         if let Scene::Field(region) = v.scene {
             let arena = arenas.get(v.scene);
-            let before = (!h.combat.kills.is_empty()).then(|| p.clone());
-            for m in fallen(&arena.mobs, &h.combat.kills) {
+            // 同一模拟步的群攻统一按结算前等级判断，避免结算顺序影响收益。
+            let level = p.level;
+            let combat = &h.combat;
+            let before =
+                (!combat.kills.is_empty() || !combat.party_loot.is_empty()).then(|| p.clone());
+            let kills = fallen(&arena.mobs, &combat.kills).map(|m| (m, true));
+            let shared = fallen(&arena.mobs, &combat.party_loot).map(|m| (m, false));
+            for (m, kill_credit) in kills.chain(shared) {
                 let rank = m.kind.rank();
-                let xp = rank.experience(m.level);
-                if let Some(pilot) = hunting.as_deref_mut() {
-                    pilot.stats.kills += 1;
-                    pilot.stats.xp += xp;
+                if kill_credit {
+                    q.kill(region, m.kind);
+                    if let Some(pilot) = hunting.as_deref_mut() {
+                        pilot.stats.kills += 1;
+                    }
                 }
-                q.kill(region, m.kind);
-                let mut stacks = bag.field_loot(rank, m.level);
-                if region == crate::scene::Region::Chama
+                let rewarded = crate::balance::field_rewards_allowed(level, m.level);
+                let mut stacks = if rewarded {
+                    bag.field_loot(rank, m.level)
+                } else {
+                    Vec::new()
+                };
+                if kill_credit
+                    && region == crate::scene::Region::Chama
                     && m.kind == crate::wild::Kind::Fox
                     && q.needs_cargo()
                 {
                     stacks.push(Stack::new(Item::Quest, 1));
                 }
                 log.scatter(v.scene, m.pos, stacks);
+                if !rewarded {
+                    log.note(format!(
+                        "{}比你低{}级，低{}级起无经验、金币和常规掉落",
+                        m.kind.name(),
+                        level - m.level,
+                        crate::balance::FIELD_REWARD_CUTOFF
+                    ));
+                    continue;
+                }
+                let xp = rank.experience(m.level);
+                if let Some(pilot) = hunting.as_deref_mut() {
+                    pilot.stats.xp += xp;
+                }
                 log.note(format!("{}  经验 +{xp}", m.kind.name()));
                 if p.gain(xp) > 0
                     && let Some(new) = q.refresh_at(v.home(), p.level)
@@ -271,6 +298,7 @@ pub fn settle(
                 }
             }
             h.combat.kills.clear();
+            h.combat.party_loot.clear();
             if let Some(before) = before
                 && let Some(message) = c.level_notice(&before, &p)
             {

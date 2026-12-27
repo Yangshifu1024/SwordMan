@@ -2,7 +2,7 @@ use super::*;
 
 fn full() -> Bag {
     Bag {
-        slots: vec![Stack::new(Item::RareGear, 1); CAPACITY],
+        slots: vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY],
         ..Bag::default()
     }
 }
@@ -24,19 +24,30 @@ fn full_bag_accepts_gold_and_leaves_the_remainder_on_the_ground() {
 #[test]
 fn filters_leave_drops_for_manual_pickup_and_a_second_pickup_cannot_duplicate_them() {
     let mut bag = Bag::default();
-    bag.filter.blocked_items.insert(Item::Fang);
     bag.filter.blocked_categories.insert(Category::Consumable);
     bag.filter.blocked_qualities.insert(Quality::Rare);
-    for item in [Item::Fang, Item::Cake, Item::RareGear, Item::Sand] {
+    for item in [Item::Jinchuang, Item::Cake, Item::Sand] {
         let mut drop = Stack::new(item, 2);
         assert_eq!(bag.pickup(&mut drop, false), 0);
         assert_eq!(bag.pickup(&mut drop, true), 2);
         assert_eq!(bag.pickup(&mut drop, true), 0);
         assert_eq!(bag.count(item), 2);
     }
-    assert_eq!(bag.slots.len(), 5);
-    let mut gear = Stack::new(Item::RareGear, 1);
-    assert_eq!(Bag::default().pickup(&mut gear, false), 1);
+    assert_eq!(bag.slots.len(), 3);
+    assert_eq!(bag.pickup(&mut Stack::new(Item::Fang, 1), false), 1);
+}
+
+#[test]
+fn legacy_item_exclusions_are_discarded_instead_of_blocking_whole_categories() {
+    let filter: Filter = serde_json::from_str(r#"{"blocked_items":["Sand","Jinchuang"]}"#).unwrap();
+    assert_eq!(filter, Filter::default());
+    assert!(filter.allows(Item::Sand) && filter.allows(Item::Jinchuang));
+    assert!(
+        serde_json::to_value(filter)
+            .unwrap()
+            .get("blocked_items")
+            .is_none()
+    );
 }
 
 #[test]
@@ -115,7 +126,7 @@ fn decorations_skip_inventory_and_cannot_be_purchased_twice() {
 }
 
 #[test]
-fn sorting_merges_stacks_and_trades_only_selected_unlocked_junk() {
+fn sorting_merges_stacks_and_sells_only_selected_unlocked_items() {
     let mut bag = Bag {
         slots: vec![
             Stack::new(Item::Buckle, 3),
@@ -123,7 +134,6 @@ fn sorting_merges_stacks_and_trades_only_selected_unlocked_junk() {
             Stack::new(Item::Arrow, 2),
             Stack::new(Item::Fang, 500),
             Stack::new(Item::Sand, 1),
-            Stack::new(Item::Quest, 1),
         ],
         ..Bag::default()
     };
@@ -134,14 +144,14 @@ fn sorting_merges_stacks_and_trades_only_selected_unlocked_junk() {
     );
     bag.locked.insert(Item::Arrow);
     let selected = [Item::Fang, Item::Fang, Item::Arrow, Item::Sand, Item::Quest];
-    assert_eq!(bag.junk_value(&selected), 2000);
-    assert_eq!(bag.sell(&selected).unwrap(), 2000);
+    assert_eq!(bag.sale_value(&selected), 2010);
+    assert_eq!(bag.sell(&selected).unwrap(), 2010);
     assert!(bag.sell(&selected).is_err());
     assert_eq!(bag.sell(&Item::JUNK).unwrap(), 15);
-    assert_eq!(bag.gold, 2015);
+    assert_eq!(bag.gold, 2025);
     assert_eq!(bag.count(Item::Arrow), 2);
-    assert_eq!(bag.count(Item::Sand), 1);
-    assert_eq!(bag.count(Item::Quest), 1);
+    assert_eq!(bag.count(Item::Sand), 0);
+    assert_eq!(bag.count(Item::Quest), 0);
 }
 
 #[test]
@@ -183,7 +193,7 @@ fn enhancement_spends_across_stacks_and_stops_at_one_hundred() {
 #[test]
 fn drop_generation_advances_even_when_filtered_or_full_and_survives_reload() {
     let mut bag = full();
-    bag.filter.blocked_items.insert(Item::Sand);
+    bag.filter.blocked_qualities.insert(Quality::Rare);
     bag.pity = 150;
     let mut drops = bag.loot(EnemyRank::Normal, true);
     assert_eq!(bag.pity, 0);
@@ -209,7 +219,7 @@ fn invalid_saved_capacity_stacks_and_quick_settings_are_rejected() {
         Stack::new(Item::Gold, 1),
         Stack::new(Item::Sand, 1000),
         Stack::new(Item::Cake, 100),
-        Stack::new(Item::RareGear, 2),
+        Stack::new(Item::Quest, 1),
     ] {
         bag.slots[0] = invalid;
         assert!(bag.validate().is_err());
@@ -246,4 +256,86 @@ fn northern_medicine_drop_tier_is_independent_of_the_quick_slot() {
         assert_eq!(bag.tick_medicine(true, &mut hp, 5000, 1.), 3000);
         assert_eq!(hp, 3001);
     }
+}
+
+#[test]
+fn medicine_and_sand_quotes_match_payouts_and_never_buy_back_a_pack_at_a_profit() {
+    let meds = Item::MEDICINES;
+    assert_eq!(
+        meds.map(|item| item.sell_price().unwrap()),
+        [2, 4, 14, 48, 125, 150]
+    );
+    assert_eq!(Item::Sand.sell_price(), Some(10));
+    assert_eq!(Item::Quest.sell_price(), None);
+    assert_eq!(Item::Gold.sell_price(), None);
+    let mut bag = Bag::default();
+    for product in Product::ALL.into_iter().filter(|p| !p.cosmetic()) {
+        bag.gold = product.price();
+        bag.buy(product, 1, true).unwrap();
+        assert_eq!(bag.sell(&meds).unwrap(), product.price() / 2);
+        assert!(bag.slots.is_empty());
+    }
+    bag.grant(
+        0,
+        &[
+            Stack::new(Item::Sand, 1001),
+            Stack::new(Item::SmallPill, 100),
+        ],
+    )
+    .unwrap();
+    bag.locked.insert(Item::SmallPill);
+    let selected = [Item::SmallPill, Item::Sand, Item::Sand];
+    bag.gold = u64::MAX;
+    let unchanged = bag.clone();
+    assert!(bag.sell(&selected).is_err());
+    assert_eq!(bag, unchanged);
+    bag.gold = 0;
+    assert_eq!(bag.sell(&selected).unwrap(), 10010);
+    assert_eq!(bag.count(Item::SmallPill), 100);
+    assert_eq!(bag.count(Item::Sand), 0);
+}
+
+#[test]
+fn quest_items_cannot_enter_the_inventory_through_a_grant_or_manual_pickup() {
+    let mut bag = Bag::default();
+    let mut tag = Stack::new(Item::Quest, 1);
+    assert_eq!(bag.pickup(&mut tag, true), 0);
+    assert_eq!(tag.count, 1);
+    assert!(bag.grant(100, &[tag]).is_err());
+    assert_eq!(bag, Bag::default());
+}
+
+#[test]
+fn supply_sales_span_stacks_and_reject_invalid_batches_atomically() {
+    let mut bag = Bag::default();
+    let medicine = |n| Stack::new(Item::Jinchuang, n);
+    let sand = |n| Stack::new(Item::Sand, n);
+    bag.grant(0, &[medicine(105), sand(1007), Stack::new(Item::Fang, 1)])
+        .unwrap();
+    assert_eq!(bag.sell_supplies(&[sand(10), medicine(7)]), Ok(128));
+    assert_eq!(
+        (bag.gold, bag.count(Item::Jinchuang), bag.count(Item::Sand)),
+        (128, 98, 997)
+    );
+    bag.validate().unwrap();
+    for order in [
+        vec![],
+        vec![medicine(0)],
+        vec![sand(3), sand(7)],
+        vec![medicine(1), sand(998)],
+        vec![Stack::new(Item::Fang, 1)],
+        vec![Stack::new(Item::Gold, 1)],
+    ] {
+        let before = bag.clone();
+        assert!(bag.sell_supplies(&order).is_err());
+        assert_eq!(bag, before);
+    }
+    bag.locked.insert(Item::Sand);
+    let before = bag.clone();
+    assert!(bag.sell_supplies(&[medicine(2), sand(1)]).is_err());
+    assert_eq!(bag, before);
+    bag.gold = u64::MAX - 3;
+    let before = bag.clone();
+    assert!(bag.sell_supplies(&[medicine(1)]).is_err());
+    assert_eq!(bag, before);
 }

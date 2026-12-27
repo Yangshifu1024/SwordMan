@@ -59,7 +59,6 @@ impl Bag {
             gold,
             medicine,
             junk,
-            gear,
             ..
         } = rank.encounter();
         let mut drops = vec![Stack::new(Item::Gold, gold)];
@@ -75,9 +74,8 @@ impl Bag {
             let index = self.roll(Item::JUNK.len() as u32) as usize;
             drops.push(Stack::new(Item::JUNK[index], 1));
         }
-        if self.roll(1000) < gear {
-            drops.push(Stack::new(Item::RareGear, 1));
-        }
+        // 保留旧存档随机序列中最后一次抽取，后续击杀的药品、杂物和淬锋砂结果不变。
+        self.roll(1000);
         drops
     }
 }

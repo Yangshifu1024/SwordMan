@@ -76,7 +76,7 @@ fn both_forge_previews_match_every_actual_upgrade_and_preserve_profile() {
 fn pack_quotes_show_both_shortfalls_and_reuse_existing_stacks() {
     let mut p = Profile::default();
     let mut shop = Dialogue::new(Npc::Trader);
-    p.bag.slots = vec![Stack::new(Item::RareGear, 1); CAPACITY - 1];
+    p.bag.slots = vec![Stack::new(Item::Buckle, Item::Buckle.limit()); CAPACITY - 1];
     p.bag.gold = 1;
     let product = Product::JourneyPack;
     let quote = shop.purchase(&p, product);

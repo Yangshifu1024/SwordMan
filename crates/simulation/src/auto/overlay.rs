@@ -485,14 +485,23 @@ fn draw(
             }
             _ if !state.expanded => continue,
             Caption::Status => continue,
-            Caption::Quarry => (
-                13.,
-                243.,
-                match pilot.quarry {
-                    Some((name, level)) => format!("巡猎目标    {}  Lv.{}", name, level),
-                    None => "普通怪   ·   最低自身等级减 10 级".into(),
-                },
-            ),
+            Caption::Quarry => {
+                let (value, color) = match pilot.quarry {
+                    Some((name, level)) => (
+                        format!("巡猎目标    {}  Lv.{}", name, level),
+                        hud::enemy_level_color(progress.level, level),
+                    ),
+                    None => (
+                        format!(
+                            "普通怪   ·   最多低 {} 级",
+                            crate::balance::FIELD_REWARD_CUTOFF - 1
+                        ),
+                        JADE,
+                    ),
+                };
+                tint.set_if_neq(TextColor(color));
+                (13., 243., value)
+            }
             Caption::Lifetime => (
                 13.,
                 243.,
