@@ -171,7 +171,13 @@ pub fn read_keys(
         return;
     }
     let halted = client.halt.as_ref().is_some_and(|h| h.0);
-    if toggle
+    let ack_halt = halted
+        && client.network.is_none()
+        && focused
+        && !blocked
+        && !visit.map
+        && keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    if (toggle || ack_halt)
         && halted
         && let Some(halt) = &mut client.halt
     {

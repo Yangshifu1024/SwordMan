@@ -216,3 +216,105 @@ fn team_panel_warp_button_sends_warp_and_closes_panel() {
     assert!(!h.team);
     assert!(!h.captures_input());
 }
+
+#[test]
+fn hub_enter_covers_confirm_hosting_market_and_social_forms() {
+    let mut h = Hall::default();
+    let mut n = Network::default();
+    let mut hero = Hero::in_town(crate::town::SPAWN);
+    hero.grounded = true;
+    let town = Visit::start();
+    let field = Visit {
+        scene: crate::scene::Scene::Field(crate::scene::Region::Pine),
+        ..default()
+    };
+    let mut bag = Bag::default();
+    bag.grant(
+        0,
+        &[crate::inventory::Stack {
+            item: Item::Sand,
+            count: 3,
+        }],
+    )
+    .unwrap();
+
+    // 1. Secondary confirm modal executes immediately on Enter.
+    h.open_panel(5, &mut n);
+    n.social.remaining = 600;
+    let host_ask = h
+        .hub_enter_action(&n.social, Some(&bag), &field, Some(&hero), 10, false)
+        .expect("host start asks for confirmation");
+    assert!(matches!(host_ask, Ask(_, Social::Host(true))));
+    h.click(host_ask, &mut n);
+    assert!(h.hub.confirm.is_some());
+    let confirm = h
+        .hub_enter_action(&n.social, Some(&bag), &field, Some(&hero), 10, false)
+        .expect("confirm modal accepts Enter");
+    assert!(matches!(confirm, Confirm));
+    h.click(confirm, &mut n);
+    assert!(matches!(
+        n.operations.last(),
+        Some(Operation::Social(Social::Host(true)))
+    ));
+
+    // Stop hosting on Enter when already hosting.
+    h.open_panel(5, &mut n);
+    n.social.hosting = true;
+    let stop = h
+        .hub_enter_action(&n.social, Some(&bag), &field, Some(&hero), 10, false)
+        .expect("hosting stop on Enter");
+    assert!(matches!(stop, Send(Social::Host(false))));
+    n.social.hosting = false;
+
+    // 2. Market buyout, bid from price field, and offer review.
+    h.open_panel(4, &mut n);
+    n.social.nonce = 3;
+    n.social.market = "第1页 · 待领0笔 · 买0仅竞价\n#78 拍卖 淬锋砂×2 10金 买25 60秒".into();
+    h.click(Lot(78, 12), &mut n);
+    let buy = h
+        .hub_enter_action(&n.social, Some(&bag), &town, Some(&hero), 10, false)
+        .expect("buyout on Enter");
+    assert!(matches!(buy, Ask(_, Social::Market(3, Order::Buy(78)))));
+    h.form.price = "15".into();
+    let bid = h
+        .hub_enter_action(&n.social, Some(&bag), &town, Some(&hero), 10, true)
+        .expect("bid on Enter from price field");
+    assert!(matches!(bid, Ask(_, Social::Market(3, Order::Bid(78, 15)))));
+
+    h.click(Mode(1), &mut n);
+    h.click(Choose(Item::Sand), &mut n);
+    h.form.price = "20".into();
+    let offer = h
+        .hub_enter_action(&n.social, Some(&bag), &town, Some(&hero), 10, false)
+        .expect("auction offer review on Enter");
+    assert!(matches!(offer, Ask(_, Social::Market(3, Order::Offer { .. }))));
+
+    // 3. Party ready / invite, friend request, guild create / notice.
+    h.open_panel(0, &mut n);
+    n.social.name = "甲".into();
+    h.hub.name = "听澜".into();
+    assert!(matches!(
+        h.hub_enter_action(&n.social, None, &town, None, 10, false),
+        Some(Send(Social::Invite(ref who))) if who == "听澜"
+    ));
+    n.social.proposal = Some((9, crate::endgame::Trial::Ink, false));
+    assert!(matches!(
+        h.hub_enter_action(&n.social, None, &town, None, 10, false),
+        Some(Send(Social::Ready(9, true)))
+    ));
+
+    h.open_panel(1, &mut n);
+    h.hub.name = "归云".into();
+    assert!(matches!(
+        h.hub_enter_action(&n.social, None, &town, None, 10, false),
+        Some(Send(Social::Directory(Dir::Request, ref who))) if who == "归云"
+    ));
+
+    h.open_panel(2, &mut n);
+    h.click(Mode(1), &mut n);
+    h.hub.name = "清风阁".into();
+    assert!(matches!(
+        h.hub_enter_action(&n.social, None, &town, None, 10, false),
+        Some(Ask(_, Social::Directory(Dir::Found, ref name))) if name == "清风阁"
+    ));
+}

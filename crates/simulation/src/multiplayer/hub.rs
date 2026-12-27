@@ -21,7 +21,7 @@ pub(super) struct State {
     pub focus: Option<Field>,
     page: usize,
     pub(super) confirm: Option<(String, Social)>,
-    hint: String,
+    pub(super) hint: String,
     opened_at: u64,
 }
 impl State {
@@ -180,6 +180,188 @@ impl Hall {
                 *self.field() = v.to_string();
                 self.hub.focus = None;
             }
+        }
+    }
+
+    pub(super) fn hub_enter_action(
+        &self,
+        s: &Community,
+        bag: Option<&Bag>,
+        v: &Visit,
+        hero: Option<&Hero>,
+        level: u16,
+        from_price_field: bool,
+    ) -> Option<Click> {
+        if self.hub.confirm.is_some() {
+            return Some(Confirm);
+        }
+        match self.tab {
+            0 if self.hub.mode == 0 => {
+                if let Some((token, _, false)) = s.proposal {
+                    Some(Send(Social::Ready(token, true)))
+                } else if let Some((id, _)) = &s.invite {
+                    Some(Answer(*id, true))
+                } else if s.party.first().is_none_or(|m| m.1 == s.name)
+                    && s.party.len() < 4
+                    && !self.hub.name.trim().is_empty()
+                {
+                    Some(Send(Social::Invite(self.hub.name.trim().into())))
+                } else {
+                    None
+                }
+            }
+            1 => {
+                let target = self.hub.name.trim();
+                (!target.is_empty()).then(|| Send(Social::Directory(Dir::Request, target.into())))
+            }
+            2 => {
+                let r = &s.roster;
+                if r.guild.is_empty() {
+                    let name = self.hub.name.trim();
+                    if name.is_empty() {
+                        None
+                    } else if self.hub.mode == 1 {
+                        Some(Ask(
+                            format!("确定要创建公会「{name}」吗？"),
+                            Social::Directory(Dir::Found, name.into()),
+                        ))
+                    } else {
+                        Some(Send(Social::Directory(Dir::Apply, name.into())))
+                    }
+                } else if self.hub.mode == 2 {
+                    let role = r
+                        .members
+                        .iter()
+                        .find(|m| m.0 == s.name)
+                        .map_or("", |m| m.1.as_str());
+                    let owner = role.starts_with("会长");
+                    let manage = owner || role.starts_with("管理");
+                    if owner && self.hub.name == r.guild {
+                        Some(Ask(
+                            format!("确定要解散公会「{}」吗？", r.guild),
+                            Social::Directory(Dir::Disband, r.guild.clone()),
+                        ))
+                    } else if manage && !self.hub.notice.trim().is_empty() {
+                        Some(Send(Social::Directory(
+                            Dir::Notice,
+                            self.hub.notice.trim().into(),
+                        )))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            3 => {
+                if s.run.as_ref().is_some_and(|r| r.raid) {
+                    Some(Close)
+                } else if let Some(hero) = hero
+                    && level >= 200
+                    && v.in_town()
+                    && hero.grounded
+                    && hero.combat.life > 0
+                    && !s.hosting
+                {
+                    Some(Ask(
+                        format!("进入 {} 线风雷原，挑战天衡执令使？", s.line),
+                        Social::Raid,
+                    ))
+                } else {
+                    None
+                }
+            }
+            4 if v.in_town() && !s.hosting => {
+                if self.hub.mode == 0 {
+                    let mut lines = s.market.lines();
+                    lines.next();
+                    let lot = lines
+                        .filter_map(market::Listing::parse)
+                        .take(3)
+                        .find(|l| Some(l.id) == self.form.selected)?;
+                    if lot.kind == "我的" {
+                        return Some(Ask(
+                            format!("确认撤回 {}？", lot.goods),
+                            Social::Market(s.nonce, Order::Cancel(lot.id)),
+                        ));
+                    }
+                    let valid_bid = (lot.kind == "拍卖")
+                        .then(|| market::amount(&self.form.price))
+                        .flatten()
+                        .filter(|&bid| bid >= lot.price && (lot.buyout == 0 || bid < lot.buyout));
+                    if from_price_field && let Some(bid) = valid_bid {
+                        Some(Ask(
+                            format!("为 {} 出价 {bid} 金？", lot.goods),
+                            Social::Market(s.nonce, Order::Bid(lot.id, bid)),
+                        ))
+                    } else if lot.buyout > 0 {
+                        Some(Ask(
+                            format!("支付 {} 金买下 {}？", lot.buyout, lot.goods),
+                            Social::Market(s.nonce, Order::Buy(lot.id)),
+                        ))
+                    } else {
+                        valid_bid.map(|bid| {
+                            Ask(
+                                format!("为 {} 出价 {bid} 金？", lot.goods),
+                                Social::Market(s.nonce, Order::Bid(lot.id, bid)),
+                            )
+                        })
+                    }
+                } else {
+                    let bag = bag?;
+                    let direct = self.hub.mode == 2;
+                    let item = self
+                        .form
+                        .item
+                        .filter(|i| bag.count(*i) > 0 && !bag.locked.contains(i))?;
+                    let op = self
+                        .form
+                        .offer(direct.then_some(&self.hub.name), bag.count(item))?;
+                    let detail = if direct {
+                        format!("面交给 {} · 60 秒内买断", self.hub.name)
+                    } else {
+                        format!(
+                            "拍卖 24 小时 · 一口价 {}",
+                            if self.form.buyout.is_empty() {
+                                "未设"
+                            } else {
+                                &self.form.buyout
+                            }
+                        )
+                    };
+                    Some(Ask(
+                        format!(
+                            "{detail}\n{} × {}    总价 {} 金",
+                            item.name(),
+                            self.form.quantity,
+                            self.form.price
+                        ),
+                        Social::Market(s.nonce, op),
+                    ))
+                }
+            }
+            5 => {
+                if s.hosting {
+                    Some(Send(Social::Host(false)))
+                } else if let (Some(bag), Some(hero), crate::scene::Scene::Field(r)) =
+                    (bag, hero, v.scene)
+                    && s.remaining > 0
+                    && hero.combat.life > 0
+                {
+                    Some(Ask(
+                        format!(
+                            "在{}开启自动巡猎？\n{} × {}，补药可能花费金币。\n断线后自动停止。",
+                            r.name(),
+                            bag.quick.name(),
+                            bag.count(bag.quick)
+                        ),
+                        Social::Host(true),
+                    ))
+                } else {
+                    None
+                }
+            }
+            _ => None,
         }
     }
 }
@@ -427,7 +609,7 @@ impl PageView {
             .rev()
             .take(s.serial.saturating_sub(h.hub.opened_at) as usize)
             .find(|line| !line.starts_with('〔'))
-            .map_or("Esc 返回", String::as_str);
+            .map_or("Enter 确认   ·   Esc 返回", String::as_str);
         self.line(
             18,
             432,
@@ -511,7 +693,7 @@ pub(super) fn draw(
         }
         view.button(30, 222, 244, "返回修改   Esc", Back);
         view.accent(ACTIVE);
-        view.button(302, 222, 244, "确认执行", Confirm);
+        view.button(302, 222, 244, "确认执行   Enter", Confirm);
         view.accent(RED);
     } else {
         view.header(&h, s);

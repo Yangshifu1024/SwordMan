@@ -75,6 +75,7 @@ pub fn install(app: &mut App) {
             roles: vec![],
             selected: 0,
             class_index: 0,
+            delete_confirm: false,
             notice: if valid_origin(ORIGIN) {
                 String::new()
             } else {
@@ -623,6 +624,7 @@ struct Panel {
     roles: Vec<Value>,
     selected: u8,
     class_index: usize,
+    delete_confirm: bool,
     notice: String,
 }
 
@@ -696,10 +698,15 @@ impl Panel {
             (Step::Pick, Refresh) => self.send(Command::Refresh),
             (Step::Pick, Delete) if self.deletable().is_some() => {
                 self.notice.clear();
+                self.delete_confirm = false;
                 self.step = Step::Delete;
             }
-            (Step::Delete, Cancel) => self.step = Step::Pick,
+            (Step::Delete, Cancel) => {
+                self.delete_confirm = false;
+                self.step = Step::Pick;
+            }
             (Step::Delete, ConfirmDelete) => {
+                self.delete_confirm = false;
                 if let Some((id, revision)) = self.deletable() {
                     self.send(Command::Delete {
                         id: id.into(),
@@ -957,8 +964,26 @@ impl Panel {
                 self.choose(slot);
             }
             Step::Delete => {
-                if !repeat && matches!(key, Escape | Enter | NumpadEnter) {
-                    self.step = Step::Pick;
+                if repeat {
+                    return;
+                }
+                match key {
+                    Escape => {
+                        self.delete_confirm = false;
+                        self.step = Step::Pick;
+                    }
+                    Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight => {
+                        self.delete_confirm = !self.delete_confirm;
+                    }
+                    Enter | NumpadEnter => {
+                        if self.delete_confirm {
+                            self.role_click(RoleControl::ConfirmDelete, 0);
+                        } else {
+                            self.delete_confirm = false;
+                            self.step = Step::Pick;
+                        }
+                    }
+                    _ => (),
                 }
             }
             Step::Confirm(id, epoch) => {

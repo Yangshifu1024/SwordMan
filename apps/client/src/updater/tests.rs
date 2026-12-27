@@ -103,7 +103,6 @@ fn version_evaluation_and_mandatory_override_skip() {
     };
     let mut report = UpdateReport {
         target_version: "0.9.0".into(),
-        title: manifest.title.clone(),
         summary: manifest.summary.clone(),
         download_url: manifest.download_for("linux-x86_64"),
         homepage_url: manifest.homepage(),

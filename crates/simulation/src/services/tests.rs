@@ -406,3 +406,19 @@ fn driver_and_both_ferry_directions_obey_story_and_charge_only_on_staged_copy() 
     key(&mut d, &mut p, Enter);
     assert!(press(&mut d, &mut p, Enter).is_err());
 }
+
+#[test]
+fn numpad_enter_confirms_shop_purchases() {
+    let mut p = Profile::default();
+    p.bag.gold = 200;
+    let mut d = Dialogue::new(Npc::Herbalist);
+    let idx = d
+        .menu(&p)
+        .iter()
+        .position(|a| matches!(a, Action::Buy(_)))
+        .expect("herbalist sells medicine");
+    d.select(idx);
+    key(&mut d, &mut p, NumpadEnter);
+    assert!(matches!(press(&mut d, &mut p, NumpadEnter), Ok(Effect::Save(_))));
+    assert!(p.bag.gold < 200);
+}

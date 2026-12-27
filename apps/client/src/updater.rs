@@ -110,6 +110,7 @@ pub(crate) fn launcher_state_path() -> PathBuf {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn select_executable(appimage: Option<&Path>, current_exe: PathBuf) -> PathBuf {
     if let Some(path) = appimage
         && !path.as_os_str().is_empty()
@@ -284,7 +285,6 @@ pub(crate) enum UpdateDelivery {
 #[derive(Debug, Clone)]
 pub(crate) struct UpdateReport {
     pub(crate) target_version: String,
-    pub(crate) title: String,
     pub(crate) summary: String,
     pub(crate) download_url: String,
     pub(crate) homepage_url: String,
@@ -307,7 +307,6 @@ impl UpdateReport {
     pub(crate) fn preview_manual(mandatory: bool) -> Self {
         Self {
             target_version: "0.9.0".into(),
-            title: "青墨行 · 预览新版 v0.9.0".into(),
             summary: "新增内置启动器与三端统一自动更新，优化模式切换体验。".into(),
             download_url: format!(
                 "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.0/SwordMan-v0.9.0-{}{}",
@@ -333,20 +332,15 @@ impl UpdateReport {
 }
 
 pub(crate) fn is_read_only_location(exe: &Path, is_macos: bool) -> bool {
-    if is_macos && exe.starts_with("/Volumes/") {
-        return true;
-    }
     #[cfg(target_os = "linux")]
-    {
-        if let Some(parent) = exe.parent()
-            && exe.extension().is_some_and(|e| e == "AppImage")
+    let linux_ro = exe.parent().is_some_and(|parent| {
+        exe.extension().is_some_and(|e| e == "AppImage")
             && !dir_is_writable(parent)
             && !has_pkexec()
-        {
-            return true;
-        }
-    }
-    false
+    });
+    #[cfg(not(target_os = "linux"))]
+    let linux_ro = false;
+    (is_macos && exe.starts_with("/Volumes/")) || linux_ro
 }
 
 #[cfg(target_os = "linux")]
@@ -650,15 +644,16 @@ fn run_check() -> (
         .map(ToString::to_string)
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
     let platform = current_platform_key();
-    let title = manifest
-        .as_ref()
-        .map(|m| m.title.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("青墨行 v{target_version}"));
     let summary = manifest
         .as_ref()
         .map(|m| m.summary.clone())
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            manifest
+                .as_ref()
+                .map(|m| m.title.clone())
+                .filter(|s| !s.is_empty())
+        })
         .unwrap_or_else(|| {
             if online_required {
                 "当前客户端协议已过期，请更新后进入联网江湖。".into()
@@ -677,7 +672,6 @@ fn run_check() -> (
 
     let report = UpdateReport {
         target_version,
-        title,
         summary,
         download_url,
         homepage_url,

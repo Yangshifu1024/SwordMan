@@ -334,6 +334,31 @@ struct HallKeyboard<'w, 's> {
     clipboard: Option<ResMut<'w, bevy::clipboard::Clipboard>>,
 }
 
+type LocalActor<'a> = (
+    &'a Visit,
+    Option<&'a Bag>,
+    Option<&'a Hero>,
+    Option<&'a Progress>,
+    Option<&'a mut crate::auto::Pilot>,
+);
+
+fn click_hub_action(
+    hall: &mut Hall,
+    net: &mut Network,
+    pilot: Option<&mut crate::auto::Pilot>,
+    action: hub::Click,
+) {
+    hall.click(action, net);
+    if matches!(
+        net.operations.last(),
+        Some(Operation::Social(Social::Warp(_)))
+    ) && let Some(p) = pilot
+        && p.enabled()
+    {
+        p.stop("传送至队友，已停止挂机");
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn input(
     mut hall: ResMut<Hall>,
@@ -346,9 +371,9 @@ fn input(
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     menu: Res<crate::settings::Menu>,
     panels: Res<crate::panels::Panels>,
-    v: Single<&Visit, With<LocalPlayer>>,
-    mut pilot: Option<Single<&mut crate::auto::Pilot, With<LocalPlayer>>>,
+    v_local: Single<LocalActor<'_>, With<LocalPlayer>>,
 ) {
+    let (v, bag, hero, progress, mut pilot) = v_local.into_inner();
     if net.epoch == 0 || net.social.line == 0 {
         if hall.open {
             window.ime_enabled = false;
@@ -382,15 +407,7 @@ fn input(
             .iter()
             .find_map(|(cell, rel)| rel.cursor_over.then(|| cell.action.clone()).flatten())
         {
-            hall.click(action, &mut net);
-            if matches!(
-                net.operations.last(),
-                Some(Operation::Social(Social::Warp(_)))
-            ) && let Some(p) = pilot.as_deref_mut()
-                && p.enabled()
-            {
-                p.stop("传送至队友，已停止挂机");
-            }
+            click_hub_action(&mut hall, &mut net, pilot.as_deref_mut(), action);
         }
     }
     for (p, interaction) in &buttons {
@@ -429,14 +446,20 @@ fn input(
             _ => (),
         }
     }
+    let level = progress.map_or(1, |p| p.level);
     if panel && (!hall.open || hall.chat() || hall.hub.focus.is_none()) {
         if keys.just_pressed(KeyCode::Escape) && !hall.chat() {
             hall.back();
+        } else if !hall.chat()
+            && keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter])
+            && let Some(action) = hall.hub_enter_action(&net.social, bag, v, hero, level, false)
+        {
+            click_hub_action(&mut hall, &mut net, pilot.as_deref_mut(), action);
         }
         keyboard.events.clear();
         keyboard.ime.clear();
     } else if !was {
-        if keys.just_pressed(KeyCode::Enter) {
+        if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
             hall.select(0);
             hall.open = true;
         }
@@ -492,7 +515,11 @@ fn input(
                 if hall.channel == 5
                     && !matches!(
                         ev.key_code,
-                        KeyCode::Escape | KeyCode::Enter | KeyCode::PageDown | KeyCode::PageUp
+                        KeyCode::Escape
+                            | KeyCode::Enter
+                            | KeyCode::NumpadEnter
+                            | KeyCode::PageDown
+                            | KeyCode::PageUp
                     )
                 {
                     continue;
@@ -521,21 +548,40 @@ fn input(
                     hall.preedit.clear();
                     hall.back();
                 }
-                KeyCode::Tab | KeyCode::Enter if !ev.repeat && !hall.chat() => {
+                KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter
+                    if !ev.repeat && !hall.chat() =>
+                {
+                    let is_enter = matches!(ev.key_code, KeyCode::Enter | KeyCode::NumpadEnter);
+                    let was_focus = hall.hub.focus;
                     hall.form_filter();
-                    hall.hub.focus = match (hall.tab, hall.hub.mode, hall.hub.focus) {
+                    let next_focus = match (hall.tab, hall.hub.mode, was_focus) {
                         (4, 1 | 2, Some(hub::Field::Quantity)) => Some(hub::Field::Price),
                         (4, 1, Some(hub::Field::Price)) => Some(hub::Field::Buyout),
                         (4, 2, Some(hub::Field::Price)) => Some(hub::Field::Name),
                         _ => None,
                     };
+                    hall.hub.focus = next_focus;
+                    if is_enter
+                        && next_focus.is_none()
+                        && hall.hub.hint.is_empty()
+                        && let Some(action) = hall.hub_enter_action(
+                            &net.social,
+                            bag,
+                            v,
+                            hero,
+                            level,
+                            was_focus == Some(hub::Field::Price),
+                        )
+                    {
+                        click_hub_action(&mut hall, &mut net, pilot.as_deref_mut(), action);
+                    }
                     break;
                 }
                 KeyCode::Tab if !ev.repeat && hall.chat() && hall.channel == 3 => {
                     hall.preedit.clear();
                     hall.editing_target = !hall.editing_target;
                 }
-                KeyCode::Enter if !ev.repeat => {
+                KeyCode::Enter | KeyCode::NumpadEnter if !ev.repeat => {
                     if hall.editing_target {
                         hall.editing_target = false;
                     } else if hall.chat() {
