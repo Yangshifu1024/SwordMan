@@ -50,6 +50,23 @@ fn settings_roundtrip_and_guard_bad_files() {
 }
 
 #[test]
+fn missing_alert_preferences_default_to_enabled_without_changing_existing_settings() {
+    let mut prefs = Settings {
+        fps_limit: 60,
+        mute_in_background: true,
+        ..default()
+    };
+    let mut old = serde_json::to_value(prefs).unwrap();
+    old.as_object_mut().unwrap().remove("notifications");
+    assert_eq!(decode_legacy(&old).unwrap(), prefs);
+    assert!(prefs.notifications.friend_online && prefs.notifications.guild_online);
+    old["notifications"] = serde_json::json!({"guild_online": false});
+    prefs.notifications.guild_online = false;
+    assert_eq!(decode_legacy(&old).unwrap(), prefs);
+    assert_roundtrip(prefs);
+}
+
+#[test]
 fn older_settings_keep_keys_and_video_and_gain_independent_audio_channels() {
     let mut old = Settings {
         fps_limit: 60,

@@ -92,7 +92,7 @@ fn character_switch_is_online_only_and_resumes_the_client_clock() {
         !app.world().resource::<Time<Virtual>>().is_paused(),
         "online settings menu must never pause the virtual clock"
     );
-    for _ in 0..4 {
+    for _ in 0..5 {
         press(&mut app, ArrowDown);
     }
     assert_eq!(app.world().resource::<Menu>().focus, Characters);
@@ -107,20 +107,24 @@ fn sidebar_follows_visible_pages_and_skips_hidden_restart() {
     let (mut app, _) = menu_app();
     for (key, focus, page) in [
         (Escape, Resume, Page::Keys),
-        (ArrowDown, Keyboard, Page::Keys),
+        (ArrowDown, Section(Page::Keys), Page::Keys),
         (ArrowRight, Bind(0), Page::Keys),
-        (ArrowLeft, Keyboard, Page::Keys),
-        (ArrowDown, Graphics, Page::Video),
+        (ArrowLeft, Section(Page::Keys), Page::Keys),
+        (ArrowDown, Section(Page::Video), Page::Video),
         (ArrowRight, Rate(60), Page::Video),
         (ArrowUp, Reset, Page::Video),
         (ArrowUp, Fullscreen(false), Page::Video),
         (ArrowUp, Shadow(Shadows::Off), Page::Video),
         (ArrowDown, Fullscreen(false), Page::Video),
-        (ArrowLeft, Graphics, Page::Video),
-        (ArrowDown, Sound, Page::Audio),
-        (ArrowDown, Quit, Page::Audio),
-        (ArrowDown, Resume, Page::Audio),
-        (ArrowUp, Quit, Page::Audio),
+        (ArrowLeft, Section(Page::Video), Page::Video),
+        (ArrowDown, Section(Page::Audio), Page::Audio),
+        (ArrowDown, Section(Page::Notifications), Page::Notifications),
+        (ArrowRight, FriendOnline(false), Page::Notifications),
+        (ArrowDown, GuildOnline(false), Page::Notifications),
+        (ArrowLeft, Section(Page::Notifications), Page::Notifications),
+        (ArrowDown, Quit, Page::Notifications),
+        (ArrowDown, Resume, Page::Notifications),
+        (ArrowUp, Quit, Page::Notifications),
     ] {
         press(&mut app, key);
         let menu = app.world().resource::<Menu>();
@@ -208,7 +212,9 @@ fn canceling_a_shortcut_keeps_the_underlying_panel_open() {
 fn restart_is_only_offered_in_the_court_and_consumed_once_after_closing() {
     let (mut app, player) = menu_app();
     app.world_mut().get_mut::<Visit>(player).unwrap().scene = Scene::Court(10);
-    for key in [Escape, ArrowDown, ArrowDown, ArrowDown, ArrowDown] {
+    for key in [
+        Escape, ArrowDown, ArrowDown, ArrowDown, ArrowDown, ArrowDown,
+    ] {
         press(&mut app, key);
     }
     assert_eq!(app.world().resource::<Menu>().focus, Restart);
@@ -404,7 +410,54 @@ fn slider_clamps_drag_motion_and_stops_when_changing_pages() {
     }
     press(&mut app, Tab);
     assert!(app.world().resource::<Menu>().dragging.is_none());
+    assert_eq!(app.world().resource::<Menu>().page, Page::Notifications);
+    press(&mut app, Tab);
     assert_eq!(app.world().resource::<Menu>().page, Page::Keys);
+}
+
+#[test]
+fn online_alerts_apply_independently_and_reset_only_the_current_page() {
+    let (mut app, _) = menu_app();
+    let file = std::env::temp_dir().join(format!("swordman-alerts-{}.json", std::process::id()));
+    app.insert_resource(Store(file.clone()));
+    app.world_mut()
+        .resource_mut::<Settings>()
+        .mute_in_background = true;
+    for key in [Escape, Tab, Tab, Tab, ArrowRight, Enter] {
+        press(&mut app, key);
+    }
+    let menu = app.world().resource::<Menu>();
+    assert!(menu.active(FriendOnline(false)) && menu.active(GuildOnline(true)));
+    assert!(
+        app.world()
+            .resource::<Settings>()
+            .notifications
+            .friend_online
+    );
+    for key in [ArrowUp, ArrowRight, Enter] {
+        press(&mut app, key);
+    }
+    let saved = Settings::load(&file).unwrap();
+    assert!(!saved.notifications.friend_online && saved.notifications.guild_online);
+    assert_eq!(saved, *app.world().resource::<Settings>());
+    for key in [ArrowUp, ArrowLeft, Enter, Escape] {
+        press(&mut app, key);
+    }
+    assert_eq!(*app.world().resource::<Settings>(), saved);
+    for key in [
+        Escape, ArrowRight, ArrowDown, Enter, ArrowDown, ArrowRight, Enter,
+    ] {
+        press(&mut app, key);
+    }
+    let saved = Settings::load(&file).unwrap();
+    assert!(!saved.notifications.friend_online && !saved.notifications.guild_online);
+    for key in [ArrowLeft, Enter, ArrowRight, Enter] {
+        press(&mut app, key);
+    }
+    let restored = Settings::load(&file).unwrap();
+    assert!(restored.notifications.friend_online && restored.notifications.guild_online);
+    assert!(restored.mute_in_background);
+    std::fs::remove_file(file).unwrap();
 }
 
 #[test]
@@ -414,6 +467,8 @@ fn resetting_one_page_cannot_reset_audio_or_custom_keys_on_another() {
     m.draft.quality = Quality::LOW;
     m.draft.volumes = [2, 100, 0, 30];
     m.draft.mute_in_background = true;
+    m.draft.notifications.friend_online = false;
+    m.draft.notifications.guild_online = false;
     m.page = Page::Video;
     m.reset_page();
     assert_eq!(m.draft.volumes, [2, 100, 0, 30]);
@@ -425,6 +480,7 @@ fn resetting_one_page_cannot_reset_audio_or_custom_keys_on_another() {
     assert!(!m.draft.mute_in_background);
     assert_eq!(m.draft.keys[1], KeyU);
     assert_eq!(m.draft.quality, Quality::MEDIUM);
+    assert!(!m.draft.notifications.friend_online && !m.draft.notifications.guild_online);
 }
 
 #[test]

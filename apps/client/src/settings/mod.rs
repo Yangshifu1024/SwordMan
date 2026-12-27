@@ -60,6 +60,22 @@ impl Quality {
     };
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(default)]
+pub(crate) struct Notifications {
+    pub friend_online: bool,
+    pub guild_online: bool,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            friend_online: true,
+            guild_online: true,
+        }
+    }
+}
+
 #[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -75,6 +91,7 @@ pub struct Settings {
     /// Music, ambience, effects, interface. Zero silences a channel.
     pub volumes: [u8; 4],
     pub mute_in_background: bool,
+    pub(crate) notifications: Notifications,
 }
 
 impl Default for Settings {
@@ -92,6 +109,7 @@ impl Default for Settings {
             quality: Quality::HIGH,
             volumes: [25, 25, 45, 35],
             mute_in_background: false,
+            notifications: default(),
         }
     }
 }
@@ -476,12 +494,12 @@ fn preview_inputs(
     *keys = default();
     *mouse = default();
     let key = match i {
-        45 | 149 | 184 => Some(KeyCode::Escape),
+        45 | 149 | 198 => Some(KeyCode::Escape),
         53 => Some(KeyCode::KeyO),
         57 => Some(KeyCode::KeyU),
         60 => Some(KeyCode::KeyY),
         63 => Some(KeyCode::KeyI),
-        64 | 161 => Some(KeyCode::Tab),
+        64 | 161 | 182 => Some(KeyCode::Tab),
         169 => Some(KeyCode::ArrowRight),
         140 => {
             keys.press(KeyCode::ControlLeft);
@@ -517,6 +535,11 @@ fn preview_inputs(
         171 => Some(Mute(3)),
         172 => Some(BackgroundMute(true)),
         173 => Some(Apply),
+        184 => Some(Reset),
+        186 => Some(GuildOnline(false)),
+        188 => Some(Apply),
+        194 => Some(Reset),
+        196 => Some(Apply),
         _ => None,
     };
     if let Some(action) = click {
@@ -527,7 +550,7 @@ fn preview_inputs(
     if i == 48 {
         *frozen = Some((hero.feet(1.), arena.mobs.iter().map(|m| m.pos).collect()));
     }
-    if matches!(i, 94 | 122 | 159 | 180) {
+    if matches!(i, 94 | 122 | 159 | 180 | 192) {
         let (h, mobs) = frozen.as_ref().unwrap();
         assert_eq!(*h, hero.feet(1.));
         assert_eq!(*mobs, arena.mobs.iter().map(|m| m.pos).collect::<Vec<_>>());
@@ -546,9 +569,13 @@ fn preview_inputs(
         );
         assert_eq!(active.show_fps, i >= 159);
         assert_eq!(active.vsync, i >= 159);
-        if i == 180 {
+        if i >= 180 {
             assert_eq!(active.volumes, [0, 55, 45, 0]);
             assert!(active.mute_in_background);
+        }
+        if i == 192 {
+            assert!(active.notifications.friend_online);
+            assert!(!active.notifications.guild_online);
         }
         assert_eq!(
             *active,
@@ -575,9 +602,11 @@ fn preview_inputs(
         144 => "quit",
         159 => "custom",
         180 => "audio",
-        198 => "resume",
+        183 => "notifications-default",
+        192 => "notifications",
+        212 => "resume",
         _ => {
-            if i > 200 && pending.is_empty() {
+            if i > 214 && pending.is_empty() {
                 exit.write(AppExit::Success);
             }
             return;

@@ -12,13 +12,13 @@ fn channel_buffers_never_duplicate_repeated_snapshots() {
     let mut j = Journal::default();
     s.note("〔世界〕行者  出发");
     j.note("金币 +5".into());
-    n.ingest(&s, &j);
+    n.ingest(&s, &j, default());
     n.social = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-    n.ingest(&s, &j);
+    n.ingest(&s, &j, default());
     assert_eq!(n.logs[1].len(), 1);
     assert!(n.logs[2].is_empty());
     j.note("金币 +5".into());
-    n.ingest(&s, &j);
+    n.ingest(&s, &j, default());
     assert_eq!(n.logs[5].len(), 2);
     assert_eq!(n.arrivals, [0, 1, 0, 0, 0, 2]);
 }

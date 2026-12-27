@@ -400,6 +400,20 @@ fn manual_respects_custom_bindings_and_max_tier() {
 }
 
 #[test]
+fn online_alert_waits_for_gameplay_notice_and_never_interrupts_it() {
+    let mut ui = Ui::new();
+    let mut panels = ui.app.world_mut().resource_mut::<Panels>();
+    panels.notify("已完成交易".into());
+    panels.queue_online("好友「山月」上线了".into());
+    ui.frame();
+    assert_eq!(ui.panels().message, "已完成交易");
+    ui.app.world_mut().resource_mut::<Panels>().remaining = 0.;
+    ui.frame();
+    assert_eq!(ui.panels().message, "好友「山月」上线了");
+    assert!(ui.panels().pending_online.is_none());
+}
+
+#[test]
 fn milestone_and_rare_share_a_notice_and_the_map_keeps_it_available() {
     let mut ui = Ui::new();
     let before = Progress {

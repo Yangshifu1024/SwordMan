@@ -24,6 +24,7 @@ fn client_app() -> (App, Entity) {
     .init_resource::<crate::waypoints::Travel>()
     .init_resource::<crate::panels::Panels>()
     .init_resource::<crate::settings::Menu>()
+    .init_resource::<crate::settings::Settings>()
     .insert_resource(crate::hud::Ink {
         body: Handle::default(),
         serif: Handle::default(),
@@ -101,6 +102,53 @@ fn submit_actions(app: &mut App, seq: u64, actions: Actions) {
             sequence: seq,
             actions,
         });
+}
+
+#[test]
+fn online_alerts_follow_snapshots_without_replaying_on_login_reconnect_or_reenable() {
+    let (mut app, _) = client_app();
+    let mut push = |epoch, tick, online, enabled| {
+        let settings = &mut app
+            .world_mut()
+            .resource_mut::<crate::settings::Settings>()
+            .notifications;
+        settings.friend_online = enabled;
+        settings.guild_online = enabled;
+        let mut frame = make_snapshot(
+            Hero::in_town(crate::town::SPAWN),
+            Visit::start(),
+            vec![],
+            false,
+            0,
+        );
+        let s = &mut frame.6;
+        s.name = "行者1".into();
+        let state = if online { "在线" } else { "离线" };
+        s.roster.contacts.push(("山月".into(), state.into()));
+        s.roster.guild = "白鹭盟".into();
+        s.roster
+            .members
+            .push(("归云客".into(), format!("会长 · {state}")));
+        app.world()
+            .resource::<Bridge>()
+            .inject(epoch, tick, 0, frame);
+        app.update();
+        let net = app.world().resource::<Network>();
+        assert_eq!(&net.arrivals[..5], &[0; 5]);
+        net.arrivals[5]
+    };
+    assert_eq!(push(1, 3, true, true), 0);
+    assert_eq!(push(1, 6, false, true), 0);
+    assert_eq!(push(1, 9, true, false), 0);
+    assert_eq!(push(1, 12, true, true), 0);
+    assert_eq!(push(1, 15, false, true), 0);
+    assert_eq!(push(2, 3, true, true), 0);
+    assert_eq!(push(2, 6, false, true), 0);
+    assert_eq!(push(2, 9, true, true), 2);
+    assert_eq!(push(2, 12, true, true), 2);
+    let net = app.world().resource::<Network>();
+    assert_eq!(net.logs[5][0], "好友「山月」上线了");
+    assert_eq!(net.logs[5][1], "公会成员「归云客」上线了");
 }
 
 #[test]

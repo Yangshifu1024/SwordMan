@@ -989,7 +989,7 @@ fn feed(net: &Network, channel: usize, offset: usize, n: usize, columns: usize) 
             "队伍暂无消息",
             "暂无私聊",
             "公会暂无消息",
-            "战斗与拾取信息将在此显示",
+            "战斗、拾取和上线通知将在此显示",
         ][channel]
             .into();
     }

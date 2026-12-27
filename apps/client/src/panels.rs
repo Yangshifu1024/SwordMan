@@ -53,6 +53,7 @@ pub struct Panels {
     message: String,
     headline: Option<&'static str>,
     remaining: f32,
+    pending_online: Option<String>,
 }
 impl Panels {
     fn show_skills(&mut self, p: &Progress) {
@@ -76,6 +77,10 @@ impl Panels {
         self.message = message;
         self.headline = None;
         self.remaining = 5.;
+    }
+    pub(crate) fn queue_online(&mut self, message: String) {
+        // 战斗与操作回执优先。只暂存最近一批，逐条记录可在「信息」频道回看。
+        self.pending_online = Some(message);
     }
 }
 pub fn closed(panels: Option<Res<Panels>>) -> bool {
@@ -636,8 +641,15 @@ fn toast(
     let (local, hero) = local.into_inner();
     // Reading a panel or the map should not consume a level-up notification.
     let hidden = panels.page.is_some() || menu.blocks_game() || local.map;
-    if !hidden && panels.remaining > 0. {
+    if !hidden && (panels.remaining > 0. || panels.pending_online.is_some()) {
         panels.remaining = (panels.remaining - time.delta_secs()).max(0.);
+        if panels.remaining == 0.
+            && let Some(message) = panels.pending_online.take()
+        {
+            panels.message = message;
+            panels.headline = None;
+            panels.remaining = 3.;
+        }
     }
     let show = !hidden && panels.remaining > 0.;
     let mut root = root.into_inner();
