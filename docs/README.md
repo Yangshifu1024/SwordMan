@@ -8,7 +8,7 @@
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
-| 游玩、按键、练招、满级挑战与巡览 | [游玩指南](playing.md) · [动作音效与来源](../assets/foley/README.md) · [八方向三段跳](world/screens/triple-jump.mp4) · [战斗名牌](world/screens/nameplates.mp4) |
+| 游玩、按键、练招、满级挑战与巡览 | [游玩指南](playing.md) · [地图配乐与试听](../assets/music/README.md) · [动作音效与来源](../assets/foley/README.md) · [八方向三段跳](world/screens/triple-jump.mp4) · [战斗名牌](world/screens/nameplates.mp4) |
 | 源码构建、预览截图、发版与安装包 | [开发指南](development.md) · [各平台打包](../packaging/README.md) · [macOS 签名与公证](../packaging/macos/README.md) |
 | 账号、选角、交易托管与独立云 MySQL 8.0 部署 | [联网指南](online.md) |
 

@@ -1,5 +1,5 @@
 //! Presentation-only audio. The simulation raises events even if the machine
-//! has no audio device. A single bounded output queue feeds a background mixer.
+//! has no audio device. The device consumes bounded control and PCM queues.
 mod device;
 mod events;
 mod mix;
@@ -7,11 +7,12 @@ mod score;
 
 use crate::{
     character::LocalPlayer,
+    endgame::Trial,
     loot::Journal,
     movement::Hero,
     panels::Panels,
     progression::Progress,
-    scene::{Arenas, Region, Scene},
+    scene::{Arenas, City, Region, Scene},
     settings::{Menu, Settings},
     town::Visit,
 };
@@ -30,6 +31,8 @@ struct Playback {
     output: Option<device::Output>,
     attempted: bool,
     music: Option<Music>,
+    ambience: Option<Music>,
+    encounter: Encounter,
     levels: Option<[u8; 4]>,
     state: Option<Samples>,
     menu: bool,
@@ -41,40 +44,126 @@ impl Playback {
     fn trigger(&self, c: Cue) {
         self.send(Sound::Trigger(c));
     }
-    fn set(&mut self, music: Music, volumes: [u8; 4]) {
-        if self.levels != Some(volumes) && self.send(Sound::Levels(volumes)) {
+    fn set(&mut self, music: Music, location: Music, volumes: [u8; 4]) {
+        let Some(output) = &self.output else { return };
+        if self.levels != Some(volumes) && output.send(Sound::Levels(volumes)) {
             self.levels = Some(volumes);
         }
-        if self.music != Some(music) && self.send(Sound::Track(music)) {
-            self.music = Some(music);
+        // Keep wind and water attached to the map during boss fights and while music is off.
+        if self.ambience != Some(location) && output.send(Sound::Ambience(location)) {
+            self.ambience = Some(location);
+        }
+        let request = (volumes[0] != 0).then_some(music);
+        if self.music != request && output.select(request) {
+            self.music = request;
         }
     }
 }
 
-fn theme(scene: Scene, boss: bool) -> Music {
-    match scene {
-        Scene::Town | Scene::Beiming | Scene::Tianque => Music::Town,
-        Scene::Chixia => Music::Oasis,
-        Scene::Court(_) | Scene::Trial(..) => Music::Court,
-        Scene::Field(Region::Sun) if boss => Music::Sluice,
-        Scene::Field(_) if boss => Music::King,
-        Scene::Field(Region::Chama) => Music::Path,
-        Scene::Field(Region::Pine | Region::Frost) => Music::Pine,
-        Scene::Field(Region::Reed | Region::Lake) => Music::Reed,
-        Scene::Field(
-            Region::Gorge
-            | Region::Mine
-            | Region::Palace
-            | Region::Skyway
-            | Region::Stars
-            | Region::Tombs
-            | Region::Citadel
-            | Region::Empyrean,
-        ) => Music::Gorge,
-        Scene::Field(Region::Sun) => Music::Sun,
-        Scene::Field(Region::Dunes) => Music::Dunes,
-        Scene::Field(Region::Canyon | Region::Ridge) => Music::Canyon,
+#[derive(Default)]
+struct Encounter {
+    scene: Option<Scene>,
+    combat: Option<Music>,
+    hold: f32,
+}
+
+impl Encounter {
+    // A short grace period bridges dashes across the trigger radius. Travel
+    // always clears it, even if the destination is another boss map.
+    fn select(&mut self, visit: &Visit, nearby: Option<Music>, elapsed: f32) -> Music {
+        if self.scene != Some(visit.scene) {
+            self.scene = Some(visit.scene);
+            self.combat = None;
+            self.hold = 0.;
+        }
+        if let Some(battle) = nearby {
+            self.combat = Some(battle);
+            self.hold = 3.;
+        } else {
+            self.hold = (self.hold - elapsed).max(0.);
+            if self.hold <= 0. {
+                self.combat = None;
+            }
+        }
+        self.combat.unwrap_or_else(|| theme(visit))
     }
+}
+fn theme(visit: &Visit) -> Music {
+    use Music::*;
+    match visit.scene {
+        Scene::Town => Town,
+        Scene::Chixia => Oasis,
+        Scene::Beiming => Beiming,
+        Scene::Tianque => Tianque,
+        Scene::Court(_) => match visit.court_origin {
+            City::Qingmo => Court,
+            City::Chixia => SandCourt,
+            City::Beiming => SnowCourt,
+            City::Tianque => SkyCourt,
+        },
+        Scene::Trial(_, kind) => match kind {
+            Trial::Ink => Ink,
+            Trial::Flood => Flood,
+            Trial::Snow => Snow,
+            Trial::Sword => Sword,
+            Trial::Tower => Tower,
+            Trial::Wind => Wind,
+        },
+        Scene::Field(region) => match region {
+            Region::Chama => Path,
+            Region::Pine => Pine,
+            Region::Reed => Reed,
+            Region::Gorge => Gorge,
+            Region::Canyon => Canyon,
+            Region::Dunes => Dunes,
+            Region::Sun => Sun,
+            Region::Frost => Frost,
+            Region::Lake => Lake,
+            Region::Mine => Mine,
+            Region::Ridge => Ridge,
+            Region::Palace => Palace,
+            Region::Skyway => Skyway,
+            Region::Stars => Stars,
+            Region::Tombs => Tombs,
+            Region::Citadel => Citadel,
+            Region::Empyrean => Empyrean,
+        },
+    }
+}
+fn battle(scene: Scene, boss: bool, leader: bool) -> Option<Music> {
+    let Scene::Field(region) = scene else {
+        return None;
+    };
+    if boss {
+        return Some(match region {
+            Region::Gorge => Music::King,
+            Region::Sun => Music::Sluice,
+            Region::Palace => Music::Puppet,
+            Region::Empyrean => Music::Arbiter,
+            _ => Music::Leader,
+        });
+    }
+    leader.then_some(Music::Leader)
+}
+
+// Reuse the attack-sound scan. An idle field leader should not interrupt
+// exploration when the player passes the edge of its camp.
+fn nearby(scene: Scene, arena: &crate::enemy::Arena, feet: Vec3) -> (bool, Option<Music>) {
+    let mut enemy = false;
+    let mut boss = false;
+    let mut leader = false;
+    for m in &arena.mobs {
+        if m.pos.distance_squared(feet) > 144. {
+            continue;
+        }
+        boss |= m.kind.is_boss() && m.hp > 0;
+        leader |= m.kind.is_leader() && m.hp > 0 && m.home.is_some_and(|home| home.chase);
+        enemy |= m.slash > 0;
+        if boss && enemy {
+            break;
+        }
+    }
+    (enemy, battle(scene, boss, leader))
 }
 
 fn play(
@@ -83,7 +172,7 @@ fn play(
     login: Option<Res<crate::login::Login>>,
     (menu, panels): (Res<Menu>, Res<Panels>),
     (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
-    arenas: Res<Arenas>,
+    (arenas, time): (Res<Arenas>, Res<Time<Real>>),
     mut player: Query<(&Visit, &Hero, &Progress, &mut Journal), With<LocalPlayer>>,
 ) {
     if !output.attempted {
@@ -110,7 +199,8 @@ fn play(
         output.trigger(Cue::Confirm);
     }
     if login.is_some() {
-        output.set(Music::Login, settings.volumes);
+        output.encounter = Encounter::default();
+        output.set(Music::Login, Music::Login, settings.volumes);
         output.state = None;
         return;
     }
@@ -125,20 +215,9 @@ fn play(
     if output.output.is_none() {
         return;
     }
-    let mut enemy = false;
-    let mut boss = false;
-    let feet = h.feet(1.);
-    for m in &arenas.get(visit.scene).mobs {
-        if m.pos.distance_squared(feet) > 144. {
-            continue;
-        }
-        boss |= m.kind.is_boss() && m.hp > 0;
-        enemy |= m.slash > 0;
-        if boss && enemy {
-            break;
-        }
-    }
-    output.set(theme(visit.scene, boss), settings.volumes);
+    let (enemy, battle) = nearby(visit.scene, arenas.get(visit.scene), h.feet(1.));
+    let track = output.encounter.select(visit, battle, time.delta_secs());
+    output.set(track, theme(visit), settings.volumes);
     let now = Samples::observe(
         output.state.as_ref(),
         visit.scene,
