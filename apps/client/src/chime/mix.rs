@@ -2,7 +2,7 @@
 //! the game thread and never allocates or opens a file.
 use super::{
     RATE,
-    score::{self, Music},
+    score::{Frame, Music},
 };
 use std::sync::mpsc::Receiver;
 
@@ -65,7 +65,7 @@ use Cue::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum Message {
-    Track(Music),
+    Ambience(Music),
     Levels([u8; 4]),
     Trigger(Cue),
 }
@@ -93,12 +93,11 @@ impl Voice {
 }
 
 pub(super) struct Mixer {
-    tracks: Vec<Vec<f32>>,
     next_take: [usize; CUES.len()],
     levels: [f32; 4],
-    time: f64,
-    weights: [f32; score::TRACKS.len()],
-    target: Music,
+    water_gain: f32,
+    wind_gain: f32,
+    target: (f32, f32),
     voices: [Option<Voice>; 12],
     noise: u32,
     wind: f32,
@@ -106,14 +105,12 @@ pub(super) struct Mixer {
 }
 impl Mixer {
     pub fn new() -> Self {
-        let tracks = score::TRACKS.into_iter().map(score::music).collect();
         Self {
-            tracks,
             next_take: [0; CUES.len()],
             levels: [0.; 4],
-            time: 0.,
-            weights: [0.; score::TRACKS.len()],
-            target: Music::Login,
+            water_gain: 0.,
+            wind_gain: 0.,
+            target: (0., 0.),
             voices: [None; 12],
             noise: 1321,
             wind: 0.,
@@ -122,7 +119,21 @@ impl Mixer {
     }
     pub fn apply(&mut self, m: Message) {
         match m {
-            Message::Track(track) => self.target = track,
+            Message::Ambience(track) => {
+                self.target = match track {
+                    Music::Reed | Music::Lake | Music::Ink | Music::Flood => (1., 0.),
+                    Music::Town => (0.32, 0.),
+                    Music::Pine
+                    | Music::Dunes
+                    | Music::Gorge
+                    | Music::Frost
+                    | Music::Ridge
+                    | Music::Skyway
+                    | Music::Stars
+                    | Music::Wind => (0., 1.),
+                    _ => (0., 0.),
+                }
+            }
             Message::Levels(v) => self.levels = v.map(|x| f32::from(x.min(100)) / 100.),
             Message::Trigger(cue) => {
                 // One blade sound per swing and at most two tails per cue,
@@ -156,18 +167,7 @@ impl Mixer {
             self.apply(m);
         }
     }
-    pub fn sample(&mut self, step: f32) -> f32 {
-        let t = self.time as usize;
-        self.time += step as f64;
-        let mut music = 0.;
-        for (i, w) in self.weights.iter_mut().enumerate() {
-            let goal = if i == self.target as usize { 1. } else { 0. };
-            *w += (goal - *w) * (3.2 * step / RATE as f32);
-            if *w > 0.0001 {
-                let samples = &self.tracks[i];
-                music += samples[t % samples.len()] * *w;
-            }
-        }
+    pub fn sample(&mut self, step: f32, music: Frame) -> Frame {
         let mut fx = 0.;
         let mut ui = 0.;
         for channel in &mut self.voices {
@@ -187,13 +187,14 @@ impl Mixer {
         let noise = self.noise as f32 / u32::MAX as f32 - 0.5;
         self.wind += (noise - self.wind) * 0.016;
         self.water += (noise - self.water) * 0.19;
-        let river = self.weights[Music::Reed as usize] + self.weights[Music::Town as usize] * 0.32;
-        let gust = self.weights[Music::Pine as usize]
-            + self.weights[Music::Dunes as usize]
-            + self.weights[Music::Gorge as usize];
-        let ambient = self.wind * (0.28 + 0.3 * gust) + self.water * 0.24 * river;
+        let rate = 3.2 * step / RATE as f32;
+        self.water_gain += (self.target.0 - self.water_gain) * rate;
+        self.wind_gain += (self.target.1 - self.wind_gain) * rate;
+        let ambient =
+            self.wind * (0.28 + 0.3 * self.wind_gain) + self.water * 0.24 * self.water_gain;
         let [song, environment, effects, menu] = self.levels;
-        (music * song + ambient * environment + fx * effects + ui * menu).tanh()
+        let mono = ambient * environment + fx * effects + ui * menu;
+        music.map(|v| (v * song + mono).tanh())
     }
 }
 

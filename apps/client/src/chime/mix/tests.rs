@@ -43,9 +43,12 @@ fn only_footsteps_are_at_thirty_percent_before_the_limiter() {
             mixer.apply(Message::Trigger(cue));
             for &frame in wav[44..].as_chunks::<2>().0 {
                 let expected = (pcm(frame) * level).tanh();
-                assert!((mixer.sample(1.) - expected).abs() < 1e-6, "{cue:?}");
+                assert!(
+                    (mixer.sample(1., [0.; 2])[0] - expected).abs() < 1e-6,
+                    "{cue:?}"
+                );
             }
-            assert_eq!(mixer.sample(1.), 0.);
+            assert_eq!(mixer.sample(1., [0.; 2])[0], 0.);
         }
     }
 }
@@ -60,7 +63,7 @@ fn variants_share_limits_and_ui_and_game_levels_are_independent() {
             mixer.apply(Message::Trigger(StepSnow));
         }
         assert_eq!(mixer.voices.iter().flatten().count(), 1);
-        assert!((0..rate / 16).all(|_| mixer.sample(step) == 0.));
+        assert!((0..rate / 16).all(|_| mixer.sample(step, [0.; 2])[0] == 0.));
         mixer.apply(Message::Trigger(StepSnow));
         let a = mixer.voices[0].unwrap();
         let b = mixer.voices[1].unwrap();
@@ -68,21 +71,21 @@ fn variants_share_limits_and_ui_and_game_levels_are_independent() {
         mixer.apply(Message::Levels([0, 0, 100, 0]));
         assert!(
             (0..rate / 16)
-                .map(|_| mixer.sample(step).abs())
+                .map(|_| mixer.sample(step, [0.; 2])[0].abs())
                 .fold(0., f32::max)
                 > 0.04
         );
         mixer.apply(Message::Trigger(StepSnow));
         assert_eq!(mixer.voices.iter().flatten().count(), 2);
         for _ in 0..rate / 4 {
-            mixer.sample(step);
+            mixer.sample(step, [0.; 2]);
         }
         mixer.apply(Message::Trigger(Confirm));
-        assert!((0..rate / 40).all(|_| mixer.sample(step) == 0.));
+        assert!((0..rate / 40).all(|_| mixer.sample(step, [0.; 2])[0] == 0.));
         mixer.apply(Message::Levels([0, 0, 0, 100]));
         assert!(
             (0..rate / 4)
-                .map(|_| mixer.sample(step).abs())
+                .map(|_| mixer.sample(step, [0.; 2])[0].abs())
                 .fold(0., f32::max)
                 > 0.01
         );
@@ -91,17 +94,8 @@ fn variants_share_limits_and_ui_and_game_levels_are_independent() {
 }
 
 #[test]
-fn songs_crossfade_and_simultaneous_cues_stay_bounded_when_muted_or_saturated() {
+fn stereo_and_simultaneous_cues_stay_bounded_when_muted_or_saturated() {
     let mut mixer = Mixer::new();
-    for (&track, samples) in score::TRACKS.iter().zip(&mixer.tracks) {
-        let peak = samples.iter().copied().map(f32::abs).fold(0., f32::max);
-        assert!(peak > 0.01 && peak < 1.);
-        assert!(samples.iter().all(|s| s.is_finite()));
-        eprintln!(
-            "{track:?} {:.2}s peak={peak:.3}",
-            samples.len() as f32 / RATE as f32
-        );
-    }
     for &cue in CUES {
         mixer.apply(Message::Trigger(cue));
     }
@@ -109,21 +103,21 @@ fn songs_crossfade_and_simultaneous_cues_stay_bounded_when_muted_or_saturated() 
         mixer.apply(Message::Trigger(Hit));
     }
     assert_eq!(mixer.voices.iter().flatten().count(), mixer.voices.len());
-    assert!((0..512).all(|_| mixer.sample(0.5) == 0.));
+    assert!((0..512).all(|_| mixer.sample(0.5, [0.5, -0.5])[0] == 0.));
     mixer.apply(Message::Levels([100; 4]));
     let mut peak = 0_f32;
     for i in 0..RATE * 2 {
         if i == RATE {
-            mixer.apply(Message::Track(Music::King));
+            mixer.apply(Message::Ambience(Music::Reed));
         }
-        let sample = mixer.sample(1.);
+        let [sample, right] = mixer.sample(1., [0.2, -0.2]);
+        assert!(sample > right);
         assert!(sample.is_finite() && sample.abs() < 1.);
         peak = peak.max(sample.abs());
     }
     assert!(peak > 0.1);
-    assert!(mixer.weights[Music::King as usize] > 0.95);
-    assert!(mixer.weights[Music::Login as usize] > 0.);
+    assert!(mixer.water_gain > 0.95 && mixer.wind_gain == 0.);
     assert!(mixer.voices.iter().all(Option::is_none));
     mixer.apply(Message::Levels([0; 4]));
-    assert_eq!(mixer.sample(1.), 0.);
+    assert_eq!(mixer.sample(1., [0.; 2])[0], 0.);
 }
