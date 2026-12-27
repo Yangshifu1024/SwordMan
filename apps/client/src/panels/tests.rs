@@ -256,13 +256,21 @@ fn trader_supply_rows_are_clickable_through_sand_but_the_subtotal_is_not() {
     ui.key(KeyE);
     ui.click(Action::Option(3));
     let sand = Item::MEDICINES.len();
-    assert!(ui.hover(Action::Adjust(sand + 1)).is_none());
-    ui.click(Action::Adjust(sand));
-    ui.click(Action::Adjust(1));
+    assert!(ui.hover(Action::Supply(sand + 1, None)).is_none());
+    assert!(ui.hover(Action::Supply(0, Some(ArrowRight))).is_none());
+    assert!(ui.hover(Action::Supply(sand, Some(ArrowLeft))).is_none());
+    ui.click(Action::Supply(sand, Some(End)));
+    assert!(ui.hover(Action::Supply(sand, Some(ArrowRight))).is_none());
+    ui.click(Action::Supply(sand, Some(ArrowLeft)));
+    ui.click(Action::Supply(1, Some(ArrowRight)));
+    ui.click(Action::Supply(1, Some(Home)));
+    ui.click(Action::Supply(1, None));
+    ui.key(Digit1);
     assert_eq!(ui.bag().gold, 0);
     ui.click(Action::Key(Enter));
-    assert_eq!(ui.bag().gold, 48);
-    assert!(ui.bag().slots.is_empty());
+    assert_eq!(ui.bag().gold, 34);
+    assert_eq!(ui.bag().count(Item::Sand), 1);
+    assert_eq!(ui.bag().count(Item::Jinchuang), 1);
 }
 
 #[test]

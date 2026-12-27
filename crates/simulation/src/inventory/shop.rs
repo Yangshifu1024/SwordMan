@@ -148,6 +148,35 @@ impl Bag {
         Ok(())
     }
 
+    pub fn supply_value(&self, selected: &[Stack]) -> Result<u64, String> {
+        if selected.is_empty() {
+            return Err("请先选择出售数量".into());
+        }
+        let mut total = 0;
+        for (i, &Stack { item, count }) in selected.iter().enumerate() {
+            if count == 0
+                || !(item == Item::Sand || Item::MEDICINES.contains(&item))
+                || selected[..i].iter().any(|s| s.item == item)
+            {
+                return Err("出售清单无效".into());
+            }
+            if self.locked.contains(&item) {
+                return Err(format!("{}已锁定", item.name()));
+            }
+            total += item.sell_price().ok_or("无法出售此物品")? * u64::from(count);
+        }
+        Ok(total)
+    }
+
+    pub fn sell_supplies(&mut self, selected: &[Stack]) -> Result<u64, String> {
+        let proceeds = self.supply_value(selected)?;
+        let balance = self.gold.checked_add(proceeds).ok_or("金币已达上限")?;
+        // spend 在副本上逐项核对并跨堆扣除，任一库存不足则整单作废。
+        self.spend(0, selected)?;
+        self.gold = balance;
+        Ok(proceeds)
+    }
+
     fn sale_price(&self, item: Item, selected: &[Item]) -> Option<u64> {
         if !selected.contains(&item) || self.locked.contains(&item) {
             return None;

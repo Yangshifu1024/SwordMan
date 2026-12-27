@@ -359,6 +359,56 @@ fn party_sharing_is_measured_from_the_mob_and_does_not_extend_damage_credit() {
 }
 
 #[test]
+fn supply_sale_uses_requested_counts_once_and_persists_the_remainder() {
+    use crate::{
+        inventory::{Item, Stack},
+        quests::Npc,
+        services::Order,
+    };
+    let mut r = party();
+    let id = r.players[&1].entity;
+    r.app
+        .world_mut()
+        .get_mut::<Bag>(id)
+        .unwrap()
+        .grant(
+            0,
+            &[Stack::new(Item::Sand, 1001), Stack::new(Item::Jinchuang, 8)],
+        )
+        .unwrap();
+    r.app
+        .world_mut()
+        .get_mut::<Hero>(id)
+        .unwrap()
+        .relocate(Hero::in_town(Npc::Trader.position()));
+    let sale = |sequence, count| Event {
+        actor: 1,
+        epoch: 1,
+        change: Change::Operation {
+            sequence,
+            data: serde_json::to_string(&Operation::Order(Order::SellSupplies(vec![
+                Stack::new(Item::Jinchuang, 3),
+                Stack::new(Item::Sand, count),
+            ])))
+            .unwrap(),
+        },
+    };
+    r.command(sale(1, 1002)).unwrap();
+    assert_eq!(
+        r.app.world().get::<Bag>(id).unwrap().count(Item::Jinchuang),
+        8
+    );
+    r.command(sale(2, 4)).unwrap();
+    r.command(sale(2, 4)).unwrap();
+    let saved = next(&mut r).remove(0).saved;
+    assert_eq!(saved.gold, 52);
+    r.join(1, 2, "行者1".into(), saved).unwrap();
+    let restored = r.app.world().get::<Bag>(r.players[&1].entity).unwrap();
+    assert_eq!(restored.count(Item::Sand), 997);
+    assert_eq!(restored.count(Item::Jinchuang), 5);
+}
+
+#[test]
 fn smith_checks_proximity_spends_once_and_restores_equipped_weapon() {
     use crate::{
         inventory::{Item, Stack},

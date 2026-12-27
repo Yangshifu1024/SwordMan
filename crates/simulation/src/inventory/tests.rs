@@ -304,3 +304,38 @@ fn quest_items_cannot_enter_the_inventory_through_a_grant_or_manual_pickup() {
     assert!(bag.grant(100, &[tag]).is_err());
     assert_eq!(bag, Bag::default());
 }
+
+#[test]
+fn supply_sales_span_stacks_and_reject_invalid_batches_atomically() {
+    let mut bag = Bag::default();
+    let medicine = |n| Stack::new(Item::Jinchuang, n);
+    let sand = |n| Stack::new(Item::Sand, n);
+    bag.grant(0, &[medicine(105), sand(1007), Stack::new(Item::Fang, 1)])
+        .unwrap();
+    assert_eq!(bag.sell_supplies(&[sand(10), medicine(7)]), Ok(128));
+    assert_eq!(
+        (bag.gold, bag.count(Item::Jinchuang), bag.count(Item::Sand)),
+        (128, 98, 997)
+    );
+    bag.validate().unwrap();
+    for order in [
+        vec![],
+        vec![medicine(0)],
+        vec![sand(3), sand(7)],
+        vec![medicine(1), sand(998)],
+        vec![Stack::new(Item::Fang, 1)],
+        vec![Stack::new(Item::Gold, 1)],
+    ] {
+        let before = bag.clone();
+        assert!(bag.sell_supplies(&order).is_err());
+        assert_eq!(bag, before);
+    }
+    bag.locked.insert(Item::Sand);
+    let before = bag.clone();
+    assert!(bag.sell_supplies(&[medicine(2), sand(1)]).is_err());
+    assert_eq!(bag, before);
+    bag.gold = u64::MAX - 3;
+    let before = bag.clone();
+    assert!(bag.sell_supplies(&[medicine(1)]).is_err());
+    assert_eq!(bag, before);
+}

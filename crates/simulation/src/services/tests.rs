@@ -427,7 +427,7 @@ fn numpad_enter_confirms_shop_purchases() {
 }
 
 #[test]
-fn supplies_are_opt_in_and_requoted_before_a_bulk_sale_in_every_city() {
+fn supply_quantities_are_opt_in_and_requoted_in_every_city() {
     for city in crate::scene::City::ALL {
         let mut p = Profile {
             city,
@@ -460,21 +460,23 @@ fn supplies_are_opt_in_and_requoted_before_a_bulk_sale_in_every_city() {
         assert!(press(&mut d, &mut p, Enter).is_err());
         assert_eq!(p, before);
         assert!(d.body(&p).contains("共得 0 金"));
-        key(&mut d, &mut p, ArrowUp);
-        key(&mut d, &mut p, ArrowRight);
+        d.select(Item::MEDICINES.len());
+        key(&mut d, &mut p, End);
         assert!(d.body(&p).contains("共得 40 金"));
         for i in [1, 2] {
             d.select(i);
             key(&mut d, &mut p, ArrowRight);
         }
-        assert!(d.body(&p).contains("共得 48 金"));
+        assert!(d.body(&p).contains("共得 44 金"));
         p.bag.grant(0, &[Stack::new(Item::Sand, 1)]).unwrap();
         assert!(press(&mut d, &mut p, Enter).unwrap_err().contains("报价"));
         assert_eq!(p.bag.gold, 2);
-        assert!(d.body(&p).contains("预计余额 60 金"));
+        assert!(d.body(&p).contains("预计余额 46 金"));
         save(&mut d, &mut p);
-        assert_eq!(p.bag.gold, 60);
-        assert_eq!(p.bag.slots, [Stack::new(Item::SmallPill, 3)]);
+        assert_eq!(p.bag.gold, 46);
+        assert_eq!(p.bag.count(Item::SmallPill), 3);
+        assert_eq!(p.bag.count(Item::Jinchuang), 1);
+        assert_eq!(p.bag.count(Item::Sand), 1);
     }
 }
 
@@ -495,4 +497,43 @@ fn cargo_offer_uses_quest_progress_and_only_clears_it_when_confirmed() {
     assert_eq!(p.bag.count(Item::Quest), 0);
     assert_eq!(p.bag.gold, 60);
     assert_eq!(p.bag.count(Item::Jinchuang), 3);
+}
+
+#[test]
+fn supply_input_clamps_replaces_and_cancels_without_mutating_stock() {
+    let mut p = Profile::default();
+    p.bag.grant(0, &[Stack::new(Item::Sand, 1253)]).unwrap();
+    let before = p.clone();
+    let mut d = Dialogue::new(Npc::Trader);
+    d.select(3);
+    for k in [Enter, Digit1, Numpad2, Digit3, Backspace, Digit5] {
+        key(&mut d, &mut p, k);
+    }
+    assert_eq!(d.supply_order(), [Stack::new(Item::Sand, 125)]);
+    let mut keys = ButtonInput::default();
+    keys.press(ShiftLeft);
+    keys.press(ArrowLeft);
+    d.input(&keys, &mut p).unwrap();
+    assert_eq!(d.supply_order()[0].count, 115);
+    key(&mut d, &mut p, Digit9);
+    assert_eq!(d.supply_order()[0].count, 9);
+    for _ in 0..3 {
+        key(&mut d, &mut p, Digit9);
+    }
+    assert_eq!(d.supply_order()[0].count, 1253);
+    for k in [Escape, Enter] {
+        key(&mut d, &mut p, k);
+    }
+    assert_eq!(p, before);
+    assert!(d.supply_order().is_empty());
+    key(&mut d, &mut p, End);
+    p.bag.spend(0, &[Stack::new(Item::Sand, 1000)]).unwrap();
+    assert!(press(&mut d, &mut p, Enter).unwrap_err().contains("报价"));
+    assert_eq!(d.supply_order()[0].count, 253);
+    p.bag.locked.insert(Item::Sand);
+    assert!(press(&mut d, &mut p, Enter).unwrap_err().contains("报价"));
+    assert!(d.supply_order().is_empty());
+    assert!(press(&mut d, &mut p, Enter).is_err());
+    assert_eq!(p.bag.gold, 0);
+    assert_eq!(p.bag.count(Item::Sand), 253);
 }

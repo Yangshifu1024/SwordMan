@@ -104,7 +104,7 @@ fn game() -> AppExit {
                     } else {
                         "青墨行 · 逐月   /   青墨镇 · 赤霞城 · 北溟关 · 天阙城".into()
                     },
-                    resolution: if ui_preview {
+                    resolution: if ui_preview || flag("--sale-preview") {
                         (1920, 1080)
                     } else if (flag("--service-preview") || flag("--social-preview"))
                         && flag("--narrow")
@@ -183,7 +183,7 @@ fn game() -> AppExit {
     let journey = flag("--journey-preview");
     let field = expedition::requested();
     let residents = flag("--residents-preview");
-    let service = flag("--service-preview") || flag("--city-preview");
+    let service = flag("--service-preview") || flag("--city-preview") || flag("--sale-preview");
     let wardrobe = flag("--wardrobe-preview");
     let character = flag("--character-preview");
     let king = flag("--king-preview");

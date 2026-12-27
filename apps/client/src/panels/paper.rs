@@ -31,6 +31,7 @@ pub enum Action {
     Key(KeyCode),
     Option(usize),
     Adjust(usize),
+    Supply(usize, Option<KeyCode>),
     Quick,
     Train(usize),
     Form(super::manual::Selection),

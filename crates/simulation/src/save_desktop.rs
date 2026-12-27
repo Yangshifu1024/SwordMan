@@ -329,6 +329,22 @@ pub fn service_preview(app: &mut App) {
             &[Stack::new(Item::Sand, 36), Stack::new(Item::Jinchuang, 2)],
         )
         .unwrap();
+    if std::env::args().any(|arg| arg == "--sale-preview") {
+        p.safe = (crate::quests::Npc::Trader.position() + Vec2::Y * 1.3).to_array();
+        p.bag
+            .grant(
+                0,
+                &[
+                    Stack::new(Item::Cake, 8),
+                    Stack::new(Item::Jinchuang, 50),
+                    Stack::new(Item::SmallPill, 18),
+                    Stack::new(Item::LargePill, 4),
+                    Stack::new(Item::Sand, 972),
+                ],
+            )
+            .unwrap();
+        p.bag.locked.insert(Item::LargePill);
+    }
     if std::env::args().any(|arg| arg == "--city-restored") {
         use crate::{
             quests::Quest,
@@ -389,6 +405,33 @@ fn service_keys(
     *frame += 1;
     let n = *frame;
     keys.reset_all();
+    if std::env::args().any(|s| s == "--sale-preview") {
+        let key = match n {
+            6 => Some(KeyE),
+            8 | 10 | 12 | 16 => Some(ArrowDown),
+            14 | 34 => Some(Enter),
+            18 | 24 => Some(Digit1),
+            20 | 22 => Some(ArrowUp),
+            26 => Some(Digit2),
+            _ => None,
+        };
+        if let Some(k) = key {
+            keys.press(k);
+        }
+        if n == 30 {
+            cmd.spawn(Screenshot::primary_window())
+                .observe(save_to_disk("target/sale.png"));
+        }
+        if n > 40 && pending.is_empty() {
+            assert_eq!(
+                (b.gold, b.count(Item::Jinchuang), b.count(Item::Sand)),
+                (12124, 51, 996)
+            );
+            assert_eq!(session.read_preview_save().bag, *b);
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
     if std::env::args().any(|s| s == "--city-preview") {
         use crate::scene::Scene;
         let key = match n {
