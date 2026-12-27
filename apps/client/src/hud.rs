@@ -274,7 +274,7 @@ fn fc_match_zh(family: &str) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn body_font() -> Option<Vec<u8>> {
-    [
+    let found = [
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "C:/Windows/Fonts/msyh.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -284,21 +284,19 @@ pub(crate) fn body_font() -> Option<Vec<u8>> {
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ]
     .into_iter()
-    .find_map(|p| std::fs::read(p).ok())
-    .or_else(|| {
-        #[cfg(target_os = "linux")]
-        {
-            fc_match_zh("sans-serif")
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            None
-        }
-    })
+    .find_map(|p| std::fs::read(p).ok());
+    #[cfg(target_os = "linux")]
+    {
+        found.or_else(|| fc_match_zh("sans-serif"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        found
+    }
 }
 
 pub(crate) fn serif_font() -> Option<Vec<u8>> {
-    [
+    let found = [
         "/System/Library/Fonts/Supplemental/Songti.ttc",
         "C:/Windows/Fonts/STZHONGS.TTF",
         "C:/Windows/Fonts/msyhbd.ttc",
@@ -310,17 +308,15 @@ pub(crate) fn serif_font() -> Option<Vec<u8>> {
         "/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc",
     ]
     .into_iter()
-    .find_map(|p| std::fs::read(p).ok())
-    .or_else(|| {
-        #[cfg(target_os = "linux")]
-        {
-            fc_match_zh("serif:weight=bold").or_else(|| fc_match_zh("serif"))
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            None
-        }
-    })
+    .find_map(|p| std::fs::read(p).ok());
+    #[cfg(target_os = "linux")]
+    {
+        found.or_else(|| fc_match_zh("serif:weight=bold").or_else(|| fc_match_zh("serif")))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        found
+    }
 }
 
 pub(crate) fn dawn_image() -> Image {
