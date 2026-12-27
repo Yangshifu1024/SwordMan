@@ -175,7 +175,7 @@ impl Plugin for Presentation {
             .add_systems(
                 Update,
                 (
-                    sync_avatar,
+                    sync_avatar.in_set(crate::outfit::SyncRigs),
                     pose,
                     toggle_umbrella_hand,
                     sync_archer_parts,

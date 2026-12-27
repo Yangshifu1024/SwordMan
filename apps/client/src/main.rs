@@ -8,6 +8,7 @@ mod chime;
 mod compass;
 mod demo;
 mod demon;
+mod diagnostics;
 mod expedition;
 mod feedback;
 mod field_profile;
@@ -36,20 +37,27 @@ mod world_pass;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-fn main() {
+fn main() -> AppExit {
+    diagnostics::run(game)
+}
+
+fn game() -> AppExit {
     #[cfg(debug_assertions)]
     match std::env::args().nth(1).as_deref() {
         Some("--umbrella-review") => {
-            return demon::gallery::umbrella::review();
+            demon::gallery::umbrella::review();
+            return AppExit::Success;
         }
         Some("--embroiderer-review") => {
-            return demon::gallery::embroidery::review();
+            demon::gallery::embroidery::review();
+            return AppExit::Success;
         }
         _ => {}
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--archer-review") {
-        return demon::gallery::archer::review();
+        demon::gallery::archer::review();
+        return AppExit::Success;
     }
     let connected = std::env::args().nth(1).as_deref() == Some("--online");
     let launched = web_time::Instant::now();
@@ -64,9 +72,10 @@ fn main() {
     let battle = flag("--battle");
     let skills = flag("--skills-preview");
     let background = flag("--auto-background");
+    diagnostics::step("初始化图形与音频");
     let mut app = App::new();
     app.add_plugins((
-        DefaultPlugins
+        diagnostics::plugins()
             .set(bevy::pbr::PbrPlugin {
                 use_gpu_instance_buffer_builder: !cfg!(target_os = "macos"),
                 ..default()
@@ -188,7 +197,7 @@ fn main() {
     let preview = scripted || loading_preview || login_preview || settings_preview;
     if tour && (scripted || battle || practice || login_preview || settings_preview) {
         eprintln!("地图巡览请单独使用 --tour，不能同时启用演示、演武或性能采样。");
-        return;
+        return AppExit::Success;
     }
     if load.is_none() && !background && preview && !profile && !benchmark && flag("--offscreen") {
         capture::install(&mut app);
@@ -214,6 +223,10 @@ fn main() {
         } else if !scripted && !battle && !practice && !settings_preview && !loading_preview {
             save::install(&mut app);
             login::install(&mut app);
+            app.add_systems(
+                Last,
+                diagnostics::scene.run_if(not(resource_exists::<login::Login>)),
+            );
         }
     }
     longbow::install(&mut app);
@@ -340,7 +353,9 @@ fn main() {
             app.add_systems(Update, demo::preview);
         }
     }
-    app.run();
+    app.add_systems(PreStartup, diagnostics::graphics);
+    diagnostics::step("加载游戏资源");
+    app.run()
 }
 
 #[cfg(test)]
