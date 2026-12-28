@@ -593,6 +593,7 @@ impl Demon {
         }
         let armored = self.attack().braced && (1..=14).contains(&self.windup);
         if self.kind.is_leader()
+            || self.kind.is_boss()
             || path
             || armored
             || self.elite() && matches!(kind, Strike::Light | Strike::Return | Strike::Dash)
@@ -604,7 +605,7 @@ impl Demon {
         self.slash = 0;
         self.traversing = false;
         self.hang = 0;
-        self.rest = 20;
+        self.rest = self.rest.max(20);
         match kind {
             Strike::Pierce | Strike::SkyPierce => {}
             Strike::Plunge | Strike::Rising => {
@@ -617,7 +618,7 @@ impl Demon {
                 };
                 self.grounded = false;
                 self.vel = vec3(away.x * push, lift, away.y * push);
-                self.rest = 12;
+                self.rest = self.rest.max(12);
             }
             k if k.aerial() => {
                 self.hang = HANG;
@@ -627,7 +628,7 @@ impl Demon {
                     .max(origin.y)
                     .max(court::height(self.pos.xz()) + 0.48);
                 self.vel = Vec3::ZERO;
-                self.rest = 8;
+                self.rest = self.rest.max(8);
             }
             _ => {}
         }

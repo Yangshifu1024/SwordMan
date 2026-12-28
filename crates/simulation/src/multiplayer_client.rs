@@ -410,11 +410,12 @@ fn receive(
     let reused_peers = matches!(nearby, Crowd::Reused);
     let nearby = if reused_peers {
         None
-    } else {
-        let Some(unpacked) = nearby.unpack(profile.id) else {
-            return;
-        };
+    } else if let Some(unpacked) = nearby.unpack(profile.id) {
         Some(unpacked)
+    } else {
+        warn!("Peer crowd block rejected at tick {tick}");
+        link.set_applied_peers_rev(epoch, 0);
+        None
     };
     let same_line = net.social.line == social.line;
     let ack_tick = social.ack_tick;

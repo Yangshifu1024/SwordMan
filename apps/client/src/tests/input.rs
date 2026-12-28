@@ -297,3 +297,22 @@ fn archer_map_toggle_does_not_swallow_close_or_resume_a_held_draw() {
     advance(&mut app, 5, &[KeyK]);
     assert!(hero(&app).combat.busy());
 }
+
+#[test]
+fn closing_map_or_panel_with_held_keys_unpauses_immediately_and_resumes_movement() {
+    let mut app = game(true);
+    let start = feet(&app);
+    advance(&mut app, 1, &[KeyM, KeyD, KeyJ]);
+    assert!(visit(&app).map);
+    let paused_tick = hero(&app).combat.tick;
+    advance(&mut app, 4, &[KeyD, KeyJ]);
+    assert_eq!(hero(&app).combat.tick, paused_tick);
+    // Close map while still holding D (move) and J (attack) and Tab (non-combat binding).
+    advance(&mut app, 1, &[KeyM, KeyD, KeyJ, Tab]);
+    assert!(!visit(&app).map);
+    advance(&mut app, 10, &[KeyD, KeyJ, Tab]);
+    let h = hero(&app);
+    assert!(h.combat.tick > paused_tick);
+    assert!(feet(&app).x > start.x + 0.3);
+    assert!(h.combat.swing.is_none());
+}

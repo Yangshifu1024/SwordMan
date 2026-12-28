@@ -114,3 +114,35 @@ fn keyboard_reaches_all_pickup_rules_and_reset_enables_every_item() {
     state.apply(Action::Reset, &mut bag);
     assert_eq!(bag.filter, crate::inventory::Filter::default());
 }
+
+#[test]
+fn cycling_quick_medicine_skips_empty_types_when_any_medicine_is_in_stock() {
+    let mut bag = Bag::default();
+    let mut state = Selection::default();
+    // With zero medicines owned, cycling still rotates across all options for pre-selection.
+    assert_eq!(bag.quick, Item::Jinchuang);
+    state.apply(Action::Cycle, &mut bag);
+    assert_eq!(bag.quick, Item::SmallPill);
+
+    // Once stock exists, cycling jumps off a 0-stock slot and rotates only among held medicines.
+    bag.quick = Item::RevivePill;
+    bag.grant(
+        0,
+        &[
+            Stack::new(Item::Jinchuang, 3),
+            Stack::new(Item::LargePill, 2),
+        ],
+    )
+    .unwrap();
+    state.apply(Action::Cycle, &mut bag);
+    assert_eq!(bag.quick, Item::Jinchuang);
+    state.apply(Action::Cycle, &mut bag);
+    assert_eq!(bag.quick, Item::LargePill);
+    state.apply(Action::Cycle, &mut bag);
+    assert_eq!(bag.quick, Item::Jinchuang);
+
+    // Holding a single medicine keeps it selected instead of rotating onto an empty medicine.
+    bag.slots.retain(|s| s.item != Item::LargePill);
+    state.apply(Action::Cycle, &mut bag);
+    assert_eq!(bag.quick, Item::Jinchuang);
+}

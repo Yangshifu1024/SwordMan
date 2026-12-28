@@ -6,7 +6,14 @@ use crate::endgame::{
 };
 use bevy::prelude::*;
 
-pub(super) fn render(ui: &mut Canvas, book: &Ledger, online: bool, i: usize, status: &str) {
+pub(super) fn render(
+    ui: &mut Canvas,
+    book: &Ledger,
+    online: bool,
+    i: usize,
+    status: &str,
+    confirm_propose: bool,
+) {
     let t = Trial::ALL[i];
     let h = Honor::ALL[[0, 1, 2, 3, 7, 8][i]];
     ui.title(
@@ -111,13 +118,13 @@ pub(super) fn render(ui: &mut Canvas, book: &Ledger, online: bool, i: usize, sta
     let current = book.title.map_or("无", Honor::title);
     let worn = book.ornament.map_or("无", Honor::ornament);
     for (x, w, k, label) in [
-        (299., 164., KeyCode::KeyC, format!("C  称号 · {current}")),
-        (470., 178., KeyCode::KeyB, format!("B  外观 · {worn}")),
+        (299., 164., KeyCode::Digit1, format!("1  称号 · {current}")),
+        (470., 178., KeyCode::Digit2, format!("2  外观 · {worn}")),
         (
             655.,
             173.,
-            KeyCode::KeyF,
-            format!("F  领取砂 × {}", book.pending),
+            KeyCode::Digit3,
+            format!("3  领取砂 × {}", book.pending),
         ),
     ] {
         ui.rect(x, 284., w, 36., PANEL);
@@ -136,14 +143,24 @@ pub(super) fn render(ui: &mut Canvas, book: &Ledger, online: bool, i: usize, sta
         },
     );
     if online && !matches!(t, Tower | Wind) {
-        ui.key(300., 384., 45., "G");
-        ui.text(358., 385., 16., PAPER, "发起组队挑战");
-        ui.hit(296., 374., 245., 40., Action::Key(KeyCode::KeyG));
+        ui.key(300., 384., 45., "4");
+        ui.text(
+            358.,
+            385.,
+            16.,
+            if confirm_propose { GOLD } else { PAPER },
+            if confirm_propose {
+                "确认发起组队挑战"
+            } else {
+                "发起组队挑战"
+            },
+        );
+        ui.hit(296., 374., 245., 40., Action::Key(KeyCode::Digit4));
     }
     if t == Tower && book.resume() > 1 {
-        ui.key(300., 384., 45., "R");
+        ui.key(300., 384., 45., "4");
         ui.text(358., 385., 16., PAPER, "从第一层开始");
-        ui.hit(296., 374., 180., 40., Action::Key(KeyCode::KeyR));
+        ui.hit(296., 374., 180., 40., Action::Key(KeyCode::Digit4));
     }
     let go = if t == Tower {
         format!("Enter    挑战第 {} 层", book.resume())

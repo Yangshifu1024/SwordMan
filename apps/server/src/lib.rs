@@ -34,7 +34,7 @@ use futures_util::{
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::{
     sync::{Semaphore, mpsc, watch},
-    time::{Instant, MissedTickBehavior, interval, timeout},
+    time::{Instant, timeout},
 };
 
 const SLOTS: usize = 2048;
@@ -43,6 +43,7 @@ struct Hub {
     world: Arc<world::Host>,
     encoders: encoding::Pool,
     renewals: Option<characters::Renewals>,
+    renewals_db: Option<MySqlPool>,
     db: Option<MySqlPool>,
     closing: watch::Receiver<bool>,
     slots: Arc<Semaphore>,
@@ -74,6 +75,9 @@ impl Shutdown {
                 }),
             )
             .await;
+        }
+        if let Some(db) = &self.hub.renewals_db {
+            db.close().await;
         }
         if let Some(db) = &self.hub.db {
             db.close().await;
@@ -154,10 +158,29 @@ pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Rout
         )
         .connect_lazy_with(pool.connect_options().as_ref().clone())
     });
+    // Isolate periodic lease heartbeats from checkpoint write bursts.
+    let renewals_db = db.as_ref().map(|pool| {
+        configure_pool(
+            MySqlPoolOptions::new()
+                .max_connections(2)
+                .test_before_acquire(false)
+                .before_acquire(|conn, meta| {
+                    Box::pin(async move {
+                        if meta.idle_for >= Duration::from_secs(1) {
+                            sqlx::Connection::ping(conn).await?;
+                        }
+                        Ok(true)
+                    })
+                })
+                .acquire_timeout(Duration::from_secs(3)),
+        )
+        .connect_lazy_with(pool.connect_options().as_ref().clone())
+    });
     let hub = Arc::new(Hub {
         world: Default::default(),
         encoders: encoding::Pool::new(),
-        renewals: game.clone().map(characters::Renewals::new),
+        renewals: renewals_db.clone().map(characters::Renewals::new),
+        renewals_db,
         db: game,
         closing,
         slots: Arc::new(Semaphore::new(SLOTS)),
@@ -381,6 +404,84 @@ enum Control {
 type Pending = std::sync::Mutex<VecDeque<(u32, std::time::Instant)>>;
 const PENDING_LIMIT: usize = 256;
 
+const RENEW_RETRY_DELAY: Duration = Duration::from_secs(2);
+const RENEW_MAX_FAILURES: u8 = 3;
+const RENEW_SAFETY_WINDOW: Duration = Duration::from_secs(15);
+
+struct Bucket {
+    tokens: f64,
+    capacity: f64,
+    rate: f64,
+    last: Instant,
+}
+impl Bucket {
+    fn new(capacity: f64, rate: f64, now: Instant) -> Self {
+        Self {
+            tokens: capacity,
+            capacity,
+            rate,
+            last: now,
+        }
+    }
+    fn allow(&mut self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
+        self.last = now;
+        self.tokens = (self.tokens + elapsed * self.rate).min(self.capacity);
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub(crate) struct RateLimiter {
+    actions: Bucket,
+    pings: Bucket,
+}
+impl RateLimiter {
+    pub(crate) fn new(now: Instant) -> Self {
+        Self {
+            actions: Bucket::new(180.0, 90.0, now),
+            pings: Bucket::new(32.0, 8.0, now),
+        }
+    }
+    pub(crate) fn allow_ping(&mut self, now: Instant) -> bool {
+        self.pings.allow(now)
+    }
+    pub(crate) fn allow_action(&mut self, now: Instant) -> bool {
+        self.actions.allow(now)
+    }
+}
+
+type SessionExit = (Result<(), ErrorCode>, metrics::DisconnectEvent);
+
+fn record_disconnect(
+    lease: &Lease,
+    started: std::time::Instant,
+    reason: metrics::DisconnectEvent,
+    code: Option<&ErrorCode>,
+) {
+    metrics::disconnect_event(reason);
+    let secs = started.elapsed().as_secs_f64();
+    if let Some(code) = code {
+        eprintln!(
+            "连接断开 角色={} 代次={} 在线={secs:.1}s 原因={} 错误码={code:?}",
+            lease.actor,
+            lease.epoch,
+            reason.label(),
+        );
+    } else {
+        eprintln!(
+            "连接断开 角色={} 代次={} 在线={secs:.1}s 原因={}",
+            lease.actor,
+            lease.epoch,
+            reason.label(),
+        );
+    }
+}
+
 async fn connected(
     socket: &mut WebSocket,
     lease: &mut Lease,
@@ -391,7 +492,14 @@ async fn connected(
     if *closing.borrow_and_update() {
         return Ok(());
     }
+    let started = std::time::Instant::now();
     if !send(socket, lease.welcome()).await {
+        record_disconnect(
+            lease,
+            started,
+            metrics::DisconnectEvent::WelcomeFailed,
+            None,
+        );
         return Ok(());
     }
     // Reading, writing and lease renewal run concurrently. A slow send, a busy
@@ -400,23 +508,73 @@ async fn connected(
     let (control, commands) = mpsc::channel::<Control>(16);
     let pending = Pending::default();
     let lease = &*lease;
-    tokio::select! {
-        result = read(stream, lease, hub, seat, control, &pending) => result,
-        result = write(sink, hub, commands, &pending) => result,
-        result = renew(lease, hub) => result,
-        _ = wait_close(&mut closing) => Ok(()),
+    let (result, reason) = tokio::select! {
+        out = read(stream, lease, hub, seat, control, &pending) => out,
+        out = write(sink, hub, commands, &pending) => out,
+        out = renew(lease, hub) => out,
+        _ = wait_close(&mut closing) => (Ok(()), metrics::DisconnectEvent::ServerClosing),
+    };
+    record_disconnect(lease, started, reason, result.as_ref().err());
+    result
+}
+
+pub(crate) async fn renew_with<F, Fut>(
+    actor: i64,
+    epoch: i32,
+    period: Duration,
+    retry_delay: Duration,
+    safety_window: Duration,
+    mut step: F,
+) -> SessionExit
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), ErrorCode>>,
+{
+    let mut last_ok = Instant::now();
+    let mut failures = 0u8;
+    loop {
+        tokio::time::sleep(if failures == 0 { period } else { retry_delay }).await;
+        match step().await {
+            Ok(()) => {
+                last_ok = Instant::now();
+                failures = 0;
+            }
+            Err(ErrorCode::Unavailable)
+                if failures < RENEW_MAX_FAILURES && last_ok.elapsed() < safety_window =>
+            {
+                failures += 1;
+                metrics::disconnect_event(metrics::DisconnectEvent::RenewRetry);
+                eprintln!("租约续期瞬时失败，准备重试 角色={actor} 代次={epoch} 第{failures}次");
+            }
+            Err(ErrorCode::Unavailable) => {
+                return (
+                    Err(ErrorCode::Unavailable),
+                    metrics::DisconnectEvent::RenewFailed,
+                );
+            }
+            Err(code) => {
+                return (Err(code), metrics::DisconnectEvent::LeaseExpired);
+            }
+        }
     }
 }
 
-async fn renew(lease: &Lease, hub: &Hub) -> Result<(), ErrorCode> {
-    let renewals = hub.renewals.as_ref().ok_or(ErrorCode::Unavailable)?;
-    let mut clock = interval(characters::RENEW_EVERY);
-    clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    clock.tick().await;
-    loop {
-        clock.tick().await;
-        renewals.renew(lease).await?;
-    }
+async fn renew(lease: &Lease, hub: &Hub) -> SessionExit {
+    let Some(renewals) = hub.renewals.as_ref() else {
+        return (
+            Err(ErrorCode::Unavailable),
+            metrics::DisconnectEvent::RenewFailed,
+        );
+    };
+    renew_with(
+        lease.actor,
+        lease.epoch,
+        characters::RENEW_EVERY,
+        RENEW_RETRY_DELAY,
+        RENEW_SAFETY_WINDOW,
+        || renewals.renew(lease),
+    )
+    .await
 }
 
 async fn read(
@@ -426,39 +584,69 @@ async fn read(
     seat: &mut Option<world::Seat>,
     control: mpsc::Sender<Control>,
     pending: &Pending,
-) -> Result<(), ErrorCode> {
+) -> SessionExit {
     let mut sequence = 0;
     let mut last = Instant::now();
-    let mut window = last;
-    let mut count = 0;
+    let mut limiter = RateLimiter::new(last);
     loop {
         let message = tokio::select! {
             message = stream.next() => message,
             _ = tokio::time::sleep_until(last + Duration::from_secs(15)) => {
-                return Err(ErrorCode::Timeout);
+                return (Err(ErrorCode::Timeout), metrics::DisconnectEvent::ReadTimeout);
             }
         };
         let Some(Ok(message)) = message else {
-            return Ok(());
+            return (Ok(()), metrics::DisconnectEvent::ReadEof);
         };
-        if window.elapsed() >= Duration::from_secs(1) {
-            count = 0;
-            window = Instant::now();
-        }
-        count += 1;
-        if count > 90 {
-            return Err(ErrorCode::RateLimit);
-        }
+        let now = Instant::now();
         match message {
-            Message::Close(_) => return Ok(()),
-            Message::Ping(_) | Message::Pong(_) => continue,
+            Message::Close(_) => return (Ok(()), metrics::DisconnectEvent::ClientClose),
+            Message::Ping(_) | Message::Pong(_) => {
+                if !limiter.allow_ping(now) {
+                    return (
+                        Err(ErrorCode::RateLimit),
+                        metrics::DisconnectEvent::RateLimit,
+                    );
+                }
+                continue;
+            }
             _ => (),
         }
-        last = Instant::now();
+        last = now;
         let received = std::time::Instant::now();
-        let reply = match decode(message)? {
-            Request::Join { .. } => return Err(ErrorCode::ExpectedJoin),
-            Request::Ping { nonce } => Reply::Pong { nonce },
+        let request = match decode(message) {
+            Ok(req) => req,
+            Err(code) => return (Err(code), metrics::DisconnectEvent::ProtocolReject),
+        };
+        if let Request::Ping { nonce } = request {
+            if !limiter.allow_ping(now) {
+                return (
+                    Err(ErrorCode::RateLimit),
+                    metrics::DisconnectEvent::RateLimit,
+                );
+            }
+            // Replies are small and rare. Never wait for a stalled writer.
+            match control.try_send(Control::Reply(Reply::Pong { nonce })) {
+                Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => continue,
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    return (Ok(()), metrics::DisconnectEvent::ReplyWriteTimeout);
+                }
+            }
+        }
+        if !limiter.allow_action(now) {
+            return (
+                Err(ErrorCode::RateLimit),
+                metrics::DisconnectEvent::RateLimit,
+            );
+        }
+        match request {
+            Request::Ping { .. } => unreachable!(),
+            Request::Join { .. } => {
+                return (
+                    Err(ErrorCode::ExpectedJoin),
+                    metrics::DisconnectEvent::ProtocolReject,
+                );
+            }
             mode @ (Request::Enter
             | Request::EnterCompact
             | Request::EnterDelta
@@ -467,12 +655,24 @@ async fn read(
             | Request::EnterFields
             | Request::EnterMotion) => {
                 if seat.is_some() {
-                    return Err(ErrorCode::Unsupported);
+                    return (
+                        Err(ErrorCode::Unsupported),
+                        metrics::DisconnectEvent::ProtocolReject,
+                    );
                 }
-                let db = hub.db.as_ref().ok_or(ErrorCode::Unavailable)?;
-                let joined = hub
+                let Some(db) = hub.db.as_ref() else {
+                    return (
+                        Err(ErrorCode::Unavailable),
+                        metrics::DisconnectEvent::ProtocolReject,
+                    );
+                };
+                let joined = match hub
                     .world
-                    .join(lease.entry(), lease.account as u64, db.clone())?;
+                    .join(lease.entry(), lease.account as u64, db.clone())
+                {
+                    Ok(joined) => joined,
+                    Err(code) => return (Err(code), metrics::DisconnectEvent::ProtocolReject),
+                };
                 let rx = joined.rx.clone();
                 *seat = Some(joined);
                 if control
@@ -480,20 +680,27 @@ async fn read(
                     .await
                     .is_err()
                 {
-                    return Ok(());
+                    return (Ok(()), metrics::DisconnectEvent::ReplyWriteTimeout);
                 }
-                continue;
             }
             Request::Intent(intent) => {
                 if !intent.valid_for(lease.epoch as u32, sequence) {
-                    return Err(ErrorCode::InvalidIntent);
+                    return (
+                        Err(ErrorCode::InvalidIntent),
+                        metrics::DisconnectEvent::ProtocolReject,
+                    );
                 }
                 sequence = intent.sequence;
-                seat.as_ref()
-                    .ok_or(ErrorCode::Unsupported)?
-                    .send(protocol::world::Change::Keys(intent))?;
+                let Some(active) = seat.as_ref() else {
+                    return (
+                        Err(ErrorCode::Unsupported),
+                        metrics::DisconnectEvent::ProtocolReject,
+                    );
+                };
+                if let Err(code) = active.send(protocol::world::Change::Keys(intent)) {
+                    return (Err(code), metrics::DisconnectEvent::ProtocolReject);
+                }
                 track(pending, sequence, received);
-                continue;
             }
             Request::Operation {
                 epoch,
@@ -501,23 +708,26 @@ async fn read(
                 data,
             } => {
                 if epoch != lease.epoch as u32 || seq <= sequence {
-                    return Err(ErrorCode::InvalidIntent);
+                    return (
+                        Err(ErrorCode::InvalidIntent),
+                        metrics::DisconnectEvent::ProtocolReject,
+                    );
                 }
                 sequence = seq;
-                seat.as_ref().ok_or(ErrorCode::Unsupported)?.send(
-                    protocol::world::Change::Operation {
-                        sequence: seq,
-                        data,
-                    },
-                )?;
+                let Some(active) = seat.as_ref() else {
+                    return (
+                        Err(ErrorCode::Unsupported),
+                        metrics::DisconnectEvent::ProtocolReject,
+                    );
+                };
+                if let Err(code) = active.send(protocol::world::Change::Operation {
+                    sequence: seq,
+                    data,
+                }) {
+                    return (Err(code), metrics::DisconnectEvent::ProtocolReject);
+                }
                 track(pending, sequence, received);
-                continue;
             }
-        };
-        // Replies are small and rare. Never wait for a stalled writer.
-        match control.try_send(Control::Reply(reply)) {
-            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
-            Err(mpsc::error::TrySendError::Closed(_)) => return Ok(()),
         }
     }
 }
@@ -535,7 +745,7 @@ async fn write(
     hub: &Hub,
     mut commands: mpsc::Receiver<Control>,
     pending: &Pending,
-) -> Result<(), ErrorCode> {
+) -> SessionExit {
     type Frame = Option<Arc<protocol::world::Update>>;
     let mut output: Option<(watch::Receiver<Frame>, encoding::Codec)> = None;
     loop {
@@ -562,16 +772,25 @@ async fn write(
                 let latest = rx.borrow_and_update().clone();
                 latest.ok_or(ErrorCode::Unavailable)
             } => {
-                let frame = update?;
+                let frame = match update {
+                    Ok(frame) => frame,
+                    Err(code) => return (Err(code), metrics::DisconnectEvent::SeatClosed),
+                };
                 let ack = frame.ack;
                 let identity = (frame.actor, frame.epoch, frame.tick);
                 let encoding = ack_trace::enabled().then(std::time::Instant::now);
                 let (rx, codec) = output.take().expect("seat output");
-                let (next, message) = hub.encoders.encode(codec, frame).await?;
+                let (next, message) = match hub.encoders.encode(codec, frame).await {
+                    Ok(encoded) => encoded,
+                    Err(code) => return (Err(code), metrics::DisconnectEvent::EncodeFailed),
+                };
                 output = Some((rx, next));
                 let started = std::time::Instant::now();
                 if !matches!(timeout(Duration::from_secs(2), sink.send(message)).await, Ok(Ok(()))) {
-                    return Err(ErrorCode::Unavailable);
+                    return (
+                        Err(ErrorCode::Unavailable),
+                        metrics::DisconnectEvent::FrameWriteTimeout,
+                    );
                 }
                 metrics::elapsed("套接字发送", started);
                 let mut pending = pending.lock().unwrap();
@@ -592,7 +811,10 @@ async fn write(
             timeout(Duration::from_secs(2), sink.send(message)).await,
             Ok(Ok(()))
         ) {
-            return Ok(());
+            return (Ok(()), metrics::DisconnectEvent::ReplyWriteTimeout);
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

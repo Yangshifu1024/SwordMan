@@ -119,11 +119,103 @@ fn record(key: Key, x: u64) {
 
 pub fn snapshot() -> Vec<Value> {
     let w = WINDOW.lock().unwrap().clone();
-    if w.last.is_some_and(|t| t.elapsed().as_secs() < 5) {
+    let mut rows = if w.last.is_some_and(|t| t.elapsed().as_secs() < 5) {
         w.rows()
     } else {
         vec![]
+    };
+    for (event, counter) in DisconnectEvent::ALL.iter().zip(&DISCONNECT_EVENTS) {
+        let n = counter.load(Ordering::Relaxed);
+        if n > 0 {
+            rows.push(json!({
+                "name": event.metric_name(),
+                "n": n,
+                "p50": n,
+                "p95": n,
+                "p99": n,
+            }));
+        }
     }
+    rows
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisconnectEvent {
+    ClientClose,
+    ReadEof,
+    ReadTimeout,
+    RateLimit,
+    ProtocolReject,
+    WelcomeFailed,
+    ReplyWriteTimeout,
+    FrameWriteTimeout,
+    SeatClosed,
+    EncodeFailed,
+    LeaseExpired,
+    RenewFailed,
+    RenewRetry,
+    ServerClosing,
+}
+impl DisconnectEvent {
+    pub const ALL: [Self; 14] = [
+        Self::ClientClose,
+        Self::ReadEof,
+        Self::ReadTimeout,
+        Self::RateLimit,
+        Self::ProtocolReject,
+        Self::WelcomeFailed,
+        Self::ReplyWriteTimeout,
+        Self::FrameWriteTimeout,
+        Self::SeatClosed,
+        Self::EncodeFailed,
+        Self::LeaseExpired,
+        Self::RenewFailed,
+        Self::RenewRetry,
+        Self::ServerClosing,
+    ];
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ClientClose => "客户端主动关闭",
+            Self::ReadEof => "读流中断",
+            Self::ReadTimeout => "读超时",
+            Self::RateLimit => "触发限流",
+            Self::ProtocolReject => "协议或状态拒绝",
+            Self::WelcomeFailed => "首包发送失败",
+            Self::ReplyWriteTimeout => "回包发送超时",
+            Self::FrameWriteTimeout => "快照发送超时",
+            Self::SeatClosed => "席位通道关闭",
+            Self::EncodeFailed => "快照编码失败",
+            Self::LeaseExpired => "租约失效或被接管",
+            Self::RenewFailed => "租约续期连续失败",
+            Self::RenewRetry => "租约续期瞬时重试",
+            Self::ServerClosing => "服务停机关闭",
+        }
+    }
+    const fn metric_name(self) -> &'static str {
+        match self {
+            Self::ClientClose => "累计断开 · 客户端主动关闭",
+            Self::ReadEof => "累计断开 · 读流中断",
+            Self::ReadTimeout => "累计断开 · 读超时",
+            Self::RateLimit => "累计断开 · 触发限流",
+            Self::ProtocolReject => "累计断开 · 协议或状态拒绝",
+            Self::WelcomeFailed => "累计断开 · 首包发送失败",
+            Self::ReplyWriteTimeout => "累计断开 · 回包发送超时",
+            Self::FrameWriteTimeout => "累计断开 · 快照发送超时",
+            Self::SeatClosed => "累计断开 · 席位通道关闭",
+            Self::EncodeFailed => "累计断开 · 快照编码失败",
+            Self::LeaseExpired => "累计断开 · 租约失效或被接管",
+            Self::RenewFailed => "累计断开 · 租约续期连续失败",
+            Self::RenewRetry => "累计事件 · 租约续期瞬时重试",
+            Self::ServerClosing => "累计断开 · 服务停机关闭",
+        }
+    }
+}
+static DISCONNECT_EVENTS: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+pub fn disconnect_event(event: DisconnectEvent) {
+    let i = DisconnectEvent::ALL
+        .iter()
+        .position(|e| *e == event)
+        .unwrap_or(0);
+    DISCONNECT_EVENTS[i].fetch_add(1, Ordering::Relaxed);
 }
 // Called only after the statement or transaction has committed.
 pub fn written(rows: usize, hosted: usize) {

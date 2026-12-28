@@ -255,10 +255,24 @@ impl Selection {
                 }
             }
             Action::Quick(item) => bag.quick = item,
-            Action::Cycle => bag.quick = next(&Item::MEDICINES, bag.quick),
+            Action::Cycle => bag.quick = cycle_medicine(bag),
             Action::Auto(value) => bag.auto = value,
         }
     }
+}
+
+fn cycle_medicine(bag: &Bag) -> Item {
+    let at = Item::MEDICINES
+        .iter()
+        .position(|&v| v == bag.quick)
+        .unwrap_or(0);
+    for offset in 1..=Item::MEDICINES.len() {
+        let candidate = Item::MEDICINES[(at + offset) % Item::MEDICINES.len()];
+        if bag.count(candidate) > 0 {
+            return candidate;
+        }
+    }
+    next(&Item::MEDICINES, bag.quick)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -441,7 +441,10 @@ impl Renewals {
         self.0
             .try_send((lease.actor, lease.epoch, tx))
             .map_err(|_| ErrorCode::Unavailable)?;
-        rx.await.map_err(|_| ErrorCode::Unavailable)?
+        tokio::time::timeout(std::time::Duration::from_secs(4), rx)
+            .await
+            .map_err(|_| ErrorCode::Unavailable)?
+            .map_err(|_| ErrorCode::Unavailable)?
     }
 }
 
@@ -457,7 +460,9 @@ async fn renew_batch(
     let mut tx = db.begin().await?;
     // Lock in the same ascending id order as the checkpoint writer.
     let mut select = QueryBuilder::<MySql>::new(
-        "SELECT c.id, c.epoch FROM characters c
+        "SELECT c.id, c.epoch,
+        CASE WHEN s.expires < DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 6 HOUR) THEN s.digest END
+        FROM characters c
         JOIN sessions s ON c.controller=s.digest
         JOIN accounts a ON a.id=s.account
         WHERE c.id IN (",
@@ -472,11 +477,18 @@ async fn renew_batch(
         ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6) AND a.enabled=1
         ORDER BY c.id FOR UPDATE OF c",
     );
-    let active: Vec<(i64, i32)> = select.build_query_as().fetch_all(&mut *tx).await?;
-    let matched: std::collections::BTreeSet<(i64, i32)> = active
-        .into_iter()
-        .filter(|pair| requested.contains(pair))
-        .collect();
+    let active: Vec<(i64, i32, Option<Vec<u8>>)> =
+        select.build_query_as().fetch_all(&mut *tx).await?;
+    let mut matched = std::collections::BTreeSet::new();
+    let mut refresh_sessions = Vec::new();
+    for (id, epoch, expiring_session) in active {
+        if requested.contains(&(id, epoch)) {
+            matched.insert((id, epoch));
+            if let Some(digest) = expiring_session {
+                refresh_sessions.push(digest);
+            }
+        }
+    }
     if !matched.is_empty() {
         let mut update = QueryBuilder::<MySql>::new(
             "UPDATE characters SET lease_until=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 20 SECOND) WHERE id IN (",
@@ -491,6 +503,23 @@ async fn renew_batch(
         update.build().execute(&mut *tx).await?;
     }
     tx.commit().await?;
+    if !refresh_sessions.is_empty() {
+        refresh_sessions.sort_unstable();
+        refresh_sessions.dedup();
+        let mut extend = QueryBuilder::<MySql>::new(
+            "UPDATE sessions SET expires=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 12 HOUR) WHERE digest IN (",
+        );
+        {
+            let mut sep = extend.separated(", ");
+            for digest in &refresh_sessions {
+                sep.push_bind(digest);
+            }
+        }
+        extend.push(") AND expires>UTC_TIMESTAMP(6)");
+        if let Err(e) = extend.build().execute(db).await {
+            eprintln!("会话滑动续期失败，稍后重试 {e}");
+        }
+    }
     Ok(matched)
 }
 

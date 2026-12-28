@@ -498,3 +498,59 @@ fn sheet_tabs_navigate_without_replaying_actions_or_leaking_into_dialogues() {
     assert_eq!(ui.panels().page, Some(Page::Talk));
     assert!(ui.hover(Action::Navigate(Page::Tasks)).is_none());
 }
+
+#[test]
+fn trials_panel_uses_numeric_shortcuts_and_confirms_party_proposals() {
+    use crate::multiplayer::{Challenge, Network, Operation, Social};
+    let mut ui = Ui::new();
+    ui.app.init_resource::<Network>();
+    ui.app
+        .world_mut()
+        .get_mut::<Progress>(ui.actor)
+        .unwrap()
+        .level = 200;
+    ui.key(KeyV);
+    assert_eq!(ui.panels().page, Some(Page::Trials));
+    // Old conflicting keys B/C/F/G/R must not mutate gear, claim sand, or fire party invites.
+    for old in [KeyB, KeyC, KeyF, KeyG, KeyR] {
+        ui.key(old);
+    }
+    assert!(ui.app.world().resource::<Network>().operations.is_empty());
+    assert_eq!(ui.panels().page, Some(Page::Trials));
+
+    // Digit 1/2/3 send title cycle, ornament cycle, and material claim.
+    ui.key(Digit1);
+    ui.key(Digit2);
+    ui.key(Digit3);
+    assert!(matches!(
+        ui.app.world().resource::<Network>().operations.as_slice(),
+        [
+            Operation::Challenge(Challenge::Cycle(false)),
+            Operation::Challenge(Challenge::Cycle(true)),
+            Operation::Challenge(Challenge::Claim),
+        ]
+    ));
+    ui.app
+        .world_mut()
+        .resource_mut::<Network>()
+        .operations
+        .clear();
+
+    // First Digit4 asks for confirmation; changing selection clears confirmation; two Digit4s send Propose.
+    ui.key(Digit4);
+    assert_eq!(ui.panels().page, Some(Page::Trials));
+    assert!(ui.app.world().resource::<Network>().operations.is_empty());
+    assert!(ui.panels().status.contains("再次按 4"));
+    ui.key(ArrowDown);
+    assert!(ui.panels().confirm_propose.is_none());
+    ui.key(Digit4);
+    assert!(ui.app.world().resource::<Network>().operations.is_empty());
+    ui.key(Digit4);
+    assert!(ui.panels().page.is_none());
+    assert!(matches!(
+        ui.app.world().resource::<Network>().operations.as_slice(),
+        [Operation::Social(Social::Propose(
+            crate::endgame::Trial::Flood
+        ))]
+    ));
+}

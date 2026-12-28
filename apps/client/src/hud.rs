@@ -871,6 +871,8 @@ fn update(
             Field::Skill(i) => {
                 let color = if i == 0 && chain {
                     GOLD
+                } else if i == 4 && stock == 0 && bag.auto > 0 {
+                    RED
                 } else if disabled(i) {
                     Color::srgb_u8(157, 174, 179)
                 } else {
@@ -930,7 +932,16 @@ fn update(
                     }
                     3 if h.can_flip() && !disabled(i) => format!("前翻 {jumps}/{MAX_JUMPS}"),
                     3 => format!("跳跃 {jumps}/{MAX_JUMPS}"),
-                    4 if stock == 0 => "缺药".into(),
+                    4 if stock == 0 => {
+                        if crate::inventory::Item::MEDICINES
+                            .iter()
+                            .any(|&m| bag.count(m) > 0)
+                        {
+                            "有药可换".into()
+                        } else {
+                            "缺药".into()
+                        }
+                    }
                     4 => bag.quick.name().into(),
                     bar::PICKUP if practice => "练习".into(),
                     bar::PICKUP => "拾取".into(),

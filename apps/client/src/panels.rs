@@ -46,6 +46,7 @@ pub struct Panels {
     selected: usize,
     form: manual::Selection,
     inspect: Option<usize>,
+    confirm_propose: Option<crate::endgame::Trial>,
     clicked: Option<paper::Action>,
     failed: bool,
     status: String,
@@ -60,12 +61,14 @@ impl Panels {
         self.page = Some(Page::Skills);
         self.form = manual::Selection::current(p);
         self.dialogue = None;
+        self.confirm_propose = None;
     }
     fn close(&mut self) {
         self.page = None;
         self.closing = true;
         self.dialogue = None;
         self.inspect = None;
+        self.confirm_propose = None;
     }
     pub fn bag_open(&self) -> bool {
         self.page == Some(Page::Bag)
@@ -195,6 +198,7 @@ pub fn input(
                     panels.status.clear();
                     panels.failed = false;
                     panels.inspect = None;
+                    panels.confirm_propose = None;
                     if page == Page::Skills {
                         panels.show_skills(&p);
                     }
@@ -214,6 +218,8 @@ pub fn input(
             }
             Action::Inspect(i) => {
                 panels.inspect = Some(i);
+                panels.confirm_propose = None;
+                panels.status.clear();
                 return;
             }
             Action::Quick => {
@@ -256,6 +262,7 @@ pub fn input(
         if trial_key && v.in_town() && p.level == 200 && (session.is_some() || net.is_some()) {
             panels.page = Some(Page::Trials);
             panels.inspect = Some(v.home() as usize);
+            panels.confirm_propose = None;
         } else if pressed(10) {
             panels.show_skills(&p);
         } else if pressed(6) {
@@ -307,30 +314,49 @@ pub fn input(
         let t = crate::endgame::Trial::ALL[i];
         if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
             panels.inspect = Some((i + if keys.just_pressed(ArrowUp) { 5 } else { 1 }) % 6);
+            panels.confirm_propose = None;
             panels.status.clear();
             return;
         }
-        let start = enter || (t == crate::endgame::Trial::Tower && keys.just_pressed(KeyR));
+        let trial_action = |k: KeyCode| {
+            keys.just_pressed(k)
+                && (clicked
+                    || ![5, 6, 7, 8, 10]
+                        .into_iter()
+                        .any(|idx| settings.extra[idx] == k))
+        };
+        let title_cycle = trial_action(Digit1);
+        let ornament_cycle = trial_action(Digit2);
+        let claim = trial_action(Digit3);
+        let secondary = trial_action(Digit4);
+        let start = enter || (t == crate::endgame::Trial::Tower && secondary);
         if let Some(net) = net.as_deref_mut() {
             use crate::multiplayer::{Challenge, Operation};
-            if keys.just_pressed(KeyG)
+            if secondary
                 && !matches!(
                     t,
                     crate::endgame::Trial::Tower | crate::endgame::Trial::Wind
                 )
             {
-                net.operations
-                    .push(Operation::Social(crate::multiplayer::Social::Propose(t)));
-                panels.close();
+                if panels.confirm_propose == Some(t) {
+                    net.operations
+                        .push(Operation::Social(crate::multiplayer::Social::Propose(t)));
+                    panels.close();
+                } else {
+                    panels.confirm_propose = Some(t);
+                    panels.status = format!("再次按 4 或点击确认，向全队发起「{}」挑战", t.name());
+                }
                 return;
             }
             let action = if start {
                 panels.close();
                 Challenge::Enter(t, enter)
-            } else if keys.just_pressed(KeyF) {
+            } else if claim {
+                panels.confirm_propose = None;
                 Challenge::Claim
-            } else if keys.any_just_pressed([KeyB, KeyC]) {
-                Challenge::Cycle(keys.just_pressed(KeyB))
+            } else if title_cycle || ornament_cycle {
+                panels.confirm_propose = None;
+                Challenge::Cycle(ornament_cycle)
             } else {
                 return;
             };
@@ -351,9 +377,9 @@ pub fn input(
                 Ok(()) => panels.close(),
                 Err(err) => panels.status = err,
             }
-        } else if keys.any_just_pressed([KeyB, KeyC, KeyF]) {
+        } else if title_cycle || ornament_cycle || claim {
             let mut data = snapshot(&c, &h, &v, &p, &b, &q, Some(s));
-            let msg = if keys.just_pressed(KeyF) {
+            let msg = if claim {
                 let got = data.endgame.claim(&mut data.bag);
                 if got == 0 {
                     panels.status = "暂无待领材料，或行囊已满".into();
@@ -361,7 +387,7 @@ pub fn input(
                 }
                 format!("已领取淬锋砂 × {got}")
             } else {
-                data.endgame.cycle(keys.just_pressed(KeyB));
+                data.endgame.cycle(ornament_cycle);
                 if &data.endgame == s.ledger() {
                     panels.status = "尚未解锁，完成挑战后可穿戴".into();
                     return;
@@ -709,6 +735,7 @@ struct Sheet {
     selected: usize,
     form: manual::Selection,
     inspect: Option<usize>,
+    confirm_propose: Option<crate::endgame::Trial>,
     status: String,
     failed: bool,
     settings: crate::settings::Settings,
@@ -812,6 +839,7 @@ fn draw(
         selected: panels.selected,
         form: panels.form,
         inspect: panels.inspect,
+        confirm_propose: panels.confirm_propose,
         status: panels.status.clone(),
         failed: panels.failed,
         settings: *settings,
@@ -849,6 +877,8 @@ fn draw(
                     net.is_some(),
                     sheet.inspect.unwrap_or(0),
                     &sheet.status,
+                    sheet.confirm_propose
+                        == Some(crate::endgame::Trial::ALL[sheet.inspect.unwrap_or(0)]),
                 ),
                 Page::Tasks => sheets::tasks(&mut ui, &sheet.profile, sheet.inspect),
                 Page::Talk => {

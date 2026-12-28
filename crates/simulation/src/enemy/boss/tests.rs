@@ -225,3 +225,40 @@ fn unguarded_last_hit_defeats_the_player() {
         assert_eq!(c.life, 0);
     }
 }
+
+#[test]
+fn bosses_keep_committed_windups_and_hits_never_shorten_recovery_windows() {
+    for kind in [Kind::Boss, Kind::SunLord, Kind::Puppeteer, Kind::Arbiter] {
+        let (mut b, mut c) = duel(200);
+        b.kind = kind;
+        b.level = 200;
+        b.hp = 5000;
+        for _ in 0..=b.rest {
+            frame(&mut b, &mut c, Vec2::X * 2.3);
+        }
+        let windup = b.windup;
+        let vel = b.vel;
+        assert!(windup > 20, "{kind:?} expected telegraphed windup");
+        for strike in [
+            Strike::Heavy,
+            Strike::Rising,
+            Strike::Plunge,
+            Strike::Air1,
+        ] {
+            b.hit(strike, Vec3::X, Vec2::NEG_X, 50, false);
+            assert_eq!(b.windup, windup, "{kind:?} interrupted by {strike:?}");
+            assert!(b.grounded && b.hang == 0 && b.vel == vel);
+        }
+    }
+
+    let mut normal = Demon::new(0., 0., 1200, 0);
+    normal.rest = 90;
+    for strike in [Strike::Heavy, Strike::Rising, Strike::Air1] {
+        normal.hit(strike, Vec3::X, Vec2::NEG_X, 40, false);
+        assert!(
+            normal.rest >= 90,
+            "{strike:?} shortened recovery to {}",
+            normal.rest
+        );
+    }
+}
