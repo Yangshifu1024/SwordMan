@@ -12,6 +12,7 @@ pub struct Link {
     baseline: String,
     stream: protocol::stream::Decoder,
     pending_binary: bool,
+    last_error: Option<protocol::ErrorCode>,
 }
 
 fn encode(request: Request) -> String {
@@ -21,6 +22,10 @@ fn encode(request: Request) -> String {
 impl Link {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn error_code(&self) -> Option<protocol::ErrorCode> {
+        self.last_error
     }
 
     pub fn join(&self, ticket: String) -> String {
@@ -74,6 +79,7 @@ impl Link {
         Ok(())
     }
     pub fn receive(&mut self, text: &str) -> Result<(), String> {
+        self.last_error = None;
         if text.len() > MAX_FRAME {
             return Err("消息过长".into());
         }
@@ -108,15 +114,27 @@ impl Link {
             }
             Reply::Pong { nonce } if self.epoch != 0 => self.pong = nonce,
             Reply::Error {
-                code: protocol::ErrorCode::Expired,
-            } => return Err("连接已失效或角色已被接管，请重新选择角色。".into()),
+                code: code @ protocol::ErrorCode::Expired,
+            } => {
+                self.last_error = Some(code);
+                return Err("连接已失效或角色已被接管，请重新选择角色。".into());
+            }
             Reply::Error {
-                code: protocol::ErrorCode::Unavailable,
-            } => return Err("角色服务暂不可用，请稍后重试。".into()),
+                code: code @ protocol::ErrorCode::Unavailable,
+            } => {
+                self.last_error = Some(code);
+                return Err("角色服务暂不可用，请稍后重试。".into());
+            }
             Reply::Error {
-                code: protocol::ErrorCode::Version,
-            } => return Err("客户端与江湖版本不匹配，请返回启动器更新游戏后重试。".into()),
-            Reply::Error { code } => return Err(format!("服务器拒绝请求（{code:?}）")),
+                code: code @ protocol::ErrorCode::Version,
+            } => {
+                self.last_error = Some(code);
+                return Err("客户端与江湖版本不匹配，请返回启动器更新游戏后重试。".into());
+            }
+            Reply::Error { code } => {
+                self.last_error = Some(code);
+                return Err(format!("服务器拒绝请求（{code:?}）"));
+            }
             _ => return Err("会话或协议版本不匹配".into()),
         }
         Ok(())

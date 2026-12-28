@@ -1084,4 +1084,71 @@ fn active_cast_freezes_in_map_and_an_attack_cancels_and_executes() {
     assert!(hero(&app).combat.swing.is_some());
 }
 
+#[test]
+fn whiffed_light_slash_chains_into_heavy_cleave_and_walls_block_melee_and_high_ledge_plunge() {
+    use avian3d::prelude::{Collider, RigidBody};
+    let mut app = world();
+    let scene = visit(&app).scene;
+    // 1. Whiffed J away from all guards still chains cleanly into K Heavy without dropping input.
+    {
+        let mut arena = app.world_mut().resource_mut::<crate::scene::Arenas>();
+        arena.get_mut(scene).mobs.clear();
+    }
+    advance(&mut app, 1, &[KeyJ]);
+    advance(&mut app, 4, &[]);
+    advance(&mut app, 1, &[KeyK]);
+    advance(&mut app, 10, &[]);
+    assert_eq!(
+        hero(&app).combat.swing.as_ref().unwrap().kind,
+        Strike::Heavy
+    );
+    advance(&mut app, 40, &[]);
+
+    // 2. A solid static wall between hero (0,0) and mob (1.6, 0) blocks melee slash.
+    let wall = app
+        .world_mut()
+        .spawn((
+            RigidBody::Static,
+            Collider::cuboid(0.18, 3.0, 4.0),
+            Transform::from_xyz(0.85, 1.5, 0.0),
+        ))
+        .id();
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::cuboid(1.2, 1.8, 1.2),
+        Transform::from_xyz(1.8, 0.9, 1.8),
+    ));
+    // Also place a grounded mob on the 1.8m high ledge within horizontal plunge radius.
+    {
+        let mut high = Demon::new(1.8, 1.8, 100, 240);
+        high.pos.y = 1.803;
+        high.previous.y = 1.803;
+        let behind_wall = Demon::new(1.6, 0.0, 100, 240);
+        let mut arenas = app.world_mut().resource_mut::<crate::scene::Arenas>();
+        arenas.get_mut(scene).mobs = vec![behind_wall, high];
+    }
+    advance(&mut app, 1, &[KeyD]);
+    advance(&mut app, 1, &[KeyJ]);
+    advance(&mut app, 14, &[]);
+    assert_eq!(mobs(&app)[0].hp, 100, "melee hit penetrated solid wall");
+
+    // 3. Plunge shockwave on the ground floor must not hit the grounded mob perched 1.8m above.
+    app.world_mut().despawn(wall);
+    advance(&mut app, 20, &[]);
+    advance(&mut app, 1, &[Space]);
+    advance(&mut app, 6, &[]);
+    advance(&mut app, 1, &[KeyK]);
+    advance(&mut app, 24, &[]);
+    assert!(hero(&app).grounded);
+    assert!(
+        mobs(&app)[0].hp < 100,
+        "ground mob without wall should be hit"
+    );
+    assert_eq!(
+        mobs(&app)[1].hp,
+        100,
+        "plunge shockwave should not hit grounded mob on 1.8m ledge"
+    );
+}
+
 mod endurance;

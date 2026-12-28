@@ -249,6 +249,11 @@ impl Quota {
                 .sum(),
         )
     }
+    pub fn covers(&self, now: u64) -> bool {
+        self.0
+            .back()
+            .is_some_and(|&(start, end)| start <= now && now < end)
+    }
     pub fn reserve(&mut self, now: u64) -> bool {
         if self.remaining(now) == 0 {
             return false;

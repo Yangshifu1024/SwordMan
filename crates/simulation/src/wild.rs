@@ -133,6 +133,10 @@ impl Kind {
     }
 }
 
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
 /// Packs share an alert. Crossing groups does not relay it to the next pack.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Home {
@@ -145,6 +149,8 @@ pub(crate) struct Home {
     leader: bool,
     pub active: bool,
     pub(crate) wait: u16,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub(crate) evading: u8,
 }
 
 impl Home {
@@ -161,6 +167,10 @@ impl Home {
 
     pub fn destination(self) -> Vec2 {
         self.region.origin().xz() + self.pos
+    }
+
+    pub(crate) fn surface_height(self, world_xz: Vec2) -> f32 {
+        crate::terrain::height(self.region, world_xz - self.region.origin().xz())
     }
 
     pub(crate) fn perched(self) -> bool {
@@ -369,6 +379,7 @@ pub(crate) fn capacity(count: usize) -> Arena {
             leader: false,
             active: false,
             wait: 0,
+            evading: 0,
         };
         let mut mob = home.spawn(pos, Bandit, 13, (i % 6) as u8 * 6);
         mob.face = (STATION - pos).normalize();
@@ -409,12 +420,23 @@ impl Arena {
             if pop.vacant_idle {
                 return;
             }
-            if let Some(m) = self
-                .mobs
-                .iter_mut()
-                .find(|m| m.kind.is_leader() && m.hp > 0 && m.home.is_some_and(|h| h.chase))
-            {
-                m.disengage();
+            for m in &mut self.mobs {
+                if m.hp == 0 {
+                    continue;
+                }
+                if m.kind.is_leader() {
+                    if m.home.is_some_and(|h| h.chase) {
+                        m.disengage();
+                    }
+                } else if m.hp < m.max
+                    || m.home.is_some_and(|h| {
+                        h.chase
+                            || h.evading > 0
+                            || h.destination().distance_squared(m.pos.xz()) > 0.04
+                    })
+                {
+                    m.snap_home();
+                }
             }
             pop.respawn(&mut self.mobs, &[]);
             pop.vacant_idle = !self
@@ -507,9 +529,18 @@ impl Population {
             debug_assert_eq!(home.region, self.region);
             let pursuing = home.chase;
             let m_xz = m.pos.xz();
-            home.chase = self.alerts[home.pack] && home.in_bounds(m_xz - origin_xz);
-            if home.leader && pursuing && !home.chase {
-                m.disengage();
+            home.chase =
+                home.evading == 0 && self.alerts[home.pack] && home.in_bounds(m_xz - origin_xz);
+            let should_evade = if home.leader {
+                if pursuing && !home.chase {
+                    m.disengage();
+                }
+                false
+            } else {
+                !home.chase && home.evading == 0 && m.hp < m.max
+            };
+            if should_evade {
+                m.begin_evade();
             }
             let home = m.home.as_mut().unwrap();
             let mut distance_sq = f32::INFINITY;
@@ -524,6 +555,7 @@ impl Population {
             // the middle distance tick at 5 Hz. Distant homes only respawn.
             let full = distance_sq <= 15. * 15.
                 || home.chase
+                || home.evading > 0
                 || !m.grounded
                 || m.hang > 0
                 || m.windup > 0
@@ -542,7 +574,8 @@ impl Demon {
 
     // A first hit can alert an idle camp, but never from outside its leash.
     pub(crate) fn in_archery_bounds(&self, pos: Vec3) -> bool {
-        self.home.is_none_or(|h| h.in_bounds(h.local(pos)))
+        self.home
+            .is_none_or(|h| h.evading == 0 && h.in_bounds(h.local(pos)))
     }
     pub(crate) fn can_target(&self, pos: Vec3) -> bool {
         self.home.is_none_or(|h| h.accepts(pos))
@@ -560,18 +593,100 @@ impl Demon {
         pos.y - self.pos.y
     }
 
-    pub(crate) fn clear_shot(&self, pos: Vec3) -> bool {
+    pub(crate) fn clear_shot(
+        &self,
+        pos: Vec3,
+        slide: Option<&avian3d::prelude::MoveAndSlide>,
+    ) -> bool {
+        if self.kind == CliffDart && self.home.is_some_and(Home::perched) {
+            return self.home.is_some_and(|h| h.clear(self.pos, pos));
+        }
+        if let Some(s) = slide {
+            let from = self.pos + Vec3::Y * (1.20 * self.scale());
+            let Ok((dir, len)) = Dir3::new_and_length(pos + Vec3::Y * 1.22 - from) else {
+                return true;
+            };
+            return s
+                .spatial_query
+                .cast_ray(from, dir, len, true, &default())
+                .is_none();
+        }
         !self.attack().projectile || self.home.is_some_and(|h| h.clear(self.pos, pos))
     }
 
+    pub(crate) fn begin_evade(&mut self) {
+        let Some(home) = &mut self.home else { return };
+        home.chase = false;
+        home.evading = 120;
+        self.windup = 0;
+        self.windup_target = None;
+        self.slash = 0;
+        self.stagger = 0;
+        self.slow = 0;
+        self.weaken = 0;
+        self.hang = 0;
+        self.clear_pull_and_threat();
+    }
+
+    pub(crate) fn snap_home(&mut self) {
+        let Some(mut home) = self.home else { return };
+        home.chase = false;
+        home.evading = 0;
+        let dest = home.destination();
+        let y = if home.perched() {
+            0.003 + crate::terrain::height(home.region, home.pos)
+        } else {
+            0.003 + home.surface_height(dest).max(0.)
+        };
+        self.pos = vec3(dest.x, y, dest.y);
+        self.previous = self.pos;
+        self.home = Some(home);
+        self.hp = self.max;
+        self.windup = 0;
+        self.windup_target = None;
+        self.slash = 0;
+        self.flash = 0;
+        self.number_time = 0;
+        self.stagger = 0;
+        self.slow = 0;
+        self.weaken = 0;
+        self.hang = 0;
+        self.vel = Vec3::ZERO;
+        self.grounded = true;
+        self.return_ticks = 0;
+        self.clear_pull_and_threat();
+        if self.kind.is_boss() {
+            self.sequence = default();
+            self.plan_boss();
+        }
+    }
+
     pub(crate) fn return_home(&mut self) {
-        let Some(home) = self.home else { return };
+        let Some(mut home) = self.home else { return };
         let delta = home.destination() - self.pos.xz();
-        if delta.length_squared() <= 0.01 {
+        if home.evading > 0 {
+            home.evading -= 1;
+            self.hp = (self.hp + (self.max / 35).max(1)).min(self.max);
+            self.home = Some(home);
+            if delta.length_squared() <= 0.04 || home.evading == 0 {
+                self.snap_home();
+                return;
+            }
+        } else if delta.length_squared() <= 0.01 {
+            self.return_ticks = 0;
             return;
+        } else {
+            self.return_ticks = self.return_ticks.saturating_add(1);
+            let stalled =
+                self.return_ticks > 6 && (self.pos - self.previous).xz().length_squared() < 0.0004;
+            if stalled || self.return_ticks >= 180 {
+                self.snap_home();
+                return;
+            }
         }
         self.face = delta.normalize();
-        let vel = (delta * 5.).clamp_length_max(3.);
+        let speed = if home.evading > 0 { 5.2 } else { 3. };
+        let vel = (delta * 5.).clamp_length_max(speed);
         self.vel.x = vel.x;
         self.vel.z = vel.y;
     }

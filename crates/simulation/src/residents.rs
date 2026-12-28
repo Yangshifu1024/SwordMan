@@ -40,11 +40,40 @@ impl Npc {
     }
 }
 
-pub fn nearby(hero: &Hero, visit: &Visit) -> Option<Npc> {
-    if hero.combat.life <= 0 || !hero.grounded || hero.feet(1.).y > 0.45 {
-        return None;
+pub fn nearby_in_reach(hero: &Hero, visit: &Visit) -> bool {
+    if hero.combat.life <= 0 {
+        return false;
     }
     let p = hero.feet(1.);
+    match visit.scene {
+        Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => {
+            let local = visit.position(hero);
+            Npc::ALL
+                .into_iter()
+                .any(|npc| (npc.position() - local).length_squared() <= REACH * REACH)
+        }
+        Scene::Field(r) => {
+            let place = match r {
+                Region::Chama => DRIVER,
+                Region::Reed => FERRY,
+                _ => return false,
+            };
+            let local = (p - r.origin()).xz();
+            local.distance(place) <= REACH && r.clear_line(local, place)
+        }
+        _ => false,
+    }
+}
+
+pub fn nearby(hero: &Hero, visit: &Visit) -> Option<Npc> {
+    let p = hero.feet(1.);
+    let local_y = p.y - visit.scene.origin().y;
+    if hero.combat.life <= 0
+        || !hero.grounded
+        || !(-0.6..=0.95).contains(&local_y)
+    {
+        return None;
+    }
     match visit.scene {
         Scene::Town | Scene::Chixia | Scene::Beiming | Scene::Tianque => {
             let local = visit.position(hero);

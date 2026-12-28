@@ -239,10 +239,16 @@ fn update(
                 format!("◆  {quest}    [ {} ]", settings.key_text(16)),
                 quest_color,
             ),
-            Line::Goal => (
-                goal.replace("级   ", "级\n"),
-                if destination.is_some() { GREEN } else { PAPER },
-            ),
+            Line::Goal => {
+                let mut body = goal.replace("级   ", "级\n");
+                if let Some((old_city, rem)) = quests.unfinished_elsewhere(visit.home()) {
+                    if !body.is_empty() {
+                        body.push('\n');
+                    }
+                    body.push_str(&format!("（{}尚有 {rem} 项委托未完）", old_city.name()));
+                }
+                (body, if destination.is_some() { GREEN } else { PAPER })
+            }
         };
         text.set_if_neq(Text::new(content));
         color.set_if_neq(TextColor(tint));

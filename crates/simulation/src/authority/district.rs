@@ -4,6 +4,14 @@ mod commerce;
 mod hosting;
 mod parties;
 const LIMIT: usize = 100;
+struct Grace {
+    until: u64,
+    line: u16,
+    peers: Vec<u64>,
+    was_leader: bool,
+    hosting: bool,
+}
+
 #[derive(Default)]
 pub(super) struct District {
     pub(super) book: game_core::economy::Book,
@@ -28,14 +36,18 @@ pub(super) struct District {
     #[cfg(headless)]
     pub(super) reserve: Option<std::sync::Arc<LineReserve>>,
     routes: BTreeMap<u64, u16>,
+    grace: BTreeMap<u64, Grace>,
     remote_mates: PartyPositions,
     party_dirty: bool,
     tick: u64,
     pending: BTreeMap<u64, u16>,
 }
 impl District {
-    #[cfg(headless)]
     pub(super) fn forget_character(&mut self, id: u64) {
+        self.grace.remove(&id);
+        for g in self.grace.values_mut() {
+            g.peers.retain(|&p| p != id);
+        }
         self.directory.forget(id);
         self.directory_wait = None;
         self.dirty = true;
@@ -45,6 +57,15 @@ impl District {
         self.book.nonce.remove(&id);
         self.book.pending.remove(&id);
         self.meter_dirty = true;
+    }
+
+    #[cfg(headless)]
+    pub(super) fn force_snapshots(&mut self, actors: impl IntoIterator<Item = u64>) {
+        for id in actors {
+            if let Some(realm) = self.routes.get(&id).and_then(|l| self.lines.get_mut(l)) {
+                realm.force.insert(id);
+            }
+        }
     }
 
     #[cfg(headless)]
@@ -150,18 +171,66 @@ impl District {
         self.routes.insert(id, to);
         self.party_dirty = true;
     }
+    fn restore_party(&mut self, id: u64, name: &str, former_peers: &[u64], was_leader: bool) {
+        for &peer in former_peers {
+            if !self.routes.contains_key(&peer)
+                || self.directory.blocks(id, peer)
+                || self.directory.blocks(peer, id)
+            {
+                continue;
+            }
+            let existing = self.player(peer).social.party.clone();
+            if existing.is_empty() {
+                let peer_name = self.player(peer).social.name.clone();
+                let team = if was_leader {
+                    vec![(id, name.to_owned()), (peer, peer_name)]
+                } else {
+                    vec![(peer, peer_name), (id, name.to_owned())]
+                };
+                self.team(team);
+                return;
+            }
+            if existing.len() < 4
+                && former_peers.contains(&existing[0].0)
+                && existing.iter().all(|(mid, _)| {
+                    *mid != id
+                        && !self.directory.blocks(id, *mid)
+                        && !self.directory.blocks(*mid, id)
+                })
+            {
+                let mut next = existing;
+                next.push((id, name.to_owned()));
+                self.team(next);
+                return;
+            }
+        }
+    }
     fn dispatch(&mut self, event: Event) -> io::Result<()> {
         let id = event.actor;
         let old = self.routes.get(&id).copied();
         if let Change::Join { name, saved } = event.change {
+            let grace = self.grace.remove(&id).filter(|g| g.until > self.tick);
             let mut preferred = Record::decode(&saved.profile).map_or(1, |r| r.line);
+            let mut takeover_hosting = false;
             if let Some(line) = old {
                 if self.player(id).binding.epoch >= event.epoch {
                     return Ok(());
                 }
+                takeover_hosting = self.hosts.contains_key(&id);
                 self.stop(id, "角色重新连接");
                 preferred = line;
                 self.pending.remove(&id);
+            } else if let Some(g) = &grace {
+                let peer_line = g
+                    .peers
+                    .iter()
+                    .find_map(|p| self.routes.get(p).copied())
+                    .filter(|&l| self.available(l));
+                if let Some(l) = peer_line {
+                    preferred = l;
+                } else if self.available(g.line) {
+                    preferred = g.line;
+                }
             }
             let Some(line) = old
                 .or_else(|| self.available(preferred).then_some(preferred))
@@ -187,9 +256,20 @@ impl District {
             self.party_dirty |= old.is_some();
             self.edit(id).social = Community {
                 line,
-                name,
+                name: name.clone(),
                 ..previous.unwrap_or_default()
             };
+            if old.is_none()
+                && let Some(g) = &grace
+                && !g.peers.is_empty()
+            {
+                self.restore_party(id, &name, &g.peers, g.was_leader);
+            }
+            if (takeover_hosting || grace.as_ref().is_some_and(|g| g.hosting))
+                && matches!(self.scene(id), Scene::Field(_))
+            {
+                self.resume_host(id);
+            }
             return Ok(());
         }
         let Some(line) = old else { return Ok(()) };
@@ -197,6 +277,7 @@ impl District {
             return Ok(());
         }
         if matches!(event.change, Change::Revoke) {
+            self.grace.remove(&id);
             self.stop(id, "托管授权失效");
             return self.dispatch(Event {
                 actor: id,
@@ -249,7 +330,32 @@ impl District {
             }
             return Ok(());
         }
-        if matches!(event.change, Change::Leave) {
+        if matches!(event.change, Change::Leave | Change::Disconnect) {
+            if matches!(event.change, Change::Disconnect) {
+                let was_hosting = self.hosts.contains_key(&id);
+                if was_hosting {
+                    self.stop(id, "连接断开，托管暂停");
+                }
+                let party = &self.player(id).social.party;
+                let was_leader = party.first().is_some_and(|(lid, _)| *lid == id);
+                let peers: Vec<u64> = party
+                    .iter()
+                    .map(|(mid, _)| *mid)
+                    .filter(|&mid| mid != id)
+                    .collect();
+                self.grace.insert(
+                    id,
+                    Grace {
+                        until: self.tick + 3600,
+                        line,
+                        peers,
+                        was_leader,
+                        hosting: was_hosting,
+                    },
+                );
+            } else {
+                self.grace.remove(&id);
+            }
             self.book.expire(commerce::now(), Some(id));
             self.depart(id);
             self.pending.remove(&id);
@@ -281,6 +387,7 @@ impl District {
             self.dispatch(event)?;
         }
         self.tick += 1;
+        self.grace.retain(|_, g| g.until > self.tick);
         self.resolve_votes();
         if std::mem::take(&mut self.refresh) {
             self.roster_dirty.clear();
@@ -469,19 +576,24 @@ impl District {
         }
         let until = self.tick + 15;
         self.edit(id).social.next_change = until;
-        use game_core::community::Action;
-        let scoped = matches!(op, Action::Found | Action::Notice);
+        let trimmed = text.trim();
+        let target = self
+            .directory
+            .names
+            .iter()
+            .find(|(_, v)| v.eq_ignore_ascii_case(trimmed))
+            .map(|(&uid, _)| uid);
         let message = match self.directory.act(id, op, text) {
             Ok(msg) => {
-                // 这两种操作只改变发起人的回执与名册。其他操作可能影响聊天、
-                // 邀请或屏蔽，混合批次保留全区等待，不能被后续操作重新缩小。
-                if !scoped {
-                    self.directory_wait = None;
-                } else if !self.dirty {
+                // 删角等无法完整枚举的变更保留全区屏障，其余好友/屏蔽/公会操作仅暂扣相关角色。
+                if !self.dirty {
                     self.directory_wait = Some(default());
                 }
                 if let Some(wait) = self.directory_wait.as_mut() {
                     wait.insert(id);
+                    if let Some(other) = target {
+                        wait.insert(other);
+                    }
                 }
                 self.refresh = true;
                 self.dirty = true;
@@ -567,7 +679,12 @@ impl District {
                 }
             }
             Reject => self.edit(id).social.invite = None,
-            Leave => self.depart(id),
+            Leave => {
+                for g in self.grace.values_mut() {
+                    g.peers.retain(|&p| p != id);
+                }
+                self.depart(id);
+            }
             Lead(who) if leader => {
                 if let Some(i) = group.iter().position(|x| x.1 == who) {
                     group.swap(0, i);
@@ -575,8 +692,11 @@ impl District {
                 }
             }
             Disband if leader => {
-                for (actor, _) in group {
-                    let s = &mut self.edit(actor).social;
+                for (actor, _) in &group {
+                    for g in self.grace.values_mut() {
+                        g.peers.retain(|&p| p != *actor);
+                    }
+                    let s = &mut self.edit(*actor).social;
                     s.party.clear();
                     s.members.clear();
                 }

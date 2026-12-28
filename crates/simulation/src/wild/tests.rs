@@ -40,6 +40,7 @@ impl Arena {
                     leader: false,
                     active: false,
                     wait: 0,
+                    evading: 0,
                 };
                 home.pos = home
                     .choose(&[], &arena.mobs, 0.)

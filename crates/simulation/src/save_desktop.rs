@@ -170,7 +170,9 @@ fn checkpoint(
             return;
         }
         if let Err(err) = session.finish_checkpoint() {
-            panels.notify(err.clone());
+            if session.error.as_deref() != Some(err.as_str()) {
+                panels.notify_alert(err.clone());
+            }
             session.error = Some(err);
             if let (Some(q), Some(h)) = (queue.as_deref_mut(), halt.as_deref_mut()) {
                 pilot.save_failed(q, h);
@@ -233,7 +235,7 @@ fn checkpoint(
         next.life = h.combat.life
     }
     next.life = next.life.min(next.school.stats(p).max_life);
-    if next == session.data {
+    if next == session.data && session.error.is_none() {
         return;
     }
     let result = if exiting || city_changed || changed || session.error.is_some() {
@@ -242,7 +244,9 @@ fn checkpoint(
         session.save_periodic(next)
     };
     if let Err(err) = result {
-        panels.notify(err.clone());
+        if session.error.as_deref() != Some(err.as_str()) {
+            panels.notify_alert(err.clone());
+        }
         session.error = Some(err);
         if let (Some(q), Some(h)) = (queue.as_deref_mut(), halt.as_deref_mut()) {
             pilot.save_failed(q, h);
@@ -494,7 +498,7 @@ fn service_keys(
     let key = match n {
         6 | 49 | 81 => Some(KeyE),
         11 | 16 | 28 | 54 | 59 | 105 => Some(Enter),
-        22 | 32 | 41 | 68 | 91 | 136 | 154 => Some(Escape),
+        22 | 32 | 41 | 68 | 91 | 136 | 154 | 156 => Some(Escape),
         25 => Some(KeyG),
         35 => Some(KeyT),
         99 => Some(KeyC),

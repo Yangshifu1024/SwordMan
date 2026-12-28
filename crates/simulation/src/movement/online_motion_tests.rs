@@ -79,8 +79,15 @@ fn dense_peer_motion_keeps_position_and_running_threshold() {
 fn collision_cache_never_rounds_coordinates_or_velocity() {
     let start = vec3(0., 1., -1.);
     let speed = vec3(0., -0.5, 1.);
-    let exact = sweep_key(start, speed);
-    assert_ne!(exact, sweep_key(start.with_y(1.0_f32.next_up()), speed));
-    assert_ne!(exact, sweep_key(start, speed.with_z(1.0_f32.next_down())));
-    assert_ne!(exact, sweep_key(start.with_x(-0.), speed));
+    let exact = sweep_key(start, speed, true);
+    assert_ne!(exact, sweep_key(start, speed, false));
+    assert_ne!(
+        exact,
+        sweep_key(start.with_y(1.0_f32.next_up()), speed, true)
+    );
+    assert_ne!(
+        exact,
+        sweep_key(start, speed.with_z(1.0_f32.next_down()), true)
+    );
+    assert_ne!(exact, sweep_key(start.with_x(-0.), speed, true));
 }

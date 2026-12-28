@@ -29,9 +29,15 @@ pub struct Encounter {
 impl EnemyRank {
     /// 通过个人等级差检查后，手动与挂机都按同一张表结算。
     pub const fn experience(self, level: u16) -> u64 {
+        let base = self.encounter().xp;
+        let span = level.saturating_sub(15) as u64;
         match self {
-            Self::Elite if level >= 35 => 118,
-            _ => self.encounter().xp,
+            Self::Normal => base + span / 5,
+            Self::Enhanced => base + span * 2 / 5,
+            Self::Elite if level >= 35 => 118 + (level - 35) as u64 * 3 / 2,
+            Self::Elite => base + span,
+            Self::Leader => base + span * 4,
+            Self::Boss => base + span * 12,
         }
     }
 

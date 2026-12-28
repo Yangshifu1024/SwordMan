@@ -71,6 +71,7 @@ impl Pilot {
         let mut available = false;
         let safe = |m: &Demon| {
             m.hp > 0
+                && m.home.is_none_or(|h| h.evading == 0)
                 && !m.protected_pack()
                 && recommend::eligible(level, m.level)
                 && (m.pos.xz() - origin).distance_squared(camp.pos) <= radius * radius
@@ -274,7 +275,7 @@ impl Pilot {
                 && hero.combat.silk.is_none()
                 && d.length() < 3.1
                 && (m.pos.y - hero.feet(1.).y).abs() < 1.4
-                && occupied.clear(scene, pos, target)
+                && occupied.sight(scene, pos, target)
             {
                 self.blocked = 0;
                 self.route = None;
@@ -292,7 +293,10 @@ impl Pilot {
                     action.slots[0].held = true;
                 }
                 action.direction = d.normalize_or_zero().round();
-            } else if let Some(dir) = self.steer(scene, pos, target, 0.6, mobs) {
+            } else if let Some(dir) = self.steer(scene, pos, target, 0.6, mobs).or_else(|| {
+                let approach = target - d.normalize_or_zero() * 0.45;
+                self.steer(scene, pos, approach, 0.8, mobs)
+            }) {
                 action.direction = dir;
             } else if self.blocked >= 120 {
                 self.skip = Some((m.id(), now + 600));

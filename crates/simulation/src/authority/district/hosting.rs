@@ -8,6 +8,12 @@ impl District {
         self.owners.get(&id).copied().unwrap_or(id)
     }
     pub(super) fn host(&mut self, id: u64, on: bool) {
+        self.host_inner(id, on, false);
+    }
+    pub(super) fn resume_host(&mut self, id: u64) {
+        self.host_inner(id, true, true);
+    }
+    fn host_inner(&mut self, id: u64, on: bool, resume: bool) {
         if !on {
             self.stop(id, "手动接管");
             return;
@@ -32,7 +38,13 @@ impl District {
         if world.get::<Hero>(e).unwrap().combat.life <= 0 {
             return;
         }
-        if !self.book.usage.entry(owner).or_default().reserve(now) {
+        let quota = self.book.usage.entry(owner).or_default();
+        let allowed = if resume && quota.covers(now) {
+            true
+        } else {
+            quota.reserve(now)
+        };
+        if !allowed {
             self.edit(id).social.note("托管额度不足或操作过快");
             return;
         }

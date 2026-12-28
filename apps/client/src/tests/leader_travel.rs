@@ -169,7 +169,12 @@ fn leader_travel_death_victory_reload_and_same_instance_respawn() {
         assert_eq!(reward.leader_waits[&r], start);
         // 满级挑战全部领地，只有天外秘境的 199 级首领仍在奖励等级范围。
         let rewarded = r == Region::Empyrean;
-        assert_eq!(reward.progress.current_xp(), if rewarded { 180 } else { 0 });
+        let expected_xp = if rewarded {
+            crate::inventory::EnemyRank::Leader.experience(199)
+        } else {
+            0
+        };
+        assert_eq!(reward.progress.current_xp(), expected_xp);
         assert_eq!(reward.bag.pity, 149);
         assert_eq!(reward.quests, before);
         advance(&mut app, 30, &[]);

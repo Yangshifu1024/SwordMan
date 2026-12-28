@@ -104,6 +104,7 @@ enum Field {
     Xp,
     History,
     Recall,
+    SaveError,
 }
 #[derive(Component)]
 pub(crate) struct Slot(pub(crate) usize);
@@ -482,7 +483,7 @@ fn update(
     mut bar: ActionBar,
     player: Single<HudPlayer, With<LocalPlayer>>,
     arenas: Res<Arenas>,
-    settings: Res<Settings>,
+    (settings, session): (Res<Settings>, Option<Res<crate::save::Session>>),
     mut meters: Query<(&Meter, &mut Node), Without<Field>>,
     mut fields: Query<(&Field, &mut Text, &mut Node, &mut TextColor, &mut TextFont)>,
     mut last_shades: Local<Option<[f32; 9]>>,
@@ -956,6 +957,12 @@ fn update(
                     font.font_size = size;
                 }
                 caption
+            }
+            Field::SaveError
+                if bar.network.is_none()
+                    && session.as_deref().is_some_and(|s| s.error.is_some()) =>
+            {
+                "存档异常 · 进度未保存（请检查目录空间或权限）".into()
             }
             _ => String::new(),
         };

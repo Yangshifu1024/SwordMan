@@ -53,3 +53,31 @@ fn tables_reference_valid_rewards_and_resolvable_merchants() {
         }
     }
 }
+
+#[test]
+fn experience_scales_monotonically_above_chapter_one() {
+    use EnemyRank::*;
+    let ranks = [Normal, Enhanced, Elite, Leader, Boss];
+    for lvl in 1..=15 {
+        assert_eq!(
+            ranks.map(|r| r.experience(lvl)),
+            [10, 18, 95, 180, 450],
+            "chapter 1 baseline at Lv.{lvl}"
+        );
+    }
+    for lvl in 16..=200 {
+        for r in ranks {
+            assert!(
+                r.experience(lvl) >= r.experience(lvl - 1),
+                "{r:?} regressed at Lv.{lvl}"
+            );
+        }
+        let row = ranks.map(|r| r.experience(lvl));
+        assert!(
+            row.windows(2).all(|w| w[0] < w[1]),
+            "rank XP order broken at Lv.{lvl}: {row:?}"
+        );
+    }
+    assert!(Normal.experience(150) >= 35);
+    assert!(Boss.experience(200) > 2500);
+}

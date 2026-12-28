@@ -8,7 +8,7 @@ use crate::{
     skills::{Control, DASH_END, DASH_START, PATH_HALF_WIDTH, Skill, in_line},
 };
 use bevy::prelude::*;
-use std::collections::{BTreeMap, VecDeque, btree_map::Entry};
+use std::collections::{BTreeMap, VecDeque};
 
 #[cfg(test)]
 mod hit_cost;
@@ -125,6 +125,14 @@ impl Strike {
     pub fn strong(self) -> bool {
         matches!(self, Heavy | Plunge | Rising | Air3)
     }
+    pub const fn breaks_elite(self) -> bool {
+        match self {
+            Heavy | Plunge | Rising | Air1 | Air2 | Air3 | Pierce | SkyPierce => true,
+            Light | Return | Dash | Volley | SkyVolley | Retreat | SkyRetreat | Ink | SkyInk
+            | Vortex | SkyVortex | Breeze | SkyBreeze | Needle | SkyNeedle | Weave | SkyWeave
+            | Cinch | SkyCinch => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -238,8 +246,24 @@ impl Swing {
 
     // Only query life IDs inside the hit volume. Return the source of this
     // life’s damage: an earlier path hit still permits endpoint control once.
+    #[cfg(test)]
     fn strike(&mut self, m: &Demon, delta: Vec3, face: Vec2) -> Option<Contact> {
-        if m.hp == 0 || !self.connects(delta, face, m) {
+        self.strike_if(m, delta, face, || true)
+    }
+
+    fn strike_if(
+        &mut self,
+        m: &Demon,
+        delta: Vec3,
+        face: Vec2,
+        clear: impl FnOnce() -> bool,
+    ) -> Option<Contact> {
+        if m.hp == 0
+            || m.home.is_some_and(|h| h.evading > 0)
+            || self.hits.get(&m.id()) == Some(&Contact::Strike)
+            || !self.connects(delta, face, m)
+            || !clear()
+        {
             return None;
         }
         match self.hits.insert(m.id(), Contact::Strike) {
@@ -252,7 +276,9 @@ impl Swing {
     fn connects(&self, delta: Vec3, facing: Vec2, m: &Demon) -> bool {
         let d = self.kind.data();
         if self.kind == Plunge {
-            return delta.length_squared() <= self.skill.reach * self.skill.reach;
+            let top = if m.grounded { 0.95 } else { 3.5 };
+            return (-0.95..=top).contains(&delta.y)
+                && delta.length_squared() <= self.skill.reach * self.skill.reach;
         }
         let low = if self.t == d.start && matches!(self.kind, Air1 | Air3) {
             1.
@@ -388,22 +414,24 @@ impl Combat {
         self.life = (self.life - damage.max(1)).max(0);
         self.invulnerable = 48;
         if let Some(r) = &mut self.rain {
-            r.cancel();
-            r.action = None;
+            r.interrupt();
         }
         if let Some(s) = &mut self.silk {
             s.interrupt(self.tick);
-        }
-        if self.life == 0 {
-            self.silk = None;
-            self.rain = None;
         }
         if let Some(b) = &mut self.bow {
             b.cancel();
         }
         if self.life == 0 {
+            self.silk = None;
+            self.rain = None;
+            self.bow = None;
             self.swing = None;
+            self.held = None;
             self.queue.clear();
+            self.ttl = 0;
+            self.hang = 0;
+            self.stop = 0;
         }
     }
     pub fn release(&mut self) {
@@ -415,6 +443,20 @@ impl Combat {
         }
         if let Some(b) = &mut self.bow {
             b.cancel();
+        }
+        self.held = None;
+        self.queue.clear();
+    }
+    #[cfg(any(headless, test))]
+    pub fn release_stale(&mut self) {
+        if let Some(s) = &mut self.silk {
+            s.cancel();
+        }
+        if let Some(r) = &mut self.rain {
+            r.cancel();
+        }
+        if let Some(b) = &mut self.bow {
+            b.release_stale();
         }
         self.held = None;
         self.queue.clear();
@@ -443,7 +485,7 @@ impl Combat {
                 .clone()
                 .find(|(kind, key)| key.pressed && kind.technique() == Technique::Cleave)
         {
-            if !self.diving() && self.cooldown[kind.slot()] <= 6 {
+            if !self.diving() && self.cooldown[kind.slot()] <= 10 {
                 self.queue.clear();
                 self.queue.push_back(kind.technique().definition().airborne);
                 self.ttl = BUFFER;
@@ -452,7 +494,7 @@ impl Combat {
         }
         for (kind, key) in buttons {
             let art = kind.technique();
-            if !key.pressed || art != Technique::Chain && self.cooldown[kind.slot()] > 6 {
+            if !key.pressed || art != Technique::Chain && self.cooldown[kind.slot()] > 10 {
                 continue;
             }
             if art == Technique::Chain {
@@ -483,10 +525,13 @@ impl Combat {
         }
     }
     fn buffer(&self, kind: Strike) -> u8 {
-        if kind == Dash
-            && let Some(a) = &self.swing
-        {
-            return BUFFER.max(a.kind.data().end.saturating_sub(a.t) + 1);
+        if let Some(a) = &self.swing {
+            if kind == Dash {
+                return BUFFER.max(a.kind.data().end.saturating_sub(a.t) + 1);
+            }
+            if kind == Heavy && a.kind == Rising {
+                return BUFFER.max(a.kind.data().length.saturating_sub(a.t) + 1);
+            }
         }
         BUFFER
     }
@@ -556,7 +601,7 @@ impl Combat {
         }
         match art {
             Technique::Chain => combo.ground.get(step + 1).copied(),
-            Technique::Cleave if swing.has_hit() => Some(key),
+            Technique::Cleave => Some(key),
             _ => None,
         }
     }
@@ -644,8 +689,36 @@ impl Combat {
     }
 }
 
+fn melee_clear(
+    slide: Option<&avian3d::prelude::MoveAndSlide>,
+    origin: Vec3,
+    m: &Demon,
+) -> bool {
+    let Some(s) = slide else {
+        return true;
+    };
+    let chest = origin + Vec3::Y * 1.22;
+    let target = m.pos + Vec3::Y * (1.20 * m.scale());
+    let Ok((dir, len)) = Dir3::new_and_length(target - chest) else {
+        return true;
+    };
+    s.spatial_query
+        .cast_ray(chest, dir, len, true, &default())
+        .is_none()
+}
+
 impl Hero {
+    #[cfg(any(test, headless))]
     pub fn resolve(&mut self, mobs: &mut [Demon]) {
+        self.resolve_with(mobs, None, true);
+    }
+
+    pub(crate) fn resolve_with(
+        &mut self,
+        mobs: &mut [Demon],
+        slide: Option<&avian3d::prelude::MoveAndSlide>,
+        hit_stop: bool,
+    ) {
         let Some(mut a) = self.combat.swing.take() else {
             return;
         };
@@ -667,7 +740,11 @@ impl Hero {
             // Resolve the bonus before iterating so the first mob also benefits.
             a.center_bonus = mobs.iter().any(|m| {
                 let delta = m.pos - origin;
-                m.hp > 0 && a.connects(delta, face, m) && a.skill.center(a.kind, delta.xz(), face)
+                m.hp > 0
+                    && m.home.is_none_or(|h| h.evading == 0)
+                    && a.connects(delta, face, m)
+                    && a.skill.center(a.kind, delta.xz(), face)
+                    && melee_clear(slide, origin, m)
             });
         }
         if active && a.kind == Plunge {
@@ -685,15 +762,19 @@ impl Hero {
             a.path[i] = self.feet(0.);
             a.path[i + 1] = origin;
             let from = a.path[i].xz();
-            for m in mobs.iter_mut().filter(|m| m.hp > 0 && !m.elite()) {
+            for m in mobs
+                .iter_mut()
+                .filter(|m| m.hp > 0 && m.home.is_none_or(|h| h.evading == 0) && !m.elite())
+            {
                 let dy = m.pos.y - origin.y;
                 if dy + 1.75 > d.low
                     && dy + 0.05 < d.high
                     && in_line(m.pos.xz() - from, origin.xz() - from, PATH_HALF_WIDTH)
-                    && let Entry::Vacant(slot) = a.hits.entry(m.id())
+                    && !a.hits.contains_key(&m.id())
+                    && melee_clear(slide, origin, m)
                 {
-                    slot.insert(Contact::Path);
-                    self.damage(&a, m, origin, Contact::Path);
+                    a.hits.insert(m.id(), Contact::Path);
+                    self.damage(&a, m, origin, Contact::Path, hit_stop);
                     if a.skill.tier >= 2 {
                         m.control(Control {
                             stagger: 14,
@@ -709,12 +790,13 @@ impl Hero {
         if active {
             for m in mobs {
                 let delta = m.pos - origin;
-                let Some(contact) = a.strike(m, delta, face) else {
+                let Some(contact) = a.strike_if(m, delta, face, || melee_clear(slide, origin, m))
+                else {
                     continue;
                 };
                 let airborne = !m.grounded;
                 if contact == Contact::Strike {
-                    self.damage(&a, m, origin, contact);
+                    self.damage(&a, m, origin, contact, hit_stop);
                 }
                 if m.hp > 0 && !m.elite() {
                     if a.kind == Rising && a.skill.tier >= 3 {
@@ -729,26 +811,32 @@ impl Hero {
         self.combat.swing = (a.t < d.length).then_some(a);
     }
 
-    fn damage(&mut self, a: &Swing, m: &mut Demon, origin: Vec3, contact: Contact) {
-        // Both callers have just inserted a previously unrecorded life.
-        if a.hits.len() == 1 {
-            if a.kind == Rising && self.grounded {
-                self.launch(JUMP_SPEED);
-            } else if a.kind.aerial() {
-                self.combat.hang = if a.kind == Air3 && a.skill.tier >= 5 {
-                    HANG + 10
-                } else {
-                    HANG
-                };
-                self.velocity *= 0.35;
-                self.velocity.y = 0.;
-            }
+    fn apply_self_hit_feedback(&mut self, a: &Swing, hit_stop: bool) {
+        if a.kind == Rising && self.grounded {
+            self.launch(JUMP_SPEED);
+        } else if a.kind.aerial() {
+            self.combat.hang = if a.kind == Air3 && a.skill.tier >= 5 {
+                HANG + 10
+            } else {
+                HANG
+            };
+            self.velocity *= 0.35;
+            self.velocity.y = 0.;
+        }
+        if hit_stop {
             self.combat.stop = match a.kind {
                 Heavy | Plunge => 5,
                 Rising => 4,
                 k if k.aerial() => 2,
                 _ => 3,
             };
+        }
+    }
+
+    fn damage(&mut self, a: &Swing, m: &mut Demon, origin: Vec3, contact: Contact, hit_stop: bool) {
+        // Both callers have just inserted a previously unrecorded life.
+        if a.hits.len() == 1 {
+            self.apply_self_hit_feedback(a, hit_stop);
         }
         let central = a.center_bonus
             || a.skill
@@ -767,10 +855,15 @@ impl Hero {
         self.combat.credit(m, before, a.stats);
     }
 
-    pub(crate) fn advance_swing_visual(&mut self) {
+    pub(crate) fn predict_swing(
+        &mut self,
+        mobs: &[Demon],
+        slide: &avian3d::prelude::MoveAndSlide,
+    ) {
         let Some(mut a) = self.combat.swing.take() else {
             return;
         };
+        let origin = self.feet(1.);
         if a.diving() {
             if !self.grounded {
                 a.frame = a.t;
@@ -780,13 +873,65 @@ impl Hero {
             }
             a.t = PLUNGE_HIT;
         }
+        let d = a.kind.data();
+        let face = self.combat.face;
+        let active = a.active(a.t);
+        if active && !a.center_bonus && a.skill.tier >= 6 && matches!(a.kind, Heavy | Plunge) {
+            a.center_bonus = mobs.iter().any(|m| {
+                let delta = m.pos - origin;
+                m.hp > 0
+                    && m.home.is_none_or(|h| h.evading == 0)
+                    && a.connects(delta, face, m)
+                    && a.skill.center(a.kind, delta.xz(), face)
+                    && melee_clear(Some(slide), origin, m)
+            });
+        }
+        if active && a.kind == Plunge {
+            self.combat.wave = Some((
+                Impact {
+                    origin,
+                    skill: a.skill,
+                    center_bonus: a.center_bonus,
+                },
+                0,
+            ));
+        }
         if a.skill.tier > 0 && a.traveling(a.t) {
             let i = usize::from(a.t - DASH_START);
             a.path[i] = self.feet(0.);
-            a.path[i + 1] = self.feet(1.);
+            a.path[i + 1] = origin;
+            let from = a.path[i].xz();
+            for m in mobs
+                .iter()
+                .filter(|m| m.hp > 0 && m.home.is_none_or(|h| h.evading == 0) && !m.elite())
+            {
+                let dy = m.pos.y - origin.y;
+                if dy + 1.75 > d.low
+                    && dy + 0.05 < d.high
+                    && in_line(m.pos.xz() - from, origin.xz() - from, PATH_HALF_WIDTH)
+                    && !a.hits.contains_key(&m.id())
+                    && melee_clear(Some(slide), origin, m)
+                {
+                    a.hits.insert(m.id(), Contact::Path);
+                    if a.hits.len() == 1 {
+                        self.apply_self_hit_feedback(&a, false);
+                    }
+                }
+            }
+        }
+        if active {
+            for m in mobs {
+                let delta = m.pos - origin;
+                if let Some(Contact::Strike) =
+                    a.strike_if(m, delta, face, || melee_clear(Some(slide), origin, m))
+                    && a.hits.len() == 1
+                {
+                    self.apply_self_hit_feedback(&a, false);
+                }
+            }
         }
         a.advance();
-        self.combat.swing = (a.t < a.kind.data().length).then_some(a);
+        self.combat.swing = (a.t < d.length).then_some(a);
     }
 }
 

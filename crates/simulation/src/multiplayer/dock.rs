@@ -206,6 +206,15 @@ fn context(h: &mut Hall, n: &mut Network, i: usize, name: String) {
     }
 }
 
+type DockLocal<'a> = (
+    &'a Character,
+    &'a Visit,
+    &'a Hero,
+    &'a Progress,
+    &'a Quests,
+    &'a mut crate::auto::Pilot,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pointer(
     mut hall: ResMut<Hall>,
@@ -221,11 +230,15 @@ pub(super) fn pointer(
     time: Res<Time<Real>>,
     menu: Res<crate::settings::Menu>,
     panels: Res<crate::panels::Panels>,
-    halt: Res<crate::auto::Halt>,
-    local: Single<(&Character, &Visit, &Hero, &mut crate::auto::Pilot), With<LocalPlayer>>,
+    (halt, travel, arenas): (
+        Res<crate::auto::Halt>,
+        Res<crate::waypoints::Travel>,
+        Res<crate::scene::Arenas>,
+    ),
+    local: Single<DockLocal, With<LocalPlayer>>,
 ) {
     let scroll = wheel.read().map(|m| m.y.signum() as i32).sum::<i32>();
-    let (actor, v, hero, mut pilot) = local.into_inner();
+    let (actor, v, hero, progress, quests, mut pilot) = local.into_inner();
     if net.epoch == 0
         || net.social.line == 0
         || menu.blocks_game()
@@ -314,6 +327,16 @@ pub(super) fn pointer(
         }
     }
     if left {
+        let caller = WarpCaller {
+            line: net.line(),
+            scene: v.scene,
+            pos: v.position(hero),
+            hero,
+            level: progress.level,
+            north_open: quests.north_open(),
+            combat: travel.combat,
+            in_boss_fight: crate::recall::in_boss_fight(hero, arenas.get(v.scene)),
+        };
         let menu = hall.context.take();
         for (tile, rel, node) in &tiles {
             if !rel.cursor_over || node.display == Display::None {
@@ -346,15 +369,20 @@ pub(super) fn pointer(
                 }
                 Context(i) => {
                     if let Some((name, _)) = menu {
-                        context(&mut hall, &mut net, i, name);
-                        if i == 6
-                            && matches!(
-                                net.operations.last(),
-                                Some(Operation::Social(Social::Warp(_)))
-                            )
-                            && pilot.enabled()
-                        {
-                            pilot.stop("传送至队友，已停止挂机");
+                        if i == 6 {
+                            hall.select(0);
+                            hall.preedit.clear();
+                            hall.close();
+                            if let Some(id) = net
+                                .party_mates()
+                                .iter()
+                                .find(|m| m.name.as_ref() == name && m.can_warp_from(caller))
+                                .map(|m| m.id)
+                            {
+                                net.warp_to(id, &mut pilot);
+                            }
+                        } else {
+                            context(&mut hall, &mut net, i, name);
                         }
                     }
                 }
@@ -366,15 +394,12 @@ pub(super) fn pointer(
                 Warp(i) => {
                     if let Some(&(id, _)) = net.social.party.get(i)
                         && id != actor.id.0
-                    {
-                        let local_pos = v.position(hero);
-                        let can_warp = net
+                        && net
                             .party_mates()
                             .iter()
-                            .any(|m| m.id == id && m.can_warp(net.line(), v.scene, local_pos));
-                        if can_warp {
-                            net.warp_to(id, &mut pilot);
-                        }
+                            .any(|m| m.id == id && m.can_warp_from(caller))
+                    {
+                        net.warp_to(id, &mut pilot);
                     }
                 }
                 Invite => {}
@@ -438,11 +463,15 @@ pub(super) fn draw(
     mut text: Query<(&mut Text, &mut TextFont, &mut TextColor)>,
     mut icons: Query<(&AppIcon, &mut ImageNode)>,
     mut bars: Query<&mut Node, Without<Tile>>,
-    local: Single<(&Visit, &Hero, &Progress, &Character), With<LocalPlayer>>,
+    local: Single<(&Visit, &Hero, &Progress, &Quests, &Character), With<LocalPlayer>>,
     (menu, settings): (Res<crate::settings::Menu>, Res<crate::settings::Settings>),
-    panels: Res<crate::panels::Panels>,
+    (panels, travel, arenas): (
+        Res<crate::panels::Panels>,
+        Res<crate::waypoints::Travel>,
+        Res<crate::scene::Arenas>,
+    ),
 ) {
-    let (v, hero, progress, actor) = *local;
+    let (v, hero, progress, quests, actor) = *local;
     let s = &net.social;
     let size = window.resolution.size();
     let layout = hall.layout(size);
@@ -451,6 +480,16 @@ pub(super) fn draw(
     let view = (size / k.max(0.001)).max(vec2(150., 226.));
     let local_pos = v.position(hero);
     let mates = net.party_mates();
+    let caller = WarpCaller {
+        line: net.line(),
+        scene: v.scene,
+        pos: local_pos,
+        hero,
+        level: progress.level,
+        north_open: quests.north_open(),
+        combat: travel.combat,
+        in_boss_fight: crate::recall::in_boss_fight(hero, arenas.get(v.scene)),
+    };
     let invite = if hall.open && hall.team && hall.hub.mode == 0 {
         None
     } else if let Some((_, trial, ready)) = s.proposal {
@@ -566,16 +605,9 @@ pub(super) fn draw(
                     hide(&mut node);
                     continue;
                 };
-                let (text_label, enabled) = if mate.life <= 0 {
-                    ("败北", false)
-                } else if matches!(mate.scene, Scene::Court(_)) {
-                    ("演武", false)
-                } else if matches!(mate.scene, Scene::Trial(..)) {
-                    ("秘境", false)
-                } else if !mate.can_warp(net.line(), v.scene, local_pos) {
-                    ("身旁", false)
-                } else {
-                    ("传送", true)
+                let (text_label, enabled) = match mate.warp_block_label(caller) {
+                    Some(reason) => (reason, false),
+                    None => ("传送", true),
                 };
                 active &= enabled;
                 muted = !enabled;
@@ -603,10 +635,9 @@ pub(super) fn draw(
                     continue;
                 };
                 if i == 6
-                    && !s
-                        .party
+                    && !mates
                         .iter()
-                        .any(|(id, who)| who == name && *id != actor.id.0)
+                        .any(|m| m.name.as_ref() == name && m.can_warp_from(caller))
                 {
                     hide(&mut node);
                     continue;

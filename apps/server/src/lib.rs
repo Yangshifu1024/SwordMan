@@ -304,7 +304,7 @@ async fn send(socket: &mut WebSocket, reply: Reply) -> bool {
     let text = serde_json::to_string(&reply).expect("serializable server reply");
     matches!(
         timeout(
-            Duration::from_secs(2),
+            Duration::from_secs(10),
             socket.send(Message::Text(text.into()))
         )
         .await,
@@ -591,7 +591,7 @@ async fn read(
     loop {
         let message = tokio::select! {
             message = stream.next() => message,
-            _ = tokio::time::sleep_until(last + Duration::from_secs(15)) => {
+            _ = tokio::time::sleep_until(last + Duration::from_secs(45)) => {
                 return (Err(ErrorCode::Timeout), metrics::DisconnectEvent::ReadTimeout);
             }
         };
@@ -600,7 +600,12 @@ async fn read(
         };
         let now = Instant::now();
         match message {
-            Message::Close(_) => return (Ok(()), metrics::DisconnectEvent::ClientClose),
+            Message::Close(_) => {
+                if let Some(active) = seat.as_ref() {
+                    active.mark_client_close();
+                }
+                return (Ok(()), metrics::DisconnectEvent::ClientClose);
+            }
             Message::Ping(_) | Message::Pong(_) => {
                 if !limiter.allow_ping(now) {
                     return (
@@ -608,6 +613,7 @@ async fn read(
                         metrics::DisconnectEvent::RateLimit,
                     );
                 }
+                last = now;
                 continue;
             }
             _ => (),
@@ -786,7 +792,7 @@ async fn write(
                 };
                 output = Some((rx, next));
                 let started = std::time::Instant::now();
-                if !matches!(timeout(Duration::from_secs(2), sink.send(message)).await, Ok(Ok(()))) {
+                if !matches!(timeout(Duration::from_secs(15), sink.send(message)).await, Ok(Ok(()))) {
                     return (
                         Err(ErrorCode::Unavailable),
                         metrics::DisconnectEvent::FrameWriteTimeout,
@@ -808,7 +814,7 @@ async fn write(
             }
         };
         if !matches!(
-            timeout(Duration::from_secs(2), sink.send(message)).await,
+            timeout(Duration::from_secs(15), sink.send(message)).await,
             Ok(Ok(()))
         ) {
             return (Ok(()), metrics::DisconnectEvent::ReplyWriteTimeout);

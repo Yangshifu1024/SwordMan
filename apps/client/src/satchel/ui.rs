@@ -271,7 +271,7 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
                 BackgroundColor(TILE),
                 BorderColor::all(EDGE),
                 RelativeCursorPosition::default(),
-                crate::panels::paper::Action::Key(KeyCode::Escape),
+                crate::panels::paper::Action::Dismiss,
             ))
             .with_child(label(f, "Esc  合卷", 16., PAPER));
             ui.spawn((at([0., 62., 1020., 1.]), BackgroundColor(EDGE)));
@@ -797,7 +797,7 @@ fn draw(
                 let note = shortcuts.help(&settings);
                 if state.filtering {
                     let check = hotkey(Enter, "Enter");
-                    format!("方向键 选择规则     {check} 开关     {tab} 返回物品与用药{note}")
+                    format!("方向键 选择规则     {check} 开关     {tab} / Esc 返回物品与用药{note}")
                 } else {
                     format!(
                         "1–3 分类     方向键 选格     {tab} 自动拾取     点选药品设为快捷药{note}"

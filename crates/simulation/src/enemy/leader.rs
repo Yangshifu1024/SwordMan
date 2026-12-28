@@ -185,6 +185,7 @@ impl Demon {
     pub(crate) fn disengage(&mut self) {
         let Some(mut home) = self.home else { return };
         home.chase = false;
+        home.evading = 0;
         let pos = home.destination();
         self.pos = vec3(pos.x, 0.003, pos.y);
         self.previous = self.pos;
@@ -199,6 +200,7 @@ impl Demon {
         self.grounded = true;
         self.rest = 18;
         self.hunt = default();
+        self.clear_pull_and_threat();
     }
 }
 
