@@ -372,7 +372,12 @@ impl Network {
 }
 
 impl Network {
-    fn ingest(&mut self, s: &Community, j: &Journal) {
+    fn ingest(
+        &mut self,
+        s: &Community,
+        j: &Journal,
+        notifications: crate::settings::Notifications,
+    ) -> Option<String> {
         if self.social.party.first() != s.party.first() {
             self.logs[2].clear();
             self.arrivals[2] = 0;
@@ -408,11 +413,24 @@ impl Network {
         self.arrivals[5] += newest.len() as u64;
         self.logs[5].extend(newest.rev().cloned());
         self.seen_info = j.serial;
+        // 首帧只建立基线。关闭通知时仍由 receive 接收最新名册，重新开启不补报。
+        let mut notice = None;
+        if self.synced {
+            let alerts = presence::arrivals(&self.social.roster, &s.roster, &s.name, notifications);
+            notice = match alerts.as_slice() {
+                [] => None,
+                [one] => Some(one.clone()),
+                many => Some(format!("{} 人上线了，详见「信息」频道", many.len())),
+            };
+            self.arrivals[5] += alerts.len() as u64;
+            self.logs[5].extend(alerts);
+        }
         for log in &mut self.logs {
             while log.len() > 100 {
                 log.pop_front();
             }
         }
+        notice
     }
     pub(crate) fn hosting(&self) -> bool {
         self.social.hosting

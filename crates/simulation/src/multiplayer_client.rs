@@ -232,6 +232,8 @@ pub(crate) mod hall;
 pub(crate) mod indicator;
 #[path = "multiplayer/market.rs"]
 mod market;
+#[path = "multiplayer/presence.rs"]
+mod presence;
 pub fn install(app: &mut App) {
     hall::install(app);
     indicator::install(app);
@@ -357,6 +359,7 @@ fn receive(
     mut travel: ResMut<crate::waypoints::Travel>,
     mut panels: ResMut<crate::panels::Panels>,
     mut menu: ResMut<crate::settings::Menu>,
+    settings: Res<crate::settings::Settings>,
     mut pilot: Single<&mut crate::auto::Pilot, With<LocalPlayer>>,
     mut others: Query<(Entity, &mut Other)>,
     assets: Res<AssetServer>,
@@ -426,7 +429,9 @@ fn receive(
         panels.notify(message.clone());
     }
     net.ledger = profile.endgame;
-    net.ingest(&social, &journal);
+    if let Some(message) = net.ingest(&social, &journal, settings.notifications) {
+        panels.queue_online(message);
+    }
     net.social = social;
     let (mut c, mut h, mut v, mut p, mut b, mut q, mut j) = local.into_inner();
     if v.scene != visit.scene && matches!(visit.scene, crate::scene::Scene::Trial(..)) {
@@ -1019,7 +1024,44 @@ pub(crate) fn preview(app: &mut App) {
     net.logs[1].push_back("〔世界〕山月  在渡口等你。".into());
     net.logs[3].push_back("〔私聊〕长亭  组队吗？".into());
     net.arrivals = [0, 2, 0, 1, 0, 0];
+    if std::env::args().any(|a| a == "--presence-preview") {
+        net.synced = true;
+        net.social
+            .roster
+            .contacts
+            .push(("山月".into(), "离线".into()));
+        app.add_systems(PreUpdate, preview_arrival);
+    }
     app.insert_resource(net);
     hall::install(app);
     hall::preview_panel(app);
+}
+
+#[cfg(debug_assertions)]
+fn preview_arrival(
+    mut frame: Local<u32>,
+    mut net: ResMut<Network>,
+    settings: Res<crate::settings::Settings>,
+    mut panels: ResMut<crate::panels::Panels>,
+) {
+    *frame += 1;
+    if *frame == 100 {
+        let mut next = Community {
+            roster: net.social.roster.clone(),
+            ..default()
+        };
+        let Some((_, state)) = next
+            .roster
+            .contacts
+            .iter_mut()
+            .find(|(name, _)| name == "山月")
+        else {
+            return;
+        };
+        *state = "在线".into();
+        if let Some(message) = net.ingest(&next, &Journal::default(), settings.notifications) {
+            panels.queue_online(message);
+        }
+        net.social.roster = next.roster;
+    }
 }

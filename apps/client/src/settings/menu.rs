@@ -4,19 +4,18 @@ use Action::*;
 use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub(super) enum Page {
     #[default]
     Keys,
     Video,
     Audio,
+    Notifications,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Resume,
-    Keyboard,
-    Graphics,
-    Sound,
+    Section(Page),
     Restart,
     Characters,
     Quit,
@@ -33,6 +32,8 @@ pub(super) enum Action {
     Mute(usize),
     Volume(usize),
     BackgroundMute(bool),
+    FriendOnline(bool),
+    GuildOnline(bool),
     Reset,
     Launcher,
     Apply,
@@ -107,11 +108,11 @@ impl Menu {
     fn active(&self, a: Action) -> bool {
         let v = self.draft;
         match a {
-            Keyboard => self.page == Page::Keys,
-            Graphics => self.page == Page::Video,
-            Sound => self.page == Page::Audio,
+            Section(page) => self.page == page,
             Mute(i) => v.volumes[i] == 0,
             BackgroundMute(b) => v.mute_in_background == b,
+            FriendOnline(b) => v.notifications.friend_online == b,
+            GuildOnline(b) => v.notifications.guild_online == b,
             Bind(i) => self.capture == Some(i),
             Rate(n) => v.fps_limit == n,
             Show(b) => v.show_fps == b,
@@ -148,6 +149,7 @@ impl Menu {
                     extra: self.draft.extra,
                     volumes: self.draft.volumes,
                     mute_in_background: self.draft.mute_in_background,
+                    notifications: self.draft.notifications,
                     ..defaults
                 };
             }
@@ -155,25 +157,31 @@ impl Menu {
                 self.draft.volumes = defaults.volumes;
                 self.draft.mute_in_background = defaults.mute_in_background;
             }
+            Page::Notifications => self.draft.notifications = defaults.notifications,
         }
     }
 
     fn navigate(&mut self, dx: i32, dy: i32) {
-        let sidebar: &[Action] = match (self.in_court, self.online) {
-            (true, true) => &[Resume, Keyboard, Graphics, Sound, Restart, Characters, Quit],
-            (false, true) => &[Resume, Keyboard, Graphics, Sound, Characters, Quit],
-            (true, false) => &[Resume, Keyboard, Graphics, Sound, Restart, Quit],
-            (false, false) => &[Resume, Keyboard, Graphics, Sound, Quit],
-        };
+        let mut sidebar = vec![
+            Resume,
+            Section(Page::Keys),
+            Section(Page::Video),
+            Section(Page::Audio),
+            Section(Page::Notifications),
+        ];
+        if self.in_court {
+            sidebar.push(Restart);
+        }
+        if self.online {
+            sidebar.push(Characters);
+        }
+        sidebar.push(Quit);
         if let Some(index) = sidebar.iter().position(|a| *a == self.focus) {
             if dy != 0 {
                 let index = (index as i32 + dy).rem_euclid(sidebar.len() as i32) as usize;
                 self.focus = sidebar[index];
-                match self.focus {
-                    Keyboard => self.page = Page::Keys,
-                    Graphics => self.page = Page::Video,
-                    Sound => self.page = Page::Audio,
-                    _ => {}
+                if let Section(page) = self.focus {
+                    self.page = page;
                 }
             }
             if dx > 0 {
@@ -181,6 +189,7 @@ impl Menu {
                     Page::Keys => Bind(KEY_ROWS[0][0]),
                     Page::Video => video_rows()[0].2[0].0,
                     Page::Audio => Volume(0),
+                    Page::Notifications => FriendOnline(false),
                 };
             }
             return;
@@ -207,6 +216,10 @@ impl Menu {
                 .map(|i| vec![Mute(i), Volume(i)])
                 .chain([vec![BackgroundMute(false), BackgroundMute(true)]])
                 .collect(),
+            Page::Notifications => vec![
+                vec![FriendOnline(false), FriendOnline(true)],
+                vec![GuildOnline(false), GuildOnline(true)],
+            ],
         };
         rows.push(vec![Reset, Apply, Action::Launcher]);
         let (y, x) = rows
@@ -215,11 +228,7 @@ impl Menu {
             .find_map(|(y, row)| row.iter().position(|a| *a == self.focus).map(|x| (y, x)))
             .unwrap_or((0, 0));
         if x == 0 && dx < 0 {
-            self.focus = match self.page {
-                Page::Keys => Keyboard,
-                Page::Video => Graphics,
-                Page::Audio => Sound,
-            };
+            self.focus = Section(self.page);
             return;
         }
         let new_y = (y as i32 + dy).rem_euclid(rows.len() as i32) as usize;
@@ -416,9 +425,10 @@ pub(super) fn input(
     }
     let action = if tab {
         match menu.page {
-            Page::Keys => Graphics,
-            Page::Video => Sound,
-            Page::Audio => Keyboard,
+            Page::Keys => Section(Page::Video),
+            Page::Video => Section(Page::Audio),
+            Page::Audio => Section(Page::Notifications),
+            Page::Notifications => Section(Page::Keys),
         }
     } else if enter {
         menu.focus
@@ -439,12 +449,8 @@ pub(super) fn input(
                 menu.close(&mut clock);
             }
         }
-        Keyboard | Graphics | Sound => {
-            menu.page = match action {
-                Keyboard => Page::Keys,
-                Graphics => Page::Video,
-                _ => Page::Audio,
-            };
+        Section(page) => {
+            menu.page = page;
             menu.notice = if *prefs == menu.draft {
                 Notice::Hint
             } else {
@@ -471,6 +477,8 @@ pub(super) fn input(
         Anti(a) => menu.draft.quality.aa = a,
         Shadow(s) => menu.draft.quality.shadows = s,
         BackgroundMute(b) => menu.draft.mute_in_background = b,
+        FriendOnline(b) => menu.draft.notifications.friend_online = b,
+        GuildOnline(b) => menu.draft.notifications.guild_online = b,
         Mute(i) | Volume(i) => {
             let value = if menu.draft.volumes[i] == 0 {
                 menu.unmuted[i]
@@ -524,9 +532,7 @@ pub(super) enum Pane {
     Root,
     Options,
     Confirmation,
-    Keys,
-    Video,
-    Audio,
+    Section(Page),
     CourtOnly,
     OnlineOnly,
 }
@@ -679,7 +685,7 @@ impl Style {
                 en,
                 if matches!(
                     action,
-                    Resume | Keyboard | Graphics | Sound | Restart | Characters | Quit | Apply
+                    Resume | Section(_) | Restart | Characters | Quit | Apply
                 ) {
                     16.
                 } else {
@@ -741,7 +747,7 @@ const CHANNELS: [(&str, &str, &str, &str); 4] = [
 ];
 
 fn audio(body: &mut ChildSpawnerCommands, s: &Style) {
-    body.spawn((Pane::Audio, column(564., 272.)))
+    body.spawn((Pane::Section(Page::Audio), column(564., 272.)))
         .with_children(|ui| {
             ui.spawn(s.text(
                 "拖动滑条或按 ← → 调节音量，按 Enter 静音或恢复。",
@@ -833,6 +839,56 @@ fn audio(body: &mut ChildSpawnerCommands, s: &Style) {
                 s.button(r, (BackgroundMute(false), "关闭", "Off"), 84., 33.);
                 s.button(r, (BackgroundMute(true), "开启", "On"), 84., 33.);
             });
+        });
+}
+
+fn notifications(body: &mut ChildSpawnerCommands, s: &Style) {
+    body.spawn((Pane::Section(Page::Notifications), column(564., 272.)))
+        .with_children(|ui| {
+            ui.spawn(s.text(
+                "联网时在屏幕上方显示短提示，可在聊天的「信息」频道回看。",
+                "Online alerts appear in game and in the Info channel.",
+                15.,
+                GOLD,
+            ));
+            for (zh, en, example, sample, off, on) in [
+                (
+                    "好友上线通知",
+                    "Friends",
+                    "好友「山月」上线了",
+                    "Your friend Shanyue is online.",
+                    FriendOnline(false),
+                    FriendOnline(true),
+                ),
+                (
+                    "公会成员上线通知",
+                    "Guild members",
+                    "公会成员「归云客」上线了",
+                    "Guild member Guiyunke is online.",
+                    GuildOnline(false),
+                    GuildOnline(true),
+                ),
+            ] {
+                ui.spawn(row(564., 60.)).with_children(|r| {
+                    r.spawn(Node {
+                        align_items: AlignItems::Start,
+                        ..column(320., 48.)
+                    })
+                    .with_children(|label| {
+                        label.spawn(s.text(zh, en, 18., PAPER));
+                        label.spawn(s.text(example, sample, 14., MUTED));
+                    });
+                    s.button(r, (off, "关闭", "Off"), 106., 36.);
+                    s.button(r, (on, "开启", "On"), 106., 36.);
+                });
+            }
+            line(ui, 564.);
+            ui.spawn(s.text(
+                "好友也是公会成员时，只提醒一次。已屏蔽的角色不会触发提醒。",
+                "Friends in your guild trigger one alert. Blocked players stay silent.",
+                14.,
+                MUTED,
+            ));
         });
 }
 
@@ -946,13 +1002,13 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
             panel
                 .spawn((
                     Node {
-                        padding: UiRect::vertical(px(24)),
+                        padding: UiRect::vertical(px(16)),
                         ..column(196., 492.)
                     },
                     BackgroundColor(RAIL),
                 ))
                 .with_children(|nav| {
-                    nav.spawn(column(160., 134.)).with_children(|c| {
+                    nav.spawn(column(160., 126.)).with_children(|c| {
                         crest(c);
                         c.spawn(s.text("江 湖 暂 歇", "PAUSED", 21., GOLD));
                         c.spawn(s.text(
@@ -965,34 +1021,35 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                     line(nav, 146.);
                     nav.spawn(Node {
                         flex_direction: FlexDirection::Column,
-                        row_gap: px(7),
+                        row_gap: px(5),
                         ..default()
                     })
                     .with_children(|c| {
                         for entry in [
                             (Resume, "继续游戏", "Resume"),
-                            (Keyboard, "键位设置", "Controls"),
-                            (Graphics, "画面设置", "Graphics"),
-                            (Sound, "声音设置", "Sound"),
+                            (Section(Page::Keys), "键位设置", "Controls"),
+                            (Section(Page::Video), "画面设置", "Graphics"),
+                            (Section(Page::Audio), "声音设置", "Sound"),
+                            (Section(Page::Notifications), "通知设置", "Notifications"),
                         ] {
-                            s.button(c, entry, 158., 39.);
+                            s.button(c, entry, 158., 35.);
                         }
-                        c.spawn((Pane::CourtOnly, row(158., 39.)))
+                        c.spawn((Pane::CourtOnly, row(158., 35.)))
                             .with_children(|r| {
-                                s.button(r, (Restart, "重新演武", "Restart court"), 158., 39.);
+                                s.button(r, (Restart, "重新演武", "Restart court"), 158., 35.);
                             });
-                        c.spawn((Pane::OnlineOnly, row(158., 39.)))
+                        c.spawn((Pane::OnlineOnly, row(158., 35.)))
                             .with_children(|r| {
                                 s.button(
                                     r,
                                     (Characters, "返回角色选择", "Change character"),
                                     158.,
-                                    39.,
+                                    35.,
                                 );
                             });
                     });
                     line(nav, 146.);
-                    s.button(nav, (Quit, "退出游戏", "Quit game"), 158., 40.);
+                    s.button(nav, (Quit, "退出游戏", "Quit game"), 158., 36.);
                 });
             panel
                 .spawn(Node {
@@ -1010,7 +1067,7 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                         ));
                     });
                     line(body, 564.);
-                    body.spawn((Pane::Keys, column(564., 272.)))
+                    body.spawn((Pane::Section(Page::Keys), column(564., 272.)))
                         .with_children(|ui| {
                             ui.spawn(row(564., 26.)).with_children(|head| {
                                 for (zh, en) in [
@@ -1039,7 +1096,7 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                                 });
                             }
                         });
-                    body.spawn((Pane::Video, column(564., 272.)))
+                    body.spawn((Pane::Section(Page::Video), column(564., 272.)))
                         .with_children(|ui| {
                             for (index, (zh, en, items)) in video_rows().into_iter().enumerate() {
                                 ui.spawn(row(564., 33.)).with_children(|r| {
@@ -1058,6 +1115,7 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
                             }
                         });
                     audio(body, s);
+                    notifications(body, s);
                     line(body, 564.);
                     s.caption(body, Caption::Status, 14., MUTED);
                     body.spawn(row(564., 43.)).with_children(|actions| {
@@ -1104,9 +1162,7 @@ pub(super) fn draw(
             Pane::Root => menu.open,
             Pane::Options => menu.quit_from.is_none(),
             Pane::Confirmation => menu.quit_from.is_some(),
-            Pane::Keys => menu.page == Page::Keys,
-            Pane::Video => menu.page == Page::Video,
-            Pane::Audio => menu.page == Page::Audio,
+            Pane::Section(page) => menu.page == *page,
             Pane::CourtOnly => menu.in_court,
             Pane::OnlineOnly => menu.online,
         };
@@ -1169,6 +1225,7 @@ pub(super) fn draw(
                 Page::Keys => tr("键位设置", "Controls"),
                 Page::Video => tr("画面设置", "Graphics"),
                 Page::Audio => tr("声音设置", "Sound"),
+                Page::Notifications => tr("通知设置", "Notifications"),
             }
             .to_owned(),
             Caption::Mute(i) => if menu.draft.volumes[i] == 0 {
@@ -1254,7 +1311,7 @@ pub(super) fn draw(
                     Notice::Hint
                         if matches!(
                             menu.focus,
-                            Resume | Keyboard | Graphics | Sound | Restart | Characters | Quit
+                            Resume | Section(_) | Restart | Characters | Quit
                         ) =>
                     {
                         tr(
@@ -1265,6 +1322,10 @@ pub(super) fn draw(
                     Notice::Hint if menu.page == Page::Keys => tr(
                         "选择键位后按下新键。方向键选择，回车确认。",
                         "Select a binding and press a key. Arrows navigate, Enter selects.",
+                    ),
+                    Notice::Hint if menu.page == Page::Notifications => tr(
+                        "选择「应用设置」后生效。重置本页会重新开启两项通知。",
+                        "Select Apply to save. Reset page turns both alerts on.",
                     ),
                     Notice::Hint if menu.page == Page::Audio => tr(
                         "各路音量独立保存。选择「应用设置」后生效。",

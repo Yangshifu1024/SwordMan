@@ -68,7 +68,8 @@ cargo test --workspace --locked --no-fail-fast
 | `--preview` / `--battle --preview` | 单张预览，写入 `target/preview.png` |
 | `--town-preview` | 九处地标、桥梁、遮挡和演武往返，写入 `target/qingmo/` |
 | `--loading-preview` | 启动插画与实景，写入 `target/loading.png`、`target/after-loading.png` |
-| `--settings-preview --battle` | 暂停、改键和各档画质，截图和隔离配置写入 `target/settings-preview/` |
+| `--settings-preview --battle` | 暂停、改键、画质、声音和上线通知，截图和隔离配置写入 `target/settings-preview/` |
+| `--preview --social-preview --presence-preview` | 使用本地名册模拟[好友上线](design/ui-upgrade.md#上线通知)，写入 `target/preview.png` |
 | `--character-preview` | 旋转角色模型，四组装备的八向截图写入 `target/character/` |
 | `--service-preview` | 强化、修炼、购买与读档 |
 | `--sale-preview` | 1920×1080 行商按量出售药品与淬锋砂，核对跨堆扣除、余额和读档 |
