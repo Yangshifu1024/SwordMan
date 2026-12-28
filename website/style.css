@@ -53,8 +53,16 @@ figure{margin:0;color:#b3c6c8}
 figure img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border:1px solid var(--line);cursor:zoom-in}
 figure img:hover,.packages a:hover{border-color:var(--gold)}
 h3{font:600 23px var(--serif);letter-spacing:.08em;margin:20px 0 10px;color:#fff4df}
+#update{border-top:1px solid var(--line)}
+.update{display:grid;grid-template-columns:1.2fr 1fr;align-items:center;gap:4%}
+.update img{height:auto}
+.update h3{margin-top:0}
+.update p{margin:10px 0}
+.update figcaption a,#download p a{color:var(--gold)}
+.update figcaption a:hover,#download p a:hover{text-decoration:underline}
 #download{background:#0c2430;text-align:center;border-block:1px solid var(--line)}
 #download h2{margin-bottom:12px}
+#download p a{display:inline-block;margin-left:1em}
 .packages{grid-template-columns:repeat(3,1fr);gap:14px;max-width:1080px;margin:30px auto}
 .packages a{display:flex;align-items:center;padding:18px 24px;border:1px solid var(--line);gap:14px}
 .packages b{font-size:20px}
@@ -63,7 +71,8 @@ strong{margin-left:auto;color:var(--gold)}
 footer{justify-content:space-between;padding:28px 0}
 @media(max-width:900px){
 .wrap{width:90%}
-.gallery,.packages{grid-template-columns:1fr;max-width:580px;margin-inline:auto}
+.gallery,.packages,.update{grid-template-columns:1fr;max-width:580px;margin-inline:auto}
+.update{gap:24px}
 header{background-position:60% center}
 dl{gap:3%}
 .schools label{font-size:12px}
@@ -100,5 +109,5 @@ h2{font-size:26px}
 .packages a{padding:14px 10px;gap:8px}
 .packages b{font-size:16px}
 .packages span{font-size:12px}
-#download p span{display:block}
+#download p span,#download p a{display:block;margin-left:0}
 }

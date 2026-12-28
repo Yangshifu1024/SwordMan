@@ -4,9 +4,9 @@
 
 # 青墨行 · SwordMan
 
-东方武侠动作游戏 · 离线单机与联网多人 · **v0.8.3《千丝引》**
+东方武侠动作游戏 · 离线单机与联网多人 · **v0.8.4《千丝引》**
 
-[官方网站](https://swordman.io/) · [下载 v0.8.3](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.8.3) · [安装](#安装) · [游玩指南](docs/playing.md) · [联网部署](docs/online.md) · [更新说明](docs/releases/v0.8.3.md)
+[官方网站](https://swordman.io/) · [下载 v0.8.4](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.8.4) · [安装](#安装) · [游玩指南](docs/playing.md) · [联网部署](docs/online.md) · [更新说明](docs/releases/v0.8.4.md)
 
 </div>
 
@@ -28,21 +28,24 @@
 ## 游戏特色
 
 - **内置启动器与双模式**　直接启动默认进入轻量启动器，可选择「单机江湖」或「联网江湖」，并自动检查和安装更新（无需重复预热 3D 场景）。联网模式支持账号登录、组队秘境、公会、城内交易与托管（详见[联网指南](docs/online.md)）。单机与联网统一提供 **6 个角色栏位**，可在名册中切换四个职业的角色。
+- **结伴练级**　队伍取得野外击杀归属后，同线同图、存活且距怪物 60 米以内的队友即使没有命中，也能按个人等级获得[经验与独立掉落](docs/online.md#field-rewards)。按 **Esc → 通知设置** 可分别开启或关闭好友和公会成员的上线提醒。
 - **四城十七野与实景图集**　青墨镇（出生地）、赤霞城（Lv.50）、北溟关（Lv.100）、天阙城（Lv.150）达标即可乘驿车直达，也可用临时 Lv.200 剑客进行[地图巡览](docs/playing.md#地图巡览)。图集：[听雨客栈](docs/world/screens/arrival.png) · [青墨镇全景](docs/world/screens/map.jpg) · [山河舆图](docs/world/m17/web-world.png)。
 - **37 首场景与战斗配乐**　四城十七野各有一曲，挑战首领时切换战曲。按 **Esc** 进入「声音设置」，可单独调节背景音乐。查看[完整曲目与试听方式](assets/music/README.md)。
 - **顺手拾取与新版界面**　野外 18 米内符合拾取规则的掉落物会自动飞向角色，按 **F** 可手动拉回被过滤物品。任务物品直接计入任务进度，满包也能收集。战斗动作居中，右下角图标显示名称和当前按键，支持右键改键与分频道聊天。详见[界面升级说明](docs/design/ui-upgrade.md)。
 
 ## 安装
 
-> 升级前请退出游戏并备份[单机角色与设置](#存档与备份)。从 v0.8.0 / v0.8.1 / v0.8.2 升级可沿用存档，联网协议不变。已安装 **v0.8.2** 的玩家打开启动器即可直接自动增量更新；`<= v0.8.1` 旧版用户手动下载安装一次 **v0.8.3** 后，即可在启动器内启用应用内自动更新。旧版 Linux `.deb` / `.rpm` 可通过系统包管理器卸载，不影响 `~/.config/SwordMan` 下的存档。
+> 升级前请退出游戏并备份[单机角色与设置](#存档与备份)。**v0.8.2 和 v0.8.3** 玩家可在启动器中选择「立即更新」。使用 v0.8.1 或更早版本的玩家请手动安装一次 **v0.8.4**。旧版 Linux `.deb` / `.rpm` 可通过系统包管理器卸载，不影响 `~/.config/SwordMan` 下的存档。
+>
+> **旧存档变化**　现有角色可继续使用。首次读档会把商队货签计入任务进度，移除青玉护腕和单品拾取规则，保留类别与品质设置。详见[更新说明](docs/releases/v0.8.4.md)。
 >
 > 自建服从更早版本升级时，请先备份数据库并升级服务端。服务器开放绣娘或已有绣娘角色时，所有玩家都需要 v0.8.0 或更新的客户端。可用 `SWORDMAN_EMBROIDERER=0` [暂停新建](docs/online.md#千丝引升级与建角)，已有角色仍可使用。
 
-| 平台 | 下载（v0.8.3） | 安装说明 |
+| 平台 | 下载（v0.8.4） | 安装说明 |
 | --- | --- | --- |
-| Windows x64 | [setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-windows-x86_64-setup.exe) | 运行向导后从开始菜单启动；未签名可能弹出发布者提示 |
-| macOS Apple Silicon | [arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-macos-arm64.dmg) | 拖入「应用程序」后推出映像；升级前先退出旧版 |
-| Linux x86_64 AppImage | [x86_64.AppImage](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-linux-x86_64.AppImage) | `chmod +x ./SwordMan-v0.8.3-linux-x86_64.AppImage` 后直接运行；极简英文环境可按需安装 `fonts-noto-cjk` |
+| Windows x64 | [setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.4/SwordMan-v0.8.4-windows-x86_64-setup.exe) | 运行向导后从开始菜单启动；未签名可能弹出发布者提示 |
+| macOS Apple Silicon | [arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.4/SwordMan-v0.8.4-macos-arm64.dmg) | 拖入「应用程序」后推出映像；升级前先退出旧版 |
+| Linux x86_64 AppImage | [x86_64.AppImage](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.4/SwordMan-v0.8.4-linux-x86_64.AppImage) | `chmod +x ./SwordMan-v0.8.4-linux-x86_64.AppImage` 后直接运行；极简英文环境可按需安装 `fonts-noto-cjk` |
 
 [其他版本与历史安装包](https://github.com/Yangshifu1024/SwordMan/releases)
 
