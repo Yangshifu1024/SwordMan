@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "version": "0.8.3",
-  "tag": "v0.8.3",
-  "title": "青墨行 · 千丝引 v0.8.3",
-  "summary": "重绘「左墨右画」水墨启动器界面并补齐全键盘回车确认，区分四职业出招与命中战斗音效。已安装 v0.8.2 的玩家可在启动器内直接自动增量更新。",
+  "version": "0.8.4",
+  "tag": "v0.8.4",
+  "title": "青墨行 · 千丝引 v0.8.4",
+  "summary": "野外组队时，符合条件的队友都能获得完整经验和独立掉落。新增好友与公会成员上线提醒，任务物品不再占用行囊格位。",
   "homepage_url": "https://swordman.io/#download",
-  "release_url": "https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.8.3",
+  "release_url": "https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.8.4",
   "downloads": {
-    "windows-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-windows-x86_64-setup.exe",
-    "macos-arm64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-macos-arm64.dmg",
-    "linux-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.3/SwordMan-v0.8.3-linux-x86_64.AppImage"
+    "windows-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.4/SwordMan-v0.8.4-windows-x86_64-setup.exe",
+    "macos-arm64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.4/SwordMan-v0.8.4-macos-arm64.dmg",
+    "linux-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.4/SwordMan-v0.8.4-linux-x86_64.AppImage"
   }
 }
