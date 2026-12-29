@@ -558,7 +558,11 @@ fn recorded_routes_match_live_rewards_and_level_thresholds() {
             let hours = number(3) as f64 / 216_000.;
             assert!((hours - row[4].parse::<f64>().unwrap()).abs() < 0.000051);
             ticks += number(3);
-            let reward: u64 = Quest::at(city).into_iter().map(|q| q.details().xp).sum();
+            let reward: u64 = Quest::at(city)
+                .into_iter()
+                .filter(|q| q.kind().is_main())
+                .map(|q| q.details().xp)
+                .sum();
             assert_eq!(number(7), if route == "hunt" { 0 } else { reward });
             let xp = number(6) + number(7);
             player.gain(xp);

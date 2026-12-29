@@ -246,6 +246,18 @@ pub fn settle(
             pilot.stats.ticks += 1;
         }
         q.refresh_at(v.home(), p.level);
+        if p.enhancement >= 5 {
+            q.note_enhancement(p.enhancement);
+        }
+        if matches!(v.scene, Scene::Court(_)) && h.combat.life > 0 {
+            let arena = arenas.get(v.scene);
+            if !arena.mobs.is_empty()
+                && arena.mobs.iter().all(|m| m.hp == 0)
+                && arena.mobs.iter().any(|m| m.fallen == 20)
+            {
+                q.note_court_victory(p.level);
+            }
+        }
         if let Scene::Field(region) = v.scene {
             let arena = arenas.get(v.scene);
             // 同一模拟步的群攻统一按结算前等级判断，避免结算顺序影响收益。

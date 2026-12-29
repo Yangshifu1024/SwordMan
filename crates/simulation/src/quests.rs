@@ -4,6 +4,7 @@ mod beiming;
 mod chixia;
 mod journal;
 mod legacy;
+mod qingmo;
 mod story;
 mod tianque;
 use crate::{
@@ -16,6 +17,29 @@ use bevy::prelude::Component;
 use journal::Tracking;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestKind {
+    Main,
+    Folk,
+    Martial,
+    Bounty,
+}
+
+impl QuestKind {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Main => "主线卷宗",
+            Self::Folk => "市井烟火",
+            Self::Martial => "百工武道",
+            Self::Bounty => "除害悬赏",
+        }
+    }
+
+    pub const fn is_main(self) -> bool {
+        matches!(self, Self::Main)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Npc {
@@ -132,6 +156,24 @@ pub enum Quest {
     Pine,
     Reed,
     Gorge,
+    MorningBell,
+    Outpost,
+    PlankBell,
+    FakeSeal,
+    SunkenBell,
+    StoneStele,
+    HerbAid,
+    FordLedger,
+    HomeBoat,
+    OldKiln,
+    FourGates,
+    FirstForge,
+    MistTrial,
+    Breakthrough,
+    ChainWolf,
+    KilnBoar,
+    RiverCroc,
+    BrokenStele,
     Letter,
     Cart,
     WaterMap,
@@ -198,6 +240,7 @@ impl Details {
 }
 
 impl Quest {
+    #[cfg(any(test, headless))]
     pub const ALL: [Self; 6] = [
         Self::Wolves,
         Self::Caravan,
@@ -208,7 +251,7 @@ impl Quest {
     ];
     pub const fn at(city: City) -> Chapter {
         Chapter(match city {
-            City::Qingmo => &Self::ALL,
+            City::Qingmo => qingmo::QUESTS,
             City::Beiming => beiming::QUESTS,
             City::Tianque => tianque::QUESTS,
             City::Chixia => &[
@@ -221,11 +264,38 @@ impl Quest {
             ],
         })
     }
+    pub const fn kind(self) -> QuestKind {
+        match self.city() {
+            City::Qingmo => qingmo::kind(self),
+            _ => QuestKind::Main,
+        }
+    }
     pub const fn city(self) -> City {
         match self {
-            Self::Wolves | Self::Caravan | Self::Cargo | Self::Pine | Self::Reed | Self::Gorge => {
-                City::Qingmo
-            }
+            Self::Wolves
+            | Self::Caravan
+            | Self::Cargo
+            | Self::Pine
+            | Self::Reed
+            | Self::Gorge
+            | Self::MorningBell
+            | Self::Outpost
+            | Self::PlankBell
+            | Self::FakeSeal
+            | Self::SunkenBell
+            | Self::StoneStele
+            | Self::HerbAid
+            | Self::FordLedger
+            | Self::HomeBoat
+            | Self::OldKiln
+            | Self::FourGates
+            | Self::FirstForge
+            | Self::MistTrial
+            | Self::Breakthrough
+            | Self::ChainWolf
+            | Self::KilnBoar
+            | Self::RiverCroc
+            | Self::BrokenStele => City::Qingmo,
             Self::Letter | Self::Cart | Self::WaterMap | Self::Oasis | Self::Sluice | Self::Sun => {
                 City::Chixia
             }
@@ -250,7 +320,12 @@ impl Quest {
     fn prerequisites(self) -> &'static [Quest] {
         use Quest::*;
         match self {
-            Gorge => &[Pine, Reed],
+            Outpost | HerbAid | FordLedger | ChainWolf => &[Wolves],
+            PlankBell | OldKiln | KilnBoar => &[Pine],
+            FakeSeal => &[PlankBell],
+            SunkenBell | RiverCroc => &[Reed],
+            Breakthrough => &[MistTrial],
+            Gorge | StoneStele | FourGates | BrokenStele => &[Pine, Reed],
             SnowTracks | MirrorSeal => &[EmptyBags],
             SwordLedger => &[SnowTracks, MirrorSeal],
             Beacons => &[SwordLedger],
@@ -272,6 +347,9 @@ impl Quest {
         }
     }
     pub fn details(self) -> Details {
+        if self.city() == City::Qingmo {
+            return qingmo::details(self);
+        }
         let (name, level, task, target, npc, xp, gold, item, count) = match self {
             Self::EmptyBags
             | Self::SnowTracks
@@ -289,72 +367,6 @@ impl Quest {
             | Self::RedSeal
             | Self::Covenant
             | Self::SkyGate => return tianque::details(self),
-            Self::Wolves => (
-                "古道狼患",
-                1,
-                "茶马古道 · 灰脊狼",
-                10,
-                Npc::Inn,
-                150,
-                80,
-                Item::Jinchuang,
-                5,
-            ),
-            Self::Caravan => (
-                "商队的下落",
-                5,
-                "落铃驿 · 救出马夫",
-                1,
-                Npc::Inn,
-                450,
-                120,
-                Item::Jinchuang,
-                10,
-            ),
-            Self::Cargo => (
-                "茶田遗货",
-                5,
-                "云脚茶田 · 拾取商队货签",
-                3,
-                Npc::Boatman,
-                250,
-                60,
-                Item::Jinchuang,
-                3,
-            ),
-            Self::Pine => (
-                "松烟马铃",
-                12,
-                "松烟岭 · 击败敌人",
-                8,
-                Npc::Ink,
-                5200,
-                300,
-                Item::SmallPill,
-                5,
-            ),
-            Self::Reed => (
-                "空船红绳",
-                15,
-                "白芦渡 · 击败敌人",
-                8,
-                Npc::Boatman,
-                6000,
-                360,
-                Item::SmallPill,
-                5,
-            ),
-            Self::Gorge => (
-                "望水晨钟",
-                30,
-                "沉砚峡 · 击败首领",
-                1,
-                Npc::Keeper,
-                24_000,
-                800,
-                Item::LargePill,
-                5,
-            ),
             Self::Letter => (
                 "复航来信",
                 50,
@@ -421,6 +433,7 @@ impl Quest {
                 Item::JadePill,
                 8,
             ),
+            _ => unreachable!("handled above"),
         };
         Details {
             name,
@@ -449,6 +462,10 @@ impl Quest {
     }
 }
 
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Quests {
@@ -468,6 +485,12 @@ pub struct Quests {
     arbiter_defeated: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     gorge_defeated: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    qingmo_mask: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    forged_five: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    court_cleared: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -492,8 +515,9 @@ impl Quests {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.rescued && !self.iron_down
+            || !self.qingmo_valid()
             || self.archive.iter().any(|(&q, &n)| {
-                q.city() != City::Tianque
+                !matches!(q.city(), City::Qingmo | City::Tianque)
                     || q == Quest::RedSeal
                     || n == 0
                     || n > q.details().inspections
@@ -543,7 +567,7 @@ impl Quests {
 
     fn available(&self, q: Quest) -> bool {
         match q {
-            Quest::Pine | Quest::Reed => self.rescued,
+            Quest::Pine | Quest::Reed | Quest::HomeBoat => self.rescued,
             _ => self.missing(q).is_none(),
         }
     }
@@ -595,6 +619,8 @@ impl Quests {
                     Quest::Letter => true,
                     Quest::Caravan => self.rescued,
                     Quest::Gorge => self.gorge_defeated,
+                    Quest::FirstForge => self.forged_five,
+                    Quest::MistTrial => self.court_cleared,
                     Quest::Sun => self.sun_defeated,
                     Quest::SkyGate => self.arbiter_defeated,
                     _ => false,
@@ -641,6 +667,16 @@ impl Quests {
     }
 
     pub fn kill(&mut self, region: Region, kind: Kind) {
+        if kind != Kind::Guard
+            && matches!(
+                kind.rank(),
+                crate::inventory::EnemyRank::Elite
+                    | crate::inventory::EnemyRank::Leader
+                    | crate::inventory::EnemyRank::Boss
+            )
+        {
+            self.add(Quest::Breakthrough, 1);
+        }
         match (region, kind) {
             (_, Kind::Guard) => {}
             (Region::Frost, Kind::Lumberjack) => self.add(Quest::SnowTracks, 1),
@@ -659,9 +695,40 @@ impl Quests {
                 self.add(Quest::SkyGate, 1);
             }
             (Region::Chama, Kind::Wolf) => self.add(Quest::Wolves, 1),
+            (Region::Chama, Kind::Bandit | Kind::Archer) => self.add(Quest::Outpost, 1),
+            (Region::Chama, Kind::WolfKing) => self.add(Quest::HerbAid, 1),
+            (Region::Chama, Kind::Chief) => self.add(Quest::FordLedger, 1),
+            (Region::Chama, Kind::MoonWolf) => self.add(Quest::ChainWolf, 1),
             (Region::Chama, Kind::Iron) => self.iron_down = true,
-            (Region::Pine, _) => self.add(Quest::Pine, 1),
-            (Region::Reed, _) => self.add(Quest::Reed, 1),
+            (Region::Pine, k) => {
+                self.add(Quest::Pine, 1);
+                if matches!(k, Kind::Charcoal | Kind::Tusk) {
+                    self.add(Quest::PlankBell, 1);
+                }
+                if k == Kind::Tusk {
+                    self.add(Quest::OldKiln, 1);
+                }
+                if k == Kind::AxeChief {
+                    self.add(Quest::FakeSeal, 1);
+                }
+                if k == Kind::RockBoar {
+                    self.add(Quest::KilnBoar, 1);
+                }
+            }
+            (Region::Reed, k) => {
+                self.add(Quest::Reed, 1);
+                if matches!(k, Kind::Hook | Kind::HookArmor | Kind::ReefDeputy) {
+                    self.add(Quest::HomeBoat, 1);
+                }
+                if k == Kind::Claw {
+                    self.add(Quest::SunkenBell, 1);
+                }
+                if k == Kind::FloodDragon {
+                    self.add(Quest::RiverCroc, 1);
+                }
+            }
+            (Region::Gorge, Kind::Warden) => self.add(Quest::StoneStele, 1),
+            (Region::Gorge, Kind::InkApe) => self.add(Quest::BrokenStele, 1),
             (Region::Gorge, Kind::Boss) => {
                 if self.north_open() {
                     self.gorge_defeated = true;
@@ -742,6 +809,7 @@ impl Quests {
         progress.gain(d.xp);
         self.active.remove(&q);
         self.inspected.remove(&q);
+        self.qingmo_mask &= !qingmo::spot_mask(q);
         self.claimed.insert(q);
         if self.tracking.selected(city) == Some(q) {
             self.tracking.reset(city);
@@ -762,7 +830,13 @@ impl Quests {
         self.tracking
             .selected(city)
             .filter(|&q| self.available(q) && !self.claimed.contains(&q))
+            .or_else(|| self.pending(city).find(|&q| self.complete(q)))
+            .or_else(|| {
+                self.pending(city)
+                    .find(|&q| self.active.contains_key(&q) && q.kind().is_main())
+            })
             .or_else(|| self.pending(city).find(|&q| self.active.contains_key(&q)))
+            .or_else(|| self.pending(city).find(|&q| q.kind().is_main()))
             .or_else(|| self.pending(city).next())
     }
 
@@ -781,7 +855,6 @@ impl Quests {
     }
 
     pub fn status(&self, q: Quest, level: u16) -> String {
-        let d = q.details();
         if self.claimed.contains(&q) {
             return "已完成".into();
         }
@@ -794,44 +867,7 @@ impl Quests {
         if q.city() == City::Chixia {
             return self.chixia_status(q, level);
         }
-        if !self.available(q) {
-            return if q == Quest::Gorge {
-                "先查明松烟与红绳两条线索"
-            } else {
-                "先救出落铃驿马夫"
-            }
-            .into();
-        }
-        if level < d.level {
-            let area = match level {
-                0..=4 => "茶马古道 · 云脚茶田",
-                5..=11 => "茶马古道 · 响石桥",
-                12..=14 => "茶马古道 · 落铃驿",
-                15..=19 => "松烟窑场或白芦荡",
-                20..=24 => "云松栈道或听潮桥",
-                _ => "山寨或水寨",
-            };
-            return format!(
-                "Lv.{level} / {}   还差 {} 级   {area}",
-                d.level,
-                d.level - level
-            );
-        }
-        if self.complete(q) {
-            return format!("回青墨镇 · {}找{}", d.npc.site(), d.npc.name());
-        }
-        if q == Quest::Caravan && !self.iron_down {
-            return "落铃驿 · 击败铁辕后救出马夫".into();
-        }
-        if q == Quest::Gorge {
-            return self.gorge_route(level).into();
-        }
-        format!(
-            "{}   {} / {}",
-            d.task,
-            self.active.get(&q).copied().unwrap_or(0),
-            d.target
-        )
+        self.qingmo_status(q, level)
     }
 
     pub fn unlocked_chapters(&self, current: City, level: u16) -> Vec<City> {

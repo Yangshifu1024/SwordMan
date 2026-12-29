@@ -805,7 +805,7 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
             .get_mut::<Progress>(id)
             .unwrap()
             .gain(xp.next().unwrap());
-        for task in Quest::at(city) {
+        for task in Quest::at(city).into_iter().filter(|q| q.kind().is_main()) {
             let e = r.app.world().entity(id);
             let mut p = e.get::<Progress>().unwrap().clone();
             let mut b = e.get::<Bag>().unwrap().clone();
@@ -814,6 +814,7 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
             let d = task.details();
             let target = match task {
                 Wolves => Some((Region::Chama, Kind::Wolf)),
+                MorningBell => None,
                 Caravan => {
                     q.kill(Region::Chama, Kind::Iron);
                     q.rescue().unwrap();
@@ -823,9 +824,35 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
                     q.collect(Item::Quest, d.target.into());
                     None
                 }
+                Outpost => Some((Region::Chama, Kind::Bandit)),
+                HerbAid => Some((Region::Chama, Kind::WolfKing)),
+                FirstForge => {
+                    q.note_enhancement(5);
+                    None
+                }
+                FordLedger => Some((Region::Chama, Kind::Chief)),
                 Pine => Some((Region::Pine, Kind::Beast)),
+                ChainWolf => Some((Region::Chama, Kind::MoonWolf)),
                 Reed => Some((Region::Reed, Kind::Raider)),
+                MistTrial => {
+                    q.note_court_victory(p.level);
+                    None
+                }
+                HomeBoat => Some((Region::Reed, Kind::Hook)),
+                PlankBell => Some((Region::Pine, Kind::Charcoal)),
+                OldKiln => Some((Region::Pine, Kind::Tusk)),
+                FakeSeal => Some((Region::Pine, Kind::AxeChief)),
+                SunkenBell => Some((Region::Reed, Kind::Claw)),
+                KilnBoar => Some((Region::Pine, Kind::RockBoar)),
                 Gorge => Some((Region::Gorge, Kind::Boss)),
+                Breakthrough => {
+                    q.note_court_victory(p.level);
+                    None
+                }
+                StoneStele => Some((Region::Gorge, Kind::Warden)),
+                RiverCroc => Some((Region::Reed, Kind::FloodDragon)),
+                FourGates => None,
+                BrokenStele => Some((Region::Gorge, Kind::InkApe)),
                 Cart => Some((Region::Canyon, Kind::CliffBlade)),
                 WaterMap => Some((Region::Canyon, Kind::CliffDart)),
                 Oasis => Some((Region::Dunes, Kind::Blowgun)),
@@ -852,6 +879,23 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
             }
             for _ in 0..3 {
                 match city {
+                    City::Qingmo => {
+                        for (pos, y) in [
+                            (vec2(0., 3.7), 0.),
+                            (vec2(54., 42.5), 0.),
+                            (vec2(-57., 31.), 3.35),
+                        ] {
+                            q.inspect_qingmo(None, pos, y);
+                        }
+                        for pos in [
+                            vec2(-25., 135.),
+                            vec2(-68., 72.),
+                            vec2(15., 90.),
+                            vec2(65., 135.),
+                        ] {
+                            q.inspect_qingmo(Some(Region::Chama), pos, 0.);
+                        }
+                    }
                     City::Beiming => {
                         q.investigate(None, vec2(-14., -4.));
                     }
@@ -862,10 +906,16 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
                 }
                 for region in Region::ALL.into_iter().filter(|r| r.city() == city.scene()) {
                     for &(_, pos) in crate::terrain::stops(region) {
-                        if city == City::Beiming {
-                            q.investigate(Some(region), pos);
-                        } else {
-                            q.inspect_sky(Some(region), pos);
+                        match city {
+                            City::Qingmo => {
+                                q.inspect_qingmo(Some(region), pos, crate::terrain::height(region, pos));
+                            }
+                            City::Beiming => {
+                                q.investigate(Some(region), pos);
+                            }
+                            _ => {
+                                q.inspect_sky(Some(region), pos);
+                            }
                         }
                     }
                 }

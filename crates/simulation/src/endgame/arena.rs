@@ -356,7 +356,7 @@ impl Run {
             return String::new();
         }
         match t {
-            Ink if self.fighting() => "击退桥北的墨灯灵与护卫".into(),
+            Ink if self.fighting() => "击退桥北的悬灯机偶与护卫".into(),
             Ink if self.stage != 3 => format!("{e}  拆除东西墨灯   {}/2", self.stage.count_ones()),
             Ink if self.tide() => "涨潮 · 在南岸等水退".into(),
             Ink => format!(

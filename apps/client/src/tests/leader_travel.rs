@@ -147,7 +147,8 @@ fn leader_travel_death_victory_reload_and_same_instance_respawn() {
 
         passage(&mut app, scene);
         stand(&mut app, approach());
-        let before = quests(&app).clone();
+        let mut expected_quests = quests(&app).clone();
+        expected_quests.kill(r, leader(&app, r).kind);
         for frame in 0..60 * 90 {
             let keys: &[KeyCode] = if frame % 40 == 0 {
                 &[KeyCode::KeyK]
@@ -176,7 +177,7 @@ fn leader_travel_death_victory_reload_and_same_instance_respawn() {
         };
         assert_eq!(reward.progress.current_xp(), expected_xp);
         assert_eq!(reward.bag.pity, 149);
-        assert_eq!(reward.quests, before);
+        assert_eq!(reward.quests, expected_quests);
         advance(&mut app, 30, &[]);
         assert_eq!(bag(&app).gold, if rewarded { 35 } else { 0 }, "{r:?}");
         // A trade between automatic checkpoints must include the live clock.

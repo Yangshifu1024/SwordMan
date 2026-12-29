@@ -134,11 +134,26 @@ fn board(s: &mut Stonework, p: Vec3, w: f32) {
 }
 impl Town {
     pub(super) fn house(&mut self, x: f32, z: f32, w: f32, d: f32, col: u32, levels: usize) {
+        self.house_with_height(x, z, w, d, col, levels, 9., false);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn house_with_height(
+        &mut self,
+        x: f32,
+        z: f32,
+        w: f32,
+        d: f32,
+        col: u32,
+        levels: usize,
+        solid_h: f32,
+        boatman_roof: bool,
+    ) {
         let mut s = Stonework::default();
         let tall = levels > 1;
         let h = if tall { 3.55 } else { 3.13 };
         let front = d * 0.5;
-        self.solid(at(x, z), w, 9., d);
+        self.solid(at(x, z), w, solid_h, d);
         for i in 0..levels {
             let base = y(i as f32 * (h + 0.57));
             let width = w - i as f32 * 1.3;
@@ -242,6 +257,24 @@ impl Town {
                 vec3(2.7, 0.07, 0.77),
                 STONE,
             );
+        }
+        if boatman_roof {
+            // 南墙西侧挂渔网，瓦檐南侧搁置油布包（对应「槐荫归舟」屋顶藏物线索）
+            let net_x = -w * 0.28;
+            let net_z = front + 0.14;
+            for i in 0..5 {
+                let dx = net_x + (i as f32 - 2.) * 0.34;
+                s.block(vec3(dx, 1.55, net_z), vec3(0.045, 1.5, 0.04), 0xc7ab73);
+            }
+            for j in 0..5 {
+                let dy = 0.88 + j as f32 * 0.33;
+                s.block(vec3(net_x, dy, net_z), vec3(1.48, 0.045, 0.04), 0x8f7247);
+            }
+            // 南侧瓦檐上的赭黄油布包裹与绑绳
+            let pkg = vec3(1.1, h + 0.52, front * 0.62);
+            s.block(pkg, vec3(0.76, 0.3, 0.58), 0xc99642);
+            s.block(pkg + y(0.01), vec3(0.12, 0.32, 0.6), 0x703930);
+            s.block(pkg + y(0.01), vec3(0.78, 0.32, 0.1), 0x703930);
         }
         self.piece(
             s,

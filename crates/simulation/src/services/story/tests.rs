@@ -91,8 +91,8 @@ fn cargo_sails_only_after_a_successful_final_claim_in_either_order() {
             (30, "峡口"),
             (35, "西隘"),
             (40, "残碑"),
-            (45, "封印台"),
-            (50, "妖王"),
+            (45, "镇水堰台"),
+            (50, "沉砚钟主"),
         ] {
             assert!(p.quests.briefing(Quest::Gorge, level).contains(place));
         }

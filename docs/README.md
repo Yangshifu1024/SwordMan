@@ -36,7 +36,7 @@
 | 主题 | 文档入口 |
 | --- | --- |
 | 角色、兵器、怪物、特效与建筑资产 | [美术规范与验收基准](art/style-guide.md) · [色卡](art/palette.svg) · [Sculta 建筑与道具库](art/environment/README.md) |
-| 第一、二章城镇、路线与续航基线 | [青墨镇与城内服务](world/qingmo.md) · [常驻人物](world/qingmo.md#people) · [一、二章路线与续航](world/chapters-1-2.md) · [挂机规则](world/chapters-1-2.md#auto-hunt) · [经验曲线](world/chapters-1-2.md#经验曲线校准与高等级推算) |
+| 第一、二章城镇、路线与续航基线 | [青墨镇与城内服务](world/qingmo.md) · [常驻人物](world/qingmo.md#people) · [青墨主支线扩充方案](world/quests.md) · [一、二章路线与续航](world/chapters-1-2.md) · [挂机规则](world/chapters-1-2.md#auto-hunt) · [经验曲线](world/chapters-1-2.md#经验曲线校准与高等级推算) |
 | 第三、四章与十二野区扩容 | [北溟关与天阙城](world/chapters-3-4.md) · [逐图数量与布点](world/field-expansion.md#counts) · [十二位首领](world/field-expansion.md#leaders) · [网格测量与热图](world/field-expansion.md#survey) · [首领图鉴](world/field-expansion.md#art) |
 
 ## 性能与版本记录

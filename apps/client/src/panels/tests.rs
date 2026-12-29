@@ -216,8 +216,10 @@ fn selecting_a_technique_only_spends_a_point_on_confirmation() {
 #[test]
 fn quest_inspection_and_tracking_are_distinct_and_close_resets_inspection() {
     let mut ui = Ui::new();
+    let all = Quest::at(crate::scene::City::Qingmo);
+    let idx = |q| all.iter().position(|&t| t == q).unwrap();
     ui.key(KeyT);
-    ui.click(Action::Inspect(2));
+    ui.click(Action::Inspect(idx(Quest::Cargo)));
     assert_eq!(ui.get::<Quests>().current(), Some(Quest::Wolves));
     ui.click(Action::Key(Enter));
     assert_eq!(ui.get::<Quests>().current(), Some(Quest::Cargo));
@@ -227,7 +229,8 @@ fn quest_inspection_and_tracking_are_distinct_and_close_resets_inspection() {
     assert_eq!(ui.get::<Quests>().current(), None);
     ui.key(Enter);
     assert_eq!(ui.get::<Quests>().current(), Some(Quest::Caravan));
-    ui.click(Action::Inspect(3)); // Pine is locked before the rescue.
+    ui.click(Action::TaskTab(crate::panels::TaskTab::Main));
+    ui.click(Action::Inspect(idx(Quest::Pine))); // Pine is locked before the rescue.
     assert!(ui.hover(Action::Key(Enter)).is_none());
     ui.key(Enter);
     assert_eq!(ui.get::<Quests>().current(), Some(Quest::Caravan));
@@ -236,6 +239,30 @@ fn quest_inspection_and_tracking_are_distinct_and_close_resets_inspection() {
     assert_eq!(ui.panels().inspect, None);
     ui.key(Enter);
     assert_eq!(ui.get::<Quests>().current(), Some(Quest::Cargo));
+}
+
+#[test]
+fn quest_panel_tabs_filter_main_and_side_and_scroll_window() {
+    let mut ui = Ui::new();
+    ui.key(KeyT);
+    assert_eq!(ui.panels().task_tab, crate::panels::TaskTab::All);
+    ui.click(Action::TaskTab(crate::panels::TaskTab::Main));
+    assert_eq!(ui.panels().task_tab, crate::panels::TaskTab::Main);
+    assert_eq!(ui.panels().task_scroll, 0);
+    // 11 main quests > 6 visible rows: pressing Down past row 6 scrolls window.
+    for _ in 0..7 {
+        ui.key(ArrowDown);
+    }
+    assert!(ui.panels().task_scroll > 0);
+    let inspected = Quest::at(crate::scene::City::Qingmo)[ui.panels().inspect.unwrap()];
+    assert!(inspected.kind().is_main());
+    ui.key(ArrowRight);
+    assert_eq!(ui.panels().task_tab, crate::panels::TaskTab::Side);
+    assert_eq!(ui.panels().task_scroll, 0);
+    assert_eq!(ui.panels().inspect, None);
+    ui.key(ArrowDown);
+    let side_inspected = Quest::at(crate::scene::City::Qingmo)[ui.panels().inspect.unwrap()];
+    assert!(!side_inspected.kind().is_main());
 }
 
 #[test]
