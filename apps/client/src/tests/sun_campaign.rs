@@ -181,6 +181,7 @@ struct Account {
     sale: u64,
     smith: u64,
     spent_sand: u32,
+    gifted_sand: u32,
     pharmacy: u64,
     purchased: [u32; 2],
     gifted: [u32; 2],
@@ -260,7 +261,11 @@ impl Account {
             self.claims += 1;
             self.task_xp += d.xp;
             self.task_gold += d.gold;
-            self.gifted[medicine_slot(d.goods.item)] += d.goods.count;
+            if d.goods.item == Item::Sand {
+                self.gifted_sand += d.goods.count;
+            } else {
+                self.gifted[medicine_slot(d.goods.item)] += d.goods.count;
+            }
             println!(
                 "sun-claim {route:?} tick={tick} task={task:?} xp={} gold={} level={}",
                 d.xp,
@@ -355,7 +360,8 @@ impl Account {
         assert_eq!(earned, self.xp.iter().sum::<u64>() + self.task_xp);
         let looted_gold =
             b.gold + self.smith + self.pharmacy - self.opening_gold - self.task_gold - self.sale;
-        let looted_sand = b.count(Item::Sand) + self.spent_sand - self.opening_sand;
+        let looted_sand =
+            b.count(Item::Sand) + self.spent_sand - self.opening_sand - self.gifted_sand;
         let held = [b.count(Item::LargePill), b.count(Item::JadePill)];
         let picked: [u32; 2] = std::array::from_fn(|i| {
             held[i] + self.used[i] - self.purchased[i] - self.gifted[i] - self.opening_drugs[i]
@@ -574,13 +580,37 @@ fn finish(app: &App, s: &mut Session, route: Route, account: Account, continuous
         assert!(account.purchased.iter().all(|n| *n > 0));
         let mixed = route == Route::Mixed;
         assert_eq!(q.water_restored(), mixed);
-        assert_eq!(account.task_xp, if mixed { 128_000 } else { 0 });
-        assert_eq!(account.claims, if mixed { 6 } else { 0 });
-        assert!(
-            Quest::at(Chixia)
+        if mixed {
+            assert!(
+                [
+                    Quest::Letter,
+                    Quest::Cart,
+                    Quest::WaterMap,
+                    Quest::Oasis,
+                    Quest::Sluice,
+                    Quest::Sun,
+                ]
                 .into_iter()
-                .all(|task| (q.stage(task, p.level) == Stage::Done) == mixed)
-        );
+                .all(|task| q.stage(task, p.level) == Stage::Done)
+            );
+            assert!(account.claims >= 6);
+            assert_eq!(
+                account.task_xp,
+                Quest::at(Chixia)
+                    .into_iter()
+                    .filter(|&task| q.stage(task, p.level) == Stage::Done)
+                    .map(|task| task.details().xp)
+                    .sum::<u64>()
+            );
+        } else {
+            assert_eq!(account.task_xp, 0);
+            assert_eq!(account.claims, 0);
+            assert!(
+                Quest::at(Chixia)
+                    .into_iter()
+                    .all(|task| q.stage(task, p.level) != Stage::Done)
+            );
+        }
     }
     saved
 }

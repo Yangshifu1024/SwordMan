@@ -255,7 +255,7 @@ pub fn settle(
                 && arena.mobs.iter().all(|m| m.hp == 0)
                 && arena.mobs.iter().any(|m| m.fallen == 20)
             {
-                q.note_court_victory(p.level);
+                q.note_court_victory(v.home(), p.level);
             }
         }
         if let Scene::Field(region) = v.scene {

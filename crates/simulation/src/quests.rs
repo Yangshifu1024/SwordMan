@@ -180,6 +180,24 @@ pub enum Quest {
     Oasis,
     Sluice,
     Sun,
+    DryCanal,
+    CanyonLedger,
+    DuneSluice,
+    StoneDial,
+    GateKey,
+    PoplarRope,
+    NightMarket,
+    OasisSeeds,
+    CamelBells,
+    WindShelter,
+    WaterAtlas,
+    RedForge,
+    SandTrial,
+    SandMastery,
+    RedRaiders,
+    CanyonBlade,
+    DuneScorpion,
+    BronzeLion,
     EmptyBags,
     SnowTracks,
     MirrorSeal,
@@ -252,21 +270,15 @@ impl Quest {
     pub const fn at(city: City) -> Chapter {
         Chapter(match city {
             City::Qingmo => qingmo::QUESTS,
+            City::Chixia => chixia::QUESTS,
             City::Beiming => beiming::QUESTS,
             City::Tianque => tianque::QUESTS,
-            City::Chixia => &[
-                Self::Letter,
-                Self::Cart,
-                Self::WaterMap,
-                Self::Oasis,
-                Self::Sluice,
-                Self::Sun,
-            ],
         })
     }
     pub const fn kind(self) -> QuestKind {
         match self.city() {
             City::Qingmo => qingmo::kind(self),
+            City::Chixia => chixia::kind(self),
             _ => QuestKind::Main,
         }
     }
@@ -296,9 +308,30 @@ impl Quest {
             | Self::KilnBoar
             | Self::RiverCroc
             | Self::BrokenStele => City::Qingmo,
-            Self::Letter | Self::Cart | Self::WaterMap | Self::Oasis | Self::Sluice | Self::Sun => {
-                City::Chixia
-            }
+            Self::Letter
+            | Self::Cart
+            | Self::WaterMap
+            | Self::Oasis
+            | Self::Sluice
+            | Self::Sun
+            | Self::DryCanal
+            | Self::CanyonLedger
+            | Self::DuneSluice
+            | Self::StoneDial
+            | Self::GateKey
+            | Self::PoplarRope
+            | Self::NightMarket
+            | Self::OasisSeeds
+            | Self::CamelBells
+            | Self::WindShelter
+            | Self::WaterAtlas
+            | Self::RedForge
+            | Self::SandTrial
+            | Self::SandMastery
+            | Self::RedRaiders
+            | Self::CanyonBlade
+            | Self::DuneScorpion
+            | Self::BronzeLion => City::Chixia,
             Self::EmptyBags
             | Self::SnowTracks
             | Self::MirrorSeal
@@ -338,113 +371,21 @@ impl Quest {
             RedSeal => &[Ledgers],
             Covenant => &[RedSeal],
             SkyGate => &[Covenant],
-            Cart => &[Letter],
-            WaterMap => &[Cart],
-            Oasis => &[WaterMap],
-            Sluice => &[Oasis],
-            Sun => &[Sluice],
+            Cart | DryCanal | PoplarRope | NightMarket | RedForge | SandTrial => &[Letter],
+            WaterMap | RedRaiders | CanyonBlade => &[Cart],
+            CanyonLedger | Oasis => &[WaterMap],
+            DuneSluice | Sluice | OasisSeeds | CamelBells | WindShelter | DuneScorpion => &[Oasis],
+            SandMastery => &[SandTrial],
+            StoneDial | GateKey | Sun | WaterAtlas | BronzeLion => &[Sluice],
             _ => &[],
         }
     }
     pub fn details(self) -> Details {
-        if self.city() == City::Qingmo {
-            return qingmo::details(self);
-        }
-        let (name, level, task, target, npc, xp, gold, item, count) = match self {
-            Self::EmptyBags
-            | Self::SnowTracks
-            | Self::MirrorSeal
-            | Self::SwordLedger
-            | Self::Beacons
-            | Self::FalseOrder
-            | Self::BronzeBells
-            | Self::NorthernFire => return beiming::details(self),
-            Self::Receipt
-            | Self::LastLetter
-            | Self::StarDial
-            | Self::LostNames
-            | Self::Ledgers
-            | Self::RedSeal
-            | Self::Covenant
-            | Self::SkyGate => return tianque::details(self),
-            Self::Letter => (
-                "复航来信",
-                50,
-                "赤霞驿 · 交付来信",
-                1,
-                Npc::Clerk,
-                4000,
-                260,
-                Item::LargePill,
-                3,
-            ),
-            Self::Cart => (
-                "断辕失货",
-                51,
-                "赤岩峡道 · 赤岩双刃客",
-                12,
-                Npc::Trader,
-                12_000,
-                480,
-                Item::LargePill,
-                5,
-            ),
-            Self::WaterMap => (
-                "半卷水图",
-                60,
-                "赤岩峡道 · 崖哨掷矛手",
-                5,
-                Npc::Ink,
-                18_000,
-                620,
-                Item::LargePill,
-                6,
-            ),
-            Self::Oasis => (
-                "绿洲盐痕",
-                65,
-                "流沙古道 · 绿洲吹箭客",
-                12,
-                Npc::Boatman,
-                22_000,
-                780,
-                Item::LargePill,
-                8,
-            ),
-            Self::Sluice => (
-                "铜枢重启",
-                80,
-                "日轮遗址 · 铜枢卫",
-                12,
-                Npc::Ink,
-                30_000,
-                1050,
-                Item::JadePill,
-                5,
-            ),
-            Self::Sun => (
-                "日轮开闸",
-                95,
-                "日轮遗址 · 日轮闸主",
-                1,
-                Npc::Keeper,
-                42_000,
-                1600,
-                Item::JadePill,
-                8,
-            ),
-            _ => unreachable!("handled above"),
-        };
-        Details {
-            name,
-            level,
-            task,
-            target,
-            inspections: 0,
-            npc,
-            xp,
-            gold,
-            goods: Stack::new(item, count),
+        match self.city() {
+            City::Qingmo => qingmo::details(self),
+            City::Chixia => chixia::details(self),
+            City::Beiming => beiming::details(self),
+            City::Tianque => tianque::details(self),
         }
     }
     pub fn name(self) -> &'static str {
@@ -491,6 +432,12 @@ pub struct Quests {
     forged_five: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     court_cleared: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    chixia_mask: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    forged_twenty_five: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    chixia_court_cleared: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -516,8 +463,9 @@ impl Quests {
     pub fn validate(&self) -> Result<(), String> {
         if self.rescued && !self.iron_down
             || !self.qingmo_valid()
+            || !self.chixia_valid()
             || self.archive.iter().any(|(&q, &n)| {
-                !matches!(q.city(), City::Qingmo | City::Tianque)
+                !matches!(q.city(), City::Qingmo | City::Chixia | City::Tianque)
                     || q == Quest::RedSeal
                     || n == 0
                     || n > q.details().inspections
@@ -621,6 +569,8 @@ impl Quests {
                     Quest::Gorge => self.gorge_defeated,
                     Quest::FirstForge => self.forged_five,
                     Quest::MistTrial => self.court_cleared,
+                    Quest::RedForge => self.forged_twenty_five,
+                    Quest::SandTrial => self.chixia_court_cleared,
                     Quest::Sun => self.sun_defeated,
                     Quest::SkyGate => self.arbiter_defeated,
                     _ => false,
@@ -676,6 +626,9 @@ impl Quests {
             )
         {
             self.add(Quest::Breakthrough, 1);
+            if matches!(region, Region::Canyon | Region::Dunes | Region::Sun) {
+                self.add(Quest::SandMastery, 1);
+            }
         }
         match (region, kind) {
             (_, Kind::Guard) => {}
@@ -735,14 +688,41 @@ impl Quests {
                 }
                 self.add(Quest::Gorge, 1);
             }
-            (Region::Canyon, Kind::CliffBlade) => self.add(Quest::Cart, 1),
-            (Region::Canyon, Kind::CliffDart) => self.add(Quest::WaterMap, 1),
-            (Region::Dunes, Kind::Blowgun) => self.add(Quest::Oasis, 1),
-            (Region::Sun, Kind::BronzeGuard) => self.add(Quest::Sluice, 1),
-            (Region::Sun, Kind::SunLord) => {
-                self.sun_defeated = true;
-                self.add(Quest::Sun, 1);
-            }
+            (Region::Canyon, k) => match k {
+                Kind::CliffBlade => {
+                    self.add(Quest::Cart, 1);
+                    self.add(Quest::NightMarket, 1);
+                }
+                Kind::CliffDart => self.add(Quest::WaterMap, 1),
+                Kind::CliffChief | Kind::CliffDeputy => self.add(Quest::CanyonLedger, 1),
+                Kind::RedArmor => self.add(Quest::RedRaiders, 1),
+                Kind::RedBlade => self.add(Quest::CanyonBlade, 1),
+                _ => {}
+            },
+            (Region::Dunes, k) => match k {
+                Kind::Blowgun => {
+                    self.add(Quest::Oasis, 1);
+                    self.add(Quest::CamelBells, 1);
+                }
+                Kind::SandRam => {
+                    self.add(Quest::OasisSeeds, 1);
+                    self.add(Quest::WindShelter, 1);
+                }
+                Kind::DuneChief | Kind::DuneDeputy => self.add(Quest::DuneSluice, 1),
+                Kind::SandScorpion => self.add(Quest::DuneScorpion, 1),
+                _ => {}
+            },
+            (Region::Sun, k) => match k {
+                Kind::BronzeGuard => self.add(Quest::Sluice, 1),
+                Kind::SunMirror => self.add(Quest::StoneDial, 1),
+                Kind::SealKeeper | Kind::SealDeputy => self.add(Quest::GateKey, 1),
+                Kind::SunLion => self.add(Quest::BronzeLion, 1),
+                Kind::SunLord => {
+                    self.sun_defeated = true;
+                    self.add(Quest::Sun, 1);
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -810,6 +790,7 @@ impl Quests {
         self.active.remove(&q);
         self.inspected.remove(&q);
         self.qingmo_mask &= !qingmo::spot_mask(q);
+        self.chixia_mask &= !chixia::spot_mask(q);
         self.claimed.insert(q);
         if self.tracking.selected(city) == Some(q) {
             self.tracking.reset(city);

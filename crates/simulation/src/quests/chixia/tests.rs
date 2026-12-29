@@ -83,11 +83,10 @@ fn six_independent_hand_ins_keep_one_first_kill_and_restore_the_water_only_at_th
         assert_eq!(q.refresh_at(Chixia, p.level), Some(Letter));
         let mut xp = 0;
         let mut gold = 0;
-        for quest in Quest::at(Chixia) {
+        for quest in [Letter, Cart, WaterMap, Oasis, Sluice, Sun] {
             let details = quest.details();
             let npc = details.npc;
             assert_eq!(quest.city(), Chixia);
-            assert_eq!(q.current_at(Chixia), Some(quest));
             let target = match quest {
                 Letter => None,
                 Cart => Some((Region::Canyon, Kind::CliffBlade)),
@@ -143,10 +142,53 @@ fn six_independent_hand_ins_keep_one_first_kill_and_restore_the_water_only_at_th
             assert_eq!(bag.gold, gold);
             assert_eq!(q.stage(quest, p.level), Stage::Done);
         }
-        assert_eq!(xp, 128_000);
+        assert_eq!(xp, 65_000);
         assert_eq!(bag.count(Item::LargePill), 22);
         assert_eq!(bag.count(Item::JadePill), 13);
         assert!(q.water_restored());
+        // 交付其余赤霞主支线后再验证整章完结引导。
+        for _ in 0..3 {
+            q.refresh_at(Chixia, p.level);
+            q.note_enhancement(25);
+            q.note_court_victory(Chixia, p.level);
+            for (pos, y) in [
+                (vec2(39.0, -33.0), 0.0),
+                (vec2(20.5, 0.0), 0.0),
+                (vec2(-42.0, 31.0), 3.55),
+                (vec2(-48.0, 41.0), 0.0),
+                (vec2(0.0, 57.0), 0.0),
+            ] {
+                q.inspect_chixia(None, pos, y);
+            }
+            for r in [Region::Canyon, Region::Dunes, Region::Sun] {
+                for &(_, pos) in crate::terrain::stops(r) {
+                    q.inspect_chixia(Some(r), pos, crate::terrain::height(r, pos));
+                }
+            }
+            for (r, k, n) in [
+                (Region::Canyon, Kind::CliffBlade, 12),
+                (Region::Canyon, Kind::CliffChief, 1),
+                (Region::Canyon, Kind::RedArmor, 8),
+                (Region::Canyon, Kind::RedBlade, 1),
+                (Region::Dunes, Kind::Blowgun, 12),
+                (Region::Dunes, Kind::SandRam, 14),
+                (Region::Dunes, Kind::DuneChief, 1),
+                (Region::Dunes, Kind::SandScorpion, 1),
+                (Region::Sun, Kind::SunMirror, 10),
+                (Region::Sun, Kind::SealKeeper, 1),
+                (Region::Sun, Kind::SunLion, 1),
+            ] {
+                for _ in 0..n {
+                    q.kill(r, k);
+                }
+            }
+            for rest in Quest::at(Chixia) {
+                let d = rest.details();
+                if q.stage(rest, p.level) == Stage::Deliver {
+                    q.deliver_at(Chixia, rest, d.npc, &mut p, &mut bag).unwrap();
+                }
+            }
+        }
         assert_eq!(q.current_at(Chixia), None);
         assert_eq!(
             q.tracker_at(Chixia, p.level).unwrap().0,
@@ -165,8 +207,112 @@ fn six_independent_hand_ins_keep_one_first_kill_and_restore_the_water_only_at_th
         assert_eq!(q.refresh_at(Chixia, p.level), None);
         assert_eq!(q, settled);
         q.refresh_at(Qingmo, p.level);
-        assert_eq!(q.current_at(Qingmo), Some(Wolves));
+        // 在赤霞强化至 +25 同样满足青墨镇「炉火初淬」(+5)，因此优先提示交付。
+        assert_eq!(q.stage(Wolves, p.level), Stage::Active(0));
+        assert_eq!(q.current_at(Qingmo), Some(FirstForge));
     }
+}
+
+#[test]
+fn chixia_counts_and_reward_totals_match_design_doc() {
+    let all = Quest::at(Chixia);
+    assert_eq!(all.len(), 24);
+    let (mut main_n, mut side_n) = (0usize, 0usize);
+    let (mut main_xp, mut main_gold) = (0u64, 0u64);
+    let (mut side_xp, mut side_gold, mut side_sand) = (0u64, 0u64, 0u32);
+    let mut union_mask = 0u32;
+    for quest in all {
+        let d = quest.details();
+        assert_eq!(quest.city(), Chixia);
+        let mask = spot_mask(quest);
+        assert_eq!(mask.count_ones() as u16, d.inspections, "{quest:?}");
+        assert_eq!(union_mask & mask, 0, "overlapping mask on {quest:?}");
+        union_mask |= mask;
+        if quest.kind().is_main() {
+            main_n += 1;
+            main_xp += d.xp;
+            main_gold += d.gold;
+        } else {
+            side_n += 1;
+            side_xp += d.xp;
+            side_gold += d.gold;
+            if d.goods.item == Item::Sand {
+                side_sand += d.goods.count;
+            }
+        }
+    }
+    assert_eq!(union_mask, ALL_SPOTS_MASK);
+    assert_eq!((main_n, side_n), (11, 13));
+    assert_eq!((main_xp, main_gold), (128_000, 6_800));
+    assert_eq!((side_xp, side_gold, side_sand), (88_000, 10_500, 35));
+}
+
+#[test]
+fn huayang_roof_height_gate_and_archive_carryover() {
+    let mut q = Quests::default();
+    let mut p = Progress {
+        level: 52,
+        ..Progress::default()
+    };
+    let mut bag = Bag::default();
+    assert_eq!(q.chixia_prompt(None, vec2(-42.0, 31.0), 0.0), None);
+    assert_eq!(q.inspect_chixia(None, vec2(-42.0, 31.0), 0.0), None);
+    assert_eq!(
+        q.chixia_prompt(None, vec2(-42.0, 31.0), 3.55),
+        Some("拾取平顶浸油麻绳")
+    );
+    assert!(q.inspect_chixia(None, vec2(-42.0, 31.0), 3.55).is_some());
+    assert_eq!(q.archive.get(&Quest::PoplarRope), Some(&1));
+    reload(&mut q);
+
+    q.refresh_at(Chixia, 50);
+    q.deliver_at(Chixia, Quest::Letter, Npc::Clerk, &mut p, &mut bag)
+        .unwrap();
+    p.level = 52;
+    q.refresh_at(Chixia, 52);
+    assert_eq!(q.archive.get(&Quest::PoplarRope), None);
+    assert_eq!(q.inspected.get(&Quest::PoplarRope), Some(&1));
+    assert!(q.inspect_chixia(None, vec2(-48.0, 41.0), 0.0).is_some());
+    assert_eq!(q.stage(Quest::PoplarRope, 52), Stage::Deliver);
+    q.deliver_at(Chixia, Quest::PoplarRope, Npc::Granny, &mut p, &mut bag)
+        .unwrap();
+    assert_eq!(q.chixia_mask & spot_mask(Quest::PoplarRope), 0);
+    assert!(q.chixia_greeting(Npc::Granny).contains("麻绳"));
+    reload(&mut q);
+}
+
+#[test]
+fn red_forge_sand_trial_and_mastery_track_properly() {
+    let mut q = Quests::default();
+    let mut p = Progress {
+        level: 90,
+        ..Progress::default()
+    };
+    let mut bag = Bag::default();
+    q.refresh_at(Chixia, 50);
+    q.deliver_at(Chixia, Quest::Letter, Npc::Clerk, &mut p, &mut bag)
+        .unwrap();
+    q.refresh_at(Chixia, 90);
+    // 青墨演武场胜利不应完成赤霞演武委托。
+    q.note_court_victory(Qingmo, 90);
+    assert_eq!(q.stage(Quest::SandTrial, 90), Stage::Active(0));
+    q.note_enhancement(25);
+    q.note_court_victory(Chixia, 70);
+    assert_eq!(q.stage(Quest::RedForge, 90), Stage::Deliver);
+    assert_eq!(q.stage(Quest::SandTrial, 90), Stage::Deliver);
+    assert_eq!(q.stage(Quest::SandMastery, 90), Stage::Locked);
+    q.deliver_at(Chixia, Quest::RedForge, Npc::Smith, &mut p, &mut bag)
+        .unwrap();
+    assert_eq!(bag.count(Item::Sand), 4);
+    q.deliver_at(Chixia, Quest::SandTrial, Npc::Coach, &mut p, &mut bag)
+        .unwrap();
+    assert_eq!(q.stage(Quest::SandMastery, 90), Stage::Active(0));
+    q.note_court_victory(Chixia, 90);
+    assert_eq!(q.stage(Quest::SandMastery, 90), Stage::Deliver);
+    q.deliver_at(Chixia, Quest::SandMastery, Npc::Coach, &mut p, &mut bag)
+        .unwrap();
+    assert_eq!(bag.count(Item::Sand), 10);
+    reload(&mut q);
 }
 
 #[test]
