@@ -1,7 +1,8 @@
 #[derive(Default)]
 pub struct Keyboard {
     sequence: u64,
-    wait_release: bool,
+    wait_move: bool,
+    suppress_slots: u8,
     cancelling: bool,
     direction: Vec2,
     automatic: bool,
@@ -32,10 +33,14 @@ impl Keyboard {
                 (true, true) => prior.signum(),
                 (p, n) => (p as i8 - n as i8) as f32,
             };
-        self.direction = Vec2::new(
-            axis(right, left, self.direction.x),
-            axis(down, up, self.direction.y),
-        );
+        self.direction = if self.wait_move {
+            Vec2::ZERO
+        } else {
+            Vec2::new(
+                axis(right, left, self.direction.x),
+                axis(down, up, self.direction.y),
+            )
+        };
         let pressed = |key| keys.just_pressed(key) || shortcut == Some(key);
         let travel = if pressed(interact) {
             Some(Travel::Interact)
@@ -53,6 +58,14 @@ impl Keyboard {
         let keys_by_slot = [first, second, third];
         let slots = std::array::from_fn(|i| {
             let key = keys_by_slot[i];
+            if keys.just_pressed(key) {
+                self.suppress_slots &= !(1 << i);
+            } else if self.suppress_slots & (1 << i) != 0 {
+                if !keys.pressed(key) {
+                    self.suppress_slots &= !(1 << i);
+                }
+                return SlotInput::default();
+            }
             let captured = pointer == Some(i);
             let was_captured = previous == Some(i);
             let held = captured || keys.pressed(key);
@@ -120,33 +133,17 @@ pub fn read_keys(
         queue.cancel_auto(character.id);
     }
     keyboard.automatic = automatic;
-    if client.login.is_some()
-        || client.menu.blocks_game()
-        || client.panels.as_ref().is_some_and(|p| p.blocks())
-    {
-        keyboard.wait_release = true;
-    }
-    // The map toggle is a UI action. Let it close while a combat key
-    // is still down, but never replay that held key on resume.
-    if visit.map || !focused {
-        keyboard.wait_release = keys.any_pressed(settings.keys);
-    }
-    // A fresh manual press after refocusing may take over a running
-    // pilot. A held key from the other application cannot take over.
-    let resume_pilot = automatic && focused && !visit.map && keys.any_just_pressed(settings.keys);
-    if keyboard.wait_release && (!keys.any_pressed(settings.bindings()) || resume_pilot) {
-        keyboard.wait_release = false;
-    }
+    let [up, left, down, right, _, first, second, third] = settings.keys;
+    let move_keys = [up, left, down, right];
+    let slot_keys = [first, second, third];
     let ui_blocked = client.hall.as_ref().is_some_and(|h| h.captures_input())
         || client.loading.is_some()
         || client.login.is_some()
         || client.panels.as_ref().is_some_and(|p| p.blocks())
         || client.menu.blocks_game();
-    let blocked = ui_blocked || keyboard.wait_release;
     // Map and menu are local UI. They must respond even on a frame with no tick.
     if focused
         && !ui_blocked
-        && (!keyboard.wait_release || visit.map)
         && (!matches!(
             visit.scene,
             crate::scene::Scene::Court(_) | crate::scene::Scene::Trial(..)
@@ -161,20 +158,48 @@ pub fn read_keys(
         visit.map = !visit.map;
         visit.reading = false;
     }
+    let halted = client.halt.as_ref().is_some_and(|h| h.0);
+    // Suppress any combat slot key held while UI, map, or focus loss is active
+    // until that key is released, without freezing simulation or blocking movement.
+    if ui_blocked || visit.map || halted || !focused {
+        for (i, key) in slot_keys.into_iter().enumerate() {
+            if keys.pressed(key) {
+                keyboard.suppress_slots |= 1 << i;
+            }
+        }
+    }
+    // Keys held in another application, during login/loading, or while a running
+    // pilot is covered by UI must not move or take over until released or freshly pressed.
+    if !focused
+        || client.login.is_some()
+        || client.loading.is_some()
+        || (automatic && (ui_blocked || visit.map || halted))
+    {
+        keyboard.wait_move |= keys.any_pressed(move_keys);
+    }
+    if keyboard.wait_move
+        && (!keys.any_pressed(move_keys)
+            || (focused
+                && !ui_blocked
+                && !visit.map
+                && !halted
+                && keys.any_just_pressed(move_keys)))
+    {
+        keyboard.wait_move = false;
+    }
     let toggle = !matches!(visit.scene, crate::scene::Scene::Trial(..))
         && focused
-        && !blocked
+        && !ui_blocked
         && !visit.map
         && (clicked || keys.just_pressed(settings.extra[11]));
     if toggle && let Some(net) = client.network.as_mut() {
         net.hosting_panel();
         return;
     }
-    let halted = client.halt.as_ref().is_some_and(|h| h.0);
     let ack_halt = halted
         && client.network.is_none()
         && focused
-        && !blocked
+        && !ui_blocked
         && !visit.map
         && keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
     if (toggle || ack_halt)
@@ -184,7 +209,7 @@ pub fn read_keys(
         // Acknowledge the interruption. Starting a new run requires a new press.
         halt.0 = false;
     }
-    if blocked || visit.map || halted || !focused {
+    if ui_blocked || visit.map || halted || !focused {
         client.controls.held_slot = None;
         keyboard.pointer = None;
     }
@@ -203,11 +228,10 @@ pub fn read_keys(
             }
             return;
         }
-        if blocked || visit.map || halted || !focused {
+        if ui_blocked || visit.map || halted || !focused {
             keyboard.direction = Vec2::ZERO;
             if !automatic && !keyboard.cancelling {
                 keyboard.cancelling = true;
-                keyboard.wait_release |= keys.any_pressed(settings.keys);
                 keyboard.sequence = keyboard.sequence.max(cursor.0).saturating_add(1);
                 queue.submit(PlayerCommand {
                     actor: character.id,
@@ -221,10 +245,7 @@ pub fn read_keys(
             return;
         }
     } else {
-        queue.paused = ui_blocked
-            || visit.map
-            || halted
-            || (!automatic && (!focused || keyboard.wait_release));
+        queue.paused = ui_blocked || visit.map || halted || (!automatic && !focused);
         if queue.paused {
             queue.clear();
             keyboard.direction = Vec2::ZERO;
@@ -233,7 +254,7 @@ pub fn read_keys(
             }
             return;
         }
-        if !focused || keyboard.wait_release {
+        if !focused {
             // Never interpret another application's keys as gameplay commands.
             keyboard.direction = Vec2::ZERO;
             return;

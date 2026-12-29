@@ -1462,3 +1462,25 @@ fn peer_umbrella_return_interpolates_smoothly_on_timeline() {
     assert!(distinct_positions >= 6, "expected smooth 120 Hz steps, got {distinct_positions}");
     assert!(out.display_rain().unwrap().flight.is_none());
 }
+
+#[test]
+fn rejected_peer_crowd_block_still_applies_local_state_and_ack() {
+    let (mut app, entity) = client_app();
+    let mut frame = make_snapshot(
+        Hero::in_town(crate::town::SPAWN + Vec2::X * 4.),
+        Visit::start(),
+        vec![],
+        false,
+        0,
+    );
+    frame.0.progress.level = 37;
+    frame.0.bag.gold = 918;
+    frame.4 = Crowd::Packed("not-valid-base64!!!".into());
+    app.world()
+        .resource::<Bridge>()
+        .inject(1, 12, 0, frame);
+    app.update();
+    assert_eq!(app.world().get::<Progress>(entity).unwrap().level, 37);
+    assert_eq!(app.world().get::<Bag>(entity).unwrap().gold, 918);
+    assert!(app.world().resource::<Network>().synced);
+}
