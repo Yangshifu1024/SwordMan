@@ -160,7 +160,7 @@ impl Arena {
                 m.previous = m.pos;
                 continue;
             }
-            m.advance_with(targets, || self.neighbors.force(i));
+            m.advance_with_slide(targets, Some(slide), || self.neighbors.force(i));
             if m.hp == 0 {
                 continue;
             }
@@ -223,6 +223,21 @@ impl Arena {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ThreatEntry {
+    actor: CharacterId,
+    value: f32,
+}
+
+impl Default for ThreatEntry {
+    fn default() -> Self {
+        Self {
+            actor: CharacterId(0),
+            value: 0.,
+        }
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Demon {
     pub air_ward: bool,
@@ -240,7 +255,7 @@ pub struct Demon {
     pub max: i32,
     elite: bool,
     pub windup: u8,
-    windup_target: Option<CharacterId>,
+    pub(crate) windup_target: Option<CharacterId>,
     strike_point: Vec2,
     pub slash: u8,
     pub flash: u8,
@@ -260,6 +275,12 @@ pub struct Demon {
     hang_y: f32,
     rest: u8,
     traversing: bool,
+    #[serde(skip)]
+    pub(crate) return_ticks: u8,
+    #[serde(skip)]
+    focus: Option<CharacterId>,
+    #[serde(skip)]
+    threats: [ThreatEntry; 4],
     #[serde(skip)]
     last_sweep: crate::simulation::SweepMemo<(Vec3, bool)>,
 }
@@ -303,6 +324,9 @@ impl Demon {
             hang_y: 0.,
             rest: delay,
             traversing: false,
+            return_ticks: 0,
+            focus: None,
+            threats: [ThreatEntry::default(); 4],
             last_sweep: default(),
         }
     }
@@ -336,9 +360,101 @@ impl Demon {
         }
     }
 
+    pub(crate) fn clear_pull_and_threat(&mut self) {
+        self.pull = Vec2::ZERO;
+        self.focus = None;
+        self.threats = [ThreatEntry::default(); 4];
+    }
+
+    pub(crate) fn add_threat(&mut self, actor: CharacterId, amount: f32) {
+        if self.hp == 0 || amount <= 0. || self.home.is_some_and(|h| h.evading > 0) {
+            return;
+        }
+        let cap = (self.max as f32 * 2.).max(20.);
+        if let Some(slot) = self
+            .threats
+            .iter_mut()
+            .find(|e| e.value > 0. && e.actor == actor)
+        {
+            slot.value = (slot.value + amount).min(cap);
+            return;
+        }
+        if let Some(slot) = self.threats.iter_mut().min_by(|a, b| a.value.total_cmp(&b.value)) {
+            *slot = ThreatEntry {
+                actor,
+                value: amount.min(cap),
+            };
+        }
+    }
+
+    fn threat_of(&self, actor: CharacterId) -> f32 {
+        self.threats
+            .iter()
+            .find(|e| e.value > 0. && e.actor == actor)
+            .map_or(0., |e| e.value)
+    }
+
+    fn decay_threat(&mut self) {
+        for entry in &mut self.threats {
+            if entry.value > 0. {
+                entry.value *= 0.992;
+                if entry.value < 0.5 {
+                    *entry = ThreatEntry::default();
+                }
+            }
+        }
+    }
+
+    pub(crate) fn pursuit_speed(&self) -> f32 {
+        use Kind::*;
+        if self.kind == Guard || self.home.is_none() {
+            return if self.kind == Guard && self.elite() {
+                2.08
+            } else {
+                2.38
+            };
+        }
+        if self.attack().projectile {
+            return 2.85;
+        }
+        if matches!(
+            self.kind.base(),
+            Wolf | WolfKing
+                | Fox
+                | FrostWolf
+                | FrostFang
+                | PackFang
+                | MoonWolf
+                | InkHound
+                | Otter
+                | SandRam
+                | Ibex
+                | WingLizard
+                | CloudEagle
+                | AstralDrake
+        ) {
+            return 3.85;
+        }
+        if self.elite() && !self.kind.is_leader() && !self.kind.is_boss() {
+            3.15
+        } else {
+            3.45
+        }
+    }
+
+    #[cfg(test)]
+    fn advance_with(&mut self, targets: &mut [Target<'_>], separation: impl FnOnce() -> Vec2) {
+        self.advance_with_slide(targets, None, separation);
+    }
+
     // Only a grounded pursuit consumes separation. Deferring it here keeps
     // windups, hits, hangs and leashing on their original control paths.
-    fn advance_with(&mut self, targets: &mut [Target<'_>], separation: impl FnOnce() -> Vec2) {
+    fn advance_with_slide(
+        &mut self,
+        targets: &mut [Target<'_>],
+        slide: Option<&MoveAndSlide>,
+        separation: impl FnOnce() -> Vec2,
+    ) {
         self.previous = self.pos;
         self.flash = self.flash.saturating_sub(1);
         self.weaken = self.weaken.saturating_sub(1);
@@ -348,9 +464,11 @@ impl Demon {
         self.number_time = self.number_time.saturating_sub(1);
         self.slash = self.slash.saturating_sub(1);
         if self.hp == 0 {
+            self.clear_pull_and_threat();
             self.fallen = self.fallen.saturating_sub(1);
             return;
         }
+        self.decay_threat();
         if self.hang > 0 {
             self.hang -= 1;
             self.vel = Vec3::Y * ((self.hang_y - self.pos.y) * 60.).clamp(0., 10.2);
@@ -362,14 +480,14 @@ impl Demon {
                 self.stagger -= 1;
                 self.rest = self.rest.saturating_sub(1);
             } else if self.windup > 0 {
-                self.advance_windup(targets);
+                self.advance_windup(targets, slide);
             } else if self.rest > 0 {
                 self.rest -= 1;
             } else {
-                self.pursue(targets, separation);
+                self.pursue(targets, slide, separation);
             }
         } else if self.traversing {
-            self.pursue(targets, separation);
+            self.pursue(targets, slide, separation);
         }
         self.vel.y = (self.vel.y - 0.5).max(-20.);
         // The colonel follows through the committed lane. Both advances
@@ -387,22 +505,34 @@ impl Demon {
         }
     }
 
-    fn pursue(&mut self, targets: &[Target<'_>], separation: impl FnOnce() -> Vec2) {
+    fn pursue(
+        &mut self,
+        targets: &[Target<'_>],
+        slide: Option<&MoveAndSlide>,
+        separation: impl FnOnce() -> Vec2,
+    ) {
         let distance_sq = |pos: Vec3| self.pos.xz().distance_squared(pos.xz());
+        let score = |t: &Target<'_>| {
+            let d2 = distance_sq(t.pos);
+            let stick = if self.focus == Some(t.id) { 0.60 } else { 1.0 };
+            let hate = self.threat_of(t.id);
+            let weight = 1.0 + (hate / (self.max as f32 * 0.15).max(10.0)).min(3.0);
+            (d2 * stick) / weight
+        };
         let Some(target) = targets
             .iter()
             .filter(|t| t.combat.life > 0 && self.can_target(t.pos))
-            .min_by(|a, b| {
-                distance_sq(a.pos)
-                    .total_cmp(&distance_sq(b.pos))
-                    .then(a.id.cmp(&b.id))
-            })
+            .min_by(|a, b| score(a).total_cmp(&score(b)).then(a.id.cmp(&b.id)))
         else {
+            self.focus = None;
+            self.threats = [ThreatEntry::default(); 4];
             if self.grounded {
                 self.return_home();
             }
             return;
         };
+        self.return_ticks = 0;
+        self.focus = Some(target.id);
         let diff = target.pos - self.pos;
         let to = diff.xz().normalize_or(self.face);
         let distance = diff.xz().length();
@@ -415,7 +545,7 @@ impl Demon {
             }
             if distance < self.reach() - 0.23
                 && self.attack_height(target.pos).abs() < 0.86
-                && self.clear_shot(target.pos)
+                && self.clear_shot(target.pos, slide)
             {
                 if self.kind.is_boss() {
                     self.commit_boss();
@@ -439,11 +569,17 @@ impl Demon {
             // Vault a raised slab in the chase path. A player's jump alone
             // never triggers this, only a change in the terrain does.
             let ahead = self.pos.xz() + to * distance.min(1.05);
-            if self.home.is_none() && court::height(ahead) > self.pos.y + 0.3 {
+            if let Some(home) = self.home {
+                let surface_y = home.surface_height(ahead);
+                if surface_y > self.pos.y + 0.3 && target.pos.y > self.pos.y + 0.3 {
+                    self.traversing = true;
+                    self.vel.y = 12.6_f32.max(((surface_y - self.pos.y + 0.55) * 60.).sqrt());
+                }
+            } else if court::height(ahead) > self.pos.y + 0.3 {
                 self.traversing = true;
                 self.vel.y = 12.6;
             }
-            let speed = if self.elite() { 2.08 } else { 2.38 };
+            let speed = self.pursuit_speed();
             let speed = if self.slow > 0 { speed * 0.5 } else { speed };
             let v = to * ((distance - 1.02) * 5.).clamp(-speed, speed) + separation();
             self.vel.x = v.x;
@@ -479,7 +615,7 @@ impl Demon {
         std::iter::once(self.face).chain(other)
     }
 
-    fn advance_windup(&mut self, targets: &mut [Target<'_>]) {
+    fn advance_windup(&mut self, targets: &mut [Target<'_>], slide: Option<&MoveAndSlide>) {
         // A telegraphed swing keeps its facing and victim, even if a closer
         // character arrives. Losing that victim makes this swing miss.
         let target = targets.iter_mut().find(|t| {
@@ -508,7 +644,11 @@ impl Demon {
                 in_sector(diff.xz(), self.face, self.reach(), self.threat())
             };
             let height = self.attack_height(t.pos);
-            if height > -1.1 && height < 0.90 * self.scale() && inside && self.clear_shot(t.pos) {
+            if height > -1.1
+                && height < 0.90 * self.scale()
+                && inside
+                && self.clear_shot(t.pos, slide)
+            {
                 let life = t.combat.life;
                 t.combat.hurt(self.strike_damage());
                 if self.kind == Kind::IceGuard && t.combat.life < life {
@@ -536,7 +676,7 @@ impl Demon {
         }
     }
     pub fn control(&mut self, c: Control) {
-        if self.hp == 0 || self.elite() {
+        if self.hp == 0 || self.elite() || self.home.is_some_and(|h| h.evading > 0) {
             return;
         }
         self.pull += c.pull;
@@ -556,6 +696,9 @@ impl Demon {
     }
 
     pub fn hit(&mut self, kind: Strike, origin: Vec3, facing: Vec2, amount: i32, path: bool) {
+        if self.home.is_some_and(|h| h.evading > 0) {
+            return;
+        }
         if kind.aerial() {
             self.air_ward = false;
         }
@@ -580,6 +723,7 @@ impl Demon {
             self.windup_target = None;
             self.slash = 0;
             self.fallen = 20;
+            self.clear_pull_and_threat();
             if self.kind.is_leader()
                 && let Some(home) = &mut self.home
                 && home.wait == 0
@@ -596,7 +740,7 @@ impl Demon {
             || self.kind.is_boss()
             || path
             || armored
-            || self.elite() && matches!(kind, Strike::Light | Strike::Return | Strike::Dash)
+            || self.elite() && !kind.breaks_elite()
         {
             return;
         }

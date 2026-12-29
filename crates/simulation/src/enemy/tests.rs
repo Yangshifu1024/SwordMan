@@ -179,3 +179,42 @@ fn two_guards_finishing_on_the_same_tick_do_not_retarget_after_a_kill() {
     fresh.advance(&mut targets, Vec2::ZERO);
     assert_eq!(fresh.windup_target, Some(CharacterId(2)));
 }
+
+#[test]
+fn threat_and_focus_hysteresis_prevent_equal_distance_thrashing_and_hold_ranged_aggro() {
+    let mut guard = Demon::new(0., 0., 100, 0);
+    let (mut a, mut b) = (Combat::default(), Combat::default());
+    // Player 1 deals damage from 4.5m while Player 2 idles slightly closer at 3.8m.
+    guard.add_threat(CharacterId(1), 60.);
+    let mut targets = [target(2, -3.8, &mut b), target(1, 4.5, &mut a)];
+    guard.advance(&mut targets, Vec2::ZERO);
+    assert_eq!(guard.face, Vec2::X);
+    // Slight position wobble around equidistant range does not flip-flop facing.
+    targets[0].pos = Vec3::NEG_X * 3.6;
+    guard.advance(&mut targets, Vec2::ZERO);
+    assert_eq!(guard.face, Vec2::X);
+}
+
+#[test]
+fn evading_field_mob_ignores_hits_and_regenerates_home() {
+    let mut arena = Arena::wild(crate::scene::Region::Chama);
+    let m = &mut arena.mobs[0];
+    let origin = m.pos;
+    m.pos += vec3(3.0, 0.0, 0.0);
+    m.hp = m.max / 2;
+    m.begin_evade();
+    let hurt_before = m.hp;
+    m.hit(Strike::Heavy, m.pos - Vec3::X, Vec2::X, 50, false);
+    assert_eq!(m.hp, hurt_before);
+    for _ in 0..180 {
+        m.return_home();
+        m.pos += m.vel / 60.;
+        if m.home.unwrap().evading == 0 {
+            break;
+        }
+    }
+    assert_eq!(m.hp, m.max);
+    assert_eq!(m.home.unwrap().evading, 0);
+    assert!(m.pos.xz().distance(origin.xz()) < 0.05);
+}
+

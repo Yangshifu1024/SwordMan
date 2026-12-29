@@ -166,6 +166,7 @@ pub(crate) fn populate(r: Region) -> Arena {
                 chase: false,
                 active: false,
                 wait: 0,
+                evading: 0,
             };
             let (kind, lv) = if i == 0 && site.elite {
                 officer(r, site, level)
@@ -207,6 +208,7 @@ pub(crate) fn populate(r: Region) -> Arena {
             chase: false,
             active: false,
             wait: 0,
+            evading: 0,
         };
         a.mobs.push(home.spawn(pos, kind, level, 0));
         groups += 1;

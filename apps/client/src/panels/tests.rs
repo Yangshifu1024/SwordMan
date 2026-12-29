@@ -554,3 +554,75 @@ fn trials_panel_uses_numeric_shortcuts_and_confirms_party_proposals() {
         ))]
     ));
 }
+
+#[test]
+fn notice_priority_queues_without_clobbering_and_map_alerts_show_over_open_map() {
+    let mut ui = Ui::new();
+    {
+        let w = ui.app.world_mut();
+        w.get_mut::<Hero>(ui.actor).unwrap().recall.notice = Some("战斗中无法施展归燕诀");
+        w.get_mut::<crate::loot::Journal>(ui.actor)
+            .unwrap()
+            .milestone = Some("升至 Lv.10".into());
+    }
+    ui.frame();
+    assert_eq!(ui.panels().headline, Some("修为精进"));
+    assert_eq!(ui.panels().message, "升至 Lv.10");
+
+    // Open map: map alert preempts and displays over the map while preserving queued notices.
+    ui.app.world_mut().get_mut::<Visit>(ui.actor).unwrap().map = true;
+    ui.app
+        .world_mut()
+        .resource_mut::<Panels>()
+        .notify_map("战斗中无法经地图传送".into());
+    ui.frame();
+    {
+        let w = ui.app.world_mut();
+        let node = w.query_filtered::<&Node, With<Notice>>().single(w).unwrap();
+        assert_eq!(node.display, Display::Flex);
+        assert_eq!(ui.panels().message, "战斗中无法经地图传送");
+    }
+
+    // Expire map alert and close map: milestone returns, followed by recall notice.
+    {
+        let w = ui.app.world_mut();
+        w.resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(5));
+        w.get_mut::<Visit>(ui.actor).unwrap().map = false;
+    }
+    ui.frame();
+    assert_eq!(ui.panels().message, "升至 Lv.10");
+    ui.app
+        .world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_secs(6));
+    ui.frame();
+    assert_eq!(ui.panels().message, "战斗中无法施展归燕诀");
+}
+
+#[test]
+fn defeated_training_shortcut_warns_and_tasks_switch_across_chapters() {
+    let mut ui = Ui::new();
+    ui.app
+        .world_mut()
+        .get_mut::<Hero>(ui.actor)
+        .unwrap()
+        .combat
+        .life = 0;
+    ui.key(KeyG);
+    assert_eq!(ui.panels().page, None);
+    assert!(ui.panels().message.contains("败北倒地时无法分配气功"));
+
+    {
+        let w = ui.app.world_mut();
+        w.get_mut::<Hero>(ui.actor).unwrap().combat.life = 100;
+        w.get_mut::<Progress>(ui.actor).unwrap().level = 55;
+        w.get_mut::<Visit>(ui.actor).unwrap().scene = crate::scene::Scene::Chixia;
+    }
+    ui.key(KeyT);
+    assert_eq!(ui.panels().page, Some(Page::Tasks));
+    ui.key(ArrowLeft);
+    assert_eq!(ui.panels().task_city, Some(crate::scene::City::Qingmo));
+    let w = ui.app.world_mut();
+    assert!(w.query::<&Text>().iter(w).any(|t| t.0.contains("茶马古道")));
+}

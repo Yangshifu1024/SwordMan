@@ -30,6 +30,8 @@ pub struct Bow {
     #[cfg(not(headless))]
     #[serde(skip)]
     pub ghost: Option<ShotPicture>,
+    #[serde(skip)]
+    stale_pierce: bool,
     memory: u8,
     pending: [u8; 3],
     held: bool,
@@ -132,10 +134,16 @@ impl Bow {
         if !input[1].held && !input[1].pressed {
             self.locked = false;
         }
+        if self.stale_pierce {
+            self.stale_pierce = false;
+            if input[1].held && !self.locked {
+                self.pending[1] = 9;
+            }
+        }
 
         for (slot, key) in input.iter().enumerate() {
             if key.pressed && (slot != 1 || !self.locked) {
-                self.pending[slot] = 5;
+                self.pending[slot] = 9;
                 if slot == 0 {
                     self.target = None;
                 }
@@ -144,10 +152,19 @@ impl Bow {
     }
     pub fn release_k(&mut self) {
         self.locked = false;
+        self.stale_pierce = false;
         self.release =
             self.pending[1] > 0 || self.draw.is_some_and(|d| d.kind.slot() == 1 && !d.fired);
     }
+    #[cfg(any(headless, test))]
+    pub fn release_stale(&mut self) {
+        let was_drawing_pierce =
+            self.pending[1] > 0 || self.draw.is_some_and(|d| d.kind.slot() == 1 && !d.fired);
+        self.cancel();
+        self.stale_pierce = was_drawing_pierce;
+    }
     pub fn cancel(&mut self) {
+        self.stale_pierce = false;
         self.release = false;
         self.locked = false;
         self.pending = [0; 3];
@@ -379,6 +396,7 @@ pub fn shoot(
     let mut d = bow.draw?;
     if d.fired {
         hero.yaw = (-bow.direction.z).atan2(bow.direction.x);
+        hero.turn_to_face = false;
         return None;
     }
     let k = d.kind.slot() == 1;
@@ -430,6 +448,7 @@ pub fn shoot(
     bow.direction = dir;
     c.face = face;
     hero.yaw = (-face.y).atan2(face.x);
+    hero.turn_to_face = false;
     bow.mark = origin + dir * wall(slide, origin, dir * reach).unwrap_or(reach);
     d.full = k && q >= 1.;
     #[cfg(not(headless))]

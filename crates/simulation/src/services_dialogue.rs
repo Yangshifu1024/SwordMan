@@ -29,6 +29,7 @@ enum Action {
     Rescue,
     SouthGate,
     CoachRide(coach::Ride),
+    LockedCoach(crate::scene::City),
     Talk,
 }
 
@@ -108,12 +109,18 @@ impl Dialogue {
                         0..=11 => [Chama, Pine],
                         12..=14 => [Pine, Chama],
                         15..=29 => [Pine, Reed],
+                        _ if !p.quests.rescued() => [Chama, Pine],
+                        _ if !p.quests.pine_unlocked() && p.quests.ferry_open() => [Pine, Reed],
+                        _ if !p.quests.north_open() => [Reed, Pine],
                         30..=35 => [Reed, Gorge],
                         _ => [Gorge, Reed],
                     };
                     options.extend(regions.map(Mark));
                 } else {
                     options.extend(p.city.scene().gates().map(Mark));
+                }
+                if let Some(to) = coach::Ride::next_locked(p) {
+                    options.push(LockedCoach(to));
                 }
             }
             Npc::Keeper | Npc::Granny => {}
@@ -282,6 +289,14 @@ impl Dialogue {
             match action {
                 Mark(r) => return Ok(Effect::Mark(r)),
                 Skills => return Ok(Effect::Skills),
+                LockedCoach(to) => {
+                    let req = staged.city.coach_level().max(to.coach_level());
+                    return Err(format!(
+                        "需达 Lv.{req} 方可乘驿车前往{}（还差 {} 级）",
+                        to.name(),
+                        req.saturating_sub(staged.progress.level)
+                    ));
+                }
                 Respec if staged.progress.spent() == 0 => return Err("尚未分配气功点".into()),
                 Buy(product) if staged.bag.unlocked.contains(&product) => {
                     return Err("已拥有这款装饰".into());
@@ -372,7 +387,9 @@ impl Dialogue {
                 self.detail = None;
                 return Ok(Effect::None);
             }
-            Mark(_) | Skills => unreachable!("immediate actions never open a detail page"),
+            Mark(_) | Skills | LockedCoach(_) => {
+                unreachable!("immediate actions never open a detail page")
+            }
         };
         let result = confirm_order(order)?;
         self.detail = None;

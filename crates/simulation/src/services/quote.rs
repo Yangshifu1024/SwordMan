@@ -149,7 +149,9 @@ impl Dialogue {
                 Action::CoachRide(_) => Controls::Confirm("确认乘车"),
                 Action::SouthGate => Controls::Confirm("返回南门"),
                 Action::Claim(_) => Controls::Confirm("交付委托"),
-                Action::Mark(_) | Action::Skills => unreachable!("immediate actions have no offer"),
+                Action::Mark(_) | Action::Skills | Action::LockedCoach(_) => {
+                    unreachable!("immediate actions have no offer")
+                }
             };
             Screen::Details(Offer {
                 title,
@@ -246,6 +248,14 @@ impl Dialogue {
                 format!("Lv.{}  ·  免费", ride.level()),
                 Jade,
             ),
+            LockedCoach(to) => {
+                let req = p.city.coach_level().max(to.coach_level());
+                Line::new(
+                    format!("乘驿车前往{}", to.name()),
+                    format!("Lv.{req} 开放    差 {} 级", req.saturating_sub(p.progress.level)),
+                    Muted,
+                )
+            }
             SouthGate => Line::new("随马夫回青墨镇南门", "免费", Jade),
             Talk => Line::new(self.subject(p), "闲谈", Paper),
         }
@@ -479,7 +489,9 @@ impl Dialogue {
                 Quote::note("驿道已经安全，这就回青墨镇南门？\n想留在这里也成，随时来找我。")
             }
             Talk => Quote::note(self.talk(p)),
-            Mark(_) | Skills => unreachable!("map and skill actions open their own panels"),
+            Mark(_) | Skills | LockedCoach(_) => {
+                unreachable!("map and skill actions open their own panels")
+            }
         }
     }
 }

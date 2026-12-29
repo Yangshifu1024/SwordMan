@@ -644,7 +644,8 @@ pub(super) fn draw(
     frame: Single<(&mut Node, &mut UiTransform), With<Frame>>,
     mut cells: Query<Element, Without<Frame>>,
     mut texts: Query<(&mut Text, &mut TextColor, &mut TextFont), Without<Label>>,
-    player: Single<(&Character, &Bag, &Visit, &Hero, &Progress), With<LocalPlayer>>,
+    player: Single<(&Character, &Bag, &Visit, &Hero, &Progress, &Quests), With<LocalPlayer>>,
+    (travel, arenas): (Res<crate::waypoints::Travel>, Res<crate::scene::Arenas>),
     names: Query<(&Label, &Text)>,
     peers: Query<&Other>,
 ) {
@@ -676,7 +677,7 @@ pub(super) fn draw(
     root.display = Display::Flex;
     root.left = px((size.x - width) * 0.5);
     root.top = px((size.y - height) * 0.5);
-    let (actor, bag, v, hero, p) = *player;
+    let (actor, bag, v, hero, p, quests) = *player;
     let s = &net.social;
     let mut view = PageView::default();
     for mut icon in &mut icons {
@@ -713,6 +714,16 @@ pub(super) fn draw(
                 }
                 let local_pos = v.position(hero);
                 let mates = net.party_mates();
+                let caller = WarpCaller {
+                    line: net.line(),
+                    scene: v.scene,
+                    pos: local_pos,
+                    hero,
+                    level: p.level,
+                    north_open: quests.north_open(),
+                    combat: travel.combat,
+                    in_boss_fight: crate::recall::in_boss_fight(hero, arenas.get(v.scene)),
+                };
                 view.team(&h, s, &nearby, v.in_town(), |who| {
                     if who == s.name {
                         return Some(social::TeamInfo {
@@ -725,7 +736,7 @@ pub(super) fn draw(
                     }
                     let mate = mates.iter().find(|m| m.name.as_ref() == who)?;
                     let detail = dock::mate_location(mate, net.line(), v.scene, local_pos);
-                    let can_warp = mate.can_warp(net.line(), v.scene, local_pos);
+                    let can_warp = mate.can_warp_from(caller);
                     Some(social::TeamInfo {
                         id: mate.id,
                         level: mate.level,

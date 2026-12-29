@@ -35,7 +35,7 @@ pub enum Request {
     },
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
     Expired,
     Unavailable,
@@ -79,7 +79,13 @@ impl Intent {
             version: VERSION,
             epoch,
             sequence,
-            axis: actions.direction.to_array().map(|v| v.round() as i8),
+            axis: actions.direction.to_array().map(|v| {
+                if v.abs() >= 0.3827 {
+                    v.signum() as i8
+                } else {
+                    0
+                }
+            }),
             held: bits(false),
             released: actions.released,
             cancel: actions.cancel,

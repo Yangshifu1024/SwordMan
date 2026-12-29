@@ -405,11 +405,18 @@ fn stage_tag(stage: Stage) -> (&'static str, Color) {
     }
 }
 
-pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
+pub fn tasks(
+    ui: &mut Canvas,
+    p: &Profile,
+    task_city: Option<crate::scene::City>,
+    inspect: Option<usize>,
+) {
     let q = &p.quests;
     let level = p.progress.level;
-    let all = Quest::at(p.city);
-    let tracked = q.current_at(p.city);
+    let chapters = q.unlocked_chapters(p.city, level);
+    let city = task_city.filter(|c| chapters.contains(c)).unwrap_or(p.city);
+    let all = Quest::at(city);
+    let tracked = q.current_at(city);
     let selected = inspect
         .and_then(|i| all.get(i).copied())
         .or(tracked)
@@ -418,13 +425,40 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         .into_iter()
         .filter(|&k| q.stage(k, level) == Stage::Done)
         .count();
-    ui.title("江 湖 委 托", p.city.title());
+    ui.title("江 湖 委 托", city.title());
+    if chapters.len() > 1 {
+        for (idx, &chap) in chapters.iter().enumerate() {
+            let bx = 236. + idx as f32 * 76.;
+            let active_tab = chap == city;
+            let has_open = Quest::at(chap)
+                .into_iter()
+                .any(|k| q.stage(k, u16::MAX) != Stage::Done);
+            ui.rect(bx, 22., 70., 28., if active_tab { ACTIVE } else { PANEL });
+            ui.frame(bx, 22., 70., 28., if active_tab { JADE } else { LINE });
+            ui.center(
+                [bx, 22., 70., 28.],
+                13.,
+                if active_tab {
+                    PAPER
+                } else if has_open {
+                    GOLD
+                } else {
+                    MUTED
+                },
+                chap.name(),
+            );
+            if has_open && !active_tab {
+                ui.diamond(bx + 61., 30., 5., GOLD);
+            }
+            ui.hit(bx, 22., 70., 28., Action::TaskChapter(chap));
+        }
+    }
     ui.right(
-        [380., 22., 450., 32.],
-        16.,
+        [540., 22., 290., 32.],
+        15.,
         GOLD,
         format!(
-            "{}      Lv.{}        已交付   {} / {}",
+            "{}    Lv.{}    已交付 {} / {}",
             p.name,
             level,
             done,
@@ -509,11 +543,12 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
         format!("Lv.{}     ·     {}", d.level, tag),
     );
     ui.text(369., 192., 14., MUTED, "委托目标");
+    let (person, place, _) = d.npc.at(city);
     ui.right(
         [554., 184., 260., 31.],
         14.,
         JADE,
-        format!("{}   ·   {}", d.npc.at(p.city).1, d.npc.at(p.city).0),
+        format!("{place}   ·   {person}"),
     );
     ui.text(369., 223., 17., PAPER, d.task);
     let count = match stage {
@@ -538,13 +573,15 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
     );
     ui.rect(369., 321., 444., 1., LINE);
     if stage == Stage::Deliver {
-        // Preview the actual hand-in on copies. Cargo consumes the three tags
-        // first and can free the slot needed by its own reward.
-        let mut preview = p.progress.clone();
-        let (line, color) =
+        let (line, color) = if city != p.city {
+            (format!("回{} · {place}找{person}交付", city.name()), GOLD)
+        } else {
+            // Preview the actual hand-in on copies. Cargo consumes the three tags
+            // first and can free the slot needed by its own reward.
+            let mut preview = p.progress.clone();
             match q
                 .clone()
-                .deliver_at(p.city, selected, d.npc, &mut preview, &mut p.bag.clone())
+                .deliver_at(city, selected, d.npc, &mut preview, &mut p.bag.clone())
             {
                 Err(reason) => (format!("{reason}，可稍后交付"), RED),
                 Ok(()) if preview.level > level => (
@@ -556,7 +593,8 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
                     GOLD,
                 ),
                 Ok(()) => ("可领取全部酬谢".into(), JADE),
-            };
+            }
+        };
         ui.right([508., 331., 304., 26.], 14., color, line);
     }
     ui.text(
@@ -583,8 +621,12 @@ pub fn tasks(ui: &mut Canvas, p: &Profile, inspect: Option<usize>) {
     ui.frame(x, 88., 490., 329., LINE);
     ui.key(28., 456., 53., "↑   ↓");
     ui.text(95., 458., 15., MUTED, "查阅委托");
-    ui.diamond(228., 467., 8., GOLD);
-    ui.text(243., 458., 15., MUTED, "当前追踪");
+    ui.diamond(210., 467., 8., GOLD);
+    ui.text(224., 458., 15., MUTED, "追踪");
+    if chapters.len() > 1 {
+        ui.key(292., 456., 53., "←   →");
+        ui.text(355., 458., 15., MUTED, "切换章节");
+    }
     let caption = match inspect {
         None => "Enter    切换追踪",
         Some(_) if matches!(stage, Stage::Done | Stage::Locked) => "",

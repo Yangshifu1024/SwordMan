@@ -89,6 +89,21 @@ impl Rain {
         self.held = false;
         self.request = None;
     }
+    pub fn interrupt(&mut self) {
+        self.cancel();
+        if self.guard == 0
+            && self.action.is_some_and(|a| {
+                a.age
+                    < match a.slot {
+                        0 => a.duration / 2,
+                        1 => 8,
+                        _ => 3,
+                    }
+            })
+        {
+            self.action = None;
+        }
+    }
     pub fn read(&mut self, keys: [SlotInput; 3]) {
         self.held = keys[0].held;
         for (i, k) in keys.iter().enumerate().rev() {

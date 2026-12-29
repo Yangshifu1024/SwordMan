@@ -113,6 +113,14 @@ impl Zones {
     pub(super) fn clear(&self, scene: Scene, from: Vec2, to: Vec2) -> bool {
         passable(scene, from, to) && self.0.iter().all(|b| b.permits(from, to))
     }
+
+    pub(super) fn sight(&self, scene: Scene, from: Vec2, to: Vec2) -> bool {
+        let clear = match scene {
+            Scene::Field(r) => r.clear_line(from, to),
+            _ => passable(scene, from, to),
+        };
+        clear && self.0.iter().all(|b| b.permits(from, to))
+    }
 }
 
 fn buffers(scene: Scene, mobs: &[Demon]) -> impl Iterator<Item = Buffer> + '_ {

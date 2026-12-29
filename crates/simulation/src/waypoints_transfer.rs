@@ -29,7 +29,7 @@ fn transfer(
     let point = match destination(&t, s, (&h, &v, q, p), pilot.enabled(), &mut arenas) {
         Ok(point) => point,
         Err(error) => {
-            panels.notify(error.into());
+            panels.notify_map(error.into());
             return;
         }
     };
@@ -54,7 +54,7 @@ fn transfer(
         next.safe = city.arrival().to_array();
         next.region = region;
         if let Err(error) = session.write(next) {
-            panels.notify(error);
+            panels.notify_map(error);
             return;
         }
     }

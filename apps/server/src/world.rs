@@ -23,8 +23,11 @@ struct Output {
     tx: Sender,
     _done: tokio::sync::oneshot::Sender<()>,
     owner: u64,
+    graceful: Arc<AtomicBool>,
     // Last committed simulation frame, even while the publisher is busy.
     latest: Snapshot,
+    sent_tick: u64,
+    withheld_since: Option<u64>,
 }
 struct Batch {
     queued: Instant,
@@ -70,6 +73,7 @@ pub struct Seat {
     epoch: u32,
     tx: mpsc::SyncSender<Event>,
     finished: tokio::sync::oneshot::Receiver<()>,
+    graceful: Arc<AtomicBool>,
     pub rx: watch::Receiver<Option<Arc<Update>>>,
 }
 impl Host {
@@ -97,6 +101,7 @@ impl Host {
         let mut host = self.district.lock().map_err(|_| ErrorCode::Unavailable)?;
         let (output, rx) = watch::channel(None);
         let (done, finished) = tokio::sync::oneshot::channel();
+        let graceful = Arc::new(AtomicBool::new(false));
         let actor = cmd.actor;
         let epoch = cmd.epoch;
         let mut event = (
@@ -105,7 +110,10 @@ impl Host {
                 tx: output,
                 _done: done,
                 owner,
+                graceful: graceful.clone(),
                 latest: None,
+                sent_tick: 0,
+                withheld_since: None,
             }),
             Instant::now(),
         );
@@ -120,6 +128,7 @@ impl Host {
                         epoch,
                         tx: district.tx.clone(),
                         finished,
+                        graceful,
                         rx,
                     });
                 }
@@ -163,6 +172,7 @@ impl Host {
             epoch,
             tx,
             finished,
+            graceful,
             rx,
         })
     }
@@ -175,6 +185,9 @@ impl Host {
     }
 }
 impl Seat {
+    pub fn mark_client_close(&self) {
+        self.graceful.store(true, Ordering::Release);
+    }
     pub async fn drain(self) {
         drop(self.rx);
         let _ = self.finished.await;
@@ -250,12 +263,17 @@ fn exchange(
         // Leave the simulation at once, but keep each departing seat (and so
         // its lease) until its final state has committed.
         for (actor, (epoch, sink)) in seats.extract_if(.., |_, (_, sink)| sink.tx.is_closed()) {
+            let change = if sink.graceful.load(Ordering::Acquire) {
+                Change::Leave
+            } else {
+                Change::Disconnect
+            };
             let latest = sink.latest.clone();
             persist.depart(actor, epoch, latest, sink);
             commands.push(Command {
                 actor,
                 epoch,
-                change: Change::Leave,
+                change,
             });
         }
         let first = if seats.is_empty() && commands.is_empty() && persist.idle() {
@@ -335,8 +353,43 @@ fn exchange(
             );
         }
         revoke.extend(done.revoke);
-        publish(&publish_tx, &mut seats, done.frames)?;
-        publish(&publish_tx, &mut seats, now)?;
+        let superseded = publish(&publish_tx, &mut seats, done.frames)?;
+        if !superseded.is_empty() {
+            sim.force_snapshots(superseded);
+        }
+        let released_now: std::collections::BTreeSet<u64> = now.iter().map(|f| f.actor).collect();
+        let superseded = publish(&publish_tx, &mut seats, now)?;
+        if !superseded.is_empty() {
+            sim.force_snapshots(superseded);
+        }
+        if updates.len() > released_now.len() {
+            let mut projected_entries = Vec::new();
+            for live in &updates {
+                if released_now.contains(&live.actor) {
+                    continue;
+                }
+                let Some((epoch, sink)) = seats.get_mut(&live.actor) else {
+                    continue;
+                };
+                if *epoch != live.epoch {
+                    continue;
+                }
+                let Some(since) = sink.withheld_since else {
+                    sink.withheld_since = Some(live.tick);
+                    continue;
+                };
+                if live.tick > since
+                    && live.tick > sink.sent_tick
+                    && let Some(committed) = sink.latest.as_ref()
+                    && let Some(projected) =
+                        swordman_simulation::SimulationHost::project_motion_frame(committed, live)
+                {
+                    sink.sent_tick = live.tick;
+                    projected_entries.push((sink.tx.clone(), Arc::new(projected)));
+                }
+            }
+            send_batch(&publish_tx, projected_entries)?;
+        }
         drop(done.released);
         drop(updates);
         step.finish(
@@ -355,7 +408,10 @@ fn exchange(
         }
         while let Some(done) = persist.wait(next)? {
             revoke.extend(done.revoke);
-            publish(&publish_tx, &mut seats, done.frames)?;
+            let superseded = publish(&publish_tx, &mut seats, done.frames)?;
+            if !superseded.is_empty() {
+                sim.force_snapshots(superseded);
+            }
             drop(done.released);
         }
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
@@ -366,8 +422,9 @@ fn publish(
     tx: &mpsc::SyncSender<Batch>,
     seats: &mut BTreeMap<u64, (u32, Output)>,
     frames: Vec<Arc<Update>>,
-) -> io::Result<()> {
+) -> io::Result<Vec<u64>> {
     let mut entries = Vec::with_capacity(frames.len());
+    let mut superseded = Vec::new();
     for frame in frames {
         if let Some((epoch, sink)) = seats.get_mut(&frame.actor)
             && *epoch == frame.epoch
@@ -385,9 +442,20 @@ fn publish(
                 );
             }
             sink.latest = Some(frame.clone());
-            entries.push((sink.tx.clone(), frame));
+            sink.withheld_since = None;
+            if sink.sent_tick < frame.tick {
+                sink.sent_tick = frame.tick;
+                entries.push((sink.tx.clone(), frame));
+            } else {
+                superseded.push(frame.actor);
+            }
         }
     }
+    send_batch(tx, entries)?;
+    Ok(superseded)
+}
+
+fn send_batch(tx: &mpsc::SyncSender<Batch>, entries: Vec<(Sender, Arc<Update>)>) -> io::Result<()> {
     if entries.is_empty() {
         return Ok(());
     }

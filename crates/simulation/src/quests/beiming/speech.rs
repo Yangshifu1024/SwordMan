@@ -54,7 +54,16 @@ impl Quests {
             return format!("「{}」查清了？\n把见闻讲给我，酬谢已经备下。", q.name());
         }
         match npc {
-            Clerk if self.claimed.contains(&NorthernFire) => "天阙一位长老签了回执。\n我十年前给他送过最后一封家书，\n那封信是我亲手放进他棺里的。",
+            Clerk if self.claimed.contains(&NorthernFire) => {
+                let next = if level < 150 {
+                    "练至 Lv.150 可乘驿车赴天阙城查明此事。"
+                } else {
+                    "去天阙城的驿车已备好，到迎云驿找苏澄。"
+                };
+                return format!(
+                    "天阙一位长老签了回执。\n我十年前给他送过最后一封家书，\n那封信是我亲手放进他棺里的。\n{next}"
+                );
+            }
             Clerk if self.claimed.contains(&BronzeBells) => "入内殿留意铜旗。先避直线，再穿双铃。\n若曾提前打过偃师，接下委托后须再战。",
             Clerk if self.claimed.contains(&EmptyBags) => "何朔见过雪里的车辙，陶九识得湖里的印。\n先找谁都成，两份证据都齐了再去铁作房。",
             Clerk => "北行信袋一连三回空着回来，封蜡却好好的。\n去我左手边的木案，每封都拆开看看。\n南来北往的客车仍照常发。",

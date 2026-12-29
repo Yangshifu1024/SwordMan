@@ -21,7 +21,7 @@ impl Bridge {
     ) {
         let mut t = self.0.lock().unwrap();
         t.epoch = epoch;
-        t.frame = Some((tick, ack, 0, Box::new(snapshot)));
+        t.frames.push_back((tick, ack, 0, Box::new(snapshot)));
     }
     pub(crate) fn take_pending(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap().pending)
@@ -516,4 +516,36 @@ fn delete_confirmation_supports_tab_and_enter_with_safe_default() {
         assert_eq!(p.step, Step::Waiting);
         p.step = Step::Pick;
     }
+}
+
+#[test]
+fn auto_reconnect_policy_retries_transient_drops_and_aborts_on_takeover_or_protocol_errors() {
+    use protocol::ErrorCode::*;
+    assert!(can_auto_reconnect(None, true));
+    assert!(can_auto_reconnect(Some(Timeout), true));
+    assert!(can_auto_reconnect(Some(Unavailable), true));
+    assert!(can_auto_reconnect(Some(Expired), false));
+    assert!(!can_auto_reconnect(Some(Expired), true));
+    for fatal in [
+        ExpectedJoin,
+        Version,
+        Malformed,
+        InvalidIntent,
+        Unsupported,
+        RateLimit,
+    ] {
+        assert!(!can_auto_reconnect(Some(fatal), false), "{fatal:?}");
+        assert!(!can_auto_reconnect(Some(fatal), true), "{fatal:?}");
+    }
+
+    // Own stale lease (same epoch) auto-confirms, whereas newer epoch (another device) aborts.
+    assert_eq!(check_reconnect_takeover(7, 7), Ok(7));
+    assert!(check_reconnect_takeover(8, 7).is_err());
+    assert!(check_reconnect_takeover(7, 0).is_err());
+
+    let b = Bridge::mock(3);
+    b.0.lock().unwrap().reconnecting = true;
+    assert_eq!(b.status(false, 1).unwrap().0, "连接中断，正在重连…");
+    // Outgoing intents are gated while reconnecting so stale-epoch packets never queue.
+    assert!(b.try_send(3, || Some(("x".into(), ()))).is_none());
 }

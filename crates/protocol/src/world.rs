@@ -18,6 +18,7 @@ pub enum Change {
     Operation { sequence: u32, data: String },
     Revoke,
     Leave,
+    Disconnect,
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Command {

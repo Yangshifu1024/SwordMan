@@ -62,4 +62,13 @@ impl Ride {
             .into_iter()
             .filter_map(move |to| Self::check(p, to).ok())
     }
+
+    pub(super) fn next_locked(p: &Profile) -> Option<City> {
+        if p.region.is_some() {
+            return None;
+        }
+        City::ALL.into_iter().find(|&to| {
+            to != p.city && p.city.coach_level().max(to.coach_level()) > p.progress.level
+        })
+    }
 }

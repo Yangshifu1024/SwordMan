@@ -61,7 +61,16 @@ impl Silk {
     }
     pub fn interrupt(&mut self, tick: u64) {
         self.cancel();
-        self.action = None;
+        if self.action.is_some_and(|a| {
+            a.age
+                < match a.slot {
+                    0 => a.duration / 2,
+                    1 => 3,
+                    _ => 7,
+                }
+        }) {
+            self.action = None;
+        }
         self.pins.retain(|&(_, end)| end > tick);
     }
     pub fn read(&mut self, keys: [SlotInput; 3], face: Vec2) {

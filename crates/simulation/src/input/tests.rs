@@ -217,3 +217,41 @@ fn hud_capture_follows_remaps_and_releases_only_after_both_inputs_lift() {
     assert!(k.sample(&keys, &prefs, Some(prefs.keys[4]), None).jump);
     assert!(k.sample(&keys, &prefs, Some(prefs.extra[0]), None).medicine);
 }
+
+#[test]
+fn gamepad_sample_drives_movement_combat_slots_jump_and_interact() {
+    let mut k = Keyboard::default();
+    let prefs = Settings::default();
+    let keys = ButtonInput::default();
+    let aim = vec2(0.6, -0.8);
+    let actions = k.sample_with_pad(
+        &keys,
+        PadSample {
+            direction: aim,
+            slots_pressed: [true, false, false],
+            slots_just_pressed: [true, false, false],
+            jump: true,
+            interact: true,
+            ..default()
+        },
+        &prefs,
+        None,
+        None,
+    );
+    assert!(actions.direction.abs_diff_eq(aim, 1e-5));
+    assert!(actions.jump);
+    assert_eq!(actions.travel, Some(Travel::Interact));
+    assert!(actions.slots[0].pressed && actions.slots[0].held);
+    let released = k.sample_with_pad(
+        &keys,
+        PadSample {
+            slots_just_released: [true, false, false],
+            ..default()
+        },
+        &prefs,
+        None,
+        None,
+    );
+    assert_eq!(released.released, 1);
+}
+

@@ -98,7 +98,16 @@ impl Dialogue {
             Inn if q.caravan_open() => "你瞧，客簿上头一行是赤霞城的商队。\n赶车的说那边天旱，特地灌满了水囊。",
             Inn if q.rescued() => "我已替马夫记下平安信。\n铃上的松烟西岭有，红绳倒像是白芦渡的。",
             Inn => "没听见钟，我还当是天亮早了。\n昨儿南路来的车队没进城，车辙还在南门外。\n若在落铃驿见着马夫，替我捎个平安信。",
-            Clerk if q.caravan_open() => "水位一退，铜鱼的头便转回了南边。\n我给头船开了张货单，上头写着松烟二十斤。",
+            Clerk if q.caravan_open() => {
+                let next = if p.progress.level < 50 {
+                    "练至 Lv.50 可来此乘驿车前往赤霞城。"
+                } else {
+                    "前往赤霞城的驿车已备好，随时可登车。"
+                };
+                return format!(
+                    "水位一退，铜鱼的头便转回了南边。\n我给头船开了张货单，上头写着松烟二十斤。\n{next}"
+                );
+            }
             Clerk if q.north_open() => "铜鱼朝着北闸，这逆流的源头怕是在峡里。\n出峡口取西隘，顺着墨迹便能摸到石阵。",
             Clerk => "昨日鱼头朝南，今早却指着北闸。\n从这儿过双鱼桥，顺着河岸往南走，\n归帆埠还有条逆水而来的空船。",
             Keeper => match q.stage(Quest::Gorge, p.progress.level) {

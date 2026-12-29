@@ -176,10 +176,16 @@ type Hits<'a> = (
 pub(crate) fn navigate(
     mut page: ResMut<Page>,
     player: Single<
-        (&mut Visit, &crate::movement::Hero, &mut crate::auto::Pilot),
+        (
+            &mut Visit,
+            &crate::movement::Hero,
+            &Progress,
+            &Quests,
+            &mut crate::auto::Pilot,
+        ),
         With<LocalPlayer>,
     >,
-    mut travel: ResMut<Travel>,
+    (mut travel, arenas): (ResMut<Travel>, Res<crate::scene::Arenas>),
     mut panels: ResMut<Panels>,
     mut net: Option<ResMut<crate::multiplayer::Network>>,
     (menu, settings, recording): (
@@ -191,7 +197,7 @@ pub(crate) fn navigate(
     (keys, mouse): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     mut hits: Query<Hits>,
 ) {
-    let (mut visit, hero, mut pilot) = player.into_inner();
+    let (mut visit, hero, progress, quests, mut pilot) = player.into_inner();
     if recording.is_none() && !window.focused
         || menu.blocks_game()
         || panels.blocks()
@@ -259,16 +265,24 @@ pub(crate) fn navigate(
             };
         }
         Action::Warp(target_id) => {
-            if let Some(net) = net.as_deref_mut()
-                && net.party_mates().iter().any(|m| {
-                    m.id == target_id
-                        && Some(m.scene) == page.target
-                        && m.can_warp(net.line(), visit.scene, visit.position(hero))
-                })
-            {
-                net.warp_to(target_id, &mut pilot);
-                visit.map = false;
-                *page = Page::default();
+            if let Some(net) = net.as_deref_mut() {
+                let caller = crate::multiplayer::WarpCaller {
+                    line: net.line(),
+                    scene: visit.scene,
+                    pos: visit.position(hero),
+                    hero,
+                    level: progress.level,
+                    north_open: quests.north_open(),
+                    combat: travel.combat,
+                    in_boss_fight: crate::recall::in_boss_fight(hero, arenas.get(visit.scene)),
+                };
+                if net.party_mates().iter().any(|m| {
+                    m.id == target_id && Some(m.scene) == page.target && m.can_warp_from(caller)
+                }) {
+                    net.warp_to(target_id, &mut pilot);
+                    visit.map = false;
+                    *page = Page::default();
+                }
             }
         }
         _ => {}
@@ -347,6 +361,16 @@ fn draw(
     let active_net = net.as_deref().filter(|_| page.target.is_some());
     let line = active_net.map_or(0, |n| n.line());
     let raw_mates = active_net.map_or(&[][..], |n| n.party_mates());
+    let caller = crate::multiplayer::WarpCaller {
+        line,
+        scene: visit.scene,
+        pos: visit.position(hero),
+        hero,
+        level: progress.level,
+        north_open: quests.north_open(),
+        combat: travel.combat,
+        in_boss_fight: crate::recall::in_boss_fight(hero, arenas.get(visit.scene)),
+    };
     let same_view = screen.min_element() <= 0.
         || last.as_ref().is_some_and(|prev| {
             prev.screen == screen
@@ -368,7 +392,7 @@ fn draw(
                         && a.line == b.line
                         && a.scene == b.scene
                         && a.alive == (b.life > 0)
-                        && a.can_warp == b.can_warp(line, visit.scene, visit.position(hero))
+                        && a.can_warp == b.can_warp_from(caller)
                 })
         });
     if same_view {
@@ -382,7 +406,7 @@ fn draw(
             line: m.line,
             scene: m.scene,
             alive: m.life > 0,
-            can_warp: m.can_warp(line, visit.scene, visit.position(hero)),
+            can_warp: m.can_warp_from(caller),
         })
         .collect();
     let view = View {

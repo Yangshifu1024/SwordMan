@@ -1923,3 +1923,85 @@ fn build_record_json_matches_record_ref_with_adversarial_name_and_rng() {
         assert_eq!(built, expected);
     }
 }
+
+#[test]
+fn archer_resumes_pierce_draw_when_held_keepalive_arrives_after_stale_timeout() {
+    let mut r = party_with("Archer");
+    r.step(vec![Event {
+        actor: 1,
+        epoch: 1,
+        change: Change::Keys(Intent {
+            version: VERSION,
+            epoch: 1,
+            sequence: 1,
+            axis: [0, 0],
+            pressed: 2,
+            held: 2,
+            released: 0,
+            cancel: false,
+            jump: false,
+            medicine: false,
+            travel: None,
+        }),
+    }])
+    .unwrap();
+    let entity = r.players[&1].entity;
+    assert!(
+        r.app
+            .world()
+            .get::<Hero>(entity)
+            .unwrap()
+            .combat
+            .bow
+            .as_ref()
+            .unwrap()
+            .draw
+            .is_some()
+    );
+    // Advance 45 ticks with no packets: stale timeout cancels the draw before auto-release.
+    for _ in 0..45 {
+        r.step(vec![]).unwrap();
+    }
+    assert!(
+        r.app
+            .world()
+            .get::<Hero>(entity)
+            .unwrap()
+            .combat
+            .bow
+            .as_ref()
+            .unwrap()
+            .draw
+            .is_none()
+    );
+    // A subsequent keepalive with held=2 (no new pressed edge) resumes charging Pierce.
+    r.step(vec![Event {
+        actor: 1,
+        epoch: 1,
+        change: Change::Keys(Intent {
+            version: VERSION,
+            epoch: 1,
+            sequence: 2,
+            axis: [0, 0],
+            pressed: 0,
+            held: 2,
+            released: 0,
+            cancel: false,
+            jump: false,
+            medicine: false,
+            travel: None,
+        }),
+    }])
+    .unwrap();
+    let draw = r
+        .app
+        .world()
+        .get::<Hero>(entity)
+        .unwrap()
+        .combat
+        .bow
+        .as_ref()
+        .unwrap()
+        .draw;
+    assert!(draw.is_some_and(|d| d.kind.slot() == 1 && !d.fired));
+}

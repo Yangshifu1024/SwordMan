@@ -571,10 +571,20 @@ fn notice_holds_members_even_between_snapshots_and_mixed_changes_hold_everyone()
     )])
     .unwrap();
     assert_eq!(d.directory_wait, Some([1, 2].into()));
+    d.dirty = false;
+    d.directory_wait = None;
     d.step(vec![
         act(3, 1, Social::Block("侠4".into())),
         act(4, 1, Social::Directory(Action::Found, "归云".into())),
     ])
+    .unwrap();
+    assert_eq!(d.directory_wait, Some([3, 4].into()));
+    d.forget_character(99);
+    d.step(vec![act(
+        1,
+        2,
+        Social::Directory(Action::Notice, "再改".into()),
+    )])
     .unwrap();
     assert!(d.dirty && d.directory_wait.is_none());
 }
@@ -677,4 +687,122 @@ fn renamed_character_updates_pending_requests_on_join() {
     assert_eq!(d.player(2).social.roster.contacts[0].0, "旧名");
     d.step(vec![join(1)]).unwrap();
     assert_eq!(d.player(2).social.roster.contacts[0].0, "侠1");
+}
+
+#[test]
+fn ungraceful_disconnect_restores_line_party_and_hosting_within_grace_window_unlike_explicit_leave() {
+    let mut d = District::default();
+    d.step(vec![join(1), join(2)]).unwrap();
+    d.edit(1).travel.combat = 0;
+    d.edit(2).travel.combat = 0;
+    d.step(vec![
+        act(1, 1, Social::Line(3)),
+        act(2, 1, Social::Line(3)),
+    ])
+    .unwrap();
+    d.step(vec![act(1, 2, Social::Invite("侠2".into()))]).unwrap();
+    d.step(vec![act(2, 2, Social::Accept)]).unwrap();
+    assert_eq!(d.player(1).social.party.len(), 2);
+
+    // Move actor 2 into field and enable hosting, then trigger an ungraceful Disconnect.
+    {
+        let r = d.lines.get_mut(&3).unwrap();
+        let e = r.players[&2].entity;
+        *r.app.world_mut().get_mut::<Visit>(e).unwrap() = Visit {
+            scene: Scene::Field(Region::Chama),
+            ..default()
+        };
+    }
+    d.step(vec![act(2, 3, Social::Host(true))]).unwrap();
+    assert!(d.hosts.contains_key(&2));
+    let mut saved = None;
+    for _ in 0..4 {
+        for report in d.step(vec![]).unwrap() {
+            if report.actor == 2 {
+                saved = Some(report.saved);
+            }
+        }
+        if saved.is_some() {
+            break;
+        }
+    }
+    let saved = saved.expect("actor 2 field snapshot");
+    d.step(vec![Event {
+        actor: 2,
+        epoch: 1,
+        change: Change::Disconnect,
+    }])
+    .unwrap();
+    assert!(!d.routes.contains_key(&2));
+    assert!(!d.hosts.contains_key(&2));
+
+    // Reconnect actor 2 within 60s on epoch 2 in field: restores line 3, 2-player party, and hosting.
+    d.step(vec![Event {
+        actor: 2,
+        epoch: 2,
+        change: Change::Join {
+            name: "侠2".into(),
+            saved: saved.clone(),
+        },
+    }])
+    .unwrap();
+    assert_eq!(d.routes[&2], 3);
+    assert_eq!(
+        d.player(1).social.party,
+        vec![(1, "侠1".into()), (2, "侠2".into())]
+    );
+    assert!(d.hosts.contains_key(&2));
+
+    // Explicit Change::Leave clears grace so a subsequent join starts clean without auto-party/hosting.
+    d.step(vec![Event {
+        actor: 2,
+        epoch: 2,
+        change: Change::Leave,
+    }])
+    .unwrap();
+    d.step(vec![Event {
+        actor: 2,
+        epoch: 3,
+        change: Change::Join {
+            name: "侠2".into(),
+            saved,
+        },
+    }])
+    .unwrap();
+    assert!(d.player(2).social.party.is_empty());
+    assert!(!d.hosts.contains_key(&2));
+}
+
+#[test]
+fn motion_projection_keeps_committed_economy_and_ack_while_advancing_live_tick() {
+    let mut d = District::default();
+    let mut f1 = d.step(vec![join(1)]).unwrap().into_iter().next();
+    while f1.is_none() {
+        f1 = d.step(vec![]).unwrap().into_iter().next();
+    }
+    let f1 = f1.unwrap();
+    // Mutate uncommitted gold & sequence, step to next snapshot tick, and project from f1.
+    {
+        let r = d.lines.get_mut(&1).unwrap();
+        let e = r.players[&1].entity;
+        r.app.world_mut().get_mut::<Bag>(e).unwrap().gold = 9999;
+    }
+    let mut f2 = None;
+    for seq in 1..=4 {
+        let out = d
+            .step(vec![crate::authority::tests::keys(1, seq, 0)])
+            .unwrap();
+        if let Some(frame) = out.into_iter().next() {
+            f2 = Some(frame);
+            break;
+        }
+    }
+    let live = f2.unwrap();
+    assert!(live.ack > f1.ack && live.tick > f1.tick);
+    let projected = crate::authority::project_motion_frame(&f1, &live).unwrap();
+    assert_eq!(projected.tick, live.tick);
+    assert_eq!(projected.ack, f1.ack);
+    let (profile, ..): (crate::save::Profile, serde::de::IgnoredAny, serde::de::IgnoredAny, serde::de::IgnoredAny, serde::de::IgnoredAny, serde::de::IgnoredAny, serde::de::IgnoredAny) =
+        serde_json::from_str(&projected.data).unwrap();
+    assert_eq!(profile.bag.gold, 0);
 }

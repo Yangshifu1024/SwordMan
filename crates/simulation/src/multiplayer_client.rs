@@ -59,6 +59,7 @@ pub(crate) struct Network {
     pub ledger: crate::endgame::Ledger,
     social: Community,
     mates: Vec<PartyMate>,
+    active_actor: Option<CharacterId>,
     show_host: bool,
     logs: [std::collections::VecDeque<String>; 6],
     arrivals: [u64; 6],
@@ -96,6 +97,7 @@ impl Default for Network {
             ledger: default(),
             social: default(),
             mates: Vec::new(),
+            active_actor: None,
             show_host: false,
             logs: default(),
             arrivals: default(),
@@ -130,6 +132,18 @@ impl Default for Network {
 
 use crate::native_online::Bridge;
 
+#[derive(Clone, Copy)]
+pub(crate) struct WarpCaller<'a> {
+    pub line: u16,
+    pub scene: crate::scene::Scene,
+    pub pos: Vec2,
+    pub hero: &'a Hero,
+    pub level: u16,
+    pub north_open: bool,
+    pub combat: u16,
+    pub in_boss_fight: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct PartyMate {
     pub id: u64,
@@ -149,6 +163,43 @@ impl PartyMate {
         self.life > 0
             && crate::waypoints::Point::at(self.scene).is_some()
             && !(self.line == line && self.scene == scene && self.pos.distance(pos) <= WARP_RADIUS)
+    }
+
+    pub(crate) fn warp_block_label(&self, caller: WarpCaller<'_>) -> Option<&'static str> {
+        use crate::scene::{Region, Scene};
+        if self.life <= 0 {
+            Some("败北")
+        } else if matches!(self.scene, Scene::Court(_)) {
+            Some("演武")
+        } else if matches!(self.scene, Scene::Trial(..)) {
+            Some("秘境")
+        } else if matches!(caller.scene, Scene::Court(_) | Scene::Trial(..)) {
+            Some("限外")
+        } else if caller.hero.combat.life <= 0 {
+            Some("倒地")
+        } else if caller.in_boss_fight {
+            Some("决战")
+        } else if caller.level < self.scene.home().coach_level() {
+            Some("未达")
+        } else if self.scene == Scene::Field(Region::Gorge) && !caller.north_open {
+            Some("未通")
+        } else if self.line != caller.line && caller.combat > 0 {
+            Some("交战")
+        } else if !caller.hero.grounded
+            || caller.hero.recall.ticks > 0
+            || caller.hero.combat.stop > 0
+            || caller.hero.combat.busy()
+        {
+            Some("蓄势")
+        } else if !self.can_warp(caller.line, caller.scene, caller.pos) {
+            Some("身旁")
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn can_warp_from(&self, caller: WarpCaller<'_>) -> bool {
+        self.warp_block_label(caller).is_none()
     }
 }
 
@@ -367,24 +418,40 @@ fn receive(
     env: PredictEnv,
     mut queue: ResMut<InputQueue>,
 ) {
-    let (epoch, frame) = link.frame();
+    let (epoch, mut frames) = link.drain_frames();
+    let mut reconnected_in_world = false;
+    let mut saved_chat = None;
+    let mut prev_actor = net.active_actor;
     if net.epoch != epoch {
         if net.epoch != 0 {
             // 旧连接因背压暂存的输入不能交给新角色。
             queue.clear();
         }
+        reconnected_in_world = net.epoch != 0 && epoch != 0;
+        if reconnected_in_world {
+            saved_chat = Some((
+                std::mem::take(&mut net.logs),
+                net.arrivals,
+                net.seen_info,
+            ));
+        } else {
+            prev_actor = None;
+        }
         link.set_applied_peers_rev(epoch, 0);
         let (predict, peer_timeline) = (net.predict, net.peer_timeline);
         *net = Network {
             epoch,
+            active_actor: prev_actor,
             predict,
             peer_timeline,
             ..default()
         };
-        *travel = default();
-        *panels = default();
-        *menu = default();
-        **pilot = default();
+        if !reconnected_in_world {
+            *travel = default();
+            *panels = default();
+            *menu = default();
+            **pilot = default();
+        }
     }
     if epoch == 0 {
         link.set_applied_peers_rev(0, 0);
@@ -393,13 +460,52 @@ fn receive(
         }
         return;
     }
-    let Some((tick, ack, peers_rev, frame)) = frame else {
+    let Some((tick, ack, mut peers_rev, frame)) = frames.pop_back() else {
         return;
     };
     if tick <= net.server_tick {
         return;
     }
     let now = env.real.elapsed_secs_f64();
+    for (mid_tick, _, mid_rev, mid_frame) in frames {
+        if mid_tick <= net.server_tick || mid_tick >= tick {
+            continue;
+        }
+        let (mid_profile, _, _, _, mid_nearby, mid_mobs, mid_social) = *mid_frame;
+        let mid_same_line = net.social.line == mid_social.line;
+        if net.synced && mid_same_line {
+            net.motion.push(&mid_mobs, mid_tick, now, true);
+        }
+        if net.peer_timeline
+            && mid_same_line
+            && let Some(unpacked) = mid_nearby.unpack(mid_profile.id)
+        {
+            let existing: std::collections::HashMap<_, _> =
+                others.iter().map(|(e, o)| (o.id, e)).collect();
+            let distinct = unpacked.iter().any(|(id, _, ph, ..)| match existing.get(id) {
+                Some(&entity) => others
+                    .get(entity)
+                    .ok()
+                    .is_none_or(|(_, other)| !other.timeline.is_reused_block(ph)),
+                None => true,
+            });
+            net.peer_clock.observe(mid_tick, now, distinct, mid_same_line);
+            let render_tick = net.peer_clock.render_tick();
+            for (id, _, ph, ..) in unpacked {
+                if let Some(&entity) = existing.get(&id)
+                    && let Ok((_, mut other)) = others.get_mut(entity)
+                {
+                    let vis = other.hero.display_feet(1.);
+                    other
+                        .timeline
+                        .push(mid_tick, ph, mid_same_line, vis, render_tick);
+                }
+            }
+            if mid_rev != 0 {
+                peers_rev = peers_rev.max(mid_rev);
+            }
+        }
+    }
     let stats = &mut net.diagnostics;
     if let Some(last) = stats.arrival.replace(now) {
         stats.max_gap_ms = stats.max_gap_ms.max((now - last) * 1000.);
@@ -407,6 +513,29 @@ fn receive(
     let prev_server_tick = net.server_tick;
     net.server_tick = tick;
     let (profile, mut visit, mut hero, journal, nearby, mobs, social) = *frame;
+    net.active_actor = Some(profile.id);
+    if reconnected_in_world {
+        if prev_actor == Some(profile.id) {
+            if let Some((logs, arrivals, seen_info)) = saved_chat {
+                net.logs = logs;
+                net.arrivals = arrivals;
+                net.seen_info = seen_info;
+            }
+            if pilot.enabled()
+                && (hero.combat.life <= 0
+                    || social.hosting
+                    || !matches!(visit.scene, crate::scene::Scene::Field(_)))
+            {
+                **pilot = default();
+            }
+            panels.notify("已自动重新连接至江湖".into());
+        } else {
+            *travel = default();
+            *panels = default();
+            *menu = default();
+            **pilot = default();
+        }
+    }
     let reused_peers = matches!(nearby, Crowd::Reused);
     let nearby = if reused_peers {
         None
@@ -911,10 +1040,13 @@ fn predict_step(
     let mut state_changed = staged.iter().any(|(_, _, changed)| *changed);
     let mut tick_actions: Vec<SequencedAction> =
         staged.into_iter().map(|(seq, a, _)| (seq, a)).collect();
+    let mut hold_fallback = None;
     if !queue.between_samples() {
         if let Some((a, changed)) = net.sample_and_send_intent(&link, &mut queue, false, now) {
             state_changed |= changed;
             tick_actions.push((net.intent_seq, a));
+        } else {
+            hold_fallback = queue.peek_continuous();
         }
     } else if net.previous != ([0, 0], 0)
         && now - net.last >= KEEPALIVE_SECS
@@ -925,6 +1057,9 @@ fn predict_step(
     let arena = arenas.get(visit.scene);
     for (_, a) in &tick_actions {
         apply_predicted_input(&mut hero, visit, character, a, arena);
+    }
+    if let Some(hold_only) = &hold_fallback {
+        apply_predicted_input(&mut hero, visit, character, hold_only, arena);
     }
     hero.step_predicted(character, visit, progress, &arena.mobs, &slide, &fixed_time);
     let seq = net.intent_seq;

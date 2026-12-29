@@ -24,6 +24,7 @@ const FLIP_LIFT: f32 = 8.;
 const GRACE: u8 = 5;
 const BUFFER: u8 = 7;
 const SKIN: f32 = 0.003;
+const SLOPE_SNAP: f32 = 0.22;
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Flip {
@@ -63,6 +64,10 @@ pub struct Hero {
     /// Last successful jump (simulation tick, stage), independent of buffered inputs and launches.
     pub(crate) takeoff: Option<(u64, u8)>,
     #[serde(skip)]
+    pub(crate) turn_to_face: bool,
+    #[serde(skip)]
+    safe_ground: Option<(Scene, Vec3)>,
+    #[serde(skip)]
     last_sweep: crate::simulation::SweepMemo<(MoveAndSlideOutput, bool)>,
 }
 
@@ -98,6 +103,8 @@ impl Default for Hero {
             placement: 0,
             air_step_origin: None,
             takeoff: None,
+            turn_to_face: false,
+            safe_ground: None,
             last_sweep: default(),
         }
     }
@@ -134,6 +141,7 @@ impl Hero {
         self.center.y = height + HALF_HEIGHT;
         self.previous = self.center;
         self.grounded = false;
+        self.grace = 0;
     }
     #[cfg(any(test, headless))]
     pub(crate) fn lift_to(&mut self, y: f32) {
@@ -165,6 +173,14 @@ impl Hero {
             self.previous.lerp(self.center, alpha)
         };
         center - Vec3::Y * HALF_HEIGHT
+    }
+
+    pub fn has_grace(&self) -> bool {
+        self.grace > 0
+    }
+
+    fn attacks_in_air(&self) -> bool {
+        !self.grounded && self.grace == 0
     }
 
     pub fn jumps(&self) -> u8 {
@@ -264,14 +280,25 @@ impl Hero {
         );
         self.velocity.x = flat.x;
         self.velocity.z = flat.y;
-        if self.aim != Vec2::ZERO && self.flip.is_none() {
-            let target = (-self.aim.y).atan2(self.aim.x);
-            let diff = target - self.yaw;
-            self.yaw = if self.combat.swing.is_some() {
-                target
+        if self.flip.is_none() && (self.aim != Vec2::ZERO || self.turn_to_face) {
+            let dir = if self.aim != Vec2::ZERO {
+                self.aim
             } else {
-                self.yaw + diff.sin().atan2(diff.cos()).clamp(-24. * dt, 24. * dt)
+                self.combat.face
             };
+            if dir != Vec2::ZERO {
+                let target = (-dir.y).atan2(dir.x);
+                let diff = target - self.yaw;
+                let angle = diff.sin().atan2(diff.cos());
+                if self.combat.swing.is_some() || angle.abs() <= 24. * dt {
+                    self.yaw = target;
+                    self.turn_to_face = false;
+                } else {
+                    self.yaw += angle.clamp(-24. * dt, 24. * dt);
+                }
+            } else {
+                self.turn_to_face = false;
+            }
         }
     }
 
@@ -312,6 +339,7 @@ impl Hero {
             self.velocity.x = 0.;
             self.velocity.z = 0.;
             self.yaw = (-self.jump_face.y).atan2(self.jump_face.x);
+            self.turn_to_face = false;
             self.flip = Some(Flip {
                 direction: self.jump_face,
                 elapsed: 1,
@@ -331,6 +359,13 @@ impl Hero {
         self.combat.release();
     }
 
+    #[cfg(any(headless, test))]
+    pub fn release_stale_input(&mut self) {
+        self.aim = Vec2::ZERO;
+        self.buffered = 0;
+        self.combat.release_stale();
+    }
+
     pub fn apply_input(&mut self, actions: &Actions, slots: [Strike; 3]) {
         if actions.cancel {
             self.release_input();
@@ -339,11 +374,14 @@ impl Hero {
         self.aim = actions.heading();
         if self.aim != Vec2::ZERO {
             self.combat.face = self.aim;
+            self.turn_to_face = true;
             if self.combat.swing.is_some() && self.flip.is_none() {
                 self.yaw = (-self.aim.y).atan2(self.aim.x);
+                self.turn_to_face = false;
             }
         }
-        self.combat.read(actions.slots, !self.grounded, slots);
+        self.combat
+            .read(actions.slots, self.attacks_in_air(), slots);
         if actions.direction != Vec2::ZERO
             && actions.slots[1].pressed
             && let Some(b) = &mut self.combat.bow
@@ -355,11 +393,38 @@ impl Hero {
         {
             b.release_k();
         }
-        if actions.jump && !self.combat.diving() {
+        if actions.jump {
             self.buffered = BUFFER;
             // A release or turn can arrive before the next non-frozen step.
             self.jump_face = self.combat.face;
         }
+    }
+
+    fn recover_fall(&mut self, scene: Scene) {
+        if let Some((saved_scene, center)) = self.safe_ground
+            && saved_scene == scene
+        {
+            let mut recovered = Self {
+                center,
+                previous: center,
+                support_y: center.y - HALF_HEIGHT,
+                yaw: self.yaw,
+                ..Self::default()
+            };
+            recovered.combat.face = self.combat.face;
+            self.relocate(recovered);
+            self.safe_ground = Some((scene, center));
+            return;
+        }
+        self.relocate(if let Scene::Field(r) = scene {
+            Self::field(r, r.entry())
+        } else if let Scene::Trial(_, trial) = scene {
+            Self::at(scene, trial.start())
+        } else if scene.is_city() {
+            Self::in_city(scene, crate::town::SPAWN)
+        } else {
+            Self::default()
+        });
     }
 
     // Ordinary travel cancels motion and transient effects but cannot heal
@@ -388,13 +453,14 @@ struct Participant<'a> {
 pub(crate) fn step(
     mut actors: Query<(&Character, &Visit, &mut Hero, &crate::progression::Progress)>,
     mut arenas: ResMut<Arenas>,
-    input: Res<InputQueue>,
+    (input, shared): (Res<InputQueue>, Option<Res<crate::auto::SharedSimulation>>),
     mut costs: Option<ResMut<crate::simulation::Costs>>,
     collider_epoch: Option<Res<crate::simulation::ColliderEpoch>>,
     slide: MoveAndSlide,
     time: Res<Time<Fixed>>,
 ) {
     let start = std::time::Instant::now();
+    let shared_world = shared.is_some();
     let epoch = collider_epoch.map_or(0, |e| e.0);
     let mut ai = 0;
     // Keep stopped players targetable while a teammate is still moving.
@@ -419,7 +485,7 @@ pub(crate) fn step(
             }
             h.combat.begin_for(
                 character.school,
-                !h.grounded,
+                h.attacks_in_air(),
                 progress,
                 matches!(visit.scene, Scene::Field(_) | Scene::Trial(..)),
             );
@@ -446,6 +512,7 @@ pub(crate) fn step(
     let combat = start.elapsed().as_micros() as u64;
     for group in players.chunk_by_mut(|a, b| a.scene == b.scene) {
         let scene = group[0].scene;
+        let single_offline = !shared_world && group.len() == 1;
         let arena = arenas.get_mut(scene);
         arena.flashes.retain_mut(|(f, t)| {
             *t = t.saturating_sub(1);
@@ -465,7 +532,12 @@ pub(crate) fn step(
                     p.hero.placement == a.placement && p.hero.combat.life > 0
                 })
         });
-        if !group.iter().any(|p| p.advancing) {
+        let active_scene = if single_offline {
+            group.iter().any(|p| p.advancing)
+        } else {
+            !input.paused && group.iter().any(|p| p.hero.combat.life > 0)
+        };
+        if !active_scene {
             for m in &mut arena.mobs {
                 m.previous = m.pos;
             }
@@ -494,22 +566,17 @@ pub(crate) fn step(
                 continue;
             }
             integrate_motion(h, &arena.mobs, &slide, &time, sweeps.as_mut(), epoch);
-            h.resolve(&mut arena.mobs);
+            if h.grounded && h.center.y >= -2. {
+                h.safe_ground = Some((scene, h.center));
+            }
+            h.resolve_with(&mut arena.mobs, Some(&slide), single_offline);
             crate::rain::step(h, &mut arena.mobs, &slide);
             crate::silk::step(h, &mut arena.mobs, &slide);
             if let Some(arrow) = crate::archery::shoot(h, player.id, &arena.mobs, &slide) {
                 arena.arrows.push(arrow);
             }
             if h.center.y < -5. {
-                h.relocate(if let Scene::Field(r) = scene {
-                    Hero::field(r, r.entry())
-                } else if let Scene::Trial(_, trial) = scene {
-                    Hero::at(scene, trial.start())
-                } else if scene.is_city() {
-                    Hero::in_city(scene, crate::town::SPAWN)
-                } else {
-                    Hero::default()
-                });
+                h.recover_fall(scene);
             }
         }
         arena.arrows.sort_by_key(|a| (a.owner, a.start));
@@ -529,6 +596,15 @@ pub(crate) fn step(
             }
             alive
         });
+        if !arena.mobs.is_empty() {
+            for p in group.iter() {
+                for &(mob_id, dealt) in &p.hero.combat.damage_log {
+                    if let Some(m) = arena.mobs.iter_mut().find(|m| m.id() == mob_id) {
+                        m.add_threat(p.id, dealt as f32);
+                    }
+                }
+            }
+        }
     }
     if let Some(ref mut c) = costs {
         c.0[2] = ai;
@@ -538,16 +614,25 @@ pub(crate) fn step(
 }
 
 // Hero 的胶囊尺寸、扫掠参数、旋转和步长在同一组内恒定。位级比较避免量化误差。
-type Sweeps = std::collections::HashMap<[[u32; 3]; 2], (MoveAndSlideOutput, bool)>;
+type Sweeps = std::collections::HashMap<([[u32; 3]; 2], bool), (MoveAndSlideOutput, bool)>;
 
-fn sweep_key(start: Vec3, velocity: Vec3) -> [[u32; 3]; 2] {
-    [start, velocity].map(|v| v.to_array().map(f32::to_bits))
+fn sweep_key(start: Vec3, velocity: Vec3, can_snap: bool) -> ([[u32; 3]; 2], bool) {
+    (
+        [start, velocity].map(|v| v.to_array().map(f32::to_bits)),
+        can_snap,
+    )
 }
 
-fn memo_key(epoch: u32, dt: std::time::Duration, start: Vec3, velocity: Vec3) -> [u32; 8] {
+fn memo_key(
+    epoch: u32,
+    dt: std::time::Duration,
+    start: Vec3,
+    velocity: Vec3,
+    can_snap: bool,
+) -> [u32; 8] {
     [
         epoch,
-        dt.subsec_nanos(),
+        (dt.subsec_nanos() << 1) | u32::from(can_snap),
         start.x.to_bits(),
         start.y.to_bits(),
         start.z.to_bits(),
@@ -640,7 +725,13 @@ fn integrate_motion(
     };
     sweep.y -= lift / dt;
     let start = h.center + Vec3::Y * lift;
-    let mkey = (epoch != 0).then(|| memo_key(epoch, time.delta(), start, sweep));
+    let can_snap = h.grounded
+        && h.velocity.y <= 0.
+        && h.flip.is_none()
+        && shove == Vec2::ZERO
+        && !h.combat.diving()
+        && h.combat.hang == 0;
+    let mkey = (epoch != 0).then(|| memo_key(epoch, time.delta(), start, sweep, can_snap));
     let (out, floor) = if let Some(key) = mkey
         && let Some((out, floor)) = h.last_sweep.get(&key)
     {
@@ -648,7 +739,7 @@ fn integrate_motion(
     } else {
         let query = || {
             let mut floor = false;
-            let out = slide.move_and_slide(
+            let mut out = slide.move_and_slide(
                 &h.shape,
                 start,
                 Quat::IDENTITY,
@@ -664,10 +755,35 @@ fn integrate_motion(
                     MoveAndSlideHitResponse::Accept
                 },
             );
+            if !floor && can_snap {
+                let mut snap_floor = false;
+                let snap_out = slide.move_and_slide(
+                    &h.shape,
+                    out.position,
+                    Quat::IDENTITY,
+                    Vec3::NEG_Y * (SLOPE_SNAP / dt),
+                    time.delta(),
+                    &MoveAndSlideConfig {
+                        skin_width: SKIN,
+                        ..default()
+                    },
+                    &default(),
+                    |hit| {
+                        snap_floor |= hit.normal.y > 0.78;
+                        MoveAndSlideHitResponse::Accept
+                    },
+                );
+                if snap_floor {
+                    out.position = snap_out.position;
+                    floor = true;
+                }
+            }
             (out, floor)
         };
         let result = match sweeps {
-            Some(cache) => *cache.entry(sweep_key(start, sweep)).or_insert_with(query),
+            Some(cache) => *cache
+                .entry(sweep_key(start, sweep, can_snap))
+                .or_insert_with(query),
             None => query(),
         };
         if let Some(key) = mkey {
@@ -761,14 +877,17 @@ impl Hero {
             }
             self.combat.begin_for(
                 character.school,
-                !self.grounded,
+                self.attacks_in_air(),
                 progress,
                 matches!(visit.scene, Scene::Field(_) | Scene::Trial(..)),
             );
             self.update_flip();
             self.buffered = self.buffered.saturating_sub(1);
             integrate_motion(self, mobs, slide, time, None, 0);
-            self.advance_swing_visual();
+            if self.grounded && self.center.y >= -2. {
+                self.safe_ground = Some((visit.scene, self.center));
+            }
+            self.predict_swing(mobs, slide);
             crate::rain::step(self, &mut [], slide);
             crate::silk::predict(self, mobs, slide);
             #[cfg(not(headless))]
@@ -780,6 +899,9 @@ impl Hero {
                 arrow.distance = step;
                 let b = self.combat.bow.as_mut().unwrap();
                 b.ghost = arrow.picture(true);
+            }
+            if self.center.y < -5. {
+                self.recover_fall(visit.scene);
             }
         } else if alive {
             self.combat.stop -= 1;

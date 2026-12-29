@@ -466,6 +466,8 @@ pub struct Quests {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     archive: BTreeMap<Quest, u16>,
     arbiter_defeated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    gorge_defeated: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -503,6 +505,8 @@ impl Quests {
                 .active
                 .get(&Quest::SkyGate)
                 .is_some_and(|&n| n != u16::from(self.arbiter_defeated))
+            || (self.gorge_defeated && !self.north_open())
+            || (self.gorge_defeated && self.active.get(&Quest::Gorge) == Some(&0))
             || !self.tracking.valid()
             || self.active.get(&Quest::Letter).is_some_and(|&n| n != 1)
             || self.claimed.contains(&Quest::Sun) && !self.sun_defeated
@@ -590,6 +594,7 @@ impl Quests {
                 let met = match q {
                     Quest::Letter => true,
                     Quest::Caravan => self.rescued,
+                    Quest::Gorge => self.gorge_defeated,
                     Quest::Sun => self.sun_defeated,
                     Quest::SkyGate => self.arbiter_defeated,
                     _ => false,
@@ -657,7 +662,12 @@ impl Quests {
             (Region::Chama, Kind::Iron) => self.iron_down = true,
             (Region::Pine, _) => self.add(Quest::Pine, 1),
             (Region::Reed, _) => self.add(Quest::Reed, 1),
-            (Region::Gorge, Kind::Boss) => self.add(Quest::Gorge, 1),
+            (Region::Gorge, Kind::Boss) => {
+                if self.north_open() {
+                    self.gorge_defeated = true;
+                }
+                self.add(Quest::Gorge, 1);
+            }
             (Region::Canyon, Kind::CliffBlade) => self.add(Quest::Cart, 1),
             (Region::Canyon, Kind::CliffDart) => self.add(Quest::WaterMap, 1),
             (Region::Dunes, Kind::Blowgun) => self.add(Quest::Oasis, 1),
@@ -824,6 +834,39 @@ impl Quests {
         )
     }
 
+    pub fn unlocked_chapters(&self, current: City, level: u16) -> Vec<City> {
+        City::ALL
+            .into_iter()
+            .filter(|&c| {
+                c == current
+                    || level >= c.coach_level()
+                    || Quest::at(c)
+                        .into_iter()
+                        .any(|q| self.active.contains_key(&q) || self.claimed.contains(&q))
+            })
+            .collect()
+    }
+
+    pub fn unfinished_elsewhere(&self, current: City) -> Option<(City, usize)> {
+        City::ALL.into_iter().find_map(|c| {
+            if c == current {
+                return None;
+            }
+            let started = c.coach_level() < current.coach_level()
+                || Quest::at(c)
+                    .into_iter()
+                    .any(|q| self.active.contains_key(&q) || self.claimed.contains(&q));
+            if !started {
+                return None;
+            }
+            let rem = Quest::at(c)
+                .into_iter()
+                .filter(|q| !self.claimed.contains(q))
+                .count();
+            (rem > 0).then_some((c, rem))
+        })
+    }
+
     pub fn tracker_at(&self, city: City, level: u16) -> Option<(&'static str, String)> {
         match self.current_at(city) {
             Some(q) => Some((q.name(), self.status(q, level))),
@@ -831,19 +874,45 @@ impl Quests {
             None if city == City::Tianque => {
                 Some(("第四章委托已全部完成", "天阙城 · 守关人复名".into()))
             }
-            None if city == City::Beiming => {
-                Some(("第三章委托已全部完成", "北溟关 · 军驿复通".into()))
-            }
+            None if city == City::Beiming => Some((
+                "第三章委托已全部完成",
+                if self.claimed.contains(&Quest::Receipt) {
+                    "北溟关 · 军驿复通".into()
+                } else if level < 150 {
+                    format!(
+                        "玄冰地宫练至 Lv.150（差 {} 级） · 归雁驿找陆遥乘车赴天阙城",
+                        150 - level
+                    )
+                } else {
+                    "归雁驿 · 找陆遥乘驿车前往天阙城".into()
+                },
+            )),
             None if city == City::Chixia => Some((
                 "第二章委托已全部完成",
                 if self.claimed.contains(&Quest::EmptyBags) {
-                    "赤霞城 · 水渠复流"
+                    "赤霞城 · 水渠复流".into()
+                } else if level < 100 {
+                    format!(
+                        "赤霞驿 · 向沈驿打听北行空袋（Lv.100 乘车赴北溟关，差 {} 级）",
+                        100 - level
+                    )
                 } else {
-                    "赤霞驿 · 向沈驿打听北行空袋"
-                }
-                .into(),
+                    "赤霞驿 · 向沈驿打听北行空袋并乘车赴北溟关".into()
+                },
             )),
-            None => Some(("第一章委托已全部完成", String::new())),
+            None => Some((
+                "第一章委托已全部完成",
+                if self.claimed.contains(&Quest::Letter) {
+                    "青墨镇 · 商船复航".into()
+                } else if level < 50 {
+                    format!(
+                        "沉砚峡练至 Lv.50（差 {} 级） · 砚心坪找许知白乘车赴赤霞城",
+                        50 - level
+                    )
+                } else {
+                    "砚心坪 · 找许知白乘驿车前往赤霞城".into()
+                },
+            )),
         }
     }
 

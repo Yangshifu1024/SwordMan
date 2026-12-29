@@ -34,8 +34,27 @@ pub struct InputQueue {
 }
 
 impl InputQueue {
+    fn pure_hold(a: &Actions) -> bool {
+        !a.cancel
+            && a.released == 0
+            && !a.jump
+            && !a.medicine
+            && a.travel.is_none()
+            && a.slots.iter().all(|s| !s.pressed)
+    }
+
     pub fn submit(&mut self, command: PlayerCommand) {
         self.cancel_auto(command.actor);
+        if self.pending.len() >= 64
+            && Self::pure_hold(&command.actions)
+            && let Some(last) = self.pending.last_mut()
+            && last.actor == command.actor
+            && Self::pure_hold(&last.actions)
+        {
+            last.sequence = command.sequence;
+            last.actions = command.actions;
+            return;
+        }
         self.pending.push(command);
     }
 
@@ -65,6 +84,24 @@ impl InputQueue {
     pub(crate) fn between_samples(&self) -> bool {
         !self.paused && self.pending.is_empty() && self.automatic.is_empty()
     }
+
+    pub(crate) fn peek_continuous(&self) -> Option<Actions> {
+        if self.paused {
+            return None;
+        }
+        self.pending
+            .last()
+            .or_else(|| self.automatic.last())
+            .map(|cmd| Actions {
+                direction: cmd.actions.direction,
+                slots: cmd.actions.slots.map(|s| SlotInput {
+                    pressed: false,
+                    held: s.held,
+                }),
+                ..default()
+            })
+    }
+
     pub(crate) fn drain_online(&mut self) -> Actions {
         let mut actions = Actions::default();
         // A held refresh can coalesce with its press. Opposite edges must
@@ -164,7 +201,7 @@ pub fn consume(
         hero.pickup |= cmd.actions.travel == Some(Travel::Practice) && !visit.in_town();
         if cmd.actions.travel == Some(Travel::Interact)
             && hero.combat.life > 0
-            && hero.grounded
+            && (hero.grounded || hero.has_grace())
             && visit.scene.home() == crate::scene::City::Tianque
             && let Some(msg) = q.inspect_sky(
                 match visit.scene {
@@ -177,7 +214,7 @@ pub fn consume(
             hero.recall.notice = Some(msg);
         } else if cmd.actions.travel == Some(Travel::Interact)
             && hero.combat.life > 0
-            && hero.grounded
+            && (hero.grounded || hero.has_grace())
             && visit.scene.home() == crate::scene::City::Beiming
             && let Some(msg) = q.investigate(
                 match visit.scene {

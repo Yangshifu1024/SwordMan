@@ -27,6 +27,8 @@ use crate::{
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
 
+use std::collections::VecDeque;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
     Character,
@@ -38,6 +40,24 @@ pub(crate) enum Page {
     Talk,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum NoticePriority {
+    Online = 0,
+    #[default]
+    Normal = 1,
+    Milestone = 2,
+    Alert = 3,
+}
+
+#[derive(Debug, Clone)]
+struct QueuedNotice {
+    message: String,
+    headline: Option<&'static str>,
+    duration: f32,
+    priority: NoticePriority,
+    over_map: bool,
+}
+
 #[derive(Resource, Default)]
 pub struct Panels {
     pub mark: Option<crate::scene::Region>,
@@ -46,7 +66,9 @@ pub struct Panels {
     selected: usize,
     form: manual::Selection,
     inspect: Option<usize>,
+    task_city: Option<crate::scene::City>,
     confirm_propose: Option<crate::endgame::Trial>,
+    interact_buffer: u8,
     clicked: Option<paper::Action>,
     failed: bool,
     status: String,
@@ -54,6 +76,9 @@ pub struct Panels {
     message: String,
     headline: Option<&'static str>,
     remaining: f32,
+    priority: NoticePriority,
+    over_map: bool,
+    queue: VecDeque<QueuedNotice>,
     pending_online: Option<String>,
 }
 impl Panels {
@@ -68,7 +93,9 @@ impl Panels {
         self.closing = true;
         self.dialogue = None;
         self.inspect = None;
+        self.task_city = None;
         self.confirm_propose = None;
+        self.interact_buffer = 0;
     }
     pub fn bag_open(&self) -> bool {
         self.page == Some(Page::Bag)
@@ -76,10 +103,94 @@ impl Panels {
     pub fn blocks(&self) -> bool {
         self.page.is_some() || self.closing
     }
+    fn load_notice(&mut self, entry: QueuedNotice) {
+        self.message = entry.message;
+        self.headline = entry.headline;
+        self.remaining = entry.duration;
+        self.priority = entry.priority;
+        self.over_map = entry.over_map;
+    }
+    fn push_notice(&mut self, entry: QueuedNotice) {
+        if self.remaining > 0. && self.message == entry.message && self.headline == entry.headline {
+            self.remaining = self.remaining.max(entry.duration);
+            self.priority = self.priority.max(entry.priority);
+            self.over_map |= entry.over_map;
+            return;
+        }
+        if let Some(existing) = self
+            .queue
+            .iter_mut()
+            .find(|q| q.message == entry.message && q.headline == entry.headline)
+        {
+            existing.duration = existing.duration.max(entry.duration);
+            existing.priority = existing.priority.max(entry.priority);
+            existing.over_map |= entry.over_map;
+            return;
+        }
+        if self.remaining <= 0. {
+            self.load_notice(entry);
+            return;
+        }
+        if entry.priority > self.priority || (entry.over_map && !self.over_map) {
+            let prev = QueuedNotice {
+                message: std::mem::take(&mut self.message),
+                headline: self.headline.take(),
+                duration: self.remaining,
+                priority: self.priority,
+                over_map: self.over_map,
+            };
+            self.load_notice(entry);
+            self.queue.push_front(prev);
+            while self.queue.len() > 4 {
+                self.queue.pop_back();
+            }
+            return;
+        }
+        let pos = self
+            .queue
+            .iter()
+            .position(|q| q.priority < entry.priority)
+            .unwrap_or(self.queue.len());
+        self.queue.insert(pos, entry);
+        while self.queue.len() > 4 {
+            self.queue.pop_back();
+        }
+    }
     pub fn notify(&mut self, message: String) {
-        self.message = message;
-        self.headline = None;
-        self.remaining = 5.;
+        self.push_notice(QueuedNotice {
+            message,
+            headline: None,
+            duration: 5.,
+            priority: NoticePriority::Normal,
+            over_map: false,
+        });
+    }
+    pub fn notify_alert(&mut self, message: String) {
+        self.push_notice(QueuedNotice {
+            message,
+            headline: None,
+            duration: 5.,
+            priority: NoticePriority::Alert,
+            over_map: false,
+        });
+    }
+    pub fn notify_map(&mut self, message: String) {
+        self.push_notice(QueuedNotice {
+            message,
+            headline: None,
+            duration: 4.,
+            priority: NoticePriority::Alert,
+            over_map: true,
+        });
+    }
+    fn notify_milestone(&mut self, title: &'static str, message: String) {
+        self.push_notice(QueuedNotice {
+            message,
+            headline: Some(title),
+            duration: 5.,
+            priority: NoticePriority::Milestone,
+            over_map: false,
+        });
     }
     pub(crate) fn queue_online(&mut self, message: String) {
         // 战斗与操作回执优先。只暂存最近一批，逐条记录可在「信息」频道回看。
@@ -111,7 +222,7 @@ pub fn install(app: &mut App) {
                 .run_if(not(resource_exists::<crate::login::Login>)),
         )
         .add_systems(Startup, paper::load)
-        .add_systems(Update, (notices, toast, draw).chain());
+        .add_systems(Update, (notices, toast, hurt_alert, draw).chain());
 }
 fn pointer(
     mut panels: ResMut<Panels>,
@@ -165,7 +276,10 @@ pub fn input(
         Res<ButtonInput<KeyCode>>,
         Option<Res<crate::input::Controls>>,
     ),
-    settings: Res<crate::settings::Settings>,
+    (settings, mut satchel): (
+        Res<crate::settings::Settings>,
+        Option<ResMut<crate::satchel::Selection>>,
+    ),
     mut session: Option<ResMut<Session>>,
     mut arenas: ResMut<crate::scene::Arenas>,
     local: Single<Components, With<LocalPlayer>>,
@@ -182,6 +296,7 @@ pub fn input(
     use paper::Action;
     // Local synthetic edges never enter the gameplay or menu key stream.
     let clicked = panels.clicked.is_some();
+    let mut dismissed = false;
     let mut pointer_keys = ButtonInput::default();
     let keys = if let Some(action) = panels.clicked.take() {
         match action {
@@ -194,18 +309,30 @@ pub fn input(
                     Page::Character | Page::Skills | Page::Tasks | Page::Training | Page::Bag
                 ) && (page != Page::Training || h.combat.life > 0)
                 {
+                    if active == Some(Page::Bag)
+                        && page != Page::Bag
+                        && let Some(s) = satchel.as_deref_mut()
+                    {
+                        s.exit_filters();
+                    }
                     panels.page = Some(page);
                     panels.status.clear();
                     panels.failed = false;
                     panels.inspect = None;
+                    panels.task_city = None;
                     panels.confirm_propose = None;
                     if page == Page::Skills {
                         panels.show_skills(&p);
                     }
+                } else if page == Page::Training && h.combat.life == 0 {
+                    panels.notify("败北倒地时无法分配气功，请先回城休整".into());
                 }
                 return;
             }
-            Action::Dismiss => pointer_keys.press(Escape),
+            Action::Dismiss => {
+                dismissed = true;
+                pointer_keys.press(Escape);
+            }
             Action::Key(k) => pointer_keys.press(k),
             Action::Form(form) => {
                 panels.form = form;
@@ -219,6 +346,12 @@ pub fn input(
             Action::Inspect(i) => {
                 panels.inspect = Some(i);
                 panels.confirm_propose = None;
+                panels.status.clear();
+                return;
+            }
+            Action::TaskChapter(city) => {
+                panels.task_city = Some(city);
+                panels.inspect = None;
                 panels.status.clear();
                 return;
             }
@@ -259,23 +392,42 @@ pub fn input(
     };
     let trial_key = keys.just_pressed(KeyV) && (clicked || !settings.bindings().any(|k| k == KeyV));
     if active.is_none() {
+        let mut try_talk = false;
         if trial_key && v.in_town() && p.level == 200 && (session.is_some() || net.is_some()) {
             panels.page = Some(Page::Trials);
             panels.inspect = Some(v.home() as usize);
             panels.confirm_propose = None;
+            panels.interact_buffer = 0;
         } else if pressed(10) {
             panels.show_skills(&p);
+            panels.interact_buffer = 0;
         } else if pressed(6) {
-            panels.page = Some(Page::Character)
+            panels.page = Some(Page::Character);
+            panels.interact_buffer = 0;
         } else if pressed(5) {
-            panels.page = Some(Page::Bag)
-        } else if pressed(7) && h.combat.life > 0 {
-            panels.page = Some(Page::Training)
+            panels.page = Some(Page::Bag);
+            panels.interact_buffer = 0;
+        } else if pressed(7) {
+            panels.interact_buffer = 0;
+            if h.combat.life > 0 {
+                panels.page = Some(Page::Training);
+            } else {
+                panels.notify("败北倒地时无法分配气功，请先回城休整".into());
+            }
         } else if pressed(8) {
-            panels.page = Some(Page::Tasks)
-        } else if pressed(2)
-            && let Some(npc) = crate::residents::nearby(&h, &v)
-        {
+            panels.page = Some(Page::Tasks);
+            panels.task_city = None;
+            panels.interact_buffer = 0;
+        } else if pressed(2) {
+            try_talk = true;
+            if crate::residents::nearby_in_reach(&h, &v) {
+                panels.interact_buffer = 7;
+            }
+        } else if panels.interact_buffer > 0 {
+            panels.interact_buffer -= 1;
+            try_talk = true;
+        }
+        if try_talk && let Some(npc) = crate::residents::nearby(&h, &v) {
             let mut d = if npc == Npc::Boatman && !v.in_town() {
                 Dialogue::return_ferry()
             } else {
@@ -284,6 +436,7 @@ pub fn input(
             d.sync_keys(&settings);
             panels.dialogue = Some(d);
             panels.page = Some(Page::Talk);
+            panels.interact_buffer = 0;
             h.recall.ticks = 0;
         }
         if panels.page.is_some() {
@@ -291,6 +444,13 @@ pub fn input(
             panels.failed = false;
             v.reading = false;
         }
+        return;
+    }
+    if active == Some(Page::Bag)
+        && keys.just_pressed(Escape)
+        && !dismissed
+        && satchel.as_deref_mut().is_some_and(|s| s.exit_filters())
+    {
         return;
     }
     if active != Some(Page::Talk)
@@ -301,6 +461,11 @@ pub fn input(
             || active == Some(Page::Training) && pressed(7)
             || active == Some(Page::Tasks) && pressed(8))
     {
+        if active == Some(Page::Bag)
+            && let Some(s) = satchel.as_deref_mut()
+        {
+            s.exit_filters();
+        }
         panels.close();
         return;
     }
@@ -417,11 +582,27 @@ pub fn input(
         return;
     }
     if active == Some(Page::Tasks) {
-        let all = crate::quests::Quest::at(v.home());
+        let chapters = q.unlocked_chapters(v.home(), p.level);
+        let view_city = panels
+            .task_city
+            .filter(|c| chapters.contains(c))
+            .unwrap_or(v.home());
+        if chapters.len() > 1 && (keys.just_pressed(ArrowLeft) || keys.just_pressed(ArrowRight)) {
+            let cur = chapters.iter().position(|&c| c == view_city).unwrap_or(0);
+            let next = if keys.just_pressed(ArrowRight) {
+                (cur + 1) % chapters.len()
+            } else {
+                (cur + chapters.len() - 1) % chapters.len()
+            };
+            panels.task_city = Some(chapters[next]);
+            panels.inspect = None;
+            return;
+        }
+        let all = crate::quests::Quest::at(view_city);
         if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
             let focus = panels
                 .inspect
-                .or_else(|| all.iter().position(|&t| Some(t) == q.current_at(v.home())))
+                .or_else(|| all.iter().position(|&t| Some(t) == q.current_at(view_city)))
                 .unwrap_or(0);
             let step = if keys.just_pressed(ArrowDown) {
                 1
@@ -430,10 +611,10 @@ pub fn input(
             };
             panels.inspect = Some((focus + step) % all.len());
         } else if enter {
-            if let Some(i) = panels.inspect {
+            if let Some(i) = panels.inspect.filter(|&i| i < all.len()) {
                 q.follow(all[i]);
             } else {
-                q.cycle_at(v.home());
+                q.cycle_at(view_city);
             }
         }
         return;
@@ -575,8 +756,7 @@ fn notices(
         }
         message += &format!("拾获珍品   ·   {}", rare.name());
     }
-    panels.notify(message);
-    panels.headline = Some(title);
+    panels.notify_milestone(title, message);
 }
 
 const SEALS: [Product; 2] = [Product::FishSeal, Product::PineSeal];
@@ -587,6 +767,10 @@ struct Notice;
 struct NoticeHeading;
 #[derive(Component)]
 struct NoticeBody;
+#[derive(Component)]
+struct HurtAlert;
+#[derive(Component)]
+struct HurtAlertBanner;
 #[derive(Component)]
 struct Overlay;
 
@@ -605,6 +789,40 @@ pub fn setup(cmd: &mut Commands, font: Handle<Font>) {
         },
         BackgroundColor(Color::srgba_u8(1, 13, 22, 168)),
     ));
+    cmd.spawn((
+        HurtAlert,
+        GlobalZIndex(36),
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            border: UiRect::all(px(4.)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::FlexStart,
+            padding: UiRect::top(px(14.)),
+            ..default()
+        },
+        BorderColor::all(paper::RED),
+        Pickable::IGNORE,
+    ))
+    .with_children(|root| {
+        root.spawn((
+            HurtAlertBanner,
+            Node {
+                padding: UiRect::axes(px(16), px(6)),
+                border: UiRect::all(px(1.)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba_u8(48, 12, 14, 236)),
+            BorderColor::all(paper::RED),
+            Text::default(),
+            TextFont::from_font_size(15.).with_font(font.clone()),
+            TextColor(paper::PAPER),
+            TextLayout::no_wrap(),
+            Pickable::IGNORE,
+        ));
+    });
     cmd.spawn((
         Notice,
         GlobalZIndex(29),
@@ -660,31 +878,60 @@ fn toast(
     time: Res<Time>,
     menu: Res<Menu>,
     local: Single<(&Visit, &Hero), With<LocalPlayer>>,
-    root: Single<&mut Node, NoticePart<Notice>>,
+    root: Single<(&mut Node, &mut GlobalZIndex), NoticePart<Notice>>,
     heading: Single<(&mut Node, &mut Text), With<NoticeHeading>>,
-    body: Single<(&mut Text, &mut TextColor), NoticePart<NoticeBody>>,
+    body: Single<(&mut Text, &mut TextColor, &mut BorderColor), NoticePart<NoticeBody>>,
 ) {
     let (local, hero) = local.into_inner();
-    // Reading a panel or the map should not consume a level-up notification.
-    let hidden = panels.page.is_some() || menu.blocks_game() || local.map;
-    if !hidden && (panels.remaining > 0. || panels.pending_online.is_some()) {
-        panels.remaining = (panels.remaining - time.delta_secs()).max(0.);
-        if panels.remaining == 0.
+    if panels.remaining == 0. {
+        if let Some(pos) = panels.queue.iter().position(|q| !local.map || q.over_map) {
+            let next = panels.queue.remove(pos).unwrap();
+            panels.load_notice(next);
+        } else if !local.map
             && let Some(message) = panels.pending_online.take()
         {
-            panels.message = message;
-            panels.headline = None;
-            panels.remaining = 3.;
+            panels.load_notice(QueuedNotice {
+                message,
+                headline: None,
+                duration: 3.,
+                priority: NoticePriority::Online,
+                over_map: false,
+            });
+        }
+    }
+    // Reading a panel or the map should not consume a level-up notification.
+    let hidden = panels.page.is_some() || menu.blocks_game() || (local.map && !panels.over_map);
+    if !hidden && panels.remaining > 0. {
+        panels.remaining = (panels.remaining - time.delta_secs()).max(0.);
+        if panels.remaining == 0. {
+            if let Some(pos) = panels.queue.iter().position(|q| !local.map || q.over_map) {
+                let next = panels.queue.remove(pos).unwrap();
+                panels.load_notice(next);
+            } else if !local.map
+                && let Some(message) = panels.pending_online.take()
+            {
+                panels.load_notice(QueuedNotice {
+                    message,
+                    headline: None,
+                    duration: 3.,
+                    priority: NoticePriority::Online,
+                    over_map: false,
+                });
+            }
         }
     }
     let show = !hidden && panels.remaining > 0.;
-    let mut root = root.into_inner();
+    let (mut root, mut z) = root.into_inner();
     let display = if show { Display::Flex } else { Display::None };
     if root.display != display {
         root.display = display;
     }
     if !show {
         return;
+    }
+    let target_z = if panels.over_map && local.map { 35 } else { 29 };
+    if z.0 != target_z {
+        z.0 = target_z;
     }
     // Reserve the same space for both boss bars. A den discovery notice
     // can remain on screen as the leader engages and the bar fades in.
@@ -695,12 +942,12 @@ fn toast(
     } else {
         false
     };
-    let top = percent(if near_boss { 22. } else { 14. });
+    let top = percent(if near_boss && !local.map { 22. } else { 14. });
     if root.top != top {
         root.top = top;
     }
     let (mut node, mut title) = heading.into_inner();
-    let (mut text, mut color) = body.into_inner();
+    let (mut text, mut color, mut border) = body.into_inner();
     let display = if panels.headline.is_some() {
         Display::Flex
     } else {
@@ -719,8 +966,60 @@ fn toast(
     } else {
         paper::PAPER
     }));
+    border.set_if_neq(BorderColor::all(
+        if panels.priority == NoticePriority::Alert {
+            paper::RED
+        } else {
+            paper::GOLD
+        },
+    ));
     if text.0 != panels.message {
         text.0.clone_from(&panels.message);
+    }
+}
+
+fn hurt_alert(
+    net: Option<Res<crate::multiplayer::Network>>,
+    (panels, menu): (Res<Panels>, Res<Menu>),
+    time: Res<Time>,
+    local: Single<(&Visit, &Hero), With<LocalPlayer>>,
+    frame: Single<(&mut Node, &mut BorderColor), With<HurtAlert>>,
+    mut banner: Single<&mut Text, With<HurtAlertBanner>>,
+    mut state: Local<(Option<crate::scene::Scene>, i32, f32)>,
+) {
+    let (visit, hero) = local.into_inner();
+    let life = hero.combat.life;
+    let covered = panels.page.is_some() || visit.map || menu.blocks_game();
+    if net.is_some()
+        && !visit.in_town()
+        && state.0 == Some(visit.scene)
+        && life < state.1
+        && covered
+    {
+        state.2 = 2.2;
+    }
+    state.0 = Some(visit.scene);
+    state.1 = life;
+    if !covered || visit.in_town() || net.is_none() {
+        state.2 = 0.;
+    } else if state.2 > 0. {
+        state.2 = (state.2 - time.delta_secs()).max(0.);
+    }
+    let show = state.2 > 0.;
+    let (mut node, mut border) = frame.into_inner();
+    let display = if show { Display::Flex } else { Display::None };
+    if node.display != display {
+        node.display = display;
+    }
+    if show {
+        let pulse = 0.55 + 0.45 * (state.2 * 9.0).sin().abs();
+        border.set_if_neq(BorderColor::all(paper::RED.with_alpha(pulse)));
+        let label = "正在受袭 · 按 Esc 返回迎敌";
+        if banner.0 != label {
+            banner.0 = label.into();
+        }
+    } else if !banner.0.is_empty() {
+        banner.0.clear();
     }
 }
 
@@ -735,6 +1034,7 @@ struct Sheet {
     selected: usize,
     form: manual::Selection,
     inspect: Option<usize>,
+    task_city: Option<crate::scene::City>,
     confirm_propose: Option<crate::endgame::Trial>,
     status: String,
     failed: bool,
@@ -839,6 +1139,7 @@ fn draw(
         selected: panels.selected,
         form: panels.form,
         inspect: panels.inspect,
+        task_city: panels.task_city,
         confirm_propose: panels.confirm_propose,
         status: panels.status.clone(),
         failed: panels.failed,
@@ -880,7 +1181,9 @@ fn draw(
                     sheet.confirm_propose
                         == Some(crate::endgame::Trial::ALL[sheet.inspect.unwrap_or(0)]),
                 ),
-                Page::Tasks => sheets::tasks(&mut ui, &sheet.profile, sheet.inspect),
+                Page::Tasks => {
+                    sheets::tasks(&mut ui, &sheet.profile, sheet.task_city, sheet.inspect)
+                }
                 Page::Talk => {
                     if let Some(d) = &sheet.dialogue {
                         dialogue::render(&mut ui, d, &sheet.profile, &sheet.status, sheet.failed);

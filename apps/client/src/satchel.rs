@@ -51,11 +51,17 @@ enum Action {
 }
 
 #[derive(Resource, Default)]
-struct Selection {
+pub(crate) struct Selection {
     tab: usize,
     cell: usize,
     filtering: bool,
     rule: usize,
+}
+
+impl Selection {
+    pub(crate) fn exit_filters(&mut self) -> bool {
+        std::mem::replace(&mut self.filtering, false)
+    }
 }
 
 fn toggle<T: Ord + Copy>(set: &mut BTreeSet<T>, item: T) {

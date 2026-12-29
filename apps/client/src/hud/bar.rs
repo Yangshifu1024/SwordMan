@@ -449,19 +449,39 @@ fn build(
             });
         });
     });
-    ui.spawn((
-        Fps,
-        bevy::ui::RelativeCursorPosition::default(),
-        Node {
-            left: px(14),
-            top: px(92),
-            padding: UiRect::axes(px(8), px(3)),
-            ..layer()
-        },
-        BackgroundColor(INK),
-        label(13., PAPER),
-    ))
-    .insert(Text::new("-- FPS"));
+    ui.spawn(Node {
+        left: px(14),
+        top: px(92),
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::FlexStart,
+        row_gap: px(4),
+        ..layer()
+    })
+    .with_children(|col| {
+        col.spawn((
+            Fps,
+            bevy::ui::RelativeCursorPosition::default(),
+            Node {
+                padding: UiRect::axes(px(8), px(3)),
+                ..default()
+            },
+            BackgroundColor(INK),
+            label(13., PAPER),
+        ))
+        .insert(Text::new("-- FPS"));
+        col.spawn((
+            Field::SaveError,
+            Node {
+                display: Display::None,
+                padding: UiRect::axes(px(8), px(4)),
+                border: UiRect::left(px(2)),
+                ..default()
+            },
+            BackgroundColor(INK),
+            BorderColor::all(RED),
+            label(13., RED),
+        ));
+    });
     ui.spawn(Node {
         top: px(12),
         bottom: Val::Auto,

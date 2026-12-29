@@ -546,6 +546,7 @@ pub(super) enum Caption {
     Quality,
     Mute(usize),
     Volume(usize),
+    ExitWarning,
 }
 #[derive(Component)]
 pub(super) struct CopyText(bool);
@@ -965,12 +966,7 @@ pub(crate) fn spawn(cmd: &mut Commands, font: Option<Handle<Font>>) {
         ))
         .with_children(|dialog| {
             dialog.spawn(s.text("确认退出游戏？", "Quit game?", 24., GOLD));
-            dialog.spawn(s.text(
-                "尚未应用的设置将会丢失。",
-                "Unapplied settings will be lost.",
-                16.,
-                PAPER,
-            ));
+            s.caption(dialog, Caption::ExitWarning, 15., PAPER);
             line(dialog, 388.);
             dialog.spawn(row(388., 44.)).with_children(|buttons| {
                 s.button(
@@ -1138,7 +1134,7 @@ pub(super) fn needs_draw(menu: Res<Menu>) -> bool {
 }
 
 pub(super) fn draw(
-    menu: Res<Menu>,
+    (menu, session): (Res<Menu>, Option<Res<crate::save::Session>>),
     window: Single<&Window>,
     mut panels: Query<&mut UiTransform, With<Panel>>,
     mut panes: Query<(&Pane, &mut Node)>,
@@ -1228,6 +1224,21 @@ pub(super) fn draw(
                 Page::Notifications => tr("通知设置", "Notifications"),
             }
             .to_owned(),
+            Caption::ExitWarning => {
+                if !menu.online && session.as_deref().is_some_and(|s| s.error.is_some()) {
+                    tint = RED;
+                    tr(
+                        "本地存档失败，此时退出将丢失未保存的角色进度！",
+                        "Save failed! Unsaved progress will be lost on exit.",
+                    )
+                } else {
+                    tr(
+                        "尚未应用的设置将会丢失。",
+                        "Unapplied settings will be lost.",
+                    )
+                }
+                .to_owned()
+            }
             Caption::Mute(i) => if menu.draft.volumes[i] == 0 {
                 tint = JADE;
                 tr("恢复", "Unmute")

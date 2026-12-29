@@ -36,6 +36,7 @@ pub enum Action {
     Train(usize),
     Form(super::manual::Selection),
     Inspect(usize),
+    TaskChapter(crate::scene::City),
 }
 
 #[derive(Resource)]

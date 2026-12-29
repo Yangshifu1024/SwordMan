@@ -908,12 +908,21 @@ impl<D> Pipeline<D> {
                     .map(|f| f.actor),
             );
         }
+        let frames = if staged.global {
+            staged.frames.into_values().collect()
+        } else {
+            staged
+                .frames
+                .into_values()
+                .filter(|f| dirty.contains(&f.actor))
+                .collect()
+        };
         let job = Inflight {
             ledger_hosted: plan
                 .as_ref()
                 .filter(|p| p.ledger.is_some())
                 .map(|p| p.hosted.clone()),
-            frames: staged.frames.into_values().collect(),
+            frames,
             dirty,
             global: staged.global,
             departures: staged.departures,

@@ -353,3 +353,30 @@ fn inspecting_a_locked_quest_does_not_replace_the_tracked_goal() {
     q.cycle();
     assert_eq!(q.current(), Some(Quest::Wolves));
 }
+
+#[test]
+fn early_gorge_boss_victory_is_remembered_and_chapter_end_guides_next_city() {
+    use crate::scene::City;
+    let mut q = Quests::default();
+    q.refresh(20);
+    q.rescued = true;
+    for early in [Quest::Pine, Quest::Reed] {
+        q.claimed.insert(early);
+    }
+    assert!(q.north_open());
+    // Defeating Gorge boss at Lv.25 before Quest::Gorge unlocks at Lv.35 is recorded.
+    q.kill(Region::Gorge, Kind::Boss);
+    assert_eq!(q.stage(Quest::Gorge, 25), Stage::Training);
+    q.refresh(35);
+    assert_eq!(q.stage(Quest::Gorge, 35), Stage::Deliver);
+
+    // At Lv.55 in Chixia with unfinished Qingmo quests, unfinished_elsewhere reports Qingmo.
+    assert_eq!(q.unfinished_elsewhere(City::Chixia), Some((City::Qingmo, 4)));
+
+    // Once all Qingmo quests are claimed at Lv.42 (< 50), tracker_at guides leveling to Lv.50 for Chixia.
+    for &rest in &*Quest::at(City::Qingmo) {
+        q.claimed.insert(rest);
+    }
+    let (_, goal) = q.tracker_at(City::Qingmo, 42).unwrap();
+    assert!(goal.contains("Lv.50") && goal.contains("赤霞城"), "goal={goal}");
+}

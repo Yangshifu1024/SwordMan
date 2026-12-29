@@ -576,7 +576,7 @@ impl Realm {
                     operate(world, player, order, self.tick);
                 }
             }
-            Change::Leave => {
+            Change::Leave | Change::Disconnect => {
                 let room = world.get::<Visit>(player.entity).unwrap().scene;
                 if world.resource::<Arenas>().active_group(room) {
                     self.reservations.insert(actor, (room, self.tick + 3600));
@@ -626,7 +626,7 @@ impl Realm {
                     .world_mut()
                     .get_mut::<Hero>(p.entity)
                     .unwrap()
-                    .release_input();
+                    .release_stale_input();
             }
         }
         self.app.world_mut().resource_mut::<rewards::Credit>().teams = self
@@ -1277,6 +1277,82 @@ fn operate(world: &mut World, player: &mut Player, op: Operation, tick: u64) {
         }
     });
 }
+pub(crate) fn project_motion_frame(committed: &Report, live: &Report) -> Option<Report> {
+    use serde::de::IgnoredAny;
+    if committed.actor != live.actor
+        || committed.epoch != live.epoch
+        || live.tick <= committed.tick
+    {
+        return None;
+    }
+    let (c_profile, c_visit, c_hero, c_journal, _, _, mut c_social): (
+        crate::save::Profile,
+        Visit,
+        Hero,
+        Journal,
+        IgnoredAny,
+        IgnoredAny,
+        crate::multiplayer::Community,
+    ) = serde_json::from_str(&committed.data).ok()?;
+    let (_, l_visit, l_hero, _, l_crowd, l_mobs, l_social): (
+        IgnoredAny,
+        Visit,
+        Hero,
+        IgnoredAny,
+        serde_json::Value,
+        Vec<crate::enemy::Demon>,
+        crate::multiplayer::Community,
+    ) = serde_json::from_str(&live.data).ok()?;
+    if c_visit.scene != l_visit.scene || c_social.line != l_social.line {
+        return None;
+    }
+    let hero_ref = if live.ack == committed.ack {
+        c_social.ack_tick = l_social.ack_tick;
+        &l_hero
+    } else {
+        &c_hero
+    };
+    c_social.flights = l_social.flights;
+    c_social.salvos = l_social.salvos;
+    c_social.members = l_social.members;
+    c_social.run = l_social.run;
+
+    let mut data = Vec::with_capacity(live.data.len());
+    data.push(b'[');
+    serde_json::to_writer(&mut data, &c_profile).ok()?;
+    data.push(b',');
+    serde_json::to_writer(&mut data, &c_visit).ok()?;
+    data.push(b',');
+    serde_json::to_writer(&mut data, hero_ref).ok()?;
+    data.push(b',');
+    serde_json::to_writer(&mut data, &c_journal).ok()?;
+    data.push(b',');
+    let block = if let Some((_, _, ref shared)) = live.block {
+        let pos = data.len();
+        data.extend_from_slice(b"[]");
+        Some((pos, 2, shared.clone()))
+    } else {
+        serde_json::to_writer(&mut data, &l_crowd).ok()?;
+        None
+    };
+    data.push(b',');
+    serde_json::to_writer(&mut data, &l_mobs).ok()?;
+    data.push(b',');
+    serde_json::to_writer(&mut data, &c_social).ok()?;
+    data.push(b']');
+    let data = String::from_utf8(data).ok()?;
+    Some(Report {
+        actor: committed.actor,
+        epoch: committed.epoch,
+        tick: live.tick,
+        ack: committed.ack,
+        saved: committed.saved.clone(),
+        durable: committed.durable.clone(),
+        block,
+        data,
+    })
+}
+
 /// 每个服务只预建一条空线。绝不把用过的世界交给下一批玩家。
 #[cfg(headless)]
 #[derive(Default)]
@@ -1332,6 +1408,12 @@ impl SimulationHost {
     }
     pub fn forget_character(&mut self, id: u64) {
         self.0.forget_character(id);
+    }
+    pub fn force_snapshots(&mut self, actors: impl IntoIterator<Item = u64>) {
+        self.0.force_snapshots(actors);
+    }
+    pub fn project_motion_frame(committed: &Report, live: &Report) -> Option<Report> {
+        project_motion_frame(committed, live)
     }
 
     pub fn advance(

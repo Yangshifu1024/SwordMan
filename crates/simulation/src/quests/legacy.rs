@@ -45,7 +45,7 @@ impl Quests {
             | Region::Empyrean => false,
             Region::Pine => progressed(Pine),
             Region::Reed => progressed(Reed),
-            Region::Gorge => progressed(Gorge),
+            Region::Gorge => self.gorge_defeated || progressed(Gorge),
             Region::Canyon => progressed(Cart) || progressed(WaterMap),
             Region::Dunes => progressed(Oasis),
             Region::Sun => self.sun_defeated || progressed(Sluice) || progressed(Sun),

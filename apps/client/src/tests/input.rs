@@ -316,3 +316,81 @@ fn closing_map_or_panel_with_held_keys_unpauses_immediately_and_resumes_movement
     assert!(feet(&app).x > start.x + 0.3);
     assert!(h.combat.swing.is_none());
 }
+
+#[test]
+fn downhill_ramp_stays_grounded_and_triggers_heavy_cleave_instead_of_plunge() {
+    use avian3d::prelude::{Collider, RigidBody};
+    let mut app = world();
+    // Spawn a 15-degree ramp elevated cleanly above the arena floor, climb up, then run downhill.
+    let angle = 15_f32.to_radians();
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::cuboid(6.0, 0.4, 3.0),
+        Transform::from_xyz(0.0, 2.2, 0.0).with_rotation(Quat::from_rotation_z(-angle)),
+    ));
+    let id = local_entity(&app);
+    {
+        let mut h = app.world_mut().get_mut::<Hero>(id).unwrap();
+        let top = Hero::at(crate::scene::Scene::Court(1), vec2(-2.2, 0.0));
+        h.reset_to(top);
+        h.lift_to(3.4);
+    }
+    // Settle onto the upper part of the 15-degree ramp.
+    for _ in 0..35 {
+        advance(&mut app, 1, &[]);
+        if hero(&app).grounded {
+            break;
+        }
+    }
+    assert!(
+        hero(&app).grounded && feet(&app).y > 2.6,
+        "{:?}",
+        feet(&app)
+    );
+    let start_y = feet(&app).y;
+    for step in 0..18 {
+        advance(&mut app, 1, &[KeyD]);
+        assert!(
+            hero(&app).grounded,
+            "lost ground running downhill at step {step}: {:?}",
+            feet(&app)
+        );
+    }
+    assert!(feet(&app).y < start_y - 0.2, "{:?}", feet(&app));
+    advance(&mut app, 1, &[KeyD, KeyK]);
+    assert_eq!(
+        hero(&app).combat.swing.as_ref().unwrap().kind,
+        Strike::Heavy
+    );
+}
+
+#[test]
+fn single_frame_opposite_direction_tap_completes_model_yaw_rotation() {
+    let mut app = world();
+    advance(&mut app, 4, &[KeyD]);
+    assert!((hero(&app).yaw - 0.0).abs() < 0.05);
+    // Tap A for just 1 frame (not long enough to finish 180 deg turn in 1 tick).
+    advance(&mut app, 1, &[KeyA]);
+    assert_eq!(hero(&app).combat.face, Vec2::NEG_X);
+    advance(&mut app, 12, &[]);
+    let diff = (hero(&app).yaw - std::f32::consts::PI).sin().abs();
+    assert!(diff < 0.02, "yaw stopped mid-turn: {}", hero(&app).yaw);
+}
+
+#[test]
+fn falling_out_of_bounds_recovers_to_last_safe_ground_instead_of_region_entry() {
+    let mut app = game(true);
+    let safe_spot = vec2(8.0, -6.0);
+    stand(&mut app, safe_spot);
+    advance(&mut app, 3, &[]);
+    assert!(hero(&app).grounded);
+    let id = local_entity(&app);
+    // Teleport hero off the world below y = -5 without clearing safe_ground.
+    app.world_mut().get_mut::<Hero>(id).unwrap().lift_to(-12.0);
+    advance(&mut app, 2, &[]);
+    assert!(
+        town_pos(&app).distance(safe_spot) < 0.2 && hero(&app).grounded,
+        "expected safe_spot {safe_spot:?}, got {:?}",
+        town_pos(&app)
+    );
+}

@@ -146,11 +146,13 @@ struct Transport {
     latency: Latency,
     epoch: u32,
     applied_peers_rev: u64,
-    frame: Option<WireFrame>,
+    frames: std::collections::VecDeque<WireFrame>,
     pending: Vec<String>,
+    reconnecting: bool,
     leave: bool,
 }
 const OUTBOX_LIMIT: usize = 64;
+const FRAME_QUEUE_LIMIT: usize = 8;
 type Shared = Arc<Mutex<Transport>>;
 #[derive(Resource)]
 pub(crate) struct Bridge(Shared);
@@ -160,6 +162,9 @@ impl Bridge {
             let t = self.0.lock().unwrap();
             if t.epoch == 0 {
                 return None;
+            }
+            if t.reconnecting {
+                return Some(("连接中断，正在重连…".into(), Color::srgb_u8(255, 165, 80)));
             }
             if t.pending.len() >= OUTBOX_LIMIT {
                 return Some(("发送拥堵，操作排队中".into(), Color::srgb_u8(255, 165, 80)));
@@ -198,9 +203,9 @@ impl Bridge {
     pub fn leave(&self) {
         self.0.lock().unwrap().leave = true;
     }
-    pub fn frame(&self) -> (u32, Option<WireFrame>) {
+    pub fn drain_frames(&self) -> (u32, std::collections::VecDeque<WireFrame>) {
         let mut t = self.0.lock().unwrap();
-        (t.epoch, t.frame.take())
+        (t.epoch, std::mem::take(&mut t.frames))
     }
     pub fn set_applied_peers_rev(&self, epoch: u32, rev: u64) {
         let mut t = self.0.lock().unwrap();
@@ -215,7 +220,12 @@ impl Bridge {
         build: impl FnOnce() -> Option<(String, T)>,
     ) -> Option<T> {
         let mut t = self.0.lock().unwrap();
-        if epoch == 0 || t.epoch != epoch || t.leave || t.pending.len() >= OUTBOX_LIMIT {
+        if epoch == 0
+            || t.epoch != epoch
+            || t.leave
+            || t.reconnecting
+            || t.pending.len() >= OUTBOX_LIMIT
+        {
             return None;
         }
         let (message, sent) = build()?;
@@ -224,6 +234,46 @@ impl Bridge {
     }
 }
 type Result<T> = std::result::Result<T, String>;
+
+struct SessionDrop {
+    message: String,
+    code: Option<protocol::ErrorCode>,
+    had_welcome: bool,
+    entered_world: bool,
+    active_epoch: u32,
+}
+
+fn can_auto_reconnect(code: Option<protocol::ErrorCode>, had_welcome: bool) -> bool {
+    use protocol::ErrorCode::*;
+    match code {
+        None | Some(Timeout | Unavailable) => true,
+        Some(Expired) => !had_welcome,
+        Some(ExpectedJoin | Version | Malformed | InvalidIntent | Unsupported | RateLimit) => false,
+    }
+}
+
+fn check_reconnect_takeover(confirm_epoch: i64, last_active_epoch: u32) -> Result<i32> {
+    if last_active_epoch > 0 && confirm_epoch == i64::from(last_active_epoch) {
+        Ok(confirm_epoch as i32)
+    } else {
+        Err("连接已失效或角色已被接管，请重新选择角色。".into())
+    }
+}
+
+fn wait_reconnect_backoff(leave: &Shared, delay: Duration, deadline: Instant) -> bool {
+    let end = (Instant::now() + delay).min(deadline);
+    while Instant::now() < end {
+        if leave.lock().unwrap().leave {
+            return false;
+        }
+        std::thread::sleep(
+            Duration::from_millis(100).min(end.saturating_duration_since(Instant::now())),
+        );
+    }
+    !leave.lock().unwrap().leave
+}
+
+const RECONNECT_WINDOW: Duration = Duration::from_secs(60);
 
 struct Api {
     agent: ureq::Agent,
@@ -296,16 +346,94 @@ impl Api {
             Command::Refresh => {}
             Command::Select(id, confirm) => {
                 crate::diagnostics::step("选择角色");
-                let pass = self.request("play", Some(json!({"id":id,"confirm":confirm})))?;
+                let pass = self.request("play", Some(json!({"id": &id, "confirm": confirm})))?;
                 if let Some(epoch) = pass["confirm"].as_i64() {
                     return Ok(Event::Confirm(id, epoch as i32));
                 }
-                let ticket = pass["ticket"].as_str().ok_or("缺少连接票据")?;
+                let mut ticket = pass["ticket"].as_str().ok_or("缺少连接票据")?.to_owned();
                 crate::diagnostics::step("建立游戏连接");
-                self.connect(ticket, out, leave)?;
+                self.run_session(&id, &mut ticket, out, leave)?;
             }
         }
         self.roster()
+    }
+    fn run_session(
+        &mut self,
+        id: &str,
+        ticket: &mut String,
+        out: &mpsc::Sender<Event>,
+        leave: &Shared,
+    ) -> Result<()> {
+        let mut entered_world = false;
+        let mut last_active_epoch = 0u32;
+        let mut reconnecting = false;
+        loop {
+            match self.connect(ticket, out, leave, reconnecting) {
+                Ok(()) => return Ok(()),
+                Err(drop_info) => {
+                    entered_world |= drop_info.entered_world;
+                    if drop_info.active_epoch > 0 {
+                        last_active_epoch = drop_info.active_epoch;
+                    }
+                    if leave.lock().unwrap().leave {
+                        return Ok(());
+                    }
+                    if !entered_world
+                        || self.cookie.is_empty()
+                        || !can_auto_reconnect(drop_info.code, drop_info.had_welcome)
+                    {
+                        return Err(drop_info.message);
+                    }
+                    reconnecting = true;
+                    leave.lock().unwrap().reconnecting = true;
+                    let deadline = Instant::now() + RECONNECT_WINDOW;
+                    let mut delay = Duration::from_millis(500);
+                    let mut last_err = drop_info.message;
+                    let mut acquired = false;
+                    while Instant::now() < deadline {
+                        if !wait_reconnect_backoff(leave, delay, deadline) {
+                            return Ok(());
+                        }
+                        delay = (delay * 2).min(Duration::from_secs(4));
+                        let mut pass =
+                            match self.request("play", Some(json!({"id": id, "confirm": null}))) {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    last_err = e;
+                                    if self.cookie.is_empty() {
+                                        return Err(last_err);
+                                    }
+                                    continue;
+                                }
+                            };
+                        if let Some(confirm_epoch) = pass["confirm"].as_i64() {
+                            let own = check_reconnect_takeover(confirm_epoch, last_active_epoch)?;
+                            pass = match self
+                                .request("play", Some(json!({"id": id, "confirm": own})))
+                            {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    last_err = e;
+                                    if self.cookie.is_empty() {
+                                        return Err(last_err);
+                                    }
+                                    continue;
+                                }
+                            };
+                        }
+                        if let Some(next_ticket) = pass["ticket"].as_str() {
+                            ticket.clear();
+                            ticket.push_str(next_ticket);
+                            acquired = true;
+                            break;
+                        }
+                    }
+                    if !acquired {
+                        return Err(last_err);
+                    }
+                }
+            }
+        }
     }
     fn roster(&mut self) -> Result<Event> {
         let data = self.request("characters", None)?;
@@ -313,29 +441,53 @@ impl Api {
             serde_json::from_value(data).map_err(|_| "无法读取名册")?,
         ))
     }
-    fn connect(&self, ticket: &str, out: &mpsc::Sender<Event>, leave: &Shared) -> Result<()> {
+    fn connect(
+        &self,
+        ticket: &str,
+        out: &mpsc::Sender<Event>,
+        leave: &Shared,
+        is_reconnect: bool,
+    ) -> std::result::Result<(), SessionDrop> {
+        let early = |msg: &str| SessionDrop {
+            message: msg.into(),
+            code: None,
+            had_welcome: false,
+            entered_world: false,
+            active_epoch: 0,
+        };
         let mut req = format!("{}/ws", ORIGIN.replacen("http", "ws", 1))
             .into_client_request()
-            .map_err(|_| "服务地址错误")?;
-        req.headers_mut()
-            .insert("cookie", self.cookie.parse().map_err(|_| "请重新登录")?);
-        let (mut ws, _) = connect_with_config(req, None, 0).map_err(|_| "无法建立联机连接")?;
+            .map_err(|_| early("服务地址错误"))?;
+        req.headers_mut().insert(
+            "cookie",
+            self.cookie.parse().map_err(|_| early("请重新登录"))?,
+        );
+        let (mut ws, _) =
+            connect_with_config(req, None, 0).map_err(|_| early("无法建立联机连接"))?;
         let stream = match ws.get_mut() {
             MaybeTlsStream::Plain(t) => t,
             MaybeTlsStream::Rustls(t) => &t.sock,
-            _ => return Err("不支持的连接".into()),
+            _ => return Err(early("不支持的连接")),
         };
-        stream.set_nodelay(true).map_err(|_| "连接错误")?;
+        stream.set_nodelay(true).map_err(|_| early("连接错误"))?;
         stream
             .set_read_timeout(Some(Duration::from_millis(4)))
-            .map_err(|_| "连接错误")?;
+            .map_err(|_| early("连接错误"))?;
         stream
-            .set_write_timeout(Some(Duration::from_secs(3)))
-            .map_err(|_| "连接错误")?;
+            .set_write_timeout(Some(Duration::from_secs(15)))
+            .map_err(|_| early("连接错误"))?;
         let mut link = Link::new();
         let closed = "连接中断，请重新选择角色";
+        let mut entered_world = false;
+        let fail = |msg: String, link: &Link, entered_world: bool| SessionDrop {
+            message: msg,
+            code: link.error_code(),
+            had_welcome: link.epoch > 0,
+            entered_world,
+            active_epoch: link.epoch,
+        };
         ws.send(Message::text(link.join(ticket.into())))
-            .map_err(|_| closed)?;
+            .map_err(|_| fail(closed.into(), &link, entered_world))?;
         let mut ready = false;
         let mut last = Instant::now();
         let mut nonce = 0u32;
@@ -349,16 +501,28 @@ impl Api {
                     _ => Ok(()),
                 }
             };
+        let mut raw_burst: Vec<(u64, u32, u64, String)> = Vec::new();
         loop {
-            let mut got_frame = false;
+            raw_burst.clear();
             let mut draining = false;
+            let applied_rev = if is_reconnect && !entered_world {
+                0
+            } else {
+                leave.lock().unwrap().applied_peers_rev
+            };
             for i in 0..32 {
                 match ws.read() {
                     Ok(message @ (Message::Text(_) | Message::Binary(_))) => {
-                        match message {
-                            Message::Text(text) => link.receive(text.as_str())?,
-                            Message::Binary(packet) => link.binary_step(&packet)?,
+                        let res = match message {
+                            Message::Text(text) => link.receive(text.as_str()),
+                            Message::Binary(packet) => link.binary_step(&packet),
                             _ => unreachable!(),
+                        };
+                        if let Err(err) = res {
+                            if draining {
+                                let _ = set_nonblocking(&mut ws, false);
+                            }
+                            return Err(fail(err, &link, entered_world));
                         }
                         last = Instant::now();
                         if awaiting && link.pong == nonce {
@@ -374,19 +538,37 @@ impl Api {
                                 let _ = set_nonblocking(&mut ws, false);
                                 draining = false;
                             }
-                            *leave.lock().unwrap() = Transport::default();
+                            if leave.lock().unwrap().leave {
+                                let _ = ws.close(None);
+                                return Ok(());
+                            }
+                            if !is_reconnect {
+                                *leave.lock().unwrap() = Transport::default();
+                            }
                             ws.send(Message::text(r#"{"kind":"EnterMotion"}"#))
-                                .map_err(|_| closed)?;
+                                .map_err(|_| fail(closed.into(), &link, entered_world))?;
                             ready = true;
                             break;
                         }
-                        got_frame = true;
+                        let (frame_text, peers_rev) = link.take_frame_with_baseline(applied_rev);
+                        if !frame_text.is_empty() {
+                            if raw_burst.len() >= FRAME_QUEUE_LIMIT {
+                                raw_burst.remove(0);
+                            }
+                            raw_burst.push((link.tick, link.ack, peers_rev, frame_text));
+                        }
                         if i == 0 {
-                            set_nonblocking(&mut ws, true).map_err(|_| closed)?;
+                            set_nonblocking(&mut ws, true)
+                                .map_err(|_| fail(closed.into(), &link, entered_world))?;
                             draining = true;
                         }
                     }
-                    Ok(Message::Close(_)) => return Err(closed.into()),
+                    Ok(Message::Close(_)) => {
+                        if draining {
+                            let _ = set_nonblocking(&mut ws, false);
+                        }
+                        return Err(fail(closed.into(), &link, entered_world));
+                    }
                     Ok(_) => {
                         if !draining {
                             break;
@@ -400,50 +582,80 @@ impl Api {
                     {
                         break;
                     }
-                    Err(_) => return Err(closed.into()),
-                }
-            }
-            if draining {
-                set_nonblocking(&mut ws, false).map_err(|_| closed)?;
-            }
-            if got_frame {
-                let applied_rev = leave.lock().unwrap().applied_peers_rev;
-                let (latest_frame, peers_rev) = link.take_frame_with_baseline(applied_rev);
-                if !latest_frame.is_empty() {
-                    // Decode on the transport thread, outside the critical section.
-                    // Only the newest complete picture in a burst crosses into ECS.
-                    match serde_json::from_str::<crate::multiplayer::Snapshot>(&latest_frame) {
-                        Ok(frame) => {
-                            let parsed = Box::new(frame);
-                            let mut t = leave.lock().unwrap();
-                            if t.epoch == 0 {
-                                crate::diagnostics::step("收到首帧");
-                                crate::diagnostics::entering(&parsed.0.progress);
-                                out.send(Event::Connected).map_err(|_| closed)?;
-                            }
-                            t.latency.last = Some(last);
-                            t.epoch = link.epoch;
-                            let obsolete =
-                                t.frame.replace((link.tick, link.ack, peers_rev, parsed));
-                            drop(t);
-                            drop(obsolete);
+                    Err(_) => {
+                        if draining {
+                            let _ = set_nonblocking(&mut ws, false);
                         }
-                        Err(e) => error!("World frame rejected: {e}"),
+                        return Err(fail(closed.into(), &link, entered_world));
                     }
                 }
             }
-            if last.elapsed() > Duration::from_secs(8) {
-                return Err("连接超时".into());
+            if draining {
+                set_nonblocking(&mut ws, false)
+                    .map_err(|_| fail(closed.into(), &link, entered_world))?;
+            }
+            if !raw_burst.is_empty() {
+                // Decode on the transport thread, outside the critical section.
+                let mut decoded = Vec::with_capacity(raw_burst.len());
+                for (tick, ack, peers_rev, raw) in raw_burst.drain(..) {
+                    match serde_json::from_str::<crate::multiplayer::Snapshot>(&raw) {
+                        Ok(frame) => decoded.push((tick, ack, peers_rev, Box::new(frame))),
+                        Err(e) => error!("World frame rejected: {e}"),
+                    }
+                }
+                if !decoded.is_empty() {
+                    let mut t = leave.lock().unwrap();
+                    if t.leave {
+                        drop(t);
+                        let _ = ws.close(None);
+                        return Ok(());
+                    }
+                    if t.epoch == 0 {
+                        let first = &decoded[0].3;
+                        crate::diagnostics::step("收到首帧");
+                        crate::diagnostics::entering(&first.0.progress);
+                        out.send(Event::Connected)
+                            .map_err(|_| fail(closed.into(), &link, entered_world))?;
+                    } else if t.epoch != link.epoch {
+                        t.pending.clear();
+                        t.frames.clear();
+                        t.applied_peers_rev = 0;
+                    }
+                    entered_world = true;
+                    t.reconnecting = false;
+                    t.latency.last = Some(last);
+                    t.epoch = link.epoch;
+                    let mut dropped = Vec::new();
+                    for item in decoded {
+                        if t.frames.len() >= FRAME_QUEUE_LIMIT
+                            && let Some(old) = t.frames.pop_front()
+                        {
+                            dropped.push(old);
+                        }
+                        t.frames.push_back(item);
+                    }
+                    drop(t);
+                    drop(dropped);
+                }
+            }
+            if last.elapsed() > Duration::from_secs(25) {
+                return Err(fail("连接超时".into(), &link, entered_world));
             }
             if !ready {
                 continue;
             }
             let (stop, pending) = {
                 let mut t = leave.lock().unwrap();
-                (t.leave, std::mem::take(&mut t.pending))
+                let pending = if t.epoch == link.epoch {
+                    std::mem::take(&mut t.pending)
+                } else {
+                    Vec::new()
+                };
+                (t.leave, pending)
             };
             for msg in pending {
-                ws.send(Message::text(msg)).map_err(|_| closed)?;
+                ws.send(Message::text(msg))
+                    .map_err(|_| fail(closed.into(), &link, entered_world))?;
             }
             if stop {
                 let _ = ws.close(None);
@@ -455,7 +667,7 @@ impl Api {
                 awaiting = true;
                 nonce = nonce.wrapping_add(1);
                 ws.send(Message::text(link.ping(nonce)))
-                    .map_err(|_| closed)?;
+                    .map_err(|_| fail(closed.into(), &link, entered_world))?;
                 heartbeat = Instant::now();
             }
         }
@@ -1196,7 +1408,8 @@ fn replay(app: &mut App) {
                 let mut bus = link.0.lock().unwrap();
                 bus.epoch = 1;
                 bus.pending.clear();
-                bus.frame = Some((
+                bus.frames.clear();
+                bus.frames.push_back((
                     *tick,
                     *ack,
                     0,
