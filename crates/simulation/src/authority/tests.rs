@@ -835,7 +835,7 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
                 ChainWolf => Some((Region::Chama, Kind::MoonWolf)),
                 Reed => Some((Region::Reed, Kind::Raider)),
                 MistTrial => {
-                    q.note_court_victory(p.level);
+                    q.note_court_victory(City::Qingmo, p.level);
                     None
                 }
                 HomeBoat => Some((Region::Reed, Kind::Hook)),
@@ -846,7 +846,7 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
                 KilnBoar => Some((Region::Pine, Kind::RockBoar)),
                 Gorge => Some((Region::Gorge, Kind::Boss)),
                 Breakthrough => {
-                    q.note_court_victory(p.level);
+                    q.note_court_victory(City::Qingmo, p.level);
                     None
                 }
                 StoneStele => Some((Region::Gorge, Kind::Warden)),
@@ -854,10 +854,35 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
                 FourGates => None,
                 BrokenStele => Some((Region::Gorge, Kind::InkApe)),
                 Cart => Some((Region::Canyon, Kind::CliffBlade)),
+                DryCanal | PoplarRope | WaterAtlas => None,
+                NightMarket => Some((Region::Canyon, Kind::CliffBlade)),
+                RedForge => {
+                    q.note_enhancement(25);
+                    None
+                }
                 WaterMap => Some((Region::Canyon, Kind::CliffDart)),
+                SandTrial => {
+                    q.note_court_victory(City::Chixia, p.level);
+                    None
+                }
+                CanyonLedger => Some((Region::Canyon, Kind::CliffChief)),
+                RedRaiders => Some((Region::Canyon, Kind::RedArmor)),
                 Oasis => Some((Region::Dunes, Kind::Blowgun)),
+                OasisSeeds => Some((Region::Dunes, Kind::SandRam)),
+                CanyonBlade => Some((Region::Canyon, Kind::RedBlade)),
+                CamelBells => Some((Region::Dunes, Kind::Blowgun)),
+                DuneSluice => Some((Region::Dunes, Kind::DuneChief)),
+                WindShelter => Some((Region::Dunes, Kind::SandRam)),
                 Sluice => Some((Region::Sun, Kind::BronzeGuard)),
+                DuneScorpion => Some((Region::Dunes, Kind::SandScorpion)),
+                StoneDial => Some((Region::Sun, Kind::SunMirror)),
+                SandMastery => {
+                    q.note_court_victory(City::Chixia, p.level);
+                    None
+                }
+                GateKey => Some((Region::Sun, Kind::SealKeeper)),
                 Sun => Some((Region::Sun, Kind::SunLord)),
+                BronzeLion => Some((Region::Sun, Kind::SunLion)),
                 SnowTracks => Some((Region::Frost, Kind::Lumberjack)),
                 MirrorSeal => Some((Region::Lake, Kind::Netter)),
                 SwordLedger => Some((Region::Mine, Kind::ChainChief)),
@@ -896,24 +921,45 @@ fn continuous_campaign_matches_local_rewards_after_each_claim() {
                             q.inspect_qingmo(Some(Region::Chama), pos, 0.);
                         }
                     }
+                    City::Chixia => {
+                        for (pos, y) in [
+                            (vec2(39., -33.), 0.),
+                            (vec2(20.5, 0.), 0.),
+                            (vec2(-42., 31.), 3.55),
+                            (vec2(-48., 41.), 0.),
+                            (vec2(0., 57.), 0.),
+                        ] {
+                            q.inspect_chixia(None, pos, y);
+                        }
+                    }
                     City::Beiming => {
                         q.investigate(None, vec2(-14., -4.));
                     }
                     City::Tianque => {
                         q.inspect_sky(None, vec2(-14., -4.));
                     }
-                    _ => break,
                 }
                 for region in Region::ALL.into_iter().filter(|r| r.city() == city.scene()) {
                     for &(_, pos) in crate::terrain::stops(region) {
                         match city {
                             City::Qingmo => {
-                                q.inspect_qingmo(Some(region), pos, crate::terrain::height(region, pos));
+                                q.inspect_qingmo(
+                                    Some(region),
+                                    pos,
+                                    crate::terrain::height(region, pos),
+                                );
+                            }
+                            City::Chixia => {
+                                q.inspect_chixia(
+                                    Some(region),
+                                    pos,
+                                    crate::terrain::height(region, pos),
+                                );
                             }
                             City::Beiming => {
                                 q.investigate(Some(region), pos);
                             }
-                            _ => {
+                            City::Tianque => {
                                 q.inspect_sky(Some(region), pos);
                             }
                         }

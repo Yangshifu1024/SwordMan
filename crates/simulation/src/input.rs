@@ -243,6 +243,24 @@ pub fn consume(
             )
         {
             hero.recall.notice = Some(msg);
+        } else if cmd.actions.travel == Some(Travel::Interact)
+            && hero.combat.life > 0
+            && (hero.grounded || hero.has_grace())
+            && matches!(
+                visit.scene,
+                crate::scene::Scene::Chixia | crate::scene::Scene::Field(_)
+            )
+            && visit.scene.home() == crate::scene::City::Chixia
+            && let Some(msg) = q.inspect_chixia(
+                match visit.scene {
+                    crate::scene::Scene::Field(r) => Some(r),
+                    _ => None,
+                },
+                visit.position(&hero),
+                hero.feet(1.).y,
+            )
+        {
+            hero.recall.notice = Some(msg);
         } else {
             visit.travel(&cmd.actions, &q, p, &mut hero, &mut arenas);
         }

@@ -182,6 +182,15 @@ fn house(t: &mut Town, p: Vec3, w: f32, d: f32, stories: i32, landmark: bool) {
                 );
             }
         }
+        if (p.x + 42.).abs() < 0.5 && (p.z - 31.).abs() < 0.5 {
+            // 胡杨里平顶屋顶的浸油麻绳与木轴支架，仅作视觉锚点，不改变碰撞体积。
+            let coil = roof + at(-1.8, 1.55) + y(0.03);
+            s.block(coil + y(0.08), vec3(0.92, 0.12, 0.86), TIMBER);
+            s.taper(coil + y(0.14), coil + y(0.28), 0.36, 0.34, 8, RUST);
+            s.taper(coil + y(0.28), coil + y(0.41), 0.31, 0.27, 8, OCHRE);
+            s.taper(coil + y(0.41), coil + y(0.46), 0.12, 0.12, 8, TIMBER);
+            s.block(coil + at(0.32, 0.0) + y(0.27), vec3(0.18, 0.34, 0.18), SAND);
+        }
     }
     if stories > 1 {
         let q = vec3(0., 3.35, face + 0.42);

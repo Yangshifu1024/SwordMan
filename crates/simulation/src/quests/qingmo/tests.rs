@@ -90,7 +90,7 @@ fn enhancement_court_and_breakthrough_track_properly() {
     let mut bag = Bag::default();
     // Forging to +5 before refreshing marks FirstForge immediately ready upon unlock.
     q.note_enhancement(5);
-    q.note_court_victory(20);
+    q.note_court_victory(City::Qingmo, 20);
     q.refresh_at(City::Qingmo, p.level);
     assert_eq!(q.stage(FirstForge, p.level), Stage::Deliver);
     assert_eq!(q.stage(MistTrial, p.level), Stage::Deliver);
@@ -102,7 +102,7 @@ fn enhancement_court_and_breakthrough_track_properly() {
         .unwrap();
     // Now Breakthrough is active; clearing court at Lv.30 finishes it.
     assert_eq!(q.stage(Breakthrough, p.level), Stage::Active(0));
-    q.note_court_victory(30);
+    q.note_court_victory(City::Qingmo, 30);
     assert_eq!(q.stage(Breakthrough, p.level), Stage::Deliver);
     q.deliver_at(City::Qingmo, Breakthrough, Npc::Coach, &mut p, &mut bag)
         .unwrap();

@@ -602,15 +602,33 @@ impl Quests {
             self.forged_five = true;
             self.add(FirstForge, 1);
         }
+        if level >= 25 && !self.forged_twenty_five {
+            self.forged_twenty_five = true;
+            self.add(RedForge, 1);
+        }
     }
 
-    pub(crate) fn note_court_victory(&mut self, hero_level: u16) {
-        if !self.court_cleared {
-            self.court_cleared = true;
-            self.add(MistTrial, 1);
-        }
-        if hero_level >= 30 {
-            self.add(Breakthrough, 1);
+    pub(crate) fn note_court_victory(&mut self, origin: crate::scene::City, hero_level: u16) {
+        match origin {
+            crate::scene::City::Qingmo => {
+                if !self.court_cleared {
+                    self.court_cleared = true;
+                    self.add(MistTrial, 1);
+                }
+                if hero_level >= 30 {
+                    self.add(Breakthrough, 1);
+                }
+            }
+            crate::scene::City::Chixia => {
+                if !self.chixia_court_cleared {
+                    self.chixia_court_cleared = true;
+                    self.add(SandTrial, 1);
+                }
+                if hero_level >= 90 {
+                    self.add(SandMastery, 1);
+                }
+            }
+            _ => {}
         }
     }
 
