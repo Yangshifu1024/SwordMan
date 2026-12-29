@@ -6,13 +6,13 @@
 
 桌面客户端构建时由 GitHub Actions 注入仓库变量 `SWORDMAN_SERVER_HOST` 和 `SWORDMAN_SERVER_PORT` 指定的地址与端口，运行时固定。配置、凭据与回退见[联网部署](../docs/online.md)。
 
-三端统一采用 **Velopack（`1.2.161`）** 打包与增量更新。以 `v0.8.4` 为例，Actions 和 GitHub Release 会同时产出主安装包、`releases.<channel>.json` 索引及对应的 `*-full.nupkg`（存在上一版基线时附带 `*-delta.nupkg`）。候选版保留完整后缀，如 `SwordMan-v0.8.4-rc.1-macos-arm64.dmg`。
+三端统一采用 **Velopack（`1.2.161`）** 打包与增量更新。以 `v0.8.5` 为例，Actions 和 GitHub Release 会同时产出主安装包、`releases.<channel>.json` 索引及对应的 `*-full.nupkg`（存在上一版基线时附带 `*-delta.nupkg`）。候选版保留完整后缀，如 `SwordMan-v0.8.5-rc.1-macos-arm64.dmg`。
 
 | 平台 | 文件名 | 更新通道（正式 / 候选） |
 | --- | --- | --- |
-| Windows x64 | `SwordMan-v0.8.4-windows-x86_64-setup.exe` | `win-x64` / `win-x64-rc` |
-| macOS Apple Silicon | `SwordMan-v0.8.4-macos-arm64.dmg` | `osx-arm64` / `osx-arm64-rc` |
-| Linux x86_64 AppImage | `SwordMan-v0.8.4-linux-x86_64.AppImage` | `linux-x64` / `linux-x64-rc` |
+| Windows x64 | `SwordMan-v0.8.5-windows-x86_64-setup.exe` | `win-x64` / `win-x64-rc` |
+| macOS Apple Silicon | `SwordMan-v0.8.5-macos-arm64.dmg` | `osx-arm64` / `osx-arm64-rc` |
+| Linux x86_64 AppImage | `SwordMan-v0.8.5-linux-x86_64.AppImage` | `linux-x64` / `linux-x64-rc` |
 
 > `<= v0.8.1` 的历史安装包不包含 Velopack 更新器，用户手动下载安装一次新版本后即可启用应用内自动更新。
 
