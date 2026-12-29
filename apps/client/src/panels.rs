@@ -58,6 +58,34 @@ struct QueuedNotice {
     over_map: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum TaskTab {
+    #[default]
+    All,
+    Main,
+    Side,
+}
+
+impl TaskTab {
+    pub(crate) const ALL: [Self; 3] = [Self::All, Self::Main, Self::Side];
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Main => "主线",
+            Self::Side => "支线",
+        }
+    }
+
+    pub(crate) fn matches(self, q: crate::quests::Quest) -> bool {
+        match self {
+            Self::All => true,
+            Self::Main => q.kind().is_main(),
+            Self::Side => !q.kind().is_main(),
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Panels {
     pub mark: Option<crate::scene::Region>,
@@ -67,6 +95,8 @@ pub struct Panels {
     form: manual::Selection,
     inspect: Option<usize>,
     task_city: Option<crate::scene::City>,
+    task_tab: TaskTab,
+    task_scroll: usize,
     confirm_propose: Option<crate::endgame::Trial>,
     interact_buffer: u8,
     clicked: Option<paper::Action>,
@@ -94,6 +124,7 @@ impl Panels {
         self.dialogue = None;
         self.inspect = None;
         self.task_city = None;
+        self.task_scroll = 0;
         self.confirm_propose = None;
         self.interact_buffer = 0;
     }
@@ -207,6 +238,7 @@ pub fn install(app: &mut App) {
     }
     app.init_resource::<Panels>()
         .init_resource::<spin::Spin>()
+        .add_message::<bevy::input::mouse::MouseWheel>()
         .add_systems(
             PreUpdate,
             (
@@ -276,6 +308,7 @@ pub fn input(
         Res<ButtonInput<KeyCode>>,
         Option<Res<crate::input::Controls>>,
     ),
+    mut wheel: Option<MessageReader<bevy::input::mouse::MouseWheel>>,
     (settings, mut satchel): (
         Res<crate::settings::Settings>,
         Option<ResMut<crate::satchel::Selection>>,
@@ -289,9 +322,13 @@ pub fn input(
         panels.closing = false;
     }
     if menu.blocks_game() || v.map {
+        if let Some(wheel) = wheel.as_mut() {
+            wheel.clear();
+        }
         return;
     }
     let active = panels.page;
+    let wheel_delta: f32 = wheel.as_mut().map_or(0., |w| w.read().map(|ev| ev.y).sum());
     use KeyCode::*;
     use paper::Action;
     // Local synthetic edges never enter the gameplay or menu key stream.
@@ -320,6 +357,7 @@ pub fn input(
                     panels.failed = false;
                     panels.inspect = None;
                     panels.task_city = None;
+                    panels.task_scroll = 0;
                     panels.confirm_propose = None;
                     if page == Page::Skills {
                         panels.show_skills(&p);
@@ -352,7 +390,24 @@ pub fn input(
             Action::TaskChapter(city) => {
                 panels.task_city = Some(city);
                 panels.inspect = None;
+                panels.task_scroll = 0;
                 panels.status.clear();
+                return;
+            }
+            Action::TaskTab(tab) => {
+                panels.task_tab = tab;
+                panels.task_scroll = 0;
+                if let Some(i) = panels.inspect {
+                    let chapters = q.unlocked_chapters(v.home(), p.level);
+                    let view_city = panels
+                        .task_city
+                        .filter(|c| chapters.contains(c))
+                        .unwrap_or(v.home());
+                    let all = crate::quests::Quest::at(view_city);
+                    if all.get(i).is_none_or(|&quest| !tab.matches(quest)) {
+                        panels.inspect = None;
+                    }
+                }
                 return;
             }
             Action::Quick => {
@@ -417,6 +472,7 @@ pub fn input(
         } else if pressed(8) {
             panels.page = Some(Page::Tasks);
             panels.task_city = None;
+            panels.task_scroll = 0;
             panels.interact_buffer = 0;
         } else if pressed(2) {
             try_talk = true;
@@ -587,6 +643,30 @@ pub fn input(
             .task_city
             .filter(|c| chapters.contains(c))
             .unwrap_or(v.home());
+        let all = crate::quests::Quest::at(view_city);
+        if keys.just_pressed(Tab)
+            || (chapters.len() <= 1
+                && (keys.just_pressed(ArrowLeft) || keys.just_pressed(ArrowRight)))
+        {
+            let cur = TaskTab::ALL
+                .iter()
+                .position(|&t| t == panels.task_tab)
+                .unwrap_or(0);
+            let step = if keys.just_pressed(ArrowLeft) {
+                TaskTab::ALL.len() - 1
+            } else {
+                1
+            };
+            let tab = TaskTab::ALL[(cur + step) % TaskTab::ALL.len()];
+            panels.task_tab = tab;
+            panels.task_scroll = 0;
+            if let Some(i) = panels.inspect
+                && all.get(i).is_none_or(|&quest| !tab.matches(quest))
+            {
+                panels.inspect = None;
+            }
+            return;
+        }
         if chapters.len() > 1 && (keys.just_pressed(ArrowLeft) || keys.just_pressed(ArrowRight)) {
             let cur = chapters.iter().position(|&c| c == view_city).unwrap_or(0);
             let next = if keys.just_pressed(ArrowRight) {
@@ -596,23 +676,48 @@ pub fn input(
             };
             panels.task_city = Some(chapters[next]);
             panels.inspect = None;
+            panels.task_scroll = 0;
             return;
         }
-        let all = crate::quests::Quest::at(view_city);
+        let filtered = sheets::filtered_tasks(view_city, panels.task_tab, &q, p.level);
+        if filtered.is_empty() {
+            return;
+        }
+        let max_scroll = filtered.len().saturating_sub(sheets::TASK_VISIBLE);
+        if wheel_delta > 0. {
+            panels.task_scroll = panels.task_scroll.saturating_sub(1);
+        } else if wheel_delta < 0. {
+            panels.task_scroll = (panels.task_scroll + 1).min(max_scroll);
+        } else {
+            panels.task_scroll = panels.task_scroll.min(max_scroll);
+        }
         if keys.just_pressed(ArrowUp) || keys.just_pressed(ArrowDown) {
             let focus = panels
                 .inspect
-                .or_else(|| all.iter().position(|&t| Some(t) == q.current_at(view_city)))
+                .and_then(|i| filtered.iter().position(|&(idx, _)| idx == i))
+                .or_else(|| {
+                    q.current_at(view_city)
+                        .and_then(|t| filtered.iter().position(|&(_, quest)| quest == t))
+                })
                 .unwrap_or(0);
             let step = if keys.just_pressed(ArrowDown) {
                 1
             } else {
-                all.len() - 1
+                filtered.len() - 1
             };
-            panels.inspect = Some((focus + step) % all.len());
+            let next_pos = (focus + step) % filtered.len();
+            panels.inspect = Some(filtered[next_pos].0);
+            if next_pos < panels.task_scroll {
+                panels.task_scroll = next_pos;
+            } else if next_pos >= panels.task_scroll + sheets::TASK_VISIBLE {
+                panels.task_scroll = next_pos + 1 - sheets::TASK_VISIBLE;
+            }
         } else if enter {
-            if let Some(i) = panels.inspect.filter(|&i| i < all.len()) {
-                q.follow(all[i]);
+            if let Some(i) = panels.inspect
+                && let Some(&quest) = all.get(i)
+                && panels.task_tab.matches(quest)
+            {
+                q.follow(quest);
             } else {
                 q.cycle_at(view_city);
             }
@@ -1036,6 +1141,8 @@ struct Sheet {
     inspect: Option<usize>,
     task_city: Option<crate::scene::City>,
     confirm_propose: Option<crate::endgame::Trial>,
+    task_tab: TaskTab,
+    task_scroll: usize,
     status: String,
     failed: bool,
     settings: crate::settings::Settings,
@@ -1141,6 +1248,8 @@ fn draw(
         inspect: panels.inspect,
         task_city: panels.task_city,
         confirm_propose: panels.confirm_propose,
+        task_tab: panels.task_tab,
+        task_scroll: panels.task_scroll,
         status: panels.status.clone(),
         failed: panels.failed,
         settings: *settings,
@@ -1181,9 +1290,14 @@ fn draw(
                     sheet.confirm_propose
                         == Some(crate::endgame::Trial::ALL[sheet.inspect.unwrap_or(0)]),
                 ),
-                Page::Tasks => {
-                    sheets::tasks(&mut ui, &sheet.profile, sheet.task_city, sheet.inspect)
-                }
+                Page::Tasks => sheets::tasks(
+                    &mut ui,
+                    &sheet.profile,
+                    sheet.task_city,
+                    sheet.inspect,
+                    sheet.task_tab,
+                    sheet.task_scroll,
+                ),
                 Page::Talk => {
                     if let Some(d) = &sheet.dialogue {
                         dialogue::render(&mut ui, d, &sheet.profile, &sheet.status, sheet.failed);

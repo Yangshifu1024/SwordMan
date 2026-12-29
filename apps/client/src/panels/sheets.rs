@@ -405,11 +405,39 @@ fn stage_tag(stage: Stage) -> (&'static str, Color) {
     }
 }
 
+pub(super) const TASK_VISIBLE: usize = 6;
+
+pub(super) fn filtered_tasks(
+    city: crate::scene::City,
+    tab: super::TaskTab,
+    q: &crate::quests::Quests,
+    level: u16,
+) -> Vec<(usize, Quest)> {
+    let mut rows: Vec<(usize, Quest)> = Quest::at(city)
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, quest)| tab.matches(quest))
+        .collect();
+    rows.sort_by_key(|&(idx, quest)| {
+        let rank = match q.stage(quest, level) {
+            Stage::Deliver => 0,
+            Stage::Active(_) => 1,
+            Stage::Training => 2,
+            Stage::Locked => 3,
+            Stage::Done => 4,
+        };
+        (rank, idx)
+    });
+    rows
+}
+
 pub fn tasks(
     ui: &mut Canvas,
     p: &Profile,
     task_city: Option<crate::scene::City>,
     inspect: Option<usize>,
+    tab: super::TaskTab,
+    scroll: usize,
 ) {
     let q = &p.quests;
     let level = p.progress.level;
@@ -417,9 +445,12 @@ pub fn tasks(
     let city = task_city.filter(|c| chapters.contains(c)).unwrap_or(p.city);
     let all = Quest::at(city);
     let tracked = q.current_at(city);
+    let filtered = filtered_tasks(city, tab, q, level);
     let selected = inspect
         .and_then(|i| all.get(i).copied())
-        .or(tracked)
+        .filter(|&quest| tab.matches(quest))
+        .or_else(|| tracked.filter(|&quest| tab.matches(quest)))
+        .or_else(|| filtered.first().map(|&(_, quest)| quest))
         .unwrap_or(all[0]);
     let done = all
         .into_iter()
@@ -466,56 +497,101 @@ pub fn tasks(
         ),
     );
     ui.bar(698., 60., 131., 3., done as f32 / all.len() as f32, JADE);
-    // Keep the original six-row spacing and fit the two additional rows
-    // within the same panel above the key prompts.
-    let stride = (336. / all.len() as f32).min(56.);
-    let height = stride - 7.;
-    for (i, quest) in all.into_iter().enumerate() {
-        let y = 88. + i as f32 * stride;
+    for (k, item) in super::TaskTab::ALL.into_iter().enumerate() {
+        let tx = 28. + k as f32 * 101.;
+        let count = all.into_iter().filter(|&t| item.matches(t)).count();
+        let active = item == tab;
+        ui.rect(tx, 88., 96., 26., if active { ACTIVE } else { PANEL });
+        if active {
+            ui.rect(
+                tx,
+                112.,
+                96.,
+                2.,
+                if item == super::TaskTab::Side {
+                    JADE
+                } else {
+                    GOLD
+                },
+            );
+        }
+        ui.center(
+            [tx, 88., 96., 26.],
+            13.,
+            if active { PAPER } else { MUTED },
+            format!("{} {count}", item.label()),
+        );
+        ui.hit(tx, 88., 96., 26., Action::TaskTab(item));
+    }
+    let max_scroll = filtered.len().saturating_sub(TASK_VISIBLE);
+    let offset = scroll.min(max_scroll);
+    let has_scroll = filtered.len() > TASK_VISIBLE;
+    let row_w = if has_scroll { 289. } else { 298. };
+    let stride = 49.0_f32;
+    let height = 43.0_f32;
+    for (slot, &(city_idx, quest)) in filtered.iter().skip(offset).take(TASK_VISIBLE).enumerate() {
+        let y = 120. + slot as f32 * stride;
         let middle = y + (height * 0.5).floor();
         let focused = quest == selected;
         let tracking = tracked == Some(quest);
         let d = quest.details();
         let stage = q.stage(quest, level);
         let (tag, color) = stage_tag(stage);
-        ui.rect(28., y, 298., height, if focused { ACTIVE } else { PANEL });
+        let badge = if quest.kind().is_main() { GOLD } else { JADE };
+        ui.rect(28., y, row_w, height, if focused { ACTIVE } else { PANEL });
         if focused {
-            ui.frame(28., y, 298., height, JADE);
-            ui.rect(28., y, 3., height, GOLD);
+            ui.frame(28., y, row_w, height, JADE);
+            ui.rect(28., y, 3., height, badge);
         }
         if let Stage::Active(n) = stage {
             ui.bar(
                 68.,
                 y + height - 6.,
-                170.,
+                162.,
                 2.,
                 n as f32 / d.target as f32,
-                JADE,
+                badge,
             );
         }
         if stage == Stage::Deliver {
-            ui.rect(245., middle - 14., 72., 29., JADE.with_alpha(0.12));
-            ui.frame(245., middle - 14., 72., 29., JADE.with_alpha(0.38));
+            ui.rect(240., middle - 12., 68., 25., JADE.with_alpha(0.12));
+            ui.frame(240., middle - 12., 68., 25., JADE.with_alpha(0.38));
         }
-        ui.diamond(49., middle, 9., if tracking { GOLD } else { LINE });
+        ui.diamond(
+            49.,
+            middle,
+            9.,
+            if tracking {
+                badge
+            } else {
+                badge.with_alpha(0.55)
+            },
+        );
         if !tracking {
-            ui.diamond(49., middle, 6., DARK);
+            ui.diamond(49., middle, 5., DARK);
         }
         ui.text(
             68.,
             middle - 9.,
-            16.,
+            15.,
             if focused { PAPER } else { MUTED },
             d.name,
         );
         ui.right(
-            [185., y, 57., height],
-            13.,
+            [180., y, 54., height],
+            12.,
             MUTED,
             format!("Lv.{}", d.level),
         );
-        ui.right([250., y, 60., height], 14., color, tag);
-        ui.hit(28., y, 298., height, Action::Inspect(i));
+        ui.right([244., y, 60., height], 13., color, tag);
+        ui.hit(28., y, row_w, height, Action::Inspect(city_idx));
+    }
+    if has_scroll {
+        let track_h = TASK_VISIBLE as f32 * stride - 6.;
+        let thumb_h = (track_h * TASK_VISIBLE as f32 / filtered.len() as f32).max(24.);
+        let thumb_y = 120. + (track_h - thumb_h) * (offset as f32 / max_scroll.max(1) as f32);
+        ui.rect(322., 120., 4., track_h, PANEL);
+        ui.rect(322., thumb_y, 4., thumb_h, GOLD.with_alpha(0.72));
     }
     let d = selected.details();
     let stage = q.stage(selected, level);
@@ -540,7 +616,12 @@ pub fn tasks(
         139.,
         14.,
         color,
-        format!("Lv.{}     ·     {}", d.level, tag),
+        format!(
+            "{}     ·     Lv.{}     ·     {}",
+            selected.kind().label(),
+            d.level,
+            tag
+        ),
     );
     ui.text(369., 192., 14., MUTED, "委托目标");
     let (person, place, _) = d.npc.at(city);
@@ -550,7 +631,7 @@ pub fn tasks(
         JADE,
         format!("{place}   ·   {person}"),
     );
-    ui.text(369., 223., 17., PAPER, d.task);
+    ui.text(369., 223., 16., PAPER, d.task);
     let count = match stage {
         Stage::Active(n) => n,
         Stage::Done | Stage::Deliver => d.target,
@@ -619,13 +700,24 @@ pub fn tasks(
         format!("{}  × {}", d.goods.item.name(), d.goods.count),
     );
     ui.frame(x, 88., 490., 329., LINE);
-    ui.key(28., 456., 53., "↑   ↓");
-    ui.text(95., 458., 15., MUTED, "查阅委托");
-    ui.diamond(210., 467., 8., GOLD);
-    ui.text(224., 458., 15., MUTED, "追踪");
+    ui.key(28., 456., 44., "↑↓");
+    ui.text(78., 458., 13., MUTED, "查阅");
     if chapters.len() > 1 {
-        ui.key(292., 456., 53., "←   →");
-        ui.text(355., 458., 15., MUTED, "切换章节");
+        ui.key(114., 456., 44., "←→");
+        ui.text(164., 458., 13., MUTED, "章节");
+        ui.key(200., 456., 44., "Tab");
+        ui.text(250., 458., 13., MUTED, "分类");
+        ui.diamond(304., 467., 7., GOLD);
+        ui.text(317., 458., 13., MUTED, "主线");
+        ui.diamond(366., 467., 7., JADE);
+        ui.text(379., 458., 13., MUTED, "支线");
+    } else {
+        ui.key(128., 456., 53., "← →");
+        ui.text(190., 458., 14., MUTED, "切换分类");
+        ui.diamond(286., 467., 8., GOLD);
+        ui.text(301., 458., 14., MUTED, "主线");
+        ui.diamond(353., 467., 8., JADE);
+        ui.text(368., 458., 14., MUTED, "支线");
     }
     let caption = match inspect {
         None => "Enter    切换追踪",

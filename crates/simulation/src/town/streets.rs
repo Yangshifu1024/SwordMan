@@ -84,14 +84,18 @@ impl Town {
             (69., 32.),
             (51., 32.),
         ] {
-            self.house(
-                x,
-                z,
-                8.42,
-                5.86,
-                if (x as i32) % 3 == 0 { GREEN } else { TILE },
-                1,
-            );
+            if (x, z) == (-57., 31.) {
+                self.house_with_height(x, z, 8.42, 5.86, TILE, 1, 3.35, true);
+            } else {
+                self.house(
+                    x,
+                    z,
+                    8.42,
+                    5.86,
+                    if (x as i32) % 3 == 0 { GREEN } else { TILE },
+                    1,
+                );
+            }
         }
         self.well();
         // Ink mill, market, docks.

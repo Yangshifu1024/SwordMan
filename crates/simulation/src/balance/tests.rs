@@ -23,7 +23,7 @@ fn monster_life_triples_all_field_ranks_and_practice_guards() {
 
 #[test]
 fn tables_reference_valid_rewards_and_resolvable_merchants() {
-    use crate::quests::{Npc, Quest};
+    use crate::quests::Npc;
     use EnemyRank::*;
     for rank in [Normal, Enhanced, Elite, Leader, Boss] {
         let row = rank.encounter();
@@ -36,14 +36,18 @@ fn tables_reference_valid_rewards_and_resolvable_merchants() {
             assert!(0 < min && min <= max && max < u16::MAX / 60);
         }
     }
-    for quest in Quest::ALL {
+    for quest in crate::scene::City::ALL
+        .into_iter()
+        .flat_map(crate::quests::Quest::at)
+    {
         let d = quest.details();
         assert!(d.target > 0 && d.level > 0 && d.xp > 0 && d.goods.count > 0);
         assert!(Npc::ALL.contains(&d.npc));
         assert!(
-            Product::ALL
-                .iter()
-                .any(|p| p.contents().contains(&(d.goods.item, 1)))
+            d.goods.item == Item::Sand
+                || Product::ALL
+                    .iter()
+                    .any(|p| p.contents().contains(&(d.goods.item, 1)))
         );
     }
     for p in Product::ALL {

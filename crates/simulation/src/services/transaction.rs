@@ -155,6 +155,7 @@ impl Order {
             }
             Enhance => {
                 p.bag.enhance(&mut p.progress)?;
+                p.quests.note_enhancement(p.progress.enhancement);
                 format!("{}已强化至 +{}", p.weapon.name(), p.progress.enhancement)
             }
             Ferry => {

@@ -786,6 +786,19 @@ fn update(
             {
                 format!("{}    {hint}", key(10))
             }
+            Field::Guide
+                if c.life > 0
+                    && h.grounded
+                    && matches!(
+                        v.scene,
+                        crate::scene::Scene::Town | crate::scene::Scene::Field(_)
+                    )
+                    && v.scene.home() == crate::scene::City::Qingmo
+                    && let Some(hint) =
+                        quests.qingmo_prompt(region, v.position(h), h.feet(1.).y) =>
+            {
+                format!("{}    {hint}", key(10))
+            }
             Field::Guide if let Some(r) = region => {
                 let pos = (h.feet(1.) - r.origin()).xz();
                 if let Some(boss) = duel::engaged(arena, h.feet(1.)) {

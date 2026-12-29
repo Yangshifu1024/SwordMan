@@ -109,7 +109,7 @@ fn canyon_lookouts_use_the_ramps_and_both_oases_force_a_detour() {
     }
 
     // A cleared boss map still protects its story mechanism.
-    for (r, name) in [(Region::Gorge, "封印台"), (Region::Sun, "闸机")] {
+    for (r, name) in [(Region::Gorge, "镇水堰台"), (Region::Sun, "闸机")] {
         let (_, gate) = terrain::stops(r).iter().find(|(n, _)| *n == name).unwrap();
         assert!(protected(Scene::Field(r), *gate, &[]));
         assert!(plan(Scene::Field(r), r.entry(), *gate, 1., &[]).is_none());

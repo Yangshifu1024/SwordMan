@@ -87,6 +87,7 @@ fn wolves_only_count_in_chama_and_full_bag_keeps_reward_available() {
     assert_eq!(loaded, q);
     assert_eq!(p, expected);
     assert_eq!((bag.gold, bag.count(Item::Jinchuang)), (80, 5));
+    loaded.follow(Quest::Caravan);
     assert!(loaded.summary(3).contains("还差 2 级"));
     assert!(loaded.summary(3).contains("云脚茶田"));
     assert_eq!(loaded.refresh(5), Some(Quest::Caravan));
@@ -184,7 +185,7 @@ fn early_rescue_survives_respawn_and_branch_order_does_not_matter() {
 fn tracking_can_be_disabled_without_losing_kills_or_quest_access() {
     let mut q = Quests::default();
     q.refresh(1);
-    for _ in 0..3 {
+    for _ in 0..6 {
         q.cycle();
     }
     assert!(q.summary(1).is_empty());
@@ -265,11 +266,11 @@ fn full_chapter_survives_disk_reloads_in_either_clue_order() {
         assert_eq!(p.quests.ready(Npc::Boatman), Some(Quest::Cargo));
         turn_in(&mut p, Quest::Cargo, Npc::Boatman);
         assert_eq!(p.bag.count(Item::Quest), 0);
-        assert_eq!((p.progress.level, p.progress.xp), (6, 175));
+        assert_eq!((p.progress.level, p.progress.xp), (6, 425));
 
         p.progress.gain(13_000);
-        assert_eq!((p.progress.level, p.progress.xp), (15, 125));
-        assert_eq!(p.quests.refresh(p.progress.level), Some(Quest::Pine));
+        assert_eq!((p.progress.level, p.progress.xp), (15, 375));
+        assert_eq!(p.quests.refresh(p.progress.level), Some(Quest::HerbAid));
         let mut clues = [
             (Quest::Pine, Region::Pine, Kind::Beast, 18, Npc::Ink),
             (Quest::Reed, Region::Reed, Kind::Raider, 10, Npc::Boatman),
@@ -289,32 +290,34 @@ fn full_chapter_survives_disk_reloads_in_either_clue_order() {
             assert_eq!(p.quests.ferry_open(), !west_first || i == 1);
             assert_eq!(p.quests.north_open(), i == 1);
         }
-        assert_eq!((p.progress.level, p.progress.xp), (19, 1249));
+        assert_eq!((p.progress.level, p.progress.xp), (17, 749));
         assert!(!p.quests.active.contains_key(&Quest::Gorge));
         // The gate is already open, but the commission unlocks only at
         // Lv.30 (74,300 cumulative XP on the calibrated curve).
-        p.progress.gain(47_700);
+        p.progress.gain(53_850);
         assert_eq!(p.progress.level, 29);
-        assert_eq!(p.quests.refresh(29), None);
+        p.quests.refresh(29);
+        assert!(!p.quests.active.contains_key(&Quest::Gorge));
         p.progress.gain(1);
         assert_eq!(p.progress.level, 30);
-        assert_eq!(p.quests.refresh(p.progress.level), Some(Quest::Gorge));
+        p.quests.refresh(p.progress.level);
+        assert!(p.quests.active.contains_key(&Quest::Gorge));
         p.progress.gain(1_799);
         p.quests.kill(Region::Gorge, Kind::Boss);
         p.progress.gain(450);
         turn_in(&mut p, Quest::Gorge, Npc::Keeper);
         reload(&mut p);
-        assert_eq!((p.progress.level, p.progress.xp), (34, 949));
-        assert_eq!(p.bag.gold, 1_720);
+        assert_eq!((p.progress.level, p.progress.xp), (32, 99));
+        assert_eq!(p.bag.gold, 1_560);
         let items = [
             Item::Quest,
             Item::Jinchuang,
             Item::SmallPill,
             Item::LargePill,
         ];
-        assert_eq!(items.map(|item| p.bag.count(item)), [0, 18, 10, 5]);
-        assert!(p.quests.north_open() && p.quests.active.is_empty());
-        assert_eq!(p.quests.claimed, BTreeSet::from(Quest::ALL));
+        assert_eq!(items.map(|item| p.bag.count(item)), [0, 18, 8, 6]);
+        assert!(p.quests.north_open());
+        assert!(Quest::ALL.iter().all(|q| p.quests.claimed.contains(q)));
         let completed = p.clone();
         assert_eq!(p.quests.refresh(p.progress.level), None);
         p.quests.kill(Region::Gorge, Kind::Boss);
@@ -371,7 +374,10 @@ fn early_gorge_boss_victory_is_remembered_and_chapter_end_guides_next_city() {
     assert_eq!(q.stage(Quest::Gorge, 35), Stage::Deliver);
 
     // At Lv.55 in Chixia with unfinished Qingmo quests, unfinished_elsewhere reports Qingmo.
-    assert_eq!(q.unfinished_elsewhere(City::Chixia), Some((City::Qingmo, 4)));
+    assert_eq!(
+        q.unfinished_elsewhere(City::Chixia),
+        Some((City::Qingmo, Quest::at(City::Qingmo).len() - 2))
+    );
 
     // Once all Qingmo quests are claimed at Lv.42 (< 50), tracker_at guides leveling to Lv.50 for Chixia.
     for &rest in &*Quest::at(City::Qingmo) {

@@ -176,9 +176,9 @@ impl Patrol {
         }
         let returning = match r {
             Region::Chama => q.ready(Npc::Inn).is_some(),
-            Region::Pine => level >= 22 && q.ready(Npc::Ink).is_some(),
-            Region::Reed => level >= 30 && q.ready(Npc::Boatman).is_some(),
-            Region::Gorge => q.ready(Npc::Keeper).is_some(),
+            Region::Pine => level >= 22 && q.stage(Quest::Pine, level) == Stage::Deliver,
+            Region::Reed => level >= 30 && q.stage(Quest::Reed, level) == Stage::Deliver,
+            Region::Gorge => q.stage(Quest::Gorge, level) == Stage::Deliver,
             _ => unreachable!("first chapter patrol"),
         };
         if returning {
@@ -256,6 +256,7 @@ struct Ledger {
     quests: u64,
     rewards: u64,
     gifts: u32,
+    sand_gifted: u32,
     gold_spent: u64,
     sand_spent: u32,
     used: u32,
@@ -265,30 +266,39 @@ struct Ledger {
 }
 
 impl Ledger {
+    fn claim(&mut self, app: &mut App, task: Quest, tick: u32, store: &FileStore) {
+        let player = local_entity(app);
+        let d = task.details();
+        if app.world().get::<Quests>(player).unwrap().ready(d.npc) == Some(task) {
+            service(app, d.npc, store);
+            let q = app.world().get::<Quests>(player).unwrap();
+            assert_eq!(
+                q.stage(task, app.world().get::<Progress>(player).unwrap().level),
+                Stage::Done
+            );
+            assert_ne!(q.ready(d.npc), Some(task));
+            if task == Quest::Cargo {
+                assert_eq!(
+                    app.world().get::<Bag>(player).unwrap().count(Item::Quest),
+                    0
+                );
+            }
+            println!("claim tick={tick} {task:?} xp={} gold={}", d.xp, d.gold);
+            self.quests += d.xp;
+            self.rewards += d.gold;
+            assert!(Item::MEDICINES.contains(&d.goods.item) || d.goods.item == Item::Sand);
+            if Item::MEDICINES.contains(&d.goods.item) {
+                self.gifts += d.goods.count;
+            } else {
+                self.sand_gifted += d.goods.count;
+            }
+        }
+    }
+
     fn depart(&mut self, app: &mut App, tick: u32, store: &FileStore) -> Actions {
         let player = local_entity(app);
-        for task in Quest::ALL {
-            let d = task.details();
-            if app.world().get::<Quests>(player).unwrap().ready(d.npc) == Some(task) {
-                service(app, d.npc, store);
-                let q = app.world().get::<Quests>(player).unwrap();
-                assert_eq!(
-                    q.stage(task, app.world().get::<Progress>(player).unwrap().level),
-                    Stage::Done
-                );
-                assert_ne!(q.ready(d.npc), Some(task));
-                if task == Quest::Cargo {
-                    assert_eq!(
-                        app.world().get::<Bag>(player).unwrap().count(Item::Quest),
-                        0
-                    );
-                }
-                println!("claim tick={tick} {task:?} xp={} gold={}", d.xp, d.gold);
-                self.quests += d.xp;
-                self.rewards += d.gold;
-                assert!(Item::MEDICINES.contains(&d.goods.item));
-                self.gifts += d.goods.count;
-            }
+        for task in Quest::at(crate::scene::City::Qingmo) {
+            self.claim(app, task, tick, store);
         }
         let q = app.world().get::<Quests>(player).unwrap();
         let r = if !q.rescued() {
@@ -301,6 +311,11 @@ impl Ledger {
             Region::Gorge
         };
         while let Some((fee, sand)) = app.world().get::<Progress>(player).unwrap().enhance_cost() {
+            if app.world().get::<Quests>(player).unwrap().ready(Npc::Smith)
+                == Some(Quest::FirstForge)
+            {
+                self.claim(app, Quest::FirstForge, tick, store);
+            }
             let bag = app.world().get::<Bag>(player).unwrap();
             if bag.gold < fee || bag.count(Item::Sand) < sand {
                 break;
@@ -351,7 +366,7 @@ impl Ledger {
         let meds = Item::MEDICINES.map(|i| b.count(i)).iter().sum::<u32>();
         let seconds = f64::from(tick) / f64::from(SECOND);
         let gold_looted = b.gold + self.gold_spent - self.rewards;
-        let sand_looted = b.count(Item::Sand) + self.sand_spent;
+        let sand_looted = b.count(Item::Sand) + self.sand_spent - self.sand_gifted;
         let meds_looted = meds + self.used - self.gifts;
         println!(
             "mixed tick={tick} segment={segment} seconds={seconds:.2} level={} xp={total} kills={} ordinary={} enhanced={} elite_boss={} quests={} gold={} gold_looted={gold_looted} reward_gold={} spent={} sand={} sand_looted={sand_looted} forged={} meds={meds} meds_looted={meds_looted} gifted={} used={} deaths={} returns={} weapon={} qigong={:?}",
@@ -529,7 +544,11 @@ fn run(goal: u16, full_updates: bool) -> (Vec<Frame>, App, u32) {
                 );
                 assert_eq!(
                     ledger.quests,
-                    Quest::ALL.map(|task| task.details().xp).iter().sum::<u64>()
+                    Quest::at(crate::scene::City::Qingmo)
+                        .into_iter()
+                        .filter(|&task| q.stage(task, p.level) == Stage::Done)
+                        .map(|task| task.details().xp)
+                        .sum::<u64>()
                 );
                 assert_eq!(
                     app.world().get::<Bag>(player).unwrap().count(Item::Quest),

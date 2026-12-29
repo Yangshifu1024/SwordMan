@@ -37,6 +37,7 @@ pub enum Action {
     Form(super::manual::Selection),
     Inspect(usize),
     TaskChapter(crate::scene::City),
+    TaskTab(super::TaskTab),
 }
 
 #[derive(Resource)]

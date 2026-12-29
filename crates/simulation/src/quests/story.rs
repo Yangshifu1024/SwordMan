@@ -16,11 +16,11 @@ impl Quests {
 
     pub(crate) fn gorge_route(&self, level: u16) -> &'static str {
         match level {
-            0..=34 => "沉砚峡 · 先在峡口练剑，再寻妖王",
-            35..=39 => "沉砚峡 · 出西隘，沿墨化石阵追踪妖王",
+            0..=34 => "沉砚峡 · 先在峡口练招，再寻沉砚钟主",
+            35..=39 => "沉砚峡 · 出西隘，沿沉砚石阵追踪沉砚钟主",
             40..=44 => "沉砚峡 · 查残碑，绕过重甲兵直抵关隘",
-            45..=49 => "沉砚峡 · 过关隘，在封印台读碑备战",
-            _ => "沉砚峡 · 穿过封印台，迎战沉砚妖王",
+            45..=49 => "沉砚峡 · 过关隘，在镇水堰台读碑备战",
+            _ => "沉砚峡 · 穿过镇水堰台，迎战沉砚钟主",
         }
     }
 
@@ -37,13 +37,37 @@ impl Quests {
         }
         match (self.stage(quest, level), quest) {
             (Stage::Active(_), Wolves) => "出南门，沿断辕坡的车辙寻找狼群。",
+            (Stage::Active(_), MorningBell) => "去砚心坪看逆转的铜鱼，再往东南归帆埠查那条空船。",
             (Stage::Active(_), Cargo) => "追踪茶田里的赤尾狐，拾取遗落的货签。",
+            (Stage::Active(_), Outpost) => "到歇马棚查看木柱上的鸣镝箭痕，并击退设卡的山匪。",
+            (Stage::Active(_), HerbAid) => "去云脚茶田采药坡查看药篓线索，击败盘踞的狼王。",
+            (Stage::Active(_), FirstForge) => "带上淬锋砂去西街鸣铁铺，请鲁九锤将兵器淬炼至 +5。",
+            (Stage::Active(_), FordLedger) => "过芦花浅滩查验翻覆货车底下的账册，击败山匪头目。",
             (Stage::Active(_), Pine) if level < 20 => {
                 "出西门到松烟窑场，沿炉灰里的蹄印追到老松坡。"
             }
             (Stage::Active(_), Pine) => "查云松栈道的马铃碎片，沿山路清剿。全岭均可。",
+            (Stage::Active(_), ChainWolf) => "往茶马古道松林深处寻找颈挂断链的啸月苍狼。",
             (Stage::Active(_), Reed) if level < 20 => "出东门查晒网埠的断绳。沿岸与芦荡均可清剿。",
             (Stage::Active(_), Reed) => "过听潮桥或回雁浅滩，沿绳结寻水寨。全渡均可。",
+            (Stage::Active(_), MistTrial) => "去西北角青岚庭南门按 E 挑战，击败四名演武守卫。",
+            (Stage::Active(_), HomeBoat) => {
+                "先在槐荫里踩矮墙跃上挂渔网那户屋顶取船契，再去白芦渡苇洲寻竹篙。"
+            }
+            (Stage::Active(_), PlankBell) => "沿云松栈道寻找桥缝碎铃，并击退炭窑刀客与山豕。",
+            (Stage::Active(_), OldKiln) => "先后踏勘老松坡与伐木场古窑，驱逐拱塌烟道的獠牙山豕。",
+            (Stage::Active(_), FakeSeal) => "直取松烟岭山寨，查验私刻双鱼伪印并击败负炭寨主。",
+            (Stage::Active(_), SunkenBell) => "渡过河道进白芦渡水寨，查验空箱并击败螯甲水将。",
+            (Stage::Active(_), KilnBoar) => "深入松烟岭落松坳，除掉撞塌炭窑的裂窑山猪王。",
+            (Stage::Active(_), Breakthrough) => {
+                "三十级三招初成，再败任意野外头目、首领或青岚庭四卫印证身手。"
+            }
+            (Stage::Active(_), StoneStele) => "勘验沉砚石阵水痕与古治水残碑，击败镇碑卫。",
+            (Stage::Active(_), RiverCroc) => "去白芦渡南汊水岸，讨伐撞毁漕船的覆舟巨鼍。",
+            (Stage::Active(_), FourGates) => {
+                "依次踏勘茶马响石桥、松烟分岭亭、白芦听潮桥与沉砚断崖。"
+            }
+            (Stage::Active(_), BrokenStele) => "赴沉砚峡残碑侧谷，讨伐负碑行凶的断碑狂徒。",
             (Stage::Done, Pine) if !self.ferry_open() => "墨坊已复工。另一路红绳，船工伍长篙认得。",
             (Stage::Done, Reed) if !self.pine_unlocked() => {
                 "归帆埠已通客船。西岭马铃可交给制墨师查验。"
@@ -51,8 +75,9 @@ impl Quests {
             (Stage::Done, Pine | Reed) if !self.caravan_open() => {
                 "两处绳结皆指望水楼，北闸已开。去找石伯问路。"
             }
-            (Stage::Done, Gorge) => "晨钟重响，商队复航。可回封印台南侧再战妖王。",
+            (Stage::Done, Gorge) => "晨钟重响，商队复航。可回镇水堰台南侧再战沉砚钟主。",
             (Stage::Done, Pine | Reed) => "商队复航。墨坊复工，归帆埠的客船照旧往返。",
+            (Stage::Done, q) => return self.reply(q).into(),
             _ => return self.status(quest, level),
         }
         .into()
@@ -77,13 +102,31 @@ impl Quests {
             Quest::BronzeBells => "听见第三响就看铜旗。退开旋轮，再贴近偃师。",
             Quest::NorthernFire => "北烽重燃，驿信终于到了。可这落款的长老已故去十年……",
             Quest::Wolves => "客栈又能开门迎客了。这些药，给你路上备着。",
+            Quest::MorningBell => "鱼头指北、空船送槌，北闸那头怕是有人动了手脚。",
             Quest::Caravan => "人平安就好。马铃和红绳，你先查哪头都成。",
             Quest::Cargo => "三张货签对得上，这批货确实从落铃驿发出。",
+            Quest::Outpost => "鸣镝箭上染着黑石粉，北峡与南道竟是一伙人动的手。",
+            Quest::HerbAid => "多亏你保下药篓，茶道上受伤的脚夫总算有药可敷。",
+            Quest::FirstForge => "刃口起了一线白芒，往后打硬仗趁手多了。这两份砂留着再淬。",
+            Quest::FordLedger => "撕走的那页对得上码头暗账，这批货果然想走水路偷运。",
             Quest::Pine if self.ferry_open() => "马铃上的漆也是望水楼的。拿两份证词去开北闸吧。",
             Quest::Reed if self.pine_unlocked() => "绳上的烟灰与马铃相同！北闸有了放行的凭据。",
             Quest::Pine => "铃上有三道绳印。东边的船工或许认得这种绳结。",
             Quest::Reed => "红绳里夹着一撮松烟。拿给岑墨生看看。",
-            Quest::Gorge => "你听，晨钟响了。归帆埠的商船终于能起锚了！",
+            Quest::PlankBell => "这截铜铃漆着望水楼的桐油红，劫钟槌的贼人准定走过西岭。",
+            Quest::FakeSeal => "尾鳍刻反了半寸，好拙劣的假印！西岭窑口这下能安心复工了。",
+            Quest::SunkenBell => "好个盗槌禁航的毒计，待水退了咱们照旧走船！",
+            Quest::StoneStele => "古碑写得明白，钟主拦堰蓄水才害得全镇井水倒灌。",
+            Quest::HomeBoat => "阿芦是个好孩子！我把灯重新挂起来，等他风平浪静归家。",
+            Quest::OldKiln => "背阴老松慢火取的顶烟最匀，修补镇碑石刻正用得上。",
+            Quest::FourGates => "四处咽喉地理尽入图卷，日后行商出镇心里就有数了。",
+            Quest::MistTrial => "架势稳当，收放有度！青岚庭随时留着你练招的位置。",
+            Quest::Breakthrough => "招意贯通，刚柔相济。江湖路远，往后全靠这一身真功夫。",
+            Quest::ChainWolf => "那截断链刻着北关军驿的炉号，日后若去北溟关或许用得上。",
+            Quest::KilnBoar => "老猪王一除，西岭窑工夜里总算敢守着火炉烧烟了。",
+            Quest::RiverCroc => "挣断渔网的巨鼍伏法，南汊漕船总算能安心夜航了。",
+            Quest::BrokenStele => "残碑重立，山道清净。前面便是镇水堰台，多加小心！",
+            Quest::Gorge => "你听，晨钟响了。堰水退落，归帆埠的商船终于能起锚了！",
             Quest::Letter => "青墨的船复航了，往赤霞送水的货车却翻在峡道里。快去覆车坡！",
             Quest::Cart => "货车夹板里藏着半卷水图。另一半，崖哨的掷矛手拿去裹矛了。",
             Quest::WaterMap => "两张纸正好合上。这两处绿洲都有白痕，去查查是什么盐。",
@@ -110,11 +153,14 @@ impl Quests {
                 "客簿   ·   头一行添了赤霞城商队，行李里塞满了黄沙。"
             }
             "听雨客栈" if self.rescued() => "客簿   ·   马夫报了平安，掌柜已把他的房钱勾销。",
+            "槐荫里" if self.home_boat_done() => {
+                "井栏   ·   船家阿芦托人捎回了信，小院檐下又点亮了灯。"
+            }
             "望水楼" if self.caravan_open() => "钟楼   ·   水退三尺，石伯已把晨钟敲过三遍。",
             "砚心坪" if self.caravan_open() => {
                 "石砚铭文   ·   水出北山，鱼首向南。铜鱼终于转回来了。"
             }
-            "望水楼" if self.north_open() => "北闸   ·   闸门已开。过峡口，沿西隘寻墨化石阵。",
+            "望水楼" if self.north_open() => "北闸   ·   闸门已开。过峡口，沿西隘寻沉砚石阵。",
             "松烟墨坊" if self.pine_unlocked() => {
                 "墨坊   ·   水碓又响了，岑墨生新刻了一批松烟山水印。"
             }
@@ -152,15 +198,15 @@ impl Quests {
             }
             (Region::Reed, "晒网埠") => "一根红绳从渔网断口垂下。顺岸往东是浅滩，往西是桥。",
             (Region::Reed, "回雁浅滩") => "石缝里挂着浸水的红绳，绳结里竟裹着黑色松烟。",
-            (Region::Reed, "水寨") => "寨门下搁着空箱，双鱼封印被刮去一半。船工认得这印。",
-            (Region::Gorge, "墨化石阵") => {
-                "墨迹沿石缝流向东边，越过石阵，路旁还能看见几块残碑。"
+            (Region::Reed, "水寨") => "寨门下搁着空箱，双鱼封条被刮去一半。船工认得这印。",
+            (Region::Gorge, "沉砚石阵") => {
+                "石阵缝里淤着黑砚石粉，越过石阵，路旁还能看见几块残碑。"
             }
-            (Region::Gorge, "残碑") => "碑文残句   ·   钟声断，墨潮生。关隘之后，尚有封印。",
-            (Region::Gorge, "封印台") if self.caravan_open() => {
-                "旧印可唤妖王再战。站在阵心四至八米外，方能重启。"
+            (Region::Gorge, "残碑") => "碑文残句   ·   钟声断，黑水涨。关隘之后，旧堰拦江。",
+            (Region::Gorge, "镇水堰台") if self.caravan_open() => {
+                "堰台可再战沉砚钟主。站在阵心四至八米外，方能重新迎战。"
             }
-            (Region::Gorge, "封印台") => "决战之地无法施展归燕诀。留意地面预警，侧移避开直劈。",
+            (Region::Gorge, "镇水堰台") => "决战之地无法施展归燕诀。留意地面预警，侧移避开直劈。",
             _ => super::chixia::scene_note(self, region, name)?,
         };
         let deck = crate::terrain::height(region, place);
