@@ -974,15 +974,6 @@ pub(crate) fn follow(
         let t = ((20. - distance) / 15.).clamp(0., 1.);
         focus.z -= 5.4 * t * t * (3. - 2. * t);
     }
-    let step_speed = (hero.feet(1.) - hero.feet(0.)).xz() / fixed.delta_secs().max(1e-4);
-    let motion = if step_speed.length_squared() > hero.velocity.xz().length_squared() {
-        step_speed
-    } else {
-        hero.velocity.xz()
-    };
-    let ahead = motion.clamp_length_max(crate::movement::SPEED * 1.45) * 0.22;
-    focus.x += ahead.x;
-    focus.z += ahead.y;
     // Track terrain height, but only partly track the arc to keep the landing in view.
     focus.y = 1.34 + hero.support_y.lerp(feet.y, 0.2);
     let target = focus + offset * 25.;
@@ -993,7 +984,7 @@ pub(crate) fn follow(
         let dt = time.delta_secs();
         let next = camera.translation.lerp(target, 1. - (-12. * dt).exp());
         camera.translation =
-            next.with_y(camera.translation.y.lerp(target.y, 1. - (-9. * dt).exp()));
+            next.with_y(camera.translation.y.lerp(target.y, 1. - (-6. * dt).exp()));
     }
 }
 
