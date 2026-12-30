@@ -334,6 +334,27 @@ fn third_jump_cannot_interrupt_plunge() {
 }
 
 #[test]
+fn camera_trails_the_hero_through_reversals_and_stops_without_recoil() {
+    let mut app = world();
+    let offset = camera(&mut app).xz() - feet(&app).xz();
+    for (keys, sign) in [([KeyD, KeyS], 1.), ([KeyA, KeyW], -1.)] {
+        advance(&mut app, 30, &keys);
+        let focus = camera(&mut app).xz() - offset;
+        let lag = (feet(&app).xz() - focus) * sign;
+        assert!(lag.min_element() > 0., "{keys:?}: {lag:?}");
+    }
+
+    let mut previous = camera(&mut app).xz();
+    for _ in 0..45 {
+        advance(&mut app, 1, &[]);
+        let current = camera(&mut app).xz();
+        assert!((current - previous).max_element() < 1e-5);
+        previous = current;
+    }
+    assert!((previous - offset).abs_diff_eq(feet(&app).xz(), 0.001));
+}
+
+#[test]
 fn air_momentum_camera_and_reset() {
     let mut app = world();
     let start = camera(&mut app);
@@ -343,7 +364,9 @@ fn air_momentum_camera_and_reset() {
     advance(&mut app, 17, &[]);
     assert!((feet(&app) - takeoff).xz().length() > 1.25);
     let travel = camera(&mut app) - start;
-    assert!(travel.x < -2. && travel.z > 2. && travel.y < 0.5);
+    assert!(travel.x < -2. && travel.z > 2.);
+    // 起跳 0.3 秒时镜头只抬高约 18 厘米，保持落点可见。
+    assert!((0.16..0.19).contains(&travel.y), "{travel:?}");
     restart(&mut app);
     assert!(feet(&app).length() < 0.02 && camera(&mut app).abs_diff_eq(start, 0.02));
 }
