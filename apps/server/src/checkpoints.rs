@@ -68,6 +68,7 @@ pub struct Writer {
 /// Owned writes for one job, computed on the simulation thread against the
 /// committed state and executed off it.
 struct Plan {
+    edits: Vec<crate::operations::LiveEdit>,
     batch: Vec<Arc<Update>>,
     /// Movement-only rows: one statement, no wallet or hosting changes.
     simple: bool,
@@ -246,6 +247,7 @@ impl Writer {
                     })
             });
         Some(Plan {
+            edits: Vec::new(),
             batch,
             simple,
             guarded,
@@ -367,6 +369,75 @@ async fn execute(db: &MySqlPool, plan: &Plan, trace: &mut Store) -> Result<Done,
     })
 }
 
+// 仅用于账户资产、经验、等级和托管状态均不变的普通存档。每行的代次、租约和
+// 会话在 UPDATE 本身校验，InnoDB 自动提交成功后才通知模拟线程。经济结算仍走显式事务。
+async fn commit_profiles(
+    conn: &mut sqlx::MySqlConnection,
+    batch: &[Arc<Update>],
+    trace: &mut Store,
+) -> Result<BTreeSet<u64>, sqlx::Error> {
+    let by_id: BTreeMap<i64, &Update> =
+        batch.iter().map(|f| (f.actor as i64, f.as_ref())).collect();
+    let mut update = QueryBuilder::<MySql>::new(
+        "UPDATE characters c
+         JOIN accounts a ON a.id=c.account AND a.enabled=1
+         JOIN sessions s ON s.digest=c.controller AND s.account=c.account
+         SET c.world_state = CASE c.id",
+    );
+    for (&id, f) in &by_id {
+        update
+            .push(" WHEN ")
+            .push_bind(id)
+            .push(" THEN ")
+            .push_bind(f.saved.profile.as_str());
+    }
+    update.push(
+        " END, c.revision=c.revision+1, c.updated=UTC_TIMESTAMP(6)
+        WHERE c.hosted_until IS NULL AND c.lease_until>UTC_TIMESTAMP(6)
+        AND s.expires>UTC_TIMESTAMP(6) AND (c.id,c.epoch) IN ",
+    );
+    update.push_tuples(by_id.iter(), |mut pair, (&id, f)| {
+        pair.push_bind(id).push_bind(f.epoch as i32);
+    });
+    trace.mark("build_update");
+    let count = update.build().execute(&mut *conn).await?.rows_affected();
+    trace.mark("commit");
+    if count == by_id.len() as u64 {
+        return Ok(by_id.keys().map(|&id| id as u64).collect());
+    }
+    if count == 0 {
+        return Ok(BTreeSet::new());
+    }
+    // MySQL 不返回更新的行号。部分连接失效时，只推进同代次且存档逐字节一致的
+    // 在用角色。核对期间被接管的角色留给新连接重载，不能重放已经提交的 UPDATE。
+    let mut check = QueryBuilder::<MySql>::new(
+        "SELECT c.id, c.epoch, c.world_state FROM characters c
+         JOIN accounts a ON a.id=c.account AND a.enabled=1
+         JOIN sessions s ON s.digest=c.controller AND s.account=c.account
+         WHERE c.hosted_until IS NULL AND c.lease_until>UTC_TIMESTAMP(6)
+         AND s.expires>UTC_TIMESTAMP(6) AND c.id IN (",
+    );
+    let mut ids = check.separated(", ");
+    for id in by_id.keys() {
+        ids.push_bind(*id);
+    }
+    check.push(")");
+    let active: Vec<(i64, i32, Option<String>)> = check
+        .build_query_as()
+        .fetch_all(conn)
+        .await
+        .map_err(|err| sqlx::Error::Protocol(format!("存档提交后核对失败 {err}")))?;
+    trace.mark("verify");
+    Ok(active
+        .into_iter()
+        .filter_map(|(id, epoch, profile)| {
+            let f = by_id.get(&id)?;
+            (epoch == f.epoch as i32 && profile.as_deref() == Some(f.saved.profile.as_str()))
+                .then_some(f.actor)
+        })
+        .collect())
+}
+
 async fn commit(
     db: &MySqlPool,
     plan: &Plan,
@@ -381,68 +452,13 @@ async fn commit(
     trace.mark("acquire");
     elapsed("存档连接获取", start);
     let start = Instant::now();
-    let mut tx = conn.begin().await?;
-    trace.mark("begin");
     if plan.simple {
-        let mut by_id = BTreeMap::<i64, &Update>::new();
-        for f in batch {
-            by_id.insert(f.actor as i64, f.as_ref());
-        }
-        let mut select = QueryBuilder::<MySql>::new(
-            "SELECT c.id, c.epoch FROM characters c
-             JOIN accounts a ON a.id=c.account AND a.enabled=1
-             JOIN sessions s ON s.digest=c.controller AND s.account=c.account
-             WHERE c.id IN (",
-        );
-        {
-            let mut sep = select.separated(", ");
-            for id in by_id.keys() {
-                sep.push_bind(*id);
-            }
-        }
-        select.push(
-            ") AND c.lease_until>UTC_TIMESTAMP(6) AND s.expires>UTC_TIMESTAMP(6) AND c.hosted_until IS NULL
-             ORDER BY c.id FOR UPDATE OF c",
-        );
-        trace.mark("build_select");
-        let active: Vec<(i64, i32)> = select.build_query_as().fetch_all(&mut *tx).await?;
-        trace.mark("select");
-        let matched: Vec<&Update> = active
-            .into_iter()
-            .filter_map(|(id, epoch)| {
-                let f = by_id.get(&id)?;
-                (f.epoch as i32 == epoch).then_some(*f)
-            })
-            .collect();
-        let mut written = BTreeSet::new();
-        if !matched.is_empty() {
-            let mut update =
-                QueryBuilder::<MySql>::new("UPDATE characters SET world_state = CASE id");
-            for f in &matched {
-                update
-                    .push(" WHEN ")
-                    .push_bind(f.actor as i64)
-                    .push(" THEN ")
-                    .push_bind(f.saved.profile.as_str());
-            }
-            update.push(" END, revision=revision+1, updated=UTC_TIMESTAMP(6) WHERE id IN (");
-            {
-                let mut sep = update.separated(", ");
-                for f in &matched {
-                    sep.push_bind(f.actor as i64);
-                }
-            }
-            update.push(")");
-            trace.mark("build_update");
-            update.build().execute(&mut *tx).await?;
-            trace.mark("update");
-            written.extend(matched.iter().map(|f| f.actor));
-        }
-        tx.commit().await?;
-        trace.mark("commit");
+        let written = commit_profiles(&mut conn, batch, trace).await?;
         elapsed("单语句存档含锁与提交", start);
         return Ok((written, plan.revision));
     }
+    let mut tx = conn.begin().await?;
+    trace.mark("begin");
     if plan.guarded {
         elapsed("结算开启事务", start);
     }
@@ -594,6 +610,9 @@ async fn commit(
             trace.mark("ledger");
             revision = plan.revision + 1;
         }
+        for edit in &plan.edits {
+            edit.record(&mut tx).await?;
+        }
         insert(&mut tx, &plan.journal).await?;
         trace.mark("journal");
         elapsed("结算账本与流水", start);
@@ -611,6 +630,7 @@ async fn commit(
 /// frame per actor carries the cumulative state; journals concatenate in
 /// order and the newest ledger, roster and hosted set win.
 struct Staged<D> {
+    edits: Vec<crate::operations::LiveEdit>,
     frames: BTreeMap<u64, Arc<Update>>,
     force: BTreeSet<u64>,
     ledger: Option<String>,
@@ -629,6 +649,7 @@ struct Staged<D> {
 impl<D> Default for Staged<D> {
     fn default() -> Self {
         Self {
+            edits: Vec::new(),
             frames: BTreeMap::new(),
             force: BTreeSet::new(),
             ledger: None,
@@ -719,6 +740,15 @@ impl<D> Pipeline<D> {
             tx,
             rx,
         }
+    }
+    pub fn stage_edit(&mut self, task: crate::operations::LiveEdit) {
+        self.staged.required.insert((task.actor, task.epoch));
+        self.staged.dirty.insert(task.actor);
+        self.staged.journal.push(format!(
+            "管理调整 #{} 金币 {:+}",
+            task.actor, task.edit.gold
+        ));
+        self.staged.edits.push(task);
     }
     pub fn idle(&self) -> bool {
         self.inflight.is_none() && self.staged.is_empty()
@@ -930,12 +960,21 @@ impl<D> Pipeline<D> {
         };
         match plan {
             None => self.complete(job, Vec::new()),
-            Some(plan) => {
+            Some(mut plan) => {
+                plan.edits = staged.edits;
                 let (db, tx) = (self.db.clone(), self.tx.clone());
                 let started = job.started;
                 self.runtime.spawn(async move {
                     let mut trace = Store::start();
                     let result = execute(&db, &plan, &mut trace).await;
+                    for edit in plan.edits.drain(..) {
+                        let response = if result.is_ok() {
+                            Ok(edit.outcome)
+                        } else {
+                            Err(crate::auth::bad("存档结果待核查，请按操作编号查询"))
+                        };
+                        let _ = edit.reply.send(response);
+                    }
                     let kind = if plan.guarded {
                         "guarded"
                     } else if plan.simple {

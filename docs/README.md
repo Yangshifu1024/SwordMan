@@ -18,6 +18,7 @@
 | --- | --- |
 | 玩法、成长、经济、武功进阶与登录取名 | [游戏设计文档 v1.3](design/game-design.md) · [武功进阶](design/game-design.md#skill-progression) · [分阶段验收](design/game-design.md#delivery) · [登录原型](ui/login.html) |
 | 门派配置、单机与联机权威边界及协议契约 | [门派与联机扩展设计](design/gameplay-architecture.md) · [门派配置](design/gameplay-architecture.md#schools) · [权威边界与 WSS 契约](design/gameplay-architecture.md#boundary) |
+| 管理中心、运营规则与 TCP 迁移 | [35 项设计决策及验收标准](design/admin.md) |
 | 网络同步优化与百人首领短测 | [SM05 网络同步优化方案](design/network-sm05.md) · [九轮短测与回放](design/network-sm05.md#sm05-benchmark) |
 | 战斗界面与客户端增量更新 | [战斗界面、动作条与聊天验收](design/ui-upgrade.md) · [联网原生客户端增量更新调研](design/incremental-updates.md) |
 
@@ -46,7 +47,7 @@
 | 联网巡猎和托管时的角色、怪物跳动 | [定位、位移对照与回归方法](performance/online-motion.md) |
 | 十二野区地形生成基准（v0.3.0） | [切图耗时与网格内存](performance/field-performance.md) |
 | 客户端帧耗、Metal 呈现与百人压测基线 | [性能与压测基线](performance/README.md) · [客户端与 Metal](performance/README.md#client) · [百人联机压测](performance/README.md#server-scale) · [上屏采样工具](../tools/metal/README.md) |
-| 版本说明与历史变更 | [当前版 v0.8.5](releases/v0.8.5.md) · [历史变更记录（v0.2.0～v0.8.4）](CHANGELOG.md) |
+| 版本说明与历史变更 | [当前版 v0.9.0](releases/v0.9.0.md) · [历史变更记录（v0.2.0～v0.8.5）](CHANGELOG.md) |
 
 后续开发以[游戏设计文档](design/game-design.md)中的已确认决策为依据。查当前可玩行为时看项目说明，查模型、武器和特效时看[美术规范](art/style-guide.md)。调整平衡数值时同步更新模拟脚本与对应职业文档。早期 M14～M18 里程碑归档、过程原图与原始 `.zip` 采样包均保留在 Git 历史中。
 

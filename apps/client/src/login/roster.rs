@@ -305,7 +305,7 @@ pub(crate) fn spawn(
             });
             for (action, x, y, w, h) in [
                 (Secondary, 392., 0., 128., 36.),
-                (Refresh, 392., 0., 128., 36.),
+                (Refresh, 196., 273., 128., 36.),
                 (Logout, 0., 273., 106., 36.),
                 (Delete, 400., 273., 120., 36.),
                 (Cancel, 150., 273., 220., 36.),
@@ -337,6 +337,7 @@ impl View<'_> {
         use Control::*;
         use Mode::*;
         match (self.mode, c) {
+            (Mode::Delete, ConfirmDelete) if self.online => "确认删除",
             (Mode::Delete, ConfirmDelete) => "确认永久删除",
             (Mode::Delete | Quit | Rename, Cancel) => "取消  ·  Esc",
             (Mode::Delete, _) => "",
@@ -345,6 +346,7 @@ impl View<'_> {
             (_, Logout) if self.online => "退出账号",
             (Returning, Refresh) if self.online => "刷新名册",
             (Returning, Control::Delete) if self.can_delete => "删除角色",
+            (Returning, Secondary) if self.online => "邮箱  ·  M",
             (Returning, Secondary) if !self.online => "更改名号",
             (First | Rename, Secondary) => "◇  随机取名",
             (First, Submit) if !self.can_choose => "保存名号并进入",
@@ -545,6 +547,9 @@ impl Ui<'_, '_> {
                     _ => (String::new(), PAPER),
                 },
                 Part::Detail => match v.mode {
+                    Mode::Delete if v.online => {
+                        ("角色保留 30 天，期间可联系管理员恢复。".into(), PAPER)
+                    }
                     Mode::Delete => ("角色进度、装备和物品将永久丢失，无法恢复。".into(), PAPER),
                     Mode::Quit if !v.name.trim().is_empty() => {
                         ("未保存的名号将被舍弃。".into(), ALERT)

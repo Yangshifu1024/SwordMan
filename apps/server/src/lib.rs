@@ -6,40 +6,26 @@ mod characters;
 mod checkpoints;
 mod encoding;
 mod metrics;
-mod routes;
+mod operations;
 mod world;
 use characters::Lease;
 use sqlx::{MySqlPool, mysql::MySqlPoolOptions};
 
-use axum::{
-    Router,
-    extract::{
-        State, WebSocketUpgrade,
-        ws::{Message, WebSocket},
-    },
-    http::{
-        HeaderMap, StatusCode,
-        header::{HOST, ORIGIN},
-    },
-    response::Response,
-    routing::get,
-};
-
 use protocol::{ErrorCode, MAX_BYTES, Reply, Request, VERSION};
-
-use futures_util::{
-    SinkExt, StreamExt,
-    stream::{SplitSink, SplitStream},
-};
+use serde_json::{Value, json};
+use std::io;
 use std::{collections::VecDeque, sync::Arc, time::Duration};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::{
     sync::{Semaphore, mpsc, watch},
     time::{Instant, timeout},
 };
+use transport::Frame as Message;
 
 const SLOTS: usize = 2048;
 
 struct Hub {
+    restart: Arc<std::sync::atomic::AtomicBool>,
     world: Arc<world::Host>,
     encoders: encoding::Pool,
     renewals: Option<characters::Renewals>,
@@ -56,6 +42,9 @@ pub struct Shutdown {
 }
 
 impl Shutdown {
+    pub fn restarting(&self) -> bool {
+        self.hub.restart.load(std::sync::atomic::Ordering::Acquire)
+    }
     pub fn stopper(&self) -> Arc<watch::Sender<bool>> {
         self.stop.clone()
     }
@@ -111,33 +100,17 @@ pub async fn connect(url: &str) -> Result<MySqlPool, Box<dyn std::error::Error>>
     Ok(db)
 }
 
-pub async fn bootstrap(db: &MySqlPool, username: String, password: String) -> Result<(), String> {
-    auth::Accounts::new(db.clone(), Default::default())
-        .bootstrap(auth::Credentials { username, password })
-        .await
-        .map_err(|e| e.1)
+#[derive(Clone)]
+pub struct Service {
+    hub: Arc<Hub>,
+    accounts: Option<auth::Accounts>,
+    admin_slots: Arc<Semaphore>,
 }
 
-pub fn router() -> Router {
-    application(None)
-}
-
-pub fn application(db: Option<MySqlPool>) -> Router {
-    service(db).0
-}
-
-pub use routes::{admin_path_from_env, parse_admin_path};
-
-pub fn service(db: Option<MySqlPool>) -> (Router, Shutdown) {
-    service_with_admin_path(db, "/admin")
-}
-
-pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Router, Shutdown) {
+pub fn service(db: Option<MySqlPool>) -> (Service, Shutdown) {
     let persistent = db.is_some();
-    let probe = db.clone();
     let (stop, closing) = watch::channel(false);
     let stop = Arc::new(stop);
-    let health_closing = closing.clone();
     // Bound game connections independently of account and admin traffic.
     let game = db.as_ref().map(|pool| {
         configure_pool(
@@ -177,6 +150,7 @@ pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Rout
         .connect_lazy_with(pool.connect_options().as_ref().clone())
     });
     let hub = Arc::new(Hub {
+        restart: Default::default(),
         world: Default::default(),
         encoders: encoding::Pool::new(),
         renewals: renewals_db.clone().map(characters::Renewals::new),
@@ -185,138 +159,269 @@ pub fn service_with_admin_path(db: Option<MySqlPool>, admin_path: &str) -> (Rout
         closing,
         slots: Arc::new(Semaphore::new(SLOTS)),
     });
-    let health_world = hub.world.clone();
     if persistent {
         hub.world.prepare();
     }
-    let mode_db = hub.db.clone();
-    let app = Router::new()
-        .route(
-            "/healthz",
-            get(move || async move {
-                if *health_closing.borrow() {
-                    return (StatusCode::SERVICE_UNAVAILABLE, "shutting down");
-                }
-                if !health_world.healthy() {
-                    return (StatusCode::SERVICE_UNAVAILABLE, "world unavailable");
-                }
-                if let Some(db) = probe
-                    && sqlx::query("SELECT 1").execute(&db).await.is_err()
-                {
-                    return (StatusCode::SERVICE_UNAVAILABLE, "unavailable");
-                }
-                (StatusCode::OK, "ok")
-            }),
-        )
-        .route(
-            "/api/mode",
-            get(move || {
-                let db = mode_db.clone();
-                async move {
-                    let min_join = if persistent {
-                        min_join_version(db.as_ref())
-                            .await
-                            .unwrap_or(protocol::JOIN_VERSION)
-                    } else {
-                        VERSION
-                    };
-                    (
-                        [("cache-control", "no-store")],
-                        axum::Json(serde_json::json!({
-                            "persistent": persistent,
-                            "server_version": env!("CARGO_PKG_VERSION"),
-                            "join_version": protocol::JOIN_VERSION,
-                            "min_join_version": min_join,
-                        })),
-                    )
-                }
-            }),
-        )
-        .route("/ws", get(upgrade))
-        .with_state(hub.clone());
-    let accounts = db.clone();
-    let app = if let Some(db) = db {
+    let accounts = db.clone().map(|db| {
         tokio::spawn(auth::clean_sessions(db.clone(), Arc::downgrade(&hub.world)));
-        app.merge(routes::api(
-            auth::Accounts::new(db, hub.world.clone()),
-            admin_path,
-        ))
-    } else {
-        app
-    };
+        let accounts = auth::Accounts::new(db, hub.world.clone());
+        tokio::spawn(operations::scheduler(
+            accounts.clone(),
+            hub.closing.clone(),
+            stop.clone(),
+            hub.restart.clone(),
+        ));
+        accounts
+    });
     (
-        app,
+        Service {
+            hub: hub.clone(),
+            accounts,
+            admin_slots: Arc::new(Semaphore::new(16)),
+        },
         Shutdown {
             stop,
             hub,
-            accounts,
+            accounts: db,
         },
     )
 }
 
-async fn upgrade(
-    State(hub): State<Arc<Hub>>,
-    headers: HeaderMap,
-    ws: WebSocketUpgrade,
-) -> Result<Response, StatusCode> {
-    if *hub.closing.borrow() {
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
-    }
-    // Browsers send Origin. Permit native clients without it. A reverse
-    // proxy must preserve the public Host header (including any port).
-    if let Some(origin) = headers.get(ORIGIN) {
-        let origin = origin.to_str().map_err(|_| StatusCode::FORBIDDEN)?;
-        let host = headers
-            .get(HOST)
-            .and_then(|h| h.to_str().ok())
-            .ok_or(StatusCode::FORBIDDEN)?;
-        if !["http://", "https://"]
-            .iter()
-            .any(|scheme| origin.strip_prefix(scheme) == Some(host))
-        {
-            return Err(StatusCode::FORBIDDEN);
+fn response(id: u64, result: auth::Result<Value>) -> io::Result<Message> {
+    let v = result.unwrap_or_else(|e| json!({"error":e.1,"code":e.0}));
+    Message::new(transport::RESULT, id, &v)
+}
+fn form<T: serde::de::DeserializeOwned>(v: Value) -> auth::Result<T> {
+    serde_json::from_value(v).map_err(|_| auth::bad("参数错误"))
+}
+impl Service {
+    async fn account(&self, mut v: Value, token: &mut Option<Vec<u8>>) -> auth::Result<Value> {
+        let op = v["op"]
+            .as_str()
+            .ok_or_else(|| auth::bad("缺少指令"))?
+            .to_string();
+        let data = v["data"].take();
+        if op == "mode" {
+            return Ok(
+                json!({"persistent":self.accounts.is_some(),"server_version":env!("CARGO_PKG_VERSION"),
+                "join_version":protocol::JOIN_VERSION,"min_join_version":min_join_version(self.hub.db.as_ref()).await.map_err(|_|auth::unavailable())?}),
+            );
+        }
+        let state = self.accounts.as_ref().ok_or_else(auth::unavailable)?;
+        if matches!(
+            op.as_str(),
+            "login" | "register" | "play" | "resume" | "create"
+        ) {
+            operations::allowed(state, &op, &data).await?;
+        }
+        if op == "register" || op == "login" {
+            let c = form(data)?;
+            let logged = if op == "login" {
+                auth::login(state, c).await?
+            } else {
+                auth::register(state, c).await?
+            };
+            *token = logged["session"].as_str().map(auth::digest);
+            return Ok(logged);
+        }
+        if op == "resume" {
+            let digest = auth::digest(data["session"].as_str().ok_or_else(auth::expired)?);
+            let (_, name) = state.user(&digest).await?;
+            *token = Some(digest);
+            return Ok(json!({"username":name}));
+        }
+        let secret = token.as_deref().ok_or_else(auth::expired)?;
+        match op.as_str() {
+            "logout" => {
+                auth::logout(state, secret).await?;
+                *token = None;
+                Ok(json!({}))
+            }
+            "me" => Ok(json!({"username":state.user(secret).await?.1})),
+            "list" => Ok(json!(characters::list(state, secret).await?)),
+            "create" => characters::create(state, secret, form(data)?).await,
+            "delete" => characters::delete(state, secret, form(data)?).await,
+            "play" => characters::play(state, secret, form(data)?).await,
+            "claim_all" => operations::claim_all(state, secret, data).await,
+            "inbox" | "claim" | "read" | "discard" | "activities" => {
+                operations::player(state, secret, &op, data).await
+            }
+            _ => Err(auth::bad("无效指令")),
         }
     }
-    let busy = StatusCode::SERVICE_UNAVAILABLE;
-    let permit = hub.slots.clone().try_acquire_owned().map_err(|_| busy)?;
-    Ok(ws
-        .max_message_size(MAX_BYTES)
-        .max_frame_size(MAX_BYTES)
-        .on_upgrade(move |mut socket| async move {
-            let token = auth::from_cookie(&headers, false);
-            match run(&mut socket, &hub, token).await {
-                Ok(()) if *hub.closing.borrow() => {
-                    let _ =
-                        timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+    pub async fn serve(
+        &self,
+        player: tokio::net::TcpListener,
+        admin: tokio::net::TcpListener,
+        tls: watch::Receiver<Option<transport::tls::TlsAcceptor>>,
+    ) -> io::Result<()> {
+        if !admin.local_addr()?.ip().is_loopback() {
+            return Err(io::Error::other("管理端口仅限本机"));
+        }
+        let local = player.local_addr()?.ip().is_loopback();
+        if !local && tls.borrow().is_none() {
+            return Err(io::Error::other("公网必须设置 TLS 证书"));
+        }
+        let mut closing = self.hub.closing.clone();
+        loop {
+            let (socket, operator) = tokio::select! {
+                _=wait_close(&mut closing)=>return Ok(()),
+                next=player.accept()=>(next?.0,false),
+                next=admin.accept()=>(next?.0,true)
+            };
+            let slots = if operator {
+                &self.admin_slots
+            } else {
+                &self.hub.slots
+            };
+            let Ok(permit) = slots.clone().try_acquire_owned() else {
+                continue;
+            };
+            let _ = socket.set_nodelay(true);
+            let this = self.clone();
+            let acceptor = tls.borrow().clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                if operator {
+                    if socket.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
+                        let _ = this.admin(socket).await;
+                    }
+                } else if let Some(acceptor) = acceptor {
+                    if let Ok(Ok(stream)) =
+                        timeout(Duration::from_secs(5), acceptor.accept(socket)).await
+                    {
+                        this.play(stream).await;
+                    }
+                } else if local {
+                    this.play(socket).await;
                 }
-                Ok(()) => (),
-                Err(code) => {
+            });
+        }
+    }
+    async fn admin(&self, mut socket: tokio::net::TcpStream) -> io::Result<()> {
+        let mut closing = self.hub.closing.clone();
+        let mut logged = false;
+        let mut session = admin::Session {
+            conn: auth::secret(),
+            ..Default::default()
+        };
+        let status=async {loop {
+            let msg = tokio::select! {
+                _=wait_close(&mut closing)=>return Ok(()),
+                r=timeout(Duration::from_secs(120),Message::read(&mut socket,transport::MAX_ADMIN))=>r??,
+            };
+            let result = match msg.kind {
+                transport::HEALTH => {
+                    let db_ok = if let Some(a) = &self.accounts {
+                        sqlx::query("SELECT 1").execute(&a.db).await.is_ok()
+                    } else {
+                        true
+                    };
+                    Ok(
+                        json!({"healthy":db_ok && self.hub.world.healthy() && !*closing.borrow(),"version":env!("CARGO_PKG_VERSION")}),
+                    )
+                }
+                transport::ADMIN => match self.accounts.as_ref() {
+                    Some(a) => {
+                        if !logged {
+                            sqlx::query("INSERT INTO admin_connections(connection_id) VALUES(?)")
+                                .bind(&session.conn)
+                                .execute(&a.db)
+                                .await
+                                .map_err(io::Error::other)?;
+                            logged = true;
+                        }
+                        admin::dispatch(a, &mut session, msg.value()?).await
+                    }
+                    None => Err(auth::unavailable()),
+                },
+                _ => return Ok(()),
+            };
+            timeout(
+                Duration::from_secs(5),
+                response(msg.id, result)?.send(&mut socket),
+            )
+            .await??;
+        }
+        }.await;
+        if logged && let Some(accounts) = &self.accounts {
+            let _ = sqlx::query(
+                "UPDATE admin_connections SET closed=UTC_TIMESTAMP(6) WHERE connection_id=?",
+            )
+            .bind(session.conn)
+            .execute(&accounts.db)
+            .await;
+        }
+        status
+    }
+    async fn play<S: AsyncRead + AsyncWrite + Unpin>(&self, mut socket: S) {
+        let mut token = None;
+        let mut closing = self.hub.closing.clone();
+        let mut first = true;
+        let mut limit = (Instant::now(), 0);
+        loop {
+            let result = tokio::select! {
+                _=wait_close(&mut closing)=>return,
+                m=timeout(Duration::from_secs(if first {5}else{900}),Message::read(&mut socket,MAX_BYTES))=>m,
+            };
+            first = false;
+            let msg = match result {
+                Ok(Ok(m)) => m,
+                Ok(Err(_)) => return,
+                Err(_) => {
+                    send(
+                        &mut socket,
+                        Reply::Error {
+                            code: ErrorCode::Timeout,
+                        },
+                    )
+                    .await;
+                    return;
+                }
+            };
+            if msg.kind == transport::ACCOUNT {
+                if limit.0.elapsed() >= Duration::from_secs(1) {
+                    limit = (Instant::now(), 0)
+                }
+                limit.1 += 1;
+                if limit.1 > 30 {
+                    return;
+                }
+                let Ok(v) = msg.value() else { return };
+                let Ok(answer) = response(msg.id, self.account(v, &mut token).await) else {
+                    return;
+                };
+                if !matches!(
+                    timeout(Duration::from_secs(5), answer.send(&mut socket)).await,
+                    Ok(Ok(()))
+                ) {
+                    return;
+                }
+            } else if msg.kind == transport::GAME {
+                if let Err(code) = run(&mut socket, self, token, msg).await {
                     send(&mut socket, Reply::Error { code }).await;
-                    let _ =
-                        timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
                 }
+                return;
+            } else {
+                return;
             }
-            drop(permit);
-        }))
+        }
+    }
 }
-
-async fn send(socket: &mut WebSocket, reply: Reply) -> bool {
-    let text = serde_json::to_string(&reply).expect("serializable server reply");
+fn game_reply(reply: Reply) -> Message {
+    Message::new(transport::GAME, 0, &reply).expect("bounded game reply")
+}
+async fn send(socket: &mut (impl AsyncWrite + Unpin), reply: Reply) -> bool {
     matches!(
-        timeout(
-            Duration::from_secs(10),
-            socket.send(Message::Text(text.into()))
-        )
-        .await,
+        timeout(Duration::from_secs(10), game_reply(reply).send(socket)).await,
         Ok(Ok(()))
     )
 }
-
 fn decode(message: Message) -> Result<Request, ErrorCode> {
-    let Message::Text(text) = message else {
-        return Err(ErrorCode::Malformed);
-    };
-    serde_json::from_str(&text).map_err(|_| ErrorCode::Malformed)
+    if message.kind != transport::GAME {
+        return Err(ErrorCode::Unsupported);
+    }
+    message.parse().map_err(|_| ErrorCode::Malformed)
 }
 
 async fn wait_close(closing: &mut watch::Receiver<bool>) {
@@ -355,18 +460,13 @@ pub async fn min_join_version(db: Option<&MySqlPool>) -> Result<u16, ErrorCode> 
     Ok(VERSION)
 }
 
-async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Result<(), ErrorCode> {
-    let mut closing = hub.closing.clone();
-    if *closing.borrow_and_update() {
-        return Ok(());
-    }
-    let first = tokio::select! {
-        msg = timeout(Duration::from_secs(5), socket.recv()) => msg.map_err(|_| ErrorCode::Timeout)?,
-        _ = wait_close(&mut closing) => return Ok(()),
-    };
-    let Some(Ok(message)) = first else {
-        return Ok(());
-    };
+async fn run(
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    service: &Service,
+    token: Option<Vec<u8>>,
+    message: Message,
+) -> Result<(), ErrorCode> {
+    let hub = &service.hub;
     let Request::Join { version, ticket } = decode(message)? else {
         return Err(ErrorCode::ExpectedJoin);
     };
@@ -376,14 +476,26 @@ async fn run(socket: &mut WebSocket, hub: &Hub, token: Option<Vec<u8>>) -> Resul
     {
         return Err(ErrorCode::Version);
     }
+    let accounts = service.accounts.as_ref().ok_or(ErrorCode::Unavailable)?;
+    let gate = accounts.admission.read().await;
+    let mut kicks = accounts.kicks.subscribe();
+    operations::allowed(accounts, "play", &Value::Null)
+        .await
+        .map_err(|_| ErrorCode::Unavailable)?;
     let mut lease = Lease::acquire(
         hub.db.as_ref().ok_or(ErrorCode::Unavailable)?,
         &ticket,
         token,
     )
     .await?;
+    drop(gate);
     let mut seat = None;
-    let result = connected(socket, &mut lease, hub, &mut seat).await;
+    let account = lease.account;
+    let actor = lease.actor;
+    let result = tokio::select! {
+        r=connected(socket,&mut lease,hub,&mut seat)=>r,
+        _=async{while let Ok((owner,target))=kicks.recv().await{if owner.is_none_or(|id|id==account)&&target.is_none_or(|id|id==actor){break}}}=>Err(ErrorCode::Expired)
+    };
     if let Some(active) = seat {
         active.drain().await;
     }
@@ -483,7 +595,7 @@ fn record_disconnect(
 }
 
 async fn connected(
-    socket: &mut WebSocket,
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
     lease: &mut Lease,
     hub: &Hub,
     seat: &mut Option<world::Seat>,
@@ -504,13 +616,13 @@ async fn connected(
     }
     // Reading, writing and lease renewal run concurrently. A slow send, a busy
     // encoder or a renewal round trip never delays reading the next input.
-    let (sink, stream) = (&mut *socket).split();
+    let (stream, sink) = tokio::io::split(socket);
     let (control, commands) = mpsc::channel::<Control>(16);
     let pending = Pending::default();
     let lease = &*lease;
     let (result, reason) = tokio::select! {
         out = read(stream, lease, hub, seat, control, &pending) => out,
-        out = write(sink, hub, commands, &pending) => out,
+        out = write(sink, hub, commands, &pending, lease.actor) => out,
         out = renew(lease, hub) => out,
         _ = wait_close(&mut closing) => (Ok(()), metrics::DisconnectEvent::ServerClosing),
     };
@@ -578,7 +690,7 @@ async fn renew(lease: &Lease, hub: &Hub) -> SessionExit {
 }
 
 async fn read(
-    mut stream: SplitStream<&mut WebSocket>,
+    mut stream: impl AsyncRead + Unpin,
     lease: &Lease,
     hub: &Hub,
     seat: &mut Option<world::Seat>,
@@ -590,34 +702,15 @@ async fn read(
     let mut limiter = RateLimiter::new(last);
     loop {
         let message = tokio::select! {
-            message = stream.next() => message,
+            message = Message::read(&mut stream, MAX_BYTES) => message,
             _ = tokio::time::sleep_until(last + Duration::from_secs(45)) => {
                 return (Err(ErrorCode::Timeout), metrics::DisconnectEvent::ReadTimeout);
             }
         };
-        let Some(Ok(message)) = message else {
+        let Ok(message) = message else {
             return (Ok(()), metrics::DisconnectEvent::ReadEof);
         };
         let now = Instant::now();
-        match message {
-            Message::Close(_) => {
-                if let Some(active) = seat.as_ref() {
-                    active.mark_client_close();
-                }
-                return (Ok(()), metrics::DisconnectEvent::ClientClose);
-            }
-            Message::Ping(_) | Message::Pong(_) => {
-                if !limiter.allow_ping(now) {
-                    return (
-                        Err(ErrorCode::RateLimit),
-                        metrics::DisconnectEvent::RateLimit,
-                    );
-                }
-                last = now;
-                continue;
-            }
-            _ => (),
-        }
         last = now;
         let received = std::time::Instant::now();
         let request = match decode(message) {
@@ -647,6 +740,12 @@ async fn read(
         }
         match request {
             Request::Ping { .. } => unreachable!(),
+            Request::Leave => {
+                if let Some(active) = seat.as_ref() {
+                    active.mark_client_close();
+                }
+                return (Ok(()), metrics::DisconnectEvent::ClientClose);
+            }
             Request::Join { .. } => {
                 return (
                     Err(ErrorCode::ExpectedJoin),
@@ -747,11 +846,13 @@ fn track(pending: &Pending, sequence: u32, received: std::time::Instant) {
 }
 
 async fn write(
-    mut sink: SplitSink<&mut WebSocket, Message>,
+    mut sink: impl AsyncWrite + Unpin,
     hub: &Hub,
     mut commands: mpsc::Receiver<Control>,
     pending: &Pending,
+    actor: i64,
 ) -> SessionExit {
+    let mut notices = hub.world.notices.subscribe();
     type Frame = Option<Arc<protocol::world::Update>>;
     let mut output: Option<(watch::Receiver<Frame>, encoding::Codec)> = None;
     loop {
@@ -762,13 +863,16 @@ async fn write(
                     output = Some((rx, codec));
                     continue;
                 }
-                Some(Control::Reply(reply)) => Message::Text(
-                    serde_json::to_string(&reply)
-                        .expect("serializable server reply")
-                        .into(),
-                ),
+                Some(Control::Reply(reply)) => game_reply(reply),
                 // The reader finished; the select in `connected` ends too.
                 None => return std::future::pending().await,
+            },
+            Ok((actors,text))=notices.recv()=>{
+                if !actors.is_empty() && actors.binary_search(&actor).is_err() {continue;}
+                match Message::new(transport::EVENT,0,&json!({"text":text.as_ref()})) {
+                    Ok(notice) => notice,
+                    Err(_) => return (Err(ErrorCode::Unavailable), metrics::DisconnectEvent::EncodeFailed),
+                }
             },
             update = async {
                 let Some((rx, _)) = output.as_mut() else {
@@ -792,7 +896,7 @@ async fn write(
                 };
                 output = Some((rx, next));
                 let started = std::time::Instant::now();
-                if !matches!(timeout(Duration::from_secs(15), sink.send(message)).await, Ok(Ok(()))) {
+                if !matches!(timeout(Duration::from_secs(15), message.send(&mut sink)).await, Ok(Ok(()))) {
                     return (
                         Err(ErrorCode::Unavailable),
                         metrics::DisconnectEvent::FrameWriteTimeout,
@@ -814,7 +918,7 @@ async fn write(
             }
         };
         if !matches!(
-            timeout(Duration::from_secs(15), sink.send(message)).await,
+            timeout(Duration::from_secs(15), message.send(&mut sink)).await,
             Ok(Ok(()))
         ) {
             return (Ok(()), metrics::DisconnectEvent::ReplyWriteTimeout);

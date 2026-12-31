@@ -370,6 +370,23 @@ pub(super) fn setup(
         ..default()
     };
     cmd.spawn((
+        MailView,
+        GlobalZIndex(31000),
+        BackgroundColor(INK),
+        Text::default(),
+        crate::login::ui::font(&font, 17.),
+        TextColor(PAPER),
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            top: percent(10),
+            left: percent(15),
+            width: percent(70),
+            padding: UiRect::all(px(25)),
+            ..default()
+        },
+    ));
+    cmd.spawn((
         Lobby(ink.size),
         GlobalZIndex(30000),
         FocusPolicy::Block,
@@ -828,6 +845,99 @@ pub(super) fn draw_roster(panel: Res<Panel>, mut ui: roster::Ui) {
         can_delete: panel.deletable().is_some(),
         can_choose: true,
     });
+}
+
+#[derive(Component)]
+pub(super) struct MailView;
+pub(super) fn draw_mail(
+    panel: Res<Panel>,
+    time: Res<Time<Real>>,
+    mut view: Single<(&mut Node, &mut Text), With<MailView>>,
+    mut shown: Local<(String, f32)>,
+) {
+    let (node, text) = &mut *view;
+    let Step::Mail(m) = &panel.step else {
+        if panel.step == Step::Connected && !panel.notice.is_empty() {
+            if shown.0 != panel.notice {
+                *shown = (panel.notice.clone(), 7.0);
+            }
+            shown.1 -= time.delta_secs();
+            if shown.1 > 0. {
+                node.display = Display::Flex;
+                text.0.clone_from(&shown.0);
+                return;
+            }
+        } else {
+            shown.0.clear();
+        }
+        node.display = Display::None;
+        return;
+    };
+    if !panel.is_changed() {
+        return;
+    }
+    node.display = Display::Flex;
+    let mut body = String::from("江湖来信     /     公告、活动与奖励\n\n");
+    if let Some(msg) = m.rows.get(m.index) {
+        let field = |k: &str| msg[k].as_str().unwrap_or("");
+        let content = field("body")
+            .chars()
+            .skip(m.offset * 100)
+            .take(100)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>();
+        let reward = &msg["reward"];
+        let items = reward["items"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|v| format!("{} × {}", v[0].as_str().unwrap_or("物品"), v[1]))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_default();
+        let status = if !msg["claimed"].is_null() {
+            "已领取"
+        } else if !msg["read"].is_null() {
+            "已读"
+        } else {
+            "未读"
+        };
+        body.push_str(&format!(
+            "{} / {}   ·   {}   ·   {}  到期（UTC）\n\n{}\n\n{}\n\n金币 +{}    经验 +{}    {}\n\n",
+            m.index + 1,
+            m.rows.len(),
+            status,
+            field("expires"),
+            field("title"),
+            content,
+            reward["gold"],
+            reward["experience"],
+            items
+        ));
+        if let Some(rates) = msg["rates"].as_array().filter(|v| v.len() == 3) {
+            let scope = match field("scope") {
+                "boss" => "首领",
+                "trial" => "秘境",
+                _ => "野外",
+            };
+            body.push_str(&format!(
+                "{scope}活动 · 经验 ×{}  金币 ×{}  掉落数量 ×{}",
+                rates[0], rates[1], rates[2]
+            ));
+            if msg["period"].as_u64().unwrap_or_default() > 0 {
+                body.push_str(&format!(
+                    "  每 {} 秒开放 {} 秒",
+                    msg["period"], msg["active"]
+                ));
+            }
+            body.push_str("\n\n");
+        }
+    } else {
+        body.push_str("暂无更多邮件\n\n");
+    }
+    body.push_str("← → 切换来信    ↑ ↓ 翻阅正文    Home 最新    Enter 标为已读\nR 领取    A 全部领取    Delete 删除本封    Esc 返回名册");
+    text.0 = body;
 }
 
 #[cfg(test)]

@@ -449,6 +449,12 @@ pub enum Stage {
     Done,
 }
 impl Quests {
+    #[cfg(headless)]
+    pub(crate) fn reset_active(&mut self) {
+        self.active.clear();
+        self.inspected.clear();
+        self.tracking = Tracking::default();
+    }
     /// Only the two northern gate clues and their rescue prerequisite.
     /// No quest rewards or later chapter progress are granted.
     pub(crate) fn tour() -> Self {

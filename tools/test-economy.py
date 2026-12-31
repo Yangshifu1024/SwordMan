@@ -1,5 +1,6 @@
 """隔离 MySQL 8.0 空库上的交易、慢写可见性和重启回归。仅连接本机。"""
 import asyncio
+import contextlib
 import json
 import os
 import secrets
@@ -7,10 +8,10 @@ import subprocess
 import tempfile
 from urllib.parse import quote
 
-import aiohttp
+from swordman_tcp import Pool
 
 DB = "swordman_economy_test"
-BASE = "http://127.0.0.1:18097"
+PORT = 18097
 
 
 def mysql():
@@ -26,7 +27,7 @@ def sql(query):
     return subprocess.check_output(mysql(), input=query, text=True, timeout=10).strip()
 
 
-async def start(http, log):
+async def start(pool, log):
     user = quote(os.environ["MYSQL_USER"], safe="")
     password = quote(os.getenv("MYSQL_PWD", ""), safe="")
     port = int(os.getenv("MYSQL_TCP_PORT", "3306"))
@@ -37,54 +38,52 @@ async def start(http, log):
         await asyncio.sleep(.1)
         assert server.poll() is None
         try:
-            async with http.get(BASE+"/healthz") as res:
-                if res.status == 200:
-                    return server
-        except aiohttp.ClientError:
+            if (await pool.call("mode"))["persistent"]:
+                return server
+        except (OSError, asyncio.IncompleteReadError):
             pass
     server.kill()
     server.wait()
-    raise TimeoutError("healthz")
+    raise TimeoutError("TCP")
 
 
 class Player:
-    def __init__(self, http):
-        self.http = http
+    def __init__(self, pool):
+        self.pool = pool
         self.name = secrets.token_hex(4)
-        self.headers = {"x-swordman":"1"}
+        self.session = None
 
-    async def post(self, path, payload):
-        async with self.http.post(BASE+"/api/"+path, headers=self.headers, json=payload) as res:
-            res.raise_for_status()
-            if res.cookies:
-                self.headers["Cookie"] = res.cookies.output(header='',attrs=[]).strip().split(';')[0]
-            return await res.json()
+    async def post(self, op, payload):
+        result = await self.pool.call(op, payload, self.session)
+        if "session" in result:
+            self.session = result["session"]
+        return result
 
     async def register(self):
         await self.post("register", dict(username=self.name, password=secrets.token_hex(16)))
-        self.actor = int((await self.post("characters", dict(name=self.name,slot=1)))["id"])
+        self.actor = int((await self.post("create", dict(name=self.name,slot=1)))["id"])
 
     async def enter(self):
         play = await self.post("play", dict(id=str(self.actor)))
         if "confirm" in play:
             play = await self.post("play", dict(id=str(self.actor), confirm=play["confirm"]))
-        self.ws = await self.http.ws_connect(BASE+"/ws",headers=self.headers)
-        await self.ws.send_json(dict(kind="Join", version=4, ticket=play["ticket"]))
-        self.epoch = (await self.ws.receive_json())["epoch"]
+        self.ws = await self.pool.connect(self.session)
+        await self.ws.send(dict(kind="Join", version=4, ticket=play["ticket"]))
+        self.epoch = (await self.ws.receive())["epoch"]
         self.seq = 0
-        await self.ws.send_json(dict(kind="Enter"))
+        await self.ws.send(dict(kind="Enter"))
         await self.frame()
 
     async def frame(self):
         while True:
-            f = await asyncio.wait_for(self.ws.receive_json(),10)
+            f = await asyncio.wait_for(self.ws.receive(),10)
             if f["ack"] == self.seq:
                 self.state = json.loads(f["data"])
                 return self.state[6]
 
     async def action(self, op):
         self.seq += 1
-        await self.ws.send_json(dict(kind="Operation",epoch=self.epoch,sequence=self.seq,
+        await self.ws.send(dict(kind="Operation",epoch=self.epoch,sequence=self.seq,
                                       data=json.dumps({"Social":op})))
         return await self.frame()
 
@@ -99,12 +98,14 @@ async def assert_online_only(player):
             break
         z = player.state[2]["center"][2]
         player.seq += 1
-        await player.ws.send_json(dict(kind="Intent", version=2, epoch=player.epoch,
+        await player.ws.send(dict(kind="Intent", version=2, epoch=player.epoch,
             sequence=player.seq, axis=[0, int(z < 54)], travel="Interact" if z >= 54 else None,
             pressed=0, held=0, jump=False, medicine=False))
         await player.frame()
     assert player.state[1]["scene"] == {"Field":"Chama"}
     assert (await player.action({"Host":True}))["hosting"]
+    # 明确退出立即结束托管。意外断线有 60 秒恢复窗口，离线期间不结算。
+    await player.ws.send(dict(kind="Leave"))
     await player.ws.close()
     row = f"FROM characters WHERE id={player.actor}"
     for _ in range(100):
@@ -163,14 +164,14 @@ async def assert_failed_audit(player, offer, log):
     # 已成交的是第一单，只拒绝下一单的流水。以服务端错误确认确实命中约束。
     sql("""ALTER TABLE economy_events ADD CONSTRAINT reject_offer
            CHECK (detail NOT LIKE '挂单 #2 %') ENFORCED""")
-    await player.ws.send_json(dict(kind="Operation", epoch=player.epoch, sequence=player.seq + 1,
+    await player.ws.send(dict(kind="Operation", epoch=player.epoch, sequence=player.seq + 1,
         data=json.dumps({"Social":{"Market":[player.state[6]["nonce"],offer]}})))
+    # 模拟线程主动终止连接。TCP 在仍有未读输入时可返回 RST，下面仍需核对约束错误与完整账本。
     async with asyncio.timeout(10):
-        async for msg in player.ws:
-            assert msg.type == aiohttp.WSMsgType.TEXT
-            frame = msg.json()
-            if frame["kind"] == "Frame":
-                assert frame["ack"] <= player.seq, "published a failed settlement"
+        with contextlib.suppress(ConnectionResetError):
+            async for frame, _ in player.ws:
+                if frame["kind"] == "Frame":
+                    assert frame["ack"] <= player.seq, "published a failed settlement"
     assert b"reject_offer" in os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0)
     assert sql(assets) == before
     print("PASS failed audit rolls back bag, wallet, ledger and journal before publication")
@@ -186,9 +187,9 @@ async def main():
 
 
 async def exercise(log):
-    async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()) as http:
-        server = await start(http, log)
-        a,b,c = players = [Player(http) for _ in range(3)]
+    async with Pool(PORT) as pool:
+        server = await start(pool, log)
+        a,b,c = players = [Player(pool) for _ in range(3)]
         try:
             for p in players:
                 await p.register()
@@ -215,7 +216,7 @@ async def exercise(log):
             server.wait()
             for p in players:
                 await p.ws.close()
-            server = await start(http, log)
+            server = await start(pool, log)
             for p in players:
                 await p.enter()
                 for _ in range(3):
@@ -226,7 +227,10 @@ async def exercise(log):
                 AS s WHERE s.item='Sand'""") == "12"
             assert sql("SELECT count(*) FROM economy_events WHERE detail LIKE '成交%'")=="1"
             assert sql("SELECT JSON_EXTRACT(ledger,'$.pending') FROM economy")=="{}"
+            # 跑图可能超过 15 秒，闲置的交易连接会被正常回收。重新入场后再做故障注入。
+            await b.ws.close()
             await assert_online_only(a)
+            await b.enter()
             await assert_failed_audit(b, offer, log)
             print("PASS duplicate offer, outbid, concurrent buyout, restart, gold and item conservation")
         finally:

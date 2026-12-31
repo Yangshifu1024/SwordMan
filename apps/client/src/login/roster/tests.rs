@@ -97,6 +97,13 @@ fn both_rosters_show_all_slots_and_separate_confirmation_from_entry() {
                 );
             }
             assert_eq!(controls.contains(&Control::Submit), mode != Mode::Delete);
+            assert_eq!(
+                controls.contains(&Control::Refresh),
+                online && mode == Mode::Returning
+            );
+            if mode == Mode::Returning {
+                assert!(controls.contains(&Control::Secondary));
+            }
             assert_eq!(controls.contains(&Control::Delete), mode == Mode::Returning);
             assert_eq!(
                 controls.contains(&Control::ConfirmDelete),

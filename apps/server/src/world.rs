@@ -1,5 +1,5 @@
 //! One authoritative district, owned by the simulation thread.
-use crate::ack_trace;
+use crate::{ack_trace, operations::LiveEdit};
 use protocol::{
     ErrorCode,
     world::{Change, Command, Update},
@@ -57,14 +57,34 @@ fn publisher() -> io::Result<mpsc::SyncSender<Batch>> {
     Ok(tx)
 }
 type Event = (Command, Option<Output>, Instant);
+struct MobCommand {
+    line: u16,
+    id: u64,
+    action: String,
+    reply: tokio::sync::oneshot::Sender<Result<(), String>>,
+}
 struct District {
+    mobs: mpsc::SyncSender<MobCommand>,
+    edits: mpsc::SyncSender<LiveEdit>,
     deleted: mpsc::Sender<u64>,
     tx: mpsc::SyncSender<Event>,
     thread: std::thread::JoinHandle<()>,
     recovering: Arc<AtomicBool>,
 }
-#[derive(Default)]
+pub type Notices = tokio::sync::broadcast::Sender<(Arc<[i64]>, Arc<str>)>;
+impl Default for Host {
+    fn default() -> Self {
+        Self {
+            district: Default::default(),
+            reserve: Default::default(),
+            operations: Default::default(),
+            notices: tokio::sync::broadcast::channel(64).0,
+        }
+    }
+}
 pub struct Host {
+    pub notices: Notices,
+    pub operations: swordman_simulation::Operations,
     district: Mutex<Option<District>>,
     reserve: Arc<swordman_simulation::LineReserve>,
 }
@@ -77,6 +97,37 @@ pub struct Seat {
     pub rx: watch::Receiver<Option<Arc<Update>>>,
 }
 impl Host {
+    pub async fn manage_mob(&self, line: u16, id: u64, action: &str) -> crate::auth::Result<()> {
+        let (reply, result) = tokio::sync::oneshot::channel();
+        self.district
+            .lock()
+            .map_err(|_| crate::auth::unavailable())?
+            .as_ref()
+            .ok_or_else(|| crate::auth::bad("当前分线没有玩家"))?
+            .mobs
+            .try_send(MobCommand {
+                line,
+                id,
+                action: action.to_string(),
+                reply,
+            })
+            .map_err(|_| crate::auth::bad("模拟繁忙，请稍后重试"))?;
+        tokio::time::timeout(Duration::from_secs(2), result)
+            .await
+            .map_err(|_| crate::auth::bad("分线未就绪"))?
+            .map_err(|_| crate::auth::unavailable())?
+            .map_err(crate::auth::bad)
+    }
+    pub fn queue_edit(&self, task: LiveEdit) -> crate::auth::Result<()> {
+        self.district
+            .lock()
+            .map_err(|_| crate::auth::unavailable())?
+            .as_ref()
+            .ok_or_else(|| crate::auth::bad("角色已下线"))?
+            .edits
+            .try_send(task)
+            .map_err(|_| crate::auth::bad("模拟繁忙，请稍后重试"))
+    }
     pub fn prepare(&self) {
         self.reserve.prepare();
     }
@@ -138,9 +189,12 @@ impl Host {
         }
         let (tx, events) = mpsc::sync_channel(8192);
         let (deleted, removals) = mpsc::channel();
+        let (edits, requests) = mpsc::sync_channel(32);
+        let (mobs, world_commands) = mpsc::sync_channel(16);
         tx.try_send(event).map_err(|_| ErrorCode::Unavailable)?;
         let runtime = tokio::runtime::Handle::current();
         let reserve = self.reserve.clone();
+        let operations = self.operations.clone();
         let recovering = Arc::new(AtomicBool::new(false));
         let status = recovering.clone();
         let thread = std::thread::Builder::new()
@@ -149,9 +203,15 @@ impl Host {
                 // 完整存档失败时，旧连接、待发布帧和未提交世界一并销毁。
                 // 只重载已落库状态，不重放失败指令。重载本身失败则停止，
                 // 等待下一次入场创建新线程，避免持续故障时循环重试。
-                while let Err(err) =
-                    exchange(&events, &removals, &db, &runtime, reserve.clone(), &status)
-                {
+                while let Err(err) = exchange(
+                    &events,
+                    (&removals, &requests, &world_commands),
+                    &db,
+                    &runtime,
+                    reserve.clone(),
+                    &status,
+                    &operations,
+                ) {
                     eprintln!("world stopped: {err}");
                     if status.swap(true, Ordering::AcqRel) {
                         return;
@@ -162,6 +222,8 @@ impl Host {
             })
             .map_err(|_| ErrorCode::Unavailable)?;
         *host = Some(District {
+            mobs,
+            edits,
             deleted,
             tx: tx.clone(),
             thread,
@@ -209,11 +271,16 @@ impl Seat {
 
 fn exchange(
     events: &mpsc::Receiver<Event>,
-    removals: &mpsc::Receiver<u64>,
+    (removals, requests, world_commands): (
+        &mpsc::Receiver<u64>,
+        &mpsc::Receiver<LiveEdit>,
+        &mpsc::Receiver<MobCommand>,
+    ),
     db: &sqlx::MySqlPool,
     runtime: &tokio::runtime::Handle,
     reserve: Arc<swordman_simulation::LineReserve>,
     recovering: &AtomicBool,
+    operations: &swordman_simulation::Operations,
 ) -> io::Result<()> {
     // Only the host can access MySQL. Never expose a changed roster
     // until the district revision has committed.
@@ -246,6 +313,7 @@ fn exchange(
     let mut pending = false;
     let mut sim = swordman_simulation::SimulationHost::new(directory, ledger)?;
     sim.use_reserve(reserve);
+    sim.set_operations(operations.clone());
     for id in stale {
         sim.forget_character(id);
     }
@@ -257,6 +325,7 @@ fn exchange(
     let period = Duration::from_secs_f64(1. / game_core::TICK_HZ as f64);
     let mut revoke = Vec::new();
     let mut tick = 0u64;
+    let mut backlog = std::collections::VecDeque::new();
     loop {
         let mut commands = std::mem::take(&mut revoke);
         // The seat owns its latest snapshot independently of socket delivery.
@@ -277,6 +346,7 @@ fn exchange(
             });
         }
         let first = if seats.is_empty() && commands.is_empty() && persist.idle() {
+            operations.clear_map();
             match events.recv_timeout(if pending {
                 Duration::from_secs(1)
             } else {
@@ -328,6 +398,39 @@ fn exchange(
         // 仅由模拟线程修改社交和交易快照，保持现有检查点的修订顺序。
         for id in removals.try_iter() {
             sim.forget_character(id);
+        }
+        for cmd in world_commands.try_iter().take(4) {
+            if !cmd.reply.is_closed() {
+                let _ = cmd
+                    .reply
+                    .send(sim.manage_mob(cmd.line, cmd.id, &cmd.action));
+            }
+        }
+        backlog.extend(requests.try_iter());
+        // 单步最多一次管理变更。模拟线程是在线角色的唯一写入者。
+        if let Some(task) = backlog.pop_front()
+            && !task.reply.is_closed()
+        {
+            let actor = task.actor;
+            if seats
+                .get(&actor)
+                .is_none_or(|(epoch, _)| *epoch != task.epoch)
+            {
+                let _ = task.reply.send(Err(crate::auth::bad("角色已下线或被接管")));
+            } else if commands
+                .iter()
+                .any(|cmd| cmd.actor == actor && !matches!(cmd.change, Change::Keys(_)))
+            {
+                backlog.push_back(task);
+            } else {
+                match sim.apply_adjustment(actor, task.epoch, &task.edit, &task.saved) {
+                    Ok(true) => persist.stage_edit(task),
+                    Ok(false) => backlog.push_back(task),
+                    Err(e) => {
+                        let _ = task.reply.send(Err(crate::auth::bad(e)));
+                    }
+                }
+            }
         }
         let batch = commands.len();
         tick += 1;

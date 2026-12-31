@@ -33,46 +33,78 @@ v0.5.0 起桌面客户端同时包含单机与联网模式。联网进度保存�
 
 ## 运行与管理
 
-**当前服务端已切换为 MySQL 8.0（InnoDB、`utf8mb4`、`utf8mb4_0900_ai_ci`），不再强绑同机数据库容器。** 生产环境通过 `DATABASE_URL` 连接独立的云 MySQL 8.0；本地联调可启用可选的 `local-db` Profile：
+玩家端、服务端和[管理中心](design/admin.md)使用同一版原生帧协议。之前的网页管理、HTTP 路由、Cookie、WebSocket、管理员账号和初始化命令已经停用。历史职业升级章节里的 Join 版本只描述游戏消息，旧版桌面程序无法直接接入新服。
+
+Linux 上可用本地 MySQL 8.0 容器联调。密码首次创建时设置，重用卷时需使用原密码。数据库仅在宿主机回环端口 3307 上发布，服务容器使用 Host 网络。
 
 ```bash
 export MYSQL_PASSWORD="$(openssl rand -hex 24)"
 export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
-export DATABASE_URL="mysql://swordman:${MYSQL_PASSWORD}@db:3306/swordman?ssl-mode=DISABLED"
-docker compose --profile local-db up --build -d
-curl --retry 8 --retry-all-errors -fsS http://127.0.0.1:8080/healthz
-read -rsp '设置管理员密码 ' ADMIN_PASSWORD
-printf '%s\n' "$ADMIN_PASSWORD" | docker compose exec -T server server bootstrap-admin keeper
-unset ADMIN_PASSWORD
+export DATABASE_URL="mysql://swordman:${MYSQL_PASSWORD}@127.0.0.1:3307/swordman?ssl-mode=DISABLED"
+docker compose --profile local-db up -d --wait db
+docker compose up --build -d --wait server
+docker compose exec -T server server healthcheck
+SWORDMAN_ORIGIN=tcp://127.0.0.1:8080 cargo run --locked -p client --bin swordman -- --online
 ```
 
-- [管理后台](http://127.0.0.1:8080/admin)使用刚创建的管理员登录。首次初始化仅允许执行一次，没有默认密码。发放封测账号后通过安全渠道交付给玩家。账号为 3～32 位英文字母、数字、短横线或下划线，按小写保存。密码为 12～128 个字符。
-- 桌面登录页点击右上角「联网江湖」，或用 `swordman --online` 直接启动。点击「注册账号」并确认密码，或用已有账号登录。在「江湖名册」点选已有角色，再点击「进入江湖」。查看角色详情时可按数字 1～6 选栏，Enter 进入。点选空栏即可取名和选择职业，Tab 也可切换职业。创建成功后会选中新角色。接管时 Enter 确认，Esc 取消。游戏内按 Esc 打开设置，选择「返回角色选择」，可换角或退出账号。网络异常时重新选角或登录。原生客户端只连接打包时绑定的服务器，不能通过运行时环境变量、配置文件或地址参数更改服务器地址。未注入地址的构建会提示联网服务不可用。开发者本机联调时使用 `SWORDMAN_ORIGIN=http://127.0.0.1:8080 cargo build --locked --release --bin swordman` 编译，再启动 `target/release/swordman --online`。
-- 后台可筛选账号、查看角色与在线人数、查阅最近 100 条操作记录。停用会撤销全部会话、断开在线角色并保留档案，恢复后需重新登录。后台不支持改金币、改等级或导入本机存档。
-- 管理概览 `GET /api/admin/overview` 按 `tab` 返回当前页签。0～4 分别对应账号、角色、操作记录、经济流水、性能，默认 0。账号和角色使用从 0 开始的 `page`，每页 10 行，`q` 按字面搜索，`filter` 的 0、1、2 分别表示全部、启用或在线、停用或离线。响应包含全局 `counts`、筛选后的 `total`、实际 `page` 和当前列表。升级时同步刷新后台页面，自定义调用方需要按页读取。自定义后台路径会同步改变 API 前缀。
+也可以自行配置 `DATABASE_URL` 后执行 `cargo run --locked -p server`。程序启动时校验并运行[追加迁移](../apps/server/migrations/)，可提前执行 `cargo run --locked -p server -- migrate`。MySQL 会话使用 UTC 和 READ COMMITTED。没有数据库时仅允许回环测试，无法使用角色与管理功能。隔离空库可执行 `python3 tools/check-online.py`，通过 `PLAYER_PORT` 和 `SWORDMAN_ADMIN_PORT` 指定测试端口。该脚本会写入测试数据。
 
-本地 `local-db` Profile 启动的 MySQL 8.0 不开放宿主机端口，数据保存在 `mysqldata`。服务端默认从源码构建，也可将同版本、同架构的 Linux 程序放到 `target/deploy/server`，用 `SERVER_TARGET=prebuilt docker compose up --build -d`。用 `docker compose --profile local-db down` 停止并保留卷。更换本地端口设置 `PORT`，测试用桌面包需重新编译。
+### 管理中心
 
-已有独立云 MySQL 8.0 时直接设置 `DATABASE_URL`（同地域 VPC 内网明文示例：`mysql://swordman:<密码>@<内网地址>:3306/swordman?ssl-mode=DISABLED`；若启用 TLS 可改为 `REQUIRED` 或 `VERIFY_IDENTITY` 并附带 `ssl-ca`），运行 `cargo run --locked -p server -- migrate` 和 `cargo run --locked -p server -- bootstrap-admin keeper`（密码从标准输入读取），执行 `cargo run --locked -p server`。启动时自动执行[版本化迁移](../apps/server/migrations/)（新基线为 `0001_initial.sql`，包含全部表结构、弓手职业与六栏位）。服务端连接池会自动设置会话为 UTC 时区（`+00:00`）与 `READ-COMMITTED` 隔离级别。缺少数据库地址时仅允许回环监听（见[双模式权威边界](design/gameplay-architecture.md#boundary)），角色服务不可用。数据库连接或迁移失败时停止启动。
+从本仓库 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 选择对应平台的 `SwordManAdmin-` 安装包，或使用 `cargo run --locked -p swordman-admin`。官网和玩家安装包只提供玩家功能。管理协议不兼容时，更新到与服务端配套的发布版本。
+
+1. 同机使用时，填写连接名称和管理端口，SSH 主机留空，默认连接 `127.0.0.1:9527`。连接成功即可管理。**能访问此回环端口的任意进程均有完整权限**，不要与不可信账号、容器或代理服务共享主机网络。
+2. 远程填写 SSH 主机、端口和用户。可选私钥文件及 OpenSSH 用户证书，也可使用系统 Agent。加密私钥请先用系统的 `ssh-add` 解锁。首次连接先通过可靠渠道核对主机 SHA256 指纹。密钥变更时请独立核实并维护系统 known_hosts。程序调用 OpenSSH 的 `-W` 转发标准流，客户端没有额外的本地监听。配置只记录连接参数和文件路径。
+3. 推荐给运维人员单独配置 SSH 用户。示例限制转发目的地，禁用命令执行、终端和代理转发。修改 sshd 配置前请保存可用的运维会话，校验配置并核对实际生效的 Match 规则。
+
+```text
+Match User swordman-ops
+    AuthenticationMethods publickey
+    PermitTTY no
+    MaxSessions 0
+    AllowTcpForwarding local
+    AllowStreamLocalForwarding no
+    PermitOpen 127.0.0.1:9527
+    AllowAgentForwarding no
+    X11Forwarding no
+```
+
+账号停用、重置密码和踢下线均撤销会话。修改角色时核对预览和修订号，群发与全局操作还需输入服务端名称。操作编号可用于查询执行结果。连接编号能串联审计记录，无法代替个人身份认证。请结合 SSH 日志核查来源。
+
+选择名册上的角色，按 M 打开邮箱。左右键换信，R 领取本封，A 领取全部，Esc 返回名册。每个角色只领取自己的一份，背包空间不足时该封附件保留。奖励只写入服务器，不读取本机存档。
+
+### 运营操作速查
+
+| 目标 | 使用方法 |
+| --- | --- |
+| 找到目标 | 选择账号或角色页，按 Ctrl+K 或 Cmd+K 聚焦搜索。点击角色后查看详情，可分别操作账号、角色和处罚记录。界面上的服务器名称是服务端返回的确认名称。 |
+| GM 调整 | 先核对目标 ID 和预览中的原值、调整值。改名、任务重置和回城需要先下线。审计页选中原始操作后可尝试撤销，版本有变化、无法排除同期交易或仍在线时请人工核查。 |
+| 指定收件范围 | 输入 `all`、`account:42`、逗号分隔的角色 ID，或导入 UTF-8 单列纯数字文件。筛选对象示例为 `{"school":"Archer","min_level":60,"max_level":120}`，注册时间字段 `registered_from`、`registered_before` 使用 Unix 秒，左闭右开。 |
+| 批量奖励 | 发放前检查角色数和金币、经验、物品总量。每批最多处理 500 个角色。暂停后选择「继续或重试」仅处理尚未成功投递的记录。撤回只处理未领取的部分。日奖按北京时间换日，登录或跨日打开邮箱时补齐。 |
+| 倍率活动 | `field` 对应野外，`trial` 对应秘境，`boss` 对应首领。活动从延迟结束时开始计算。一个持续 7 天、每天开放 1 小时的活动，总有效期、循环周期、每轮开放时间依次为 604800、86400、3600 秒。两项循环参数均为 0 时持续开放。 |
+| 地图与性能 | 选择分线和场景，查看有玩家的场景。手工生成沿用选中怪物的出生点，默认不产生奖励。性能页可选择时间段或点击具体指标，导出该指标的 P95 趋势。时间段越长，图中每一列聚合的分钟数越多。 |
+| 禁止登录与维护 | 系统设置中 `registration`、`login` 接受 `true` 或 `false`，如 `school` 设为 `{"Archer":false}` 会暂停该职业新建。维护、关服与重启可设置倒计时，截止前用「开放服务」取消。 |
+
+`python3 tools/check-lifecycle.py target/release/server` 会启停三个独立服务进程并写入维护状态。只在停止其他测试服务后，用本机隔离的 `_test` 或 `_ci` 库执行。命令读取 `DATABASE_URL`，不访问线上服务器。
 
 ## C1 账号与 C2 角色
 
 | 环节 | 约束 |
 | --- | --- |
-| 账号 | 玩家可自助注册或使用管理员发放的账号。注册成功后直接登录，不能注册管理员。Argon2id 加盐保存密码。连续五次失败冷却一分钟。玩家与管理员使用独立的 HttpOnly、Secure、SameSite=Strict Cookie，有效期 12 小时。数据库只存令牌摘要。 |
-| 接口 | `GET /api/mode` 确认服务模式。玩家使用 `/api/register`、`/api/login`、`/api/logout`、`/api/me`、`/api/characters`、`/api/characters/delete` 和 `/api/play`。管理接口在 `/api/admin/` 下。写请求带 `x-swordman: 1`，同源 JSON。账号、角色和后台响应禁止缓存。 |
+| 账号 | 玩家可自助注册或使用管理员发放的账号。注册成功后直接登录，不能注册管理员。Argon2id 加盐保存密码。连续五次失败冷却一分钟。玩家会话有效期 12 小时，令牌用于断线恢复。数据库只存令牌摘要。 |
+| 接口 | 玩家帧支持 `mode`、`register`、`login`、`resume`、`logout`、`list`、`create`、`delete`、`play` 和邮箱操作。管理帧仅在回环专用端口接受。 |
 | 角色 | 青墨镇一区，每账号六个栏位。名字为 1～8 个汉字、英文字母或数字，区内唯一。新建仅接受名号、栏位和已开放的职业，初始等级、经验、金币、位置由服务端设置。 |
-| 删除 | 选中已下线的角色，点击「删除角色」，核对名号后确认永久删除。在线或托管中请先下线并刷新名册。需先完成交易、领取待收物品，会长还需移交会长或解散公会。服务端按当前账号、角色 ID 和存档修订号校验，撤销入场票据并记录审计。删除后可重用栏位和名号，新角色不会继承原角色的进度或好友关系。 |
-| 控制权 | 选角签发绑定当前会话的 30 秒一次性票据。WebSocket 首帧为 `Join`。角色在线时先确认所见的控制代次。数据库原子消费票据并推进代次，重复票据和旧代次无法接管，旧连接不能继续写入或释放新连接。 |
+| 删除 | 选中已下线的角色，点击「删除角色」，核对名号后确认删除。30 天内可由管理中心恢复。在线或托管中请先下线并刷新名册。需先完成交易、领取待收物品，会长还需移交会长或解散公会。服务端按当前账号、角色 ID 和存档修订号校验，撤销入场票据并记录审计。删除后可重用栏位和名号，新角色不会继承原角色的进度或好友关系。 |
+| 控制权 | 选角签发绑定当前会话的 30 秒一次性票据。游戏首帧为 `Join`。角色在线时先确认所见的控制代次。数据库原子消费票据并推进代次，重复票据和旧代次无法接管，旧连接不能继续写入或释放新连接。 |
 | 恢复 | 每 5 秒批量续租并核对会话、代次和账号状态；优雅停机时主动关闭连接、落盘并释放租约，异常中断后租期最长 20 秒。查看角色不会变更位置、经验、金币或存档修订号。 |
 
 过期会话由独立任务按到期时间和摘要顺序每批清理 32 条。登录、注册、鉴权与角色续租不依赖清理进度。
 
-完整存档失败且不能安全重试时，大区释放旧连接，丢弃未发布的状态并从数据库重新加载。恢复期间 `/healthz` 返回 503，重载成功后可重新入场。如果重载本身失败，检查服务日志和数据库可用性，下一次入场可以重新创建模拟线程。健康检查通过只说明服务能重新提供模拟和数据库查询，故障涉及的写入还需单独核验。
+完整存档失败且不能安全重试时，大区释放旧连接，丢弃未发布的状态并从数据库重新加载。恢复期间 `server healthcheck` 返回非零值，重载成功后可重新入场。如果重载本身失败，检查服务日志和数据库可用性，下一次入场可以重新创建模拟线程。健康检查通过只说明服务能重新提供模拟和数据库查询，故障涉及的写入还需单独核验。
 
 ## D1～D3 · 原版场景、战斗与成长
 
-- **同图同步**　角色档案连接收到 `Welcome` 后发送 `EnterMotion`（SM04）。升级时先部署服务端，再更新原生客户端。服务端进程通过[大区调度器](../apps/server/src/world.rs)调用[共享模拟库](../crates/simulation/src/authority.rs)，按 60 Hz 推进，默认每 3 步发送一次快照。服务端保留 `EnterFields`、`EnterSparse`、`EnterStream` 和旧的文本入口。位置与进行中的冷却、脱战倒计时合并写入，计时开始和结束立即保存，正常离线时提交最后快照。正常每秒提交一次非经济检查点。进程异常终止时，位置和倒计时回退至最近成功提交的检查点，数据库积压会扩大回退窗口。经济变动在发布前同步提交。详见[性能与复测](performance/README.md#server-scale)。客户端从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
+- **同图同步**　角色档案连接收到 `Welcome` 后发送 `EnterMotion`（SM04）。切换至 v0.9.0 前先准备玩家安装包和更新清单，再停服升级并通知玩家更新。服务端进程通过[大区调度器](../apps/server/src/world.rs)调用[共享模拟库](../crates/simulation/src/authority.rs)，按 60 Hz 推进，默认每 3 步发送一次快照。服务端保留 `EnterFields`、`EnterSparse`、`EnterStream` 和旧的文本入口。位置与进行中的冷却、脱战倒计时合并写入，计时开始和结束立即保存，正常离线时提交最后快照。正常每秒提交一次非经济检查点。进程异常终止时，位置和倒计时回退至最近成功提交的检查点，数据库积压会扩大回退窗口。经济变动在发布前同步提交。详见[性能与复测](performance/README.md#server-scale)。客户端从服务器帧更新本地角色、同实例玩家和周围怪物。打开面板、地图或切出窗口不会暂停世界。
 - **战斗**　客户端把键盘、改键和 HUD 输入编码成[统一意图](../crates/protocol/src/lib.rs)。服务端按 60 Hz 运行原版[固定模拟](../crates/simulation/src/simulation.rs)和碰撞，约 20 Hz 返回状态。手动操作连续 45 个模拟步（750 毫秒）没有收到输入时，服务端松开按键并取消蓄力。角色代次、序号、场景和实例隔离旧连接与重复命令。普通野怪按下方贡献规则确定归属，再按原版规则发放经验与个人掉落，自动拾取遵守行囊过滤，F 手动拾取。野外败北后 E 回城。
 - **存档**　[角色记录](../crates/simulation/src/authority.rs)包含地图与落点、气血、冷却、进度、金币、行囊、未拾取掉落及剩余时间、武器、强化、任务与路标。服务端校验商店、训练和传送条件。角色记录变化时，先按控制代次与会话校验写入 MySQL 8.0，再发帧。查看档案不会创建模拟角色。临时副本重登回到安全城镇，客户端不能上传本地档案或奖励。
 
@@ -104,7 +136,7 @@ unset ADMIN_PASSWORD
 - 运行 `cargo test --locked -p client --bin swordman multiplayer::hall` 检查面板操作、交易确认、权限和输入法。调试构建运行 `cargo run --locked --bin swordman -- --preview --social-preview --panel=4`，在 `target/preview.png` 查看使用示例数据的界面。编号 0～5 依次对应队伍、好友、公会、首领、交易、托管。不指定 `--panel` 可查看聊天框和底栏。加 `--narrow` 或 `--wide` 可分别检查 800×600、1512×648。每次预览覆盖上一张图。
 - 双客户端联调时，让两名角色在同线城内相遇。甲从附近玩家邀请乙，乙接受后核对双方名册。再从名牌发起面交，依次检查取消、重新提交、买断、领取。分别核对背包和金币，确认取消不会扣款，重复确认不会重复结算。
 - 在仓库根目录运行 `cargo test --bin swordman authority:: -- --nocapture`。用例覆盖四章地图恢复、城际传送校验、换线、贡献、队伍和频道隔离。
-- 在本机启动连接**一次性测试数据库**的 server，确保同一版本的模拟程序可用。安装 aiohttp 后运行 `python3 tools/check-district.py 18092`，将端口替换为本地测试端口。脚本创建并保留 101 个测试账号，连接真实 WebSocket，核对百人同图、第 101 人分线、移动确认、附近聊天和断线重登。
+- 在本机启动连接**一次性测试数据库**的 server，确保同一版本的模拟程序可用。运行 `python3 tools/check-district.py 18092`，将端口替换为本地测试端口。脚本创建并保留 101 个测试账号，连接原生 TCP，核对百人同图、第 101 人分线、移动确认、附近聊天和断线重登。
 
 ### F 发布构建与移动同步
 
@@ -112,7 +144,7 @@ unset ADMIN_PASSWORD
 
 远端角色在相邻快照之间插值。本机移动最多提前显示 50 毫秒、0.35 米，收不到新快照时平滑回到已确认位置。换图、复活和大幅纠偏直接定位。碰撞、交互距离、命中和掉落仍由服务器判定。联网自动补给也通过原版商店交易结算，等待回执期间避免重复购买。
 
-使用同机发布构建和本地 PostgreSQL，按 E 的方法运行探针。旧版本加 `--plain`。101 个连接各做 12 次行走、停步和反向输入，每组共 1,212 次。每个连接单独从发出指令计时到解码含确认序号的画面。帧大小按 WebSocket 文本消息的 UTF-8 字节数计算，不含传输层开销。
+历史基线使用同机发布构建和本地 PostgreSQL，按 E 的方法运行探针。旧版本加 `--plain`。101 个连接各做 12 次行走、停步和反向输入，每组共 1,212 次。每个连接单独从发出指令计时到解码含确认序号的画面。帧大小按 WebSocket 文本消息的 UTF-8 字节数计算，不含传输层开销。
 
 | 本机 Release | 中位确认时间 | P95 | 最慢确认 | 平均帧大小 |
 | --- | ---: | ---: | ---: | ---: |
@@ -159,27 +191,22 @@ unset ADMIN_PASSWORD
 - 当面交易要求双方同城同线、相距五米内。右键对方名牌选「当面交易」可带入名字，选货并填写数量、总价。买方在 60 秒内刷新交易行，点选面交挂单并买断。
 - 在交易行点选挂单可出价、买断或撤回自己的挂单。已有出价后至少加一金，无法撤单。点击「+1」可加价。交易无手续费。野外只能浏览。剩余时间以刷新时为准。
 - 成交款、货物、撤单与被超价的退款均进入待领取列表。点「领取一笔款物」并确认，空间不足时整理行囊后重试。服务端核对请求序号、库存和冻结款项。后台「经济流水」用于核对异常交易和金币变化。
-- 在普通野外打开「托管」，查看补给与剩余额度后确认。仅在线运行，主动退出、断线超过 60 秒或换角登录即停止；短暂网络波动将在 60 秒宽限期内自动重连并恢复原分线、队伍与托管。登录同角色可查看报告，手动操作接管。每账号最多同时托管一个角色，滚动 24 小时最多 12 小时。维护重启后需重新确认，停服期间不补收益。
+- 在普通野外打开「托管」，查看补给与剩余额度后确认。仅在线运行，主动退出、断线超过 60 秒或换角登录即停止；短暂网络波动时，客户端最多自动重试 30 秒。服务器保留 60 秒恢复窗口，允许恢复原分线、队伍与托管。断线期间暂停托管，主动发送 `Leave` 时立即结束。登录同角色可查看报告，手动操作接管。每账号最多同时托管一个角色，滚动 24 小时最多 12 小时。维护重启后需重新确认，停服期间不补收益。
 
 ## 自建生产环境
 
-[swordman.io](https://swordman.io/) 继续由 GitHub Pages 提供介绍和下载。游戏服务使用独立域名 `game.swordman.io`，将其 `A` 记录直接指向新服务器公网 IP（仅 DNS 解析，勿开启七层 CDN 代理），开放 TCP 80 和 443。后台路径支持通过环境变量 `ADMIN_PATH` 配置（默认 `/admin`，支持 `a-zA-Z0-9_-` 与 `/` 分段，接口同步挂载至 `/api<ADMIN_PATH>/*`）：未配置 `ADMIN_PATH` 时，Caddy 默认仅对本机回环及 `ADMIN_ALLOW`（可选 CIDR）放行 `/admin` 与 `/api/admin/*`（其余来源返回 `404`，可通过 `ssh -L 8080:127.0.0.1:8080` 访问 `http://127.0.0.1:8080/admin`）；配置了自定义 `ADMIN_PATH` 时，原 `/admin` 与 `/api/admin/*` 返回 `404`，并允许公网直接通过 `https://game.swordman.io<ADMIN_PATH>` 登录（仍受管理员密码保护；若同时设置了 `ADMIN_ALLOW`，则 Caddy 仍仅放行回环与该白名单 IP）。
+1. 使用独立 Linux 主机和 MySQL 8.0，单区只运行一个服务实例。先用备份恢复到隔离库，演练迁移、登录、角色资产与交易核对。数据库连接及迁移失败会阻止启动。部署前公告停机时间和玩家强制更新要求。
+2. `game.swordman.io` 直接解析到服务器，开放 TCP 443，SSH 限制来源。玩家客户端编译时绑定 `SWORDMAN_ORIGIN=tls://game.swordman.io:443`。GitHub Actions 对应变量为 `SWORDMAN_SERVER_HOST`、`SWORDMAN_SERVER_PORT`。公网仅接受 TLS 1.3，客户端验证证书和域名。
+3. Docker Compose v2 的部署目录默认 `/opt/swordman`。将下列变量置于权限 600 的 `.env`，数据库密码按 URL 规则编码，云数据库按提供商要求配置 CA。通过独立的 ACME 客户端签发和续期，在宿主机 `tls/` 中放置完整链与私钥。仅向服务身份 UID 65532 授予读取权限，避免赋予私钥全局读权限。证书每小时重载，加载失败继续用上次有效的配置。
 
-1. GitHub 仓库 Actions 变量已配置 `SWORDMAN_SERVER_HOST=game.swordman.io` 和 `SWORDMAN_SERVER_PORT=443`。推送版本标签后，[客户端工作流](../.github/workflows/client.yml)发布桌面安装包，最新正式版通过校验后自动更新 [swordman.io](https://swordman.io/)。[官网检查与手动重发](development.md#官网发布)独立于游戏服务器部署。[服务端工作流](../.github/workflows/server.yml)依次执行 `verify`（MySQL 8.0 原子存档校验、联机回归与优雅停机校验）→ `release`（推送 `ghcr.io/yangshifu1024/swordman/server:vX.Y.Z`）→ `deploy`（通过 SSH 同步编排文件并调用 [rollout.sh](../deploy/rollout.sh)）。
-2. 新生产主机（Ubuntu/Debian Linux）安装 Docker 与 Compose v2，准备专用部署用户（如 `swordman`，加入 `docker` 组）与目录 `/opt/swordman`；将已有部署公钥 `swordman.pub` 写入 `/home/swordman/.ssh/authorized_keys`（权限 `600`），并在权限 `600` 的 `/opt/swordman/.env` 中写入：
-   - `GAME_HOST=game.swordman.io`
-   - `DATABASE_URL=mysql://<账号>:<URL编码密码>@<云MySQL内网地址>:3306/<库名>?ssl-mode=DISABLED`（若启用云数据库 TLS，请改为 `ssl-mode=REQUIRED` 或 `VERIFY_IDENTITY`）
-   - 如需按 IP 限制后台可追加 `ADMIN_ALLOW=<管理IP>/32`。
-   在 GitHub 仓库 `production` 环境中限制部署标签为 `v*.*.*`，保留原有私钥 Secret `DEPLOY_SSH_KEY`，**更新新主机的 `DEPLOY_KNOWN_HOSTS`**（由 `ssh-keyscan` 生成），以及可选 Variables：`DEPLOY_HOST`（默认取 `SWORDMAN_SERVER_HOST`）、`DEPLOY_PORT`（默认 `22`）、`DEPLOY_USER`（默认 `swordman`）、`DEPLOY_PATH`（默认 `/opt/swordman`）、`ADMIN_PATH`（可选，自定义后台路径，如 `/ops-panel`，也可改存为同名 Secret）、`ADMIN_ALLOW`（可选，后台访问 IP/CIDR 白名单）。私有镜像需提前在主机登录 `ghcr.io`。
-3. 每次推送标签部署时，[rollout.sh](../deploy/rollout.sh) 会先在旧服务保持在线期间预拉镜像，再发送 `SIGTERM` 优雅停服落盘与释放租约，随后原子更新 `.env` 的 `SERVER_IMAGE`（完整保留 `DATABASE_URL`、`GAME_HOST`）、拉起 `server` 与 `proxy`（不启动本地数据库容器）、热重载 Caddy 并等待 `/usr/local/bin/server healthcheck` 通过。首次部署完成后按上文执行一次 `bootstrap-admin` 创建管理员；**数据备份与时间点恢复依赖云 MySQL 8.0 自动备份策略**，重大升级前建议先创建手动快照。单区只启动一个 `server`。
-
-```bash
-# 手动复查或首次创建管理员（在 /opt/swordman 下执行）
-docker compose --profile production ps
-curl -fsS https://game.swordman.io/healthz
-read -rsp '设置管理员密码 ' ADMIN_PASSWORD
-printf '%s\n' "$ADMIN_PASSWORD" | docker compose --profile production exec -T server server bootstrap-admin keeper
-unset ADMIN_PASSWORD
+```dotenv
+DATABASE_URL=mysql://user:password@db.example.com:3306/swordman?ssl-mode=VERIFY_IDENTITY
+SWORDMAN_BIND=0.0.0.0:443
+SWORDMAN_ADMIN_PORT=9527
+SWORDMAN_SERVER_NAME=青墨镇一区
+SWORDMAN_TLS_CERT=/run/swordman/tls/fullchain.pem
+SWORDMAN_TLS_KEY=/run/swordman/tls/privkey.pem
 ```
 
-4. 回退前停止写入并保留失败现场。旧版无法识别新数据时，利用云 MySQL 8.0 快照恢复到新实例或临时库，修改 `.env` 的 `DATABASE_URL` 与镜像标签后重启校验，确认角色和冻结款一致后再切回流量。恢复快照会舍弃快照后的写入，需先核对差额。
+4. 在 GitHub 的 production 环境维护 `DEPLOY_SSH_KEY`、独立核实的 `DEPLOY_KNOWN_HOSTS`，以及 `DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER` 和 `DEPLOY_PATH`。部署用户与管理转发用户分开。正式标签会触发构建和部署，[服务端工作流](../.github/workflows/server.yml)等三平台玩家包和官网清单均就绪后才切换。首次切换应确认旧代理已释放 443，且 Linux 容器可绑定低端口。健康检查使用 `docker compose exec -T server server healthcheck`。
+5. 倒计时维护会持久锁定登录，管理中心可解除。重启在落盘后以状态码 75 退出，Compose 使用 on-failure。关服正常退出，恢复使用 `docker compose up -d server` 并核对维护状态。主机重启后也需检查服务状态。回退前停止写入、保留失败现场，先核对快照之后的交易、待领和冻结款。旧程序不兼容时请在隔离实例恢复并核账，禁止直接覆盖当前数据。

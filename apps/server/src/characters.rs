@@ -1,7 +1,7 @@
 //! A ticket authorizes exactly one epoch transition. A stale socket cannot
 //! renew its lease once another session has acquired the character.
-use crate::auth::{self, Accounts, Result, bad, expired, from_cookie};
-use axum::{Json, extract::State, http::HeaderMap};
+use crate::auth::{self, Accounts, Result, bad, expired};
+
 use protocol::{
     ErrorCode,
     world::{Change, Command, Save},
@@ -26,11 +26,8 @@ pub struct Character {
     school: String,
 }
 
-pub async fn list(
-    State(state): State<Accounts>,
-    headers: HeaderMap,
-) -> Result<Json<Vec<Character>>> {
-    let (user, _) = state.user(&headers, false).await?;
+pub async fn list(state: &Accounts, token: &[u8]) -> Result<Vec<Character>> {
+    let (user, _) = state.user(token).await?;
     let rows = sqlx::query_as(
         "SELECT CAST(id AS CHAR) AS id, slot, name, level, CAST(xp AS CHAR) AS xp, CAST(gold AS CHAR) AS gold,
         x, z, CAST(revision AS CHAR) AS revision,
@@ -42,7 +39,7 @@ pub async fn list(
     .bind(user)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows))
+    Ok(rows)
 }
 
 #[derive(Deserialize)]
@@ -52,12 +49,8 @@ pub struct Create {
     slot: i16,
     name: String,
 }
-pub async fn create(
-    State(state): State<Accounts>,
-    headers: HeaderMap,
-    Json(form): Json<Create>,
-) -> Result<Json<Value>> {
-    let (user, _) = state.user(&headers, false).await?;
+pub async fn create(state: &Accounts, token: &[u8], form: Create) -> Result<Value> {
+    let (user, _) = state.user(token).await?;
     let school = form.school.as_deref().unwrap_or("Swordsman");
     if !(school == "Embroiderer"
         && game_core::embroiderer_creation_enabled(
@@ -78,7 +71,7 @@ pub async fn create(
     }
     let name = game_core::validate_name(&form.name).map_err(bad)?;
     let mut tx = state.db.begin().await?;
-    check_session(&mut tx, user, &headers).await?;
+    check_session(&mut tx, user, token).await?;
     let res = sqlx::query("INSERT INTO characters(account,slot,name,school) VALUES(?,?,?,?)")
         .bind(user)
         .bind(form.slot)
@@ -89,13 +82,13 @@ pub async fn create(
     let id = res.last_insert_id() as i64;
     auth::audit(&mut tx, user, "创建角色", user).await?;
     tx.commit().await?;
-    Ok(Json(json!({"id":id.to_string()})))
+    Ok(json!({"id":id.to_string()}))
 }
 
 async fn check_session(
     tx: &mut sqlx::Transaction<'_, MySql>,
     user: i64,
-    headers: &HeaderMap,
+    token: &[u8],
 ) -> Result<()> {
     let valid: Option<i64> = sqlx::query_scalar(
         "SELECT a.id FROM accounts a JOIN sessions s ON s.account=a.id
@@ -103,7 +96,7 @@ async fn check_session(
         FOR SHARE",
     )
     .bind(user)
-    .bind(from_cookie(headers, false))
+    .bind(token)
     .fetch_optional(&mut **tx)
     .await?;
     if valid.is_none() {
@@ -119,19 +112,15 @@ pub struct Delete {
     revision: String,
 }
 
-pub async fn delete(
-    State(state): State<Accounts>,
-    headers: HeaderMap,
-    Json(form): Json<Delete>,
-) -> Result<Json<Value>> {
-    let (user, _) = state.user(&headers, false).await?;
+pub async fn delete(state: &Accounts, token: &[u8], form: Delete) -> Result<Value> {
+    let (user, _) = state.user(token).await?;
     let id = form.id.parse::<i64>().map_err(|_| bad("角色无效"))?;
     let expected = form
         .revision
         .parse::<i64>()
         .map_err(|_| bad("存档修订号无效"))?;
     let mut tx = state.db.begin().await?;
-    check_session(&mut tx, user, &headers).await?;
+    check_session(&mut tx, user, token).await?;
 
     // 与入场、续租和存档互斥。仅凭栏号无法删除已重建的角色。
     let (revision, active): (i64, bool) = sqlx::query_as(
@@ -178,6 +167,9 @@ pub async fn delete(
         return Err(bad("请先移交会长或解散公会"));
     }
 
+    sqlx::query("INSERT INTO character_recycle(id,account,slot,name,school,level,xp,gold,x,z,revision,epoch,world_state)
+        SELECT id,account,slot,name,school,level,xp,gold,x,z,revision,epoch,world_state FROM characters WHERE id=?")
+        .bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM entries WHERE actor=?")
         .bind(id)
         .execute(&mut *tx)
@@ -190,7 +182,7 @@ pub async fn delete(
     auth::audit(&mut tx, user, &format!("删除角色 #{id}"), user).await?;
     tx.commit().await?;
     state.world.forget(actor);
-    Ok(Json(json!({"id":form.id})))
+    Ok(json!({"id":form.id}))
 }
 
 #[derive(Deserialize)]
@@ -200,12 +192,8 @@ pub struct Select {
     confirm: Option<i32>,
 }
 
-pub async fn play(
-    State(state): State<Accounts>,
-    headers: HeaderMap,
-    Json(form): Json<Select>,
-) -> Result<Json<Value>> {
-    let (user, _) = state.user(&headers, false).await?;
+pub async fn play(state: &Accounts, token: &[u8], form: Select) -> Result<Value> {
+    let (user, _) = state.user(token).await?;
     let id = form.id.parse::<i64>().map_err(|_| bad("角色无效"))?;
     let (epoch, active): (i32, bool) = sqlx::query_as(
         "SELECT epoch, (controller IS NOT NULL AND lease_until>UTC_TIMESTAMP(6))
@@ -226,8 +214,11 @@ pub async fn play(
     if other_hosted {
         return Err(bad("请先接管正在托管的角色"));
     }
+    if form.confirm.is_some_and(|v| v != epoch) {
+        return Err(bad("角色已被接管，请重新选择角色"));
+    }
     if active && form.confirm != Some(epoch) {
-        return Ok(Json(json!({"confirm":epoch})));
+        return Ok(json!({"confirm":epoch}));
     }
     let ticket = auth::secret();
     // A range DELETE locks entries_expiry before PRIMARY, the reverse of
@@ -255,12 +246,12 @@ pub async fn play(
         VALUES(?,?,?,?,DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 30 SECOND))",
     )
     .bind(auth::digest(&ticket))
-    .bind(from_cookie(&headers, false))
+    .bind(token)
     .bind(id)
     .bind(epoch)
     .execute(&state.db)
     .await?;
-    Ok(Json(json!({"ticket":ticket})))
+    Ok(json!({"ticket":ticket}))
 }
 
 pub struct Lease {

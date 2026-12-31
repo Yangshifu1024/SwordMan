@@ -8,9 +8,9 @@ from pathlib import Path
 import secrets
 import sys
 
-import aiohttp
+from swordman_tcp import Pool
 
-root = f"http://127.0.0.1:{int(sys.argv[1])}"
+port = int(sys.argv[1])
 closed = "--closed" in sys.argv
 umbrella = "--umbrella" in sys.argv
 embroidery = "--embroiderer" in sys.argv
@@ -18,70 +18,59 @@ school = "Embroiderer" if embroidery else "Umbrella" if umbrella else "Archer"
 state = Path(f"target/{school.lower()}-test.json")
 
 
-async def run(http):
-    async def post(route, headers, bad=False, **body):
-        async with http.post(root + "/api/" + route, headers=headers, json=body) as response:
-            if bad:
-                assert 400 <= response.status < 500, response.status
-                return
-            response.raise_for_status()
-            return await response.json()
+async def run(pool):
+    async def post(op, session, bad=False, **body):
+        return await pool.call(op, body, session, bad)
 
     async def register():
-        async with http.post(root + "/api/register", headers={"x-swordman": "1"}, json={
-            "username": secrets.token_hex(6), "password": secrets.token_hex(16)
-        }) as res:
-            res.raise_for_status()
-            return {"Cookie": res.cookies.output(header="", attrs=[]).strip().split(";")[0],
-                    "x-swordman": "1"}
+        data = dict(username=secrets.token_hex(6), password=secrets.token_hex(16))
+        return (await pool.call("register", data))["session"]
 
-    async def roster(headers):
-        async with http.get(root + "/api/characters", headers=headers) as res:
-            res.raise_for_status()
-            return await res.json()
+    async def roster(session):
+        return await pool.call("list", session=session)
 
-    async def join(headers, actor, old=False):
-        ticket = await post("play", headers, id=actor)
+    async def join(session, actor, old=False):
+        ticket = await post("play", session, id=actor)
         if "confirm" in ticket:
-            ticket = await post("play", headers, id=actor, confirm=ticket["confirm"])
-        ws = await http.ws_connect(root + "/ws", headers=headers)
-        await ws.send_json(dict(kind="Join", version=(3 if embroidery else 2 if umbrella else 1) if old else 4, ticket=ticket["ticket"]))
-        reply = await ws.receive_json(timeout=5)
+            ticket = await post("play", session, id=actor, confirm=ticket["confirm"])
+        ws = await pool.connect(session)
+        await ws.send(dict(kind="Join", version=(3 if embroidery else 2 if umbrella else 1) if old else 4, ticket=ticket["ticket"]))
+        reply = await ws.receive(timeout=5)
         if old:
             assert reply["code"] == "Version", reply
             await ws.close()
             return
         assert reply["kind"] == "Welcome", reply
-        await ws.send_json(dict(kind="Enter"))
+        await ws.send(dict(kind="Enter"))
         return ws, reply["epoch"]
 
     if closed:
         first, second = json.loads(state.read_text())
         empty = await register()
-        await post("characters", empty, True, school=school, name=secrets.token_hex(4), slot=1)
+        await post("create", empty, True, school=school, name=secrets.token_hex(4), slot=1)
         assert not await roster(empty)
     else:
         first, second = await register(), await register()
         state.write_text(json.dumps([first, second]))
-        await post("characters", first, True, school="Unknown", name="无名", slot=1)
+        await post("create", first, True, school="Unknown", name="无名", slot=1)
         for slot in range(1, 7):
-            await post("characters", first, slot=slot, name=secrets.token_hex(4),
+            await post("create", first, slot=slot, name=secrets.token_hex(4),
                        school=school if slot % 2 == 0 else "Swordsman")
-        await post("characters", first, True, slot=2, school=school, name=secrets.token_hex(4))
-        await post("characters", second, slot=1, name=secrets.token_hex(4))
+        await post("create", first, True, slot=2, school=school, name=secrets.token_hex(4))
+        await post("create", second, slot=1, name=secrets.token_hex(4))
         if umbrella or embroidery:
             duplicate = (await roster(first))[1]["name"]
-            await post("characters", second, True, slot=2, school=school, name=duplicate)
+            await post("create", second, True, slot=2, school=school, name=duplicate)
 
             async def compete(name):
-                async with http.post(root + "/api/characters", headers=second, json={
-                    "slot": 2, "school": school, "name": name
-                }) as response:
-                    return response.status
+                c = await pool.connect(second)
+                await c.send(dict(op="create", data=dict(slot=2,school=school,name=name)), 1)
+                result = await c.receive()
+                return "error" not in result
 
             names = [secrets.token_hex(4) for _ in range(2)]
             ok, conflict = sorted(await asyncio.gather(*(compete(name) for name in names)))
-            assert ok == 200 and 400 <= conflict < 500, (ok, conflict)
+            assert not ok and conflict, (ok, conflict)
             created = await roster(second)
             assert len(created) == 2 and created[1]["name"] in names
             print("PASS duplicate name rejected and one winner for concurrent slot")
@@ -90,7 +79,7 @@ async def run(http):
     await join(first, rows[0]["id"], True)
     for row in rows + rows[:2]:
         ws, epoch = await join(first, row["id"])
-        frame = await ws.receive_json(timeout=5)
+        frame = await ws.receive(timeout=5)
         p = json.loads(frame["data"])[0]
         assert p["school"] == row["school"] and str(p["id"]) == row["id"]
         assert p["life"] == (80 if p["school"] == "Archer" else 90 if p["school"] == "Umbrella" else 86 if p["school"] == "Embroiderer" else 100)
@@ -99,12 +88,12 @@ async def run(http):
     watcher, _ = await join(second, (await roster(second))[0]["id"])
     shooter, epoch = await join(first, rows[1]["id"])
 
-    await asyncio.gather(shooter.receive_json(timeout=5), watcher.receive_json(timeout=5))
+    await asyncio.gather(shooter.receive(timeout=5), watcher.receive(timeout=5))
 
     async def collect(ws):
         found = {}
         for _ in range(55):
-            msg = await ws.receive_json(timeout=4)
+            msg = await ws.receive(timeout=4)
             data = json.loads(msg["data"])
             if umbrella or embroidery:
                 hero = data[2] if ws is shooter else next((obj[2] for obj in data[4] if str(obj[0]) == rows[1]["id"]), {})
@@ -121,7 +110,7 @@ async def run(http):
 
     async def shoot():
         for seq in range(1, 14):
-            await shooter.send_json(dict(kind="Intent", version=2, epoch=epoch, sequence=seq,
+            await shooter.send(dict(kind="Intent", version=2, epoch=epoch, sequence=seq,
                                          pressed=2 if seq == 1 else 0, held=2 if seq < 13 else 0,
                                          released=2 if seq == 13 else 0, axis=[1, 0],
                                          jump=False, medicine=False))
@@ -144,8 +133,8 @@ async def run(http):
 
 
 async def main():
-    async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()) as http:
-        await run(http)
+    async with Pool(port) as pool:
+        await run(pool)
 
 
 if __name__ == "__main__":

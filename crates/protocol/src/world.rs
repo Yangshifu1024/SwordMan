@@ -90,7 +90,7 @@ pub struct Settlement {
     pub pending: bool,
 }
 
-/// WebSocket messages are ordered. Compute the patch against the last picture
+/// TCP frames are ordered. Compute the patch against the last picture
 /// actually sent to this socket, never an intermediate watch-channel value.
 pub fn delta(previous: &str, current: &str) -> String {
     difference(previous, current, false)

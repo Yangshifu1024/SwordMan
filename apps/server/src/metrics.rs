@@ -117,13 +117,13 @@ fn record(key: Key, x: u64) {
     });
 }
 
+static HOST: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 pub fn snapshot() -> Vec<Value> {
     let w = WINDOW.lock().unwrap().clone();
-    let mut rows = if w.last.is_some_and(|t| t.elapsed().as_secs() < 5) {
-        w.rows()
-    } else {
-        vec![]
-    };
+    let mut rows = HOST.lock().unwrap().clone();
+    if w.last.is_some_and(|t| t.elapsed().as_secs() < 5) {
+        rows.extend(w.rows());
+    }
     for (event, counter) in DisconnectEvent::ALL.iter().zip(&DISCONNECT_EVENTS) {
         let n = counter.load(Ordering::Relaxed);
         if n > 0 {
@@ -137,6 +137,103 @@ pub fn snapshot() -> Vec<Value> {
         }
     }
     rows
+}
+
+#[derive(Default)]
+pub struct Machine {
+    #[cfg(target_os = "linux")]
+    previous: Option<(Instant, [u64; 5])>,
+    samples: Window,
+}
+impl Machine {
+    // 只由秒级调度器调用，文件与数据库采样均不进入模拟热路径。
+    pub fn sample(&mut self, db: &sqlx::MySqlPool) {
+        self.samples.add("账号池连接", u64::from(db.size()));
+        self.samples.add("账号池空闲", db.num_idle() as u64);
+        #[cfg(target_os = "linux")]
+        self.linux();
+        *HOST.lock().unwrap() = self.samples.rows();
+    }
+    #[cfg(target_os = "linux")]
+    fn sample_cpu(&mut self, total: u64, idle: u64, steal: u64) {
+        if total == 0 {
+            return;
+        }
+        let busy = total.saturating_sub(idle).saturating_sub(steal);
+        self.samples.add("主机 CPU %", 100 * busy / total);
+        self.samples
+            .add("宿主机抢占 CPU %", 100 * steal.min(total) / total);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux(&mut self) {
+        fn field(path: &str, key: &str) -> Option<u64> {
+            let text = std::fs::read_to_string(path).ok()?;
+            text.lines()
+                .find(|s| s.starts_with(key))?
+                .split_whitespace()
+                .nth(1)?
+                .parse()
+                .ok()
+        }
+        if let Some(rss) = field("/proc/self/status", "VmRSS:") {
+            self.samples.add("进程内存 MiB", rss / 1024);
+        }
+        if let Some(avail) = field("/proc/meminfo", "MemAvailable:") {
+            self.samples.add("主机可用内存 MiB", avail / 1024);
+        }
+        let Ok(stat) = std::fs::read_to_string("/proc/stat") else {
+            return;
+        };
+        let cpu: Vec<u64> = stat
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .skip(1)
+            .take(8)
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        if cpu.len() < 5 {
+            return;
+        }
+        // /proc/stat 第八列是 vCPU 被宿主机占用的时间，不能归入服务进程的 CPU 开销。
+        let mut sums = [
+            cpu.iter().sum(),
+            cpu[3] + cpu[4],
+            0,
+            0,
+            cpu.get(7).copied().unwrap_or(0),
+        ];
+        let Ok(net) = std::fs::read_to_string("/proc/net/dev") else {
+            return;
+        };
+        for line in net.lines().skip(2) {
+            let Some((iface, raw)) = line.split_once(':') else {
+                continue;
+            };
+            if iface.trim() == "lo" {
+                continue;
+            }
+            let fields: Vec<u64> = raw
+                .split_whitespace()
+                .filter_map(|v| v.parse().ok())
+                .collect();
+            if fields.len() > 8 {
+                sums[2] += fields[0];
+                sums[3] += fields[8];
+            }
+        }
+        if let Some((at, prior)) = self.previous.replace((Instant::now(), sums)) {
+            let delta = |i: usize| sums[i].saturating_sub(prior[i]);
+            self.sample_cpu(delta(0), delta(1), delta(4));
+            let elapsed = at.elapsed().as_millis().max(1) as u64;
+            self.samples
+                .add("主机接收 KiB/s", delta(2) * 1000 / 1024 / elapsed);
+            self.samples
+                .add("主机发送 KiB/s", delta(3) * 1000 / 1024 / elapsed);
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisconnectEvent {

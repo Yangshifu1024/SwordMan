@@ -17,10 +17,20 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stage="$work/volume"
-app="$stage/SwordMan.app"
+name=SwordMan
+exe=swordman
+bundle=com.github.yangshifu1024.swordman
+category=action-games
+if [[ "${ADMIN_BUILD:-}" == 1 ]]; then
+  name="SwordMan Admin"
+  exe=swordman-admin
+  bundle=$bundle.admin
+  category=utilities
+fi
+app="$stage/$name.app"
 icons="$work/SwordMan.iconset"
 mkdir -p "$icons" "$app/Contents/MacOS" "$app/Contents/Resources"
-install -m 755 target/release/swordman "$app/Contents/MacOS/swordman"
+install -m 755 "target/release/$exe" "$app/Contents/MacOS/$exe"
 
 for size in 16 32 128 256 512; do
   sips -Z "$size" assets/icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
@@ -30,17 +40,17 @@ iconutil -c icns "$icons" -o "$app/Contents/Resources/SwordMan.icns"
 
 plist="$app/Contents/Info.plist"
 plutil -create xml1 "$plist"
-plutil -insert CFBundleIdentifier -string com.github.yangshifu1024.swordman "$plist"
-plutil -insert CFBundleName -string SwordMan "$plist"
+plutil -insert CFBundleIdentifier -string "$bundle" "$plist"
+plutil -insert CFBundleName -string "$name" "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
-plutil -insert CFBundleExecutable -string swordman "$plist"
+plutil -insert CFBundleExecutable -string "$exe" "$plist"
 plutil -insert CFBundleIconFile -string SwordMan.icns "$plist"
 plutil -insert CFBundleShortVersionString -string "${PACKAGE_VERSION:?Specify PACKAGE_VERSION}" "$plist"
 plutil -insert CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$plist"
-plutil -insert LSApplicationCategoryType -string public.app-category.action-games "$plist"
+plutil -insert LSApplicationCategoryType -string "public.app-category.$category" "$plist"
 plutil -lint "$plist"
 
-binary="$app/Contents/MacOS/swordman"
+binary="$app/Contents/MacOS/$exe"
 lipo "$binary" -verify_arch arm64
 
 if [[ $app_only -eq 1 ]]; then
@@ -60,13 +70,13 @@ ln -s /Applications "$stage/Applications"
 
 image="$work/SwordMan.dmg"
 if diskutil image create from --help >/dev/null 2>&1; then
-  diskutil image create from --format UDZO --volumeName SwordMan "$stage" "$image"
+  diskutil image create from --format UDZO --volumeName "$name" "$stage" "$image"
 else
   # Older macOS runners only provide hdiutil for image creation.
-  hdiutil create -volname SwordMan -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
+  hdiutil create -volname "$name" -srcfolder "$stage" -fs HFS+ -format UDZO "$image"
 fi
 if [[ -n "$identity" ]]; then
-  codesign --sign "$identity" --timestamp --identifier com.github.yangshifu1024.swordman.dmg "$image"
+  codesign --sign "$identity" --timestamp --identifier "$bundle.dmg" "$image"
   codesign --verify --strict "$image"
 fi
 hdiutil verify "$image"

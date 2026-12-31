@@ -35,7 +35,11 @@ impl Codec {
             if bytes.len() > protocol::MAX_FRAME {
                 return Err(ErrorCode::Unavailable);
             }
-            return Ok(Message::Binary(bytes.into()));
+            return Ok(Message {
+                kind: transport::SNAPSHOT,
+                id: 0,
+                body: bytes,
+            });
         }
         let raw = f.legacy();
         let data = match self {
@@ -53,9 +57,7 @@ impl Codec {
             ack: f.ack,
             data,
         };
-        serde_json::to_string(&reply)
-            .map(|s| Message::Text(s.into()))
-            .map_err(|_| ErrorCode::Unavailable)
+        Message::new(transport::GAME, 0, &reply).map_err(|_| ErrorCode::Unavailable)
     }
 }
 struct Job {

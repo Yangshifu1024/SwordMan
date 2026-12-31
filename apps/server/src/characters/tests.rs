@@ -1,6 +1,6 @@
 use super::*;
 
-async fn player(db: &MySqlPool) -> (i64, HeaderMap) {
+async fn player(db: &MySqlPool) -> (i64, Vec<u8>) {
     let secret = auth::secret();
     let account = sqlx::query("INSERT INTO accounts(username,password_hash) VALUES(?, 'test')")
         .bind(&secret[..20])
@@ -10,9 +10,7 @@ async fn player(db: &MySqlPool) -> (i64, HeaderMap) {
         .last_insert_id() as i64;
     sqlx::query("INSERT INTO sessions(digest,account,expires) VALUES(?,?,DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 HOUR))")
         .bind(auth::digest(&secret)).bind(account).execute(db).await.unwrap();
-    let mut headers = HeaderMap::new();
-    headers.insert("cookie", format!("sm_player={secret}").parse().unwrap());
-    (account, headers)
+    (account, auth::digest(&secret))
 }
 
 #[tokio::test]
@@ -26,82 +24,75 @@ async fn delete_is_owner_only_and_invalidates_tickets_before_slot_reuse() {
     let name = auth::secret()[..8].to_owned();
     let create_role = || {
         create(
-            State(state.clone()),
-            owner.clone(),
-            Json(Create {
+            &state,
+            &owner,
+            Create {
                 slot: 2,
                 name: name.clone(),
                 school: None,
-            }),
+            },
         )
     };
-    let Json(created) = create_role().await.map_err(|e| e.1).unwrap();
+    let created = create_role().await.map_err(|e| e.1).unwrap();
     let id = created["id"].as_str().unwrap();
-    let Json(roles) = list(State(state.clone()), owner.clone())
-        .await
-        .map_err(|e| e.1)
-        .unwrap();
+    let roles = list(&state, &owner).await.map_err(|e| e.1).unwrap();
     assert_eq!(roles[0].id, id);
     let remove = |headers, revision: &str| {
         delete(
-            State(state.clone()),
+            &state,
             headers,
-            Json(Delete {
+            Delete {
                 id: id.into(),
                 revision: revision.into(),
-            }),
+            },
         )
     };
-    assert!(remove(other, "0").await.is_err());
-    assert!(remove(owner.clone(), "1").await.is_err());
-    let Json(ticket) = play(
-        State(state.clone()),
-        owner.clone(),
-        Json(Select {
+    assert!(remove(&other, "0").await.is_err());
+    assert!(remove(&owner, "1").await.is_err());
+    let ticket = play(
+        &state,
+        &owner,
+        Select {
             id: id.into(),
             confirm: None,
-        }),
+        },
     )
     .await
     .map_err(|e| e.1)
     .unwrap();
     let ticket = ticket["ticket"].as_str().unwrap();
-    let lease = Lease::acquire(&db, ticket, from_cookie(&owner, false))
+    let lease = Lease::acquire(&db, ticket, Some(owner.clone()))
         .await
         .unwrap();
-    assert!(remove(owner.clone(), "0").await.is_err());
+    assert!(remove(&owner, "0").await.is_err());
     lease.release().await;
     sqlx::query("UPDATE characters SET hosted_until=DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 5 MINUTE) WHERE id=?")
         .bind(id).execute(&db).await.unwrap();
-    assert!(remove(owner.clone(), "0").await.is_err());
+    assert!(remove(&owner, "0").await.is_err());
     sqlx::query("UPDATE characters SET hosted_until=NULL WHERE id=?")
         .bind(id)
         .execute(&db)
         .await
         .unwrap();
-    let Json(pass) = play(
-        State(state.clone()),
-        owner.clone(),
-        Json(Select {
+    let pass = play(
+        &state,
+        &owner,
+        Select {
             id: id.into(),
             confirm: None,
-        }),
+        },
     )
     .await
     .map_err(|e| e.1)
     .unwrap();
-    let Json(_) = remove(owner.clone(), "0").await.map_err(|e| e.1).unwrap();
-    let Json(replacement) = create_role().await.map_err(|e| e.1).unwrap();
+    let _ = remove(&owner, "0").await.map_err(|e| e.1).unwrap();
+    let replacement = create_role().await.map_err(|e| e.1).unwrap();
     assert_ne!(replacement["id"], id);
-    assert!(remove(owner.clone(), "0").await.is_err());
+    assert!(remove(&owner, "0").await.is_err());
     assert!(
-        Lease::acquire(
-            &db,
-            pass["ticket"].as_str().unwrap(),
-            from_cookie(&owner, false)
-        )
-        .await
-        .is_err()
+        Lease::acquire(&db, pass["ticket"].as_str().unwrap(), Some(owner.clone()))
+            .await
+            .is_err()
     );
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM audit WHERE operator=? AND event LIKE '删除角色 %'",

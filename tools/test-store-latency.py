@@ -22,6 +22,17 @@ class TestStoreLatency(unittest.TestCase):
         self.assertEqual(row["total"], 400)
         self.assertEqual(sum(row.get(k, 0) for k in analysis["PHASES"] if k != "total"), 400)
 
+    def test_autocommit_distinguishes_partial_verification(self):
+        records = [
+            "tx_trace 100 simple 8 1 run=102 acquire=105 build_update=110 commit=152 verify=168 done=169",
+            "ack_store 100 173 0 2",
+        ]
+        rows, skipped = parse(records)
+        self.assertFalse(skipped)
+        row, = rows
+        self.assertEqual((row["commit"], row["verify"], row["total"]), (42, 16, 73))
+        self.assertNotIn("begin", row)
+
     def test_exclude_failures_retries_and_partial_logs(self):
         rows, skipped = parse([
             "tx_trace 11 full 1 1 run=12 retry=13 backoff=14 commit=15 done=16",

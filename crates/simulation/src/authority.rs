@@ -85,6 +85,8 @@ impl Record {
 
 mod challenges;
 mod district;
+#[cfg(headless)]
+pub mod operator;
 mod rewards;
 struct Player {
     // 仅复用上次归一化记录的序列化结果。它不是已提交基线，也不参与判断提交成功。
@@ -882,25 +884,13 @@ impl Realm {
         // All recipients see the same monster and projectile state for this tick.
         // Lazily serialize each visible monster and build arrow pictures once per scene.
         let arenas = world.resource::<Arenas>();
-        let mob_cache: BTreeMap<_, _> = groups
+        let scene_cache: BTreeMap<_, _> = groups
             .keys()
             .map(|&scene| {
                 let cache: Vec<_> = (0..arenas.get(scene).mobs.len())
                     .map(|_| std::sync::OnceLock::new())
                     .collect();
-                (scene, cache)
-            })
-            .collect();
-        let shot_cache: BTreeMap<_, Vec<_>> = groups
-            .keys()
-            .map(|&scene| {
-                let pics = arenas
-                    .get(scene)
-                    .arrows
-                    .iter()
-                    .filter_map(|a| a.picture(false))
-                    .collect();
-                (scene, pics)
+                (scene, (cache, std::sync::OnceLock::new()))
             })
             .collect();
         let private_start = std::time::Instant::now();
@@ -1077,7 +1067,7 @@ impl Realm {
                 None
             };
             data.extend_from_slice(b",[");
-            let cache = &mob_cache[&scene];
+            let (cache, shots) = &scene_cache[&scene];
             let feet = h.feet(1.);
             let mut first = true;
             for (mob, entry) in mobs.iter().zip(cache) {
@@ -1101,7 +1091,16 @@ impl Realm {
             let arena = world.resource::<Arenas>().get(scene);
             player.social.flights.clear();
             player.social.salvos.clear();
-            for pic in shot_cache[&scene]
+            // 箭矢投影只依赖本步场景。百人同屏时每支箭只量化一次，每位观察者
+            // 仍单独裁剪可见范围，并以各自的 flights 下标关联齐射。
+            let pictures = shots.get_or_init(|| {
+                arena
+                    .arrows
+                    .iter()
+                    .filter_map(|a| a.picture(false))
+                    .collect::<Vec<_>>()
+            });
+            for pic in pictures
                 .iter()
                 .chain(arena.flashes.iter().map(|(pic, _)| pic))
             {
@@ -1402,6 +1401,21 @@ impl SimulationHost {
             realm.book.expire(0, Some(id));
         }
         Ok(Self(realm))
+    }
+    pub fn manage_mob(&mut self, line: u16, id: u64, action: &str) -> Result<(), String> {
+        self.0.manage_mob(line, id, action)
+    }
+    pub fn apply_adjustment(
+        &mut self,
+        id: u64,
+        epoch: u32,
+        edit: &operator::Adjustment,
+        expected: &Save,
+    ) -> Result<bool, String> {
+        self.0.apply_adjustment(id, epoch, edit, expected)
+    }
+    pub fn set_operations(&mut self, operations: operator::Operations) {
+        self.0.operations = operations;
     }
     pub fn use_reserve(&mut self, reserve: std::sync::Arc<LineReserve>) {
         self.0.reserve = Some(reserve);

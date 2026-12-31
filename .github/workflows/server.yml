@@ -17,6 +17,8 @@ on:
       - apps/server/**
       - crates/**
       - tools/check-online.py
+      - tools/check-lifecycle.py
+      - tools/swordman_tcp.py
       - .github/workflows/server.yml
       - .github/actions/**
       - .github/scripts/cache-key.py
@@ -115,24 +117,15 @@ jobs:
           SWORDMAN_CHECKPOINT_TEST_URL: mysql://swordman:ci-only@127.0.0.1:3306/swordman_ci?ssl-mode=DISABLED
         run: |
           cargo +stable fmt --all -- --check
-          cargo +stable clippy --locked -p server -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
-          cargo +stable test --locked -p server -p swordman-simulation -p protocol -p game-core 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable clippy --locked -p server -p transport -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p server -p transport -p swordman-simulation -p protocol -p game-core 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable test --locked -p server -- --ignored gold_audit_and_wallet_fences_are_atomic 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable build --release --locked -p server 2>&1 | tee -a "$BUILD_LOG"
-
-      - name: Install online test dependencies
-        run: |
-          python3 -m venv "$RUNNER_TEMP/online-test"
-          "$RUNNER_TEMP/online-test/bin/python" -m pip install playwright
-          "$RUNNER_TEMP/online-test/bin/python" -m playwright install --with-deps chromium
 
       - name: Test login, takeover, revocation and graceful stop
         env:
           DATABASE_URL: mysql://swordman:ci-only@127.0.0.1:3306/swordman_ci?ssl-mode=DISABLED
-          TEST_ADMIN: keeper
         run: |
-          export TEST_PASSWORD="$(openssl rand -hex 24)"
-          printf '%s\n' "$TEST_PASSWORD" | target/release/server bootstrap-admin "$TEST_ADMIN"
           target/release/server &
           server=$!
           trap 'if [[ -n "${server:-}" ]]; then kill "$server" 2>/dev/null || true; fi' EXIT
@@ -141,10 +134,11 @@ jobs:
             sleep 0.25
           done
           target/release/server healthcheck
-          "$RUNNER_TEMP/online-test/bin/python" tools/check-online.py
+          python3 tools/check-online.py
           kill -TERM "$server"
           wait "$server"
           server=""
+          python3 tools/check-lifecycle.py target/release/server
 
       - name: Build runtime image from verified binary
         run: |
@@ -205,6 +199,7 @@ jobs:
   deploy:
     name: Deploy server to production
     if: github.event_name == 'push' && github.ref_type == 'tag'
+      && !contains(github.ref_name, '-') && !contains(github.ref_name, '+')
     needs: release
     runs-on: ubuntu-24.04
     environment: production
@@ -220,6 +215,20 @@ jobs:
           persist-credentials: false
           sparse-checkout: deploy
 
+      - name: 等待三平台玩家包与官网更新清单
+        env:
+          GH_TOKEN: ${{ github.token }}
+        timeout-minutes: 120
+        run: |
+          until gh release view "$GITHUB_REF_NAME" --json assets \
+              | jq -e --arg t "$GITHUB_REF_NAME" '(.assets | map(select(.size > 0 and .state == "uploaded") | .name)) as $ready |
+                  ["windows-x86_64-setup.exe","macos-arm64.dmg","linux-x86_64.AppImage"] |
+                  map("SwordMan-" + $t + "-" + .) - $ready | length == 0' >/dev/null \
+              && curl --max-time 15 -fsS https://swordman.io/version.json \
+              | jq -e --arg t "$GITHUB_REF_NAME" '.tag == $t' >/dev/null; do
+            sleep 30
+          done
+
       - name: Roll out verified server image over SSH
         shell: bash
         env:
@@ -228,8 +237,6 @@ jobs:
           DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER || 'swordman' }}
           DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/swordman' }}
-          ADMIN_PATH: ${{ vars.ADMIN_PATH || secrets.ADMIN_PATH }}
-          ADMIN_ALLOW: ${{ vars.ADMIN_ALLOW }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
@@ -251,28 +258,6 @@ jobs:
           fi
           if [[ ! "$DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::Invalid DEPLOY_PATH"
-            exit 1
-          fi
-          admin_path="${ADMIN_PATH:-}"
-          admin_path="${admin_path#"${admin_path%%[![:space:]]*}"}"
-          admin_path="${admin_path%"${admin_path##*[![:space:]]}"}"
-          if [[ -n "$admin_path" ]]; then
-            stripped="$admin_path"
-            while [[ "$stripped" == /* ]]; do stripped="${stripped#/}"; done
-            while [[ "$stripped" == */ ]]; do stripped="${stripped%/}"; done
-            admin_path="/$stripped"
-            first="${stripped%%/*}"
-            if [[ -z "$stripped" ]] || (( ${#admin_path} > 64 )) || [[ ! "$admin_path" =~ ^(/[A-Za-z0-9_-]+)+$ ]] \
-              || [[ "${first,,}" =~ ^(api|ws|healthz|mode|register|login|logout|me|characters|play)$ ]]; then
-              echo "::error::Invalid ADMIN_PATH (use 1-63 chars of letters, digits, _, -, / without reserved prefixes)"
-              exit 1
-            fi
-          fi
-          admin_allow="${ADMIN_ALLOW:-}"
-          admin_allow="${admin_allow#"${admin_allow%%[![:space:]]*}"}"
-          admin_allow="${admin_allow%"${admin_allow##*[![:space:]]}"}"
-          if [[ -n "$admin_allow" && ! "$admin_allow" =~ ^[0-9A-Fa-f.:/]+$ ]]; then
-            echo "::error::Invalid ADMIN_ALLOW (expected IP or CIDR)"
             exit 1
           fi
           if [[ -z "$DEPLOY_SSH_KEY" || -z "$DEPLOY_KNOWN_HOSTS" ]]; then
@@ -297,15 +282,14 @@ jobs:
           )
           image="ghcr.io/${GITHUB_REPOSITORY,,}/server:$GITHUB_REF_NAME"
 
-          tar -cf - compose.yaml deploy/Caddyfile deploy/rollout.sh | \
+          tar -cf - compose.yaml deploy/rollout.sh | \
             ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
-              "mkdir -p '$DEPLOY_PATH' && tar -xf - -C '$DEPLOY_PATH' && chmod 644 '$DEPLOY_PATH/compose.yaml' '$DEPLOY_PATH/deploy/Caddyfile' && chmod 755 '$DEPLOY_PATH/deploy/rollout.sh'"
+              "mkdir -p '$DEPLOY_PATH' && tar -xf - -C '$DEPLOY_PATH' && chmod 644 '$DEPLOY_PATH/compose.yaml' && chmod 755 '$DEPLOY_PATH/deploy/rollout.sh'"
           printf '%s\n' "$GH_TOKEN" | ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
             "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin >/dev/null"
           status=0
-          printf 'ADMIN_PATH=%s\nADMIN_ALLOW=%s\n' "$admin_path" "$admin_allow" | \
-            ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
-              "cd '$DEPLOY_PATH' && ./deploy/rollout.sh --env-stdin '$image' '$GITHUB_REF_NAME'" || status=$?
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+              "cd '$DEPLOY_PATH' && ./deploy/rollout.sh '$image' '$GITHUB_REF_NAME'" || status=$?
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
             "docker logout ghcr.io >/dev/null 2>&1 || true" || true
           exit "$status"

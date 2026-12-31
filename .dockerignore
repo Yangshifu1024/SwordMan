@@ -4,6 +4,8 @@
 !apps/
 !apps/server/
 !apps/server/**
+!apps/admin/
+!apps/admin/Cargo.toml
 !apps/client/
 !apps/client/Cargo.toml
 !crates/

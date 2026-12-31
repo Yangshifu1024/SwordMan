@@ -231,6 +231,7 @@ type LootRecipient<'a> = (
 );
 
 pub fn settle(
+    #[cfg(headless)] operations: Option<Res<crate::authority::operator::Operations>>,
     costs: Option<ResMut<crate::simulation::Costs>>,
     input: Res<InputQueue>,
     arenas: Res<crate::scene::Arenas>,
@@ -281,6 +282,23 @@ pub fn settle(
                 } else {
                     Vec::new()
                 };
+                #[cfg(headless)]
+                let [exp_rate, gold_rate, item_rate] = operations.as_deref().map_or([1; 3], |op| {
+                    if m.kind.is_leader() || m.kind.is_boss() {
+                        op.trial_rates(c.id.0, true)
+                    } else {
+                        op.rates(c.id.0)
+                    }
+                });
+                #[cfg(headless)]
+                for stack in &mut stacks {
+                    let multiple = match stack.item {
+                        Item::Gold => gold_rate,
+                        Item::Quest => 1,
+                        _ => item_rate,
+                    };
+                    stack.count = stack.count.saturating_mul(multiple);
+                }
                 if kill_credit
                     && region == crate::scene::Region::Chama
                     && m.kind == crate::wild::Kind::Fox
@@ -299,6 +317,8 @@ pub fn settle(
                     continue;
                 }
                 let xp = rank.experience(m.level);
+                #[cfg(headless)]
+                let xp = xp.saturating_mul(exp_rate.into());
                 if let Some(pilot) = hunting.as_deref_mut() {
                     pilot.stats.xp += xp;
                 }

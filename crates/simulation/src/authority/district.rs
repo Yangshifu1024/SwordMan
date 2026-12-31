@@ -34,6 +34,8 @@ pub(super) struct District {
     votes: BTreeMap<u64, parties::Vote>,
     lines: BTreeMap<u16, Realm>,
     #[cfg(headless)]
+    pub(super) operations: operator::Operations,
+    #[cfg(headless)]
     pub(super) reserve: Option<std::sync::Arc<LineReserve>>,
     routes: BTreeMap<u64, u16>,
     grace: BTreeMap<u64, Grace>,
@@ -81,6 +83,11 @@ impl District {
             let mut realm = self.reserve.as_ref().map_or_else(Realm::new, |r| r.take());
             #[cfg(not(headless))]
             let mut realm = Realm::new();
+            #[cfg(headless)]
+            realm
+                .app
+                .world_mut()
+                .insert_resource(self.operations.clone());
             realm.line = line;
             realm.tick = self.tick;
             realm
@@ -364,11 +371,108 @@ impl District {
         }
         self.lines.get_mut(&line).unwrap().command(event)
     }
+    #[cfg(headless)]
+    pub(super) fn apply_adjustment(
+        &mut self,
+        id: u64,
+        epoch: u32,
+        edit: &operator::Adjustment,
+        expected: &Save,
+    ) -> Result<bool, String> {
+        if edit.requires_logout() {
+            return Err("需先安全下线".into());
+        }
+        let line = *self.routes.get(&id).ok_or("角色已下线")?;
+        if self.player(id).binding.epoch != epoch {
+            return Err("控制权已变更".into());
+        }
+        if self.hosts.contains_key(&id) {
+            self.stop(id, "管理调整前结束托管");
+            return Ok(false);
+        }
+        if self.pending.contains_key(&id) {
+            return Ok(false);
+        }
+        let realm = self.lines.get_mut(&line).unwrap();
+        let player = realm.players.get_mut(&id).unwrap();
+        let mut entity = realm.app.world_mut().entity_mut(player.entity);
+        let hero = entity.get::<Hero>().unwrap();
+        if (edit.level.is_some() || edit.enhance.is_some() || edit.respec || edit.experience > 0)
+            && (player.travel.combat > 0 || hero.combat.busy() || hero.combat.life <= 0)
+        {
+            return Ok(false);
+        }
+        let mut progress = entity.get::<Progress>().unwrap().clone();
+        let mut bag = entity.get::<Bag>().unwrap().clone();
+        let previous: Record =
+            serde_json::from_str(&expected.profile).map_err(|_| "首帧尚未保存，请稍后重试")?;
+        if previous.profile.bag != bag || previous.profile.progress != progress {
+            return Err("角色资产或成长已变化，请重新预览".into());
+        }
+        edit.apply(&mut progress, &mut bag)?;
+        let max = progress.stats().max_life;
+        entity.insert((progress, bag));
+        let mut hero = entity.get_mut::<Hero>().unwrap();
+        hero.combat.life = hero.combat.life.min(max);
+        player.social.note("管理中心已调整角色，请核对角色面板");
+        realm.force.insert(id);
+        Ok(true)
+    }
+
+    #[cfg(headless)]
+    pub(super) fn manage_mob(&mut self, line: u16, id: u64, action: &str) -> Result<(), String> {
+        let realm = self.lines.get_mut(&line).ok_or("分线已关闭")?;
+        let world = realm.app.world_mut();
+        let scenes = realm
+            .players
+            .values()
+            .filter_map(|p| world.get::<Visit>(p.entity).map(|v| v.scene))
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut arenas = world.resource_mut::<Arenas>();
+        for scene in scenes {
+            if !matches!(scene, Scene::Field(_)) {
+                continue;
+            }
+            let arena = arenas.get_mut(scene);
+            if arena.mobs.iter().any(|m| m.id().number() == id) {
+                return arena.manage_mob(id, action);
+            }
+        }
+        Err("该目标已离开野外场景，请刷新".into())
+    }
+    #[cfg(headless)]
+    fn publish_map(&self) {
+        let mut rows = Vec::new();
+        for (&line, realm) in &self.lines {
+            if !self.operations.watching(line) {
+                continue;
+            }
+            let world = realm.app.world();
+            let mut scenes = std::collections::BTreeSet::new();
+            for (&id, player) in &realm.players {
+                let entity = world.entity(player.entity);
+                let t = teammate(id, line, entity);
+                scenes.insert(t.scene);
+                rows.push(serde_json::json!({"ID":id,"类型":"玩家","发奖":null,"名号":entity.get::<Character>().unwrap().name,"分线":line,"场景":format!("{:?}",t.scene),"X":t.pos[0],"Z":t.pos[1],"气血":t.life,"上限":t.max_life}));
+            }
+            for scene in scenes {
+                for m in &world.resource::<Arenas>().get(scene).mobs {
+                    if m.hp <= 0 {
+                        continue;
+                    }
+                    rows.push(serde_json::json!({"ID":m.id(),"发奖":m.manual_reward.unwrap_or(true),"类型":if m.kind.is_leader() || m.kind.is_boss(){"首领"}else{"怪物"},"名号":m.kind.name(),"分线":line,"场景":format!("{scene:?}"),"X":m.pos.x-scene.origin().x,"Z":m.pos.z-scene.origin().z,"气血":m.hp,"上限":m.max}));
+                }
+            }
+        }
+        self.operations.publish(rows);
+    }
     pub(super) fn step(&mut self, events: Vec<Event>) -> io::Result<Vec<Report>> {
         let now = commerce::now();
         let second_changed = now != self.second;
         if second_changed {
             self.second = now;
+            #[cfg(headless)]
+            self.publish_map();
             // 离线账号不会再调用 reserve。每小时清一次过期额度，随下一次正常结算落盘。
             if now >= self.next_prune {
                 self.book.usage.retain(|_, q| q.retain_recent(now));
@@ -604,6 +708,14 @@ impl District {
         self.edit(id).social.note(message);
     }
     fn social(&mut self, id: u64, action: Social) {
+        #[cfg(headless)]
+        if let Some(reason) =
+            self.operations
+                .blocked(self.owners.get(&id).copied().unwrap_or(0), id, &action)
+        {
+            self.edit(id).social.note(&reason);
+            return;
+        }
         use Social::*;
         let me = &self.player(id).social;
         let name = me.name.clone();

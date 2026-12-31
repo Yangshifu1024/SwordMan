@@ -17,6 +17,8 @@ pub enum Request {
         version: u16,
         ticket: String,
     },
+    /// 用户主动离开。网络中断则保留短时重连现场。
+    Leave,
     Enter,
     EnterCompact,
     EnterDelta,
@@ -48,7 +50,7 @@ pub enum ErrorCode {
     Timeout,
 }
 
-/// JSON over WSS. An axis is a signed digital key, slots are three-bit masks.
+/// An axis is a signed digital key, slots are three-bit masks.
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Intent {

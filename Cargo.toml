@@ -1,14 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["apps/client", "apps/server", "crates/game-core", "crates/protocol", "crates/simulation"]
+members = ["apps/admin", "crates/transport", "apps/client", "apps/server", "crates/game-core", "crates/protocol", "crates/simulation"]
 default-members = ["apps/client"]
 
 [workspace.package]
-version = "0.8.5"
+version = "0.9.0"
 edition = "2024"
 publish = false
 
 [workspace.dependencies]
+transport = { path = "crates/transport" }
 game-core = { path = "crates/game-core" }
 protocol = { path = "crates/protocol" }
 serde = { version = "1", features = ["derive"] }
@@ -16,3 +17,6 @@ serde_json = "1"
 
 [profile.dev]
 debug = 0
+
+[patch.crates-io]
+xattr = { path = "crates/xattr-compat" }

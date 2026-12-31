@@ -34,7 +34,7 @@ pub(crate) fn at(x: f32, y: f32, w: f32, h: f32) -> Node {
     }
 }
 
-pub(super) fn font(source: &FontSource, size: f32) -> TextFont {
+pub(crate) fn font(source: &FontSource, size: f32) -> TextFont {
     TextFont {
         font: source.clone(),
         font_size: FontSize::VMin(size / 7.56),
