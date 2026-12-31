@@ -4,9 +4,9 @@
 
 # 青墨行 · SwordMan
 
-东方武侠动作游戏 · 离线单机与联网多人 · **v0.9.0《千丝引》**
+东方武侠动作游戏 · 离线单机与联网多人 · **v0.9.1《千丝引》**
 
-[官方网站](https://swordman.io/) · [下载 v0.9.0](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.9.0) · [安装](#安装) · [游玩指南](docs/playing.md) · [联网部署](docs/online.md) · [更新说明](docs/releases/v0.9.0.md)
+[官方网站](https://swordman.io/) · [下载 v0.9.1](https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.9.1) · [安装](#安装) · [游玩指南](docs/playing.md) · [联网部署](docs/online.md) · [更新说明](docs/releases/v0.9.1.md)
 
 </div>
 
@@ -35,17 +35,17 @@
 
 ## 安装
 
-> 升级前请退出游戏并备份[单机角色与设置](#存档与备份)。**v0.8.2～v0.8.5** 玩家可在启动器中选择「立即更新」。使用 v0.8.1 或更早版本的玩家请手动安装一次 **v0.9.0**。旧版 Linux `.deb` / `.rpm` 可通过系统包管理器卸载，不影响 `~/.config/SwordMan` 下的存档。
+> 升级前请退出游戏并备份[单机角色与设置](#存档与备份)。**v0.8.2～v0.9.0** 玩家可在启动器中选择「立即更新」。使用 v0.8.1 或更早版本的玩家请手动安装一次 **v0.9.1**。旧版 Linux `.deb` / `.rpm` 可通过系统包管理器卸载，不影响 `~/.config/SwordMan` 下的存档。
 >
-> **联网需更新**　v0.9.0 改用原生 TCP。旧版客户端无法登录新服，请使用启动器更新或下载下方安装包。单机角色和设置继续保留。联网角色在名册中按 M 可查看公告、活动和奖励。
+> **联网需更新**　v0.9.1 使用新的游戏端口 12306。旧版客户端无法登录新服，请使用启动器更新或下载下方安装包。单机角色和设置继续保留。联网角色在名册中按 M 可查看公告、活动和奖励。
 >
-> **自建服升级**　请提前通知玩家，在三平台安装包和更新清单就绪后备份 MySQL、配置 TLS 证书并停服切换。新服启动时执行新增迁移。管理中心仅在 GitHub Releases 提供。详见[更新说明](docs/releases/v0.9.0.md)和[联机部署](docs/online.md)。
+> **自建服升级**　请提前通知玩家，在三平台安装包和更新清单就绪后备份 MySQL、配置 TLS 证书并停服切换。新服启动时执行新增迁移。管理中心仅在 GitHub Releases 提供。详见[更新说明](docs/releases/v0.9.1.md)和[联机部署](docs/online.md)。
 
-| 平台 | 下载（v0.9.0） | 安装说明 |
+| 平台 | 下载（v0.9.1） | 安装说明 |
 | --- | --- | --- |
-| Windows x64 | [setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.0/SwordMan-v0.9.0-windows-x86_64-setup.exe) | 运行向导后从开始菜单启动；未签名可能弹出发布者提示 |
-| macOS Apple Silicon | [arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.0/SwordMan-v0.9.0-macos-arm64.dmg) | 拖入「应用程序」后推出映像；升级前先退出旧版 |
-| Linux x86_64 AppImage | [x86_64.AppImage](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.0/SwordMan-v0.9.0-linux-x86_64.AppImage) | `chmod +x ./SwordMan-v0.9.0-linux-x86_64.AppImage` 后直接运行；极简英文环境可按需安装 `fonts-noto-cjk` |
+| Windows x64 | [setup.exe](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.1/SwordMan-v0.9.1-windows-x86_64-setup.exe) | 运行向导后从开始菜单启动；未签名可能弹出发布者提示 |
+| macOS Apple Silicon | [arm64.dmg](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.1/SwordMan-v0.9.1-macos-arm64.dmg) | 拖入「应用程序」后推出映像；升级前先退出旧版 |
+| Linux x86_64 AppImage | [x86_64.AppImage](https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.1/SwordMan-v0.9.1-linux-x86_64.AppImage) | `chmod +x ./SwordMan-v0.9.1-linux-x86_64.AppImage` 后直接运行；极简英文环境可按需安装 `fonts-noto-cjk` |
 
 [其他版本与历史安装包](https://github.com/Yangshifu1024/SwordMan/releases)
 

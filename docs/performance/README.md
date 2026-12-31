@@ -291,9 +291,9 @@ SWORDMAN_CHECKPOINT_TEST_URL="$TEST_DATABASE_URL" \
 # 并发规模与经济重启回归（test-scale.py 默认发起 SM04）
 python3 tools/test-scale.py 18095 30 100 --scenario field --archers 50
 # 同一负载下，另开一条只读管理连接，比较地图与性能监控的影响。
-python3 tools/test-scale.py 18095 30 100 --scenario field --archers 50 --monitor-port 9527
+python3 tools/test-scale.py 18095 30 100 --scenario field --archers 50 --monitor-port 12345
 # 可选加速验收，另在隔离 Python 环境安装 uvloop 和 orjson
-python3 tools/test-scale.py 18095 60 100 --scenario field --archers 50 --monitor-port 9527 --verify --fast-client
+python3 tools/test-scale.py 18095 60 100 --scenario field --archers 50 --monitor-port 12345 --verify --fast-client
 # 仅在隔离库执行。先构建服务端与压测端，启动服务后分组串行执行。
 cargo build --release --locked -p server --bin server --example scale
 failed=0
@@ -302,7 +302,7 @@ for group in field-on field-off town-off town-on; do
     watch=${group#*-}
     set -- --scenario "$scene" --verify --native-client target/release/examples/scale
     if [ "$scene" = field ]; then set -- "$@" --archers 50; fi
-    if [ "$watch" = on ]; then set -- "$@" --monitor-port 9527; fi
+    if [ "$watch" = on ]; then set -- "$@" --monitor-port 12345; fi
     if ! python3 tools/test-scale.py 18095 60 100 "$@"; then
       echo "$scene $watch 未通过"
       failed=1

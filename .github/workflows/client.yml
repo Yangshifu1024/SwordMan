@@ -8,6 +8,7 @@ on:
     tags:
       - 'v*.*.*'
       - '!v*.*.*-preflight.*'
+      - '!v*.*.*-ops.*'
   pull_request:
     paths:
       - Cargo.toml
@@ -43,7 +44,7 @@ jobs:
   version:
     if: >-
       github.event.deleted != true &&
-      (github.ref_type != 'tag' || !contains(github.ref_name, '-preflight.'))
+      (github.ref_type != 'tag' || (!contains(github.ref_name, '-preflight.') && !contains(github.ref_name, '-ops.')))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -83,8 +84,8 @@ jobs:
         if: steps.dedup.outputs.run != 'false'
         id: endpoint
         env:
-          SWORDMAN_SERVER_HOST: ${{ vars.SWORDMAN_SERVER_HOST }}
-          SWORDMAN_SERVER_PORT: ${{ vars.SWORDMAN_SERVER_PORT }}
+          SWORDMAN_SERVER_HOST: ${{ vars.SWORDMAN_SERVER_HOST || 'game.swordman.io' }}
+          SWORDMAN_SERVER_PORT: '12306'
         run: node .github/scripts/server-origin.mjs
 
   test:

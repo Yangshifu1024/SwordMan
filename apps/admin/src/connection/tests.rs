@@ -3,10 +3,10 @@ use super::*;
 fn local_has_no_ssh_and_remote_requires_a_valid_user() {
     let mut p = Profile {
         port: "22".into(),
-        admin: "9527".into(),
+        admin: "12345".into(),
         ..Default::default()
     };
-    assert_eq!(p.validate().unwrap(), (22, 9527));
+    assert_eq!(p.validate().unwrap(), (22, 12345));
     p.identity = "/path/key".into();
     assert!(p.validate().is_err());
     p.host = "ops.example.com".into();
