@@ -1,0 +1,37 @@
+name: 切换 v0.9.0 原生联网服务
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  migrate:
+    if: github.repository == 'Yangshifu1024/SwordMan' && github.ref == 'refs/tags/v0.9.0-ops.1'
+    timeout-minutes: 40
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            deploy
+            tools
+
+      - name: Roll out verified server image over SSH
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST || vars.SWORDMAN_SERVER_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'swordman' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/swordman' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: bash deploy/remote.sh

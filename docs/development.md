@@ -144,15 +144,15 @@ cargo run --release --locked -- --field-profile
 - **管理中心**独立生成以 `SwordManAdmin-<完整标签>-` 开头的 Windows 安装程序、Linux AppImage 和 macOS DMG。仅在 GitHub Releases 提供三份安装包。打包目录与玩家端分开，官网、玩家更新索引和增量包都不含管理端。
 - **服务端**完成联机回归后，推送同标签 GHCR 镜像。等待三平台玩家包与官网更新清单匹配本次标签后，再部署至生产服务器（连接独立云 MySQL 8.0）。从旧 PostgreSQL 版本升级或迁至新服务器时请核对[独立云 MySQL 8.0 部署说明](online.md#自建生产环境)。
 
-三个玩家安装包及对应 Velopack 更新文件的文件名都包含完整标签或基础版本。以 [v0.9.0](releases/v0.9.0.md) 为例，发布后在 **Releases → Assets** 下应看到以下主安装包（同时附带各通道 `releases.<channel>.json` 与 `SwordMan-<version>-<channel>-full.nupkg`，有上一版基线时另附 `*-delta.nupkg`）。
+三个玩家安装包及对应 Velopack 更新文件的文件名都包含完整标签或基础版本。以 [v0.9.1](releases/v0.9.1.md) 为例，发布后在 **Releases → Assets** 下应看到以下主安装包（同时附带各通道 `releases.<channel>.json` 与 `SwordMan-<version>-<channel>-full.nupkg`，有上一版基线时另附 `*-delta.nupkg`）。
 
 | 平台 | 安装包 | 更新通道 |
 | --- | --- | --- |
-| Windows x64 | `SwordMan-v0.9.0-windows-x86_64-setup.exe` | `win-x64` / `win-x64-rc` |
-| macOS Apple 芯片 | `SwordMan-v0.9.0-macos-arm64.dmg` | `osx-arm64` / `osx-arm64-rc` |
-| Linux x86_64 AppImage | `SwordMan-v0.9.0-linux-x86_64.AppImage` | `linux-x64` / `linux-x64-rc` |
+| Windows x64 | `SwordMan-v0.9.1-windows-x86_64-setup.exe` | `win-x64` / `win-x64-rc` |
+| macOS Apple 芯片 | `SwordMan-v0.9.1-macos-arm64.dmg` | `osx-arm64` / `osx-arm64-rc` |
+| Linux x86_64 AppImage | `SwordMan-v0.9.1-linux-x86_64.AppImage` | `linux-x64` / `linux-x64-rc` |
 
-三平台玩家和管理中心的安装包、各玩家通道的 Velopack 索引与完整包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 千丝引 v0.9.0` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。候选版标签（含 `-`）会自动标记为 prerelease。
+三平台玩家和管理中心的安装包、各玩家通道的 Velopack 索引与完整包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 千丝引 v0.9.1` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。候选版标签（含 `-`）会自动标记为 prerelease。
 
 也可以在 **Actions → Build SwordMan client** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](../packaging/README.md)。
 

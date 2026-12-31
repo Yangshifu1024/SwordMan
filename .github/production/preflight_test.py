@@ -45,7 +45,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_tls_host_and_missing_observations(self):
         with (self.deploy / ".env").open("a") as f:
-            f.write("SWORDMAN_BIND=0.0.0.0:443\nSWORDMAN_TLS_CERT=/run/swordman/tls/fullchain.pem\n"
+            f.write("SWORDMAN_BIND=0.0.0.0:12306\nSWORDMAN_ADMIN_PORT=12345\nSWORDMAN_TLS_CERT=/run/swordman/tls/fullchain.pem\n"
                     "SWORDMAN_TLS_KEY=/run/swordman/tls/privkey.pem\n")
         (self.deploy / "tls").mkdir()
         for name in ("privkey.pem", "fullchain.pem"):
@@ -53,7 +53,7 @@ class PreflightTest(unittest.TestCase):
         self.stub("ss", "exit 0")
         self.stub("docker", "exit 1")
         output = self.inspect()
-        for row in ("SWORDMAN_TLS_CERT=ok", "SWORDMAN_TLS_KEY=ok", "TLS_KEY_FILE=ok",
+        for row in ("SWORDMAN_ADMIN_PORT=ok", "SWORDMAN_TLS_CERT=ok", "SWORDMAN_TLS_KEY=ok", "TLS_KEY_FILE=ok",
                     "TLS_SERVICE_READ=unverified", "PORT_443=free", "SERVER_RUNNING=unverified"):
             self.assertIn(row, output)
 

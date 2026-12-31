@@ -6,8 +6,8 @@ from swordman_tcp import Pool, ADMIN, HEALTH
 
 
 async def run():
-    async with Pool(int(os.getenv("PLAYER_PORT", 8080))) as pool, Pool(
-            int(os.getenv("SWORDMAN_ADMIN_PORT", 9527))) as control:
+    async with Pool(int(os.getenv("PLAYER_PORT", 12306))) as pool, Pool(
+            int(os.getenv("SWORDMAN_ADMIN_PORT", 12345))) as control:
         admin = await control.connect()
         assert (await admin.request("health", kind=HEALTH))["healthy"]
 

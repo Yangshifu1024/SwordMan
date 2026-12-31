@@ -46,11 +46,11 @@ async fn shutdown_signal() {
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let addr: SocketAddr = env::var("SWORDMAN_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:8080".into())
+        .unwrap_or_else(|_| "127.0.0.1:12306".into())
         .parse()
         .map_err(|_| io::Error::other("invalid SWORDMAN_BIND"))?;
     let admin_port: u16 = env::var("SWORDMAN_ADMIN_PORT")
-        .unwrap_or_else(|_| "9527".into())
+        .unwrap_or_else(|_| "12345".into())
         .parse()
         .map_err(io::Error::other)?;
     if admin_port == 0 || admin_port == addr.port() {

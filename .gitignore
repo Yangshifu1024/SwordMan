@@ -17,3 +17,7 @@ __pycache__/
 .openidea/
 
 /tls/
+/backups/
+/.native-snapshot
+/.migrated-090
+/.migration.lock

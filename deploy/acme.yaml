@@ -1,0 +1,21 @@
+services:
+  renewal:
+    image: certbot/certbot@sha256:413b8d8eecba42541b89c2e0fa9bcc858ac110447371a7f4fd79b789283344dc
+    entrypoint: ["/bin/sh", "/renew.sh"]
+    command: ["loop"]
+    restart: unless-stopped
+    environment:
+      GAME_HOST: game.swordman.io
+    ports:
+      - "80:80"
+    volumes:
+      - ./certbot.sh:/renew.sh:ro
+      - ../tls:/export
+      - acme:/etc/letsencrypt
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+volumes:
+  acme:

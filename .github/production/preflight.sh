@@ -17,7 +17,8 @@ check() {
 # 与 deploy/rollout.sh 的检查保持一致。只报告匹配结果，不输出任何配置值。
 check ENV_READABLE test -r .env
 check DATABASE_URL grep -Eq '^DATABASE_URL=mysql://.+$' .env
-check SWORDMAN_BIND grep -Fxq 'SWORDMAN_BIND=0.0.0.0:443' .env
+check SWORDMAN_BIND grep -Fxq 'SWORDMAN_BIND=0.0.0.0:12306' .env
+check SWORDMAN_ADMIN_PORT grep -Fxq 'SWORDMAN_ADMIN_PORT=12345' .env
 check SWORDMAN_TLS_CERT grep -Fxq 'SWORDMAN_TLS_CERT=/run/swordman/tls/fullchain.pem' .env
 check SWORDMAN_TLS_KEY grep -Fxq 'SWORDMAN_TLS_KEY=/run/swordman/tls/privkey.pem' .env
 check TLS_CHAIN_FILE test -f tls/fullchain.pem

@@ -44,7 +44,7 @@ export DATABASE_URL="mysql://swordman:${MYSQL_PASSWORD}@127.0.0.1:3307/swordman?
 docker compose --profile local-db up -d --wait db
 docker compose up --build -d --wait server
 docker compose exec -T server server healthcheck
-SWORDMAN_ORIGIN=tcp://127.0.0.1:8080 cargo run --locked -p client --bin swordman -- --online
+SWORDMAN_ORIGIN=tcp://127.0.0.1:12306 cargo run --locked -p client --bin swordman -- --online
 ```
 
 也可以自行配置 `DATABASE_URL` 后执行 `cargo run --locked -p server`。程序启动时校验并运行[追加迁移](../apps/server/migrations/)，可提前执行 `cargo run --locked -p server -- migrate`。MySQL 会话使用 UTC 和 READ COMMITTED。没有数据库时仅允许回环测试，无法使用角色与管理功能。隔离空库可执行 `python3 tools/check-online.py`，通过 `PLAYER_PORT` 和 `SWORDMAN_ADMIN_PORT` 指定测试端口。该脚本会写入测试数据。
@@ -53,7 +53,7 @@ SWORDMAN_ORIGIN=tcp://127.0.0.1:8080 cargo run --locked -p client --bin swordman
 
 从本仓库 [GitHub Releases](https://github.com/Yangshifu1024/SwordMan/releases) 选择对应平台的 `SwordManAdmin-` 安装包，或使用 `cargo run --locked -p swordman-admin`。官网和玩家安装包只提供玩家功能。管理协议不兼容时，更新到与服务端配套的发布版本。
 
-1. 同机使用时，填写连接名称和管理端口，SSH 主机留空，默认连接 `127.0.0.1:9527`。连接成功即可管理。**能访问此回环端口的任意进程均有完整权限**，不要与不可信账号、容器或代理服务共享主机网络。
+1. 同机使用时，填写连接名称和管理端口，SSH 主机留空，默认连接 `127.0.0.1:12345`。连接成功即可管理。**能访问此回环端口的任意进程均有完整权限**，不要与不可信账号、容器或代理服务共享主机网络。
 2. 远程填写 SSH 主机、端口和用户。可选私钥文件及 OpenSSH 用户证书，也可使用系统 Agent。加密私钥请先用系统的 `ssh-add` 解锁。首次连接先通过可靠渠道核对主机 SHA256 指纹。密钥变更时请独立核实并维护系统 known_hosts。程序调用 OpenSSH 的 `-W` 转发标准流，客户端没有额外的本地监听。配置只记录连接参数和文件路径。
 3. 推荐给运维人员单独配置 SSH 用户。示例限制转发目的地，禁用命令执行、终端和代理转发。修改 sshd 配置前请保存可用的运维会话，校验配置并核对实际生效的 Match 规则。
 
@@ -64,7 +64,7 @@ Match User swordman-ops
     MaxSessions 0
     AllowTcpForwarding local
     AllowStreamLocalForwarding no
-    PermitOpen 127.0.0.1:9527
+    PermitOpen 127.0.0.1:12345
     AllowAgentForwarding no
     X11Forwarding no
 ```
@@ -196,17 +196,26 @@ Match User swordman-ops
 ## 自建生产环境
 
 1. 使用独立 Linux 主机和 MySQL 8.0，单区只运行一个服务实例。先用备份恢复到隔离库，演练迁移、登录、角色资产与交易核对。数据库连接及迁移失败会阻止启动。部署前公告停机时间和玩家强制更新要求。
-2. `game.swordman.io` 直接解析到服务器，开放 TCP 443，SSH 限制来源。玩家客户端编译时绑定 `SWORDMAN_ORIGIN=tls://game.swordman.io:443`。GitHub Actions 对应变量为 `SWORDMAN_SERVER_HOST`、`SWORDMAN_SERVER_PORT`。公网仅接受 TLS 1.3，客户端验证证书和域名。
+2. `game.swordman.io` 直接解析到服务器，开放 TCP 12306（游戏）及 80（证书验证），SSH 限制来源。玩家客户端编译时绑定 `SWORDMAN_ORIGIN=tls://game.swordman.io:12306`。GitHub Actions 对应变量为 `SWORDMAN_SERVER_HOST`，工作流固定端口 12306。公网仅接受 TLS 1.3，客户端验证证书和域名。
 3. Docker Compose v2 的部署目录默认 `/opt/swordman`。将下列变量置于权限 600 的 `.env`，数据库密码按 URL 规则编码，云数据库按提供商要求配置 CA。通过独立的 ACME 客户端签发和续期，在宿主机 `tls/` 中放置完整链与私钥。仅向服务身份 UID 65532 授予读取权限，避免赋予私钥全局读权限。证书每小时重载，加载失败继续用上次有效的配置。
 
 ```dotenv
 DATABASE_URL=mysql://user:password@db.example.com:3306/swordman?ssl-mode=VERIFY_IDENTITY
-SWORDMAN_BIND=0.0.0.0:443
-SWORDMAN_ADMIN_PORT=9527
+SWORDMAN_BIND=0.0.0.0:12306
+SWORDMAN_ADMIN_PORT=12345
 SWORDMAN_SERVER_NAME=青墨镇一区
 SWORDMAN_TLS_CERT=/run/swordman/tls/fullchain.pem
 SWORDMAN_TLS_KEY=/run/swordman/tls/privkey.pem
 ```
 
-4. 在 GitHub 的 production 环境维护 `DEPLOY_SSH_KEY`、独立核实的 `DEPLOY_KNOWN_HOSTS`，以及 `DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER` 和 `DEPLOY_PATH`。部署用户与管理转发用户分开。正式标签会触发构建和部署，[服务端工作流](../.github/workflows/server.yml)等三平台玩家包和官网清单均就绪后才切换。首次切换应确认旧代理已释放 443，且 Linux 容器可绑定低端口。健康检查使用 `docker compose exec -T server server healthcheck`。
+4. 在 GitHub 的 production 环境维护 `DEPLOY_SSH_KEY`、独立核实的 `DEPLOY_KNOWN_HOSTS`，以及 `DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER` 和 `DEPLOY_PATH`。部署用户与管理转发用户分开。正式标签会触发构建和部署，[服务端工作流](../.github/workflows/server.yml)等三平台玩家包和官网清单均就绪后才切换。v0.9.1 仅发布桌面端，服务端保持 v0.9.0。健康检查使用 `docker compose exec -T server server healthcheck`。
 5. 倒计时维护会持久锁定登录，管理中心可解除。重启在落盘后以状态码 75 退出，Compose 使用 on-failure。关服正常退出，恢复使用 `docker compose up -d server` 并核对维护状态。主机重启后也需检查服务状态。回退前停止写入、保留失败现场，先核对快照之后的交易、待领和冻结款。旧程序不兼容时请在隔离实例恢复并核账，禁止直接覆盖当前数据。
+
+
+### 生产迁移和续期
+
+仅从指向已审核主干的专用标签 `v0.9.0-ops.1` 手动运行[生产迁移](../.github/workflows/migrate-native.yml)。运维标签不发包。主机需要 Docker Compose v2、Python 3.9+、OpenSSL、ss 和 flock。云防火墙须放行游戏和证书验证端口，禁止开放管理端口。SSH 转发目标为 `127.0.0.1:12345`。
+
+脚本先拉取镜像，停止旧代理和游戏服务，将旧配置及经解压校验的 MySQL 备份保存在主机私有目录 `backups/native.*`。签发证书并演练续期后再切换。迁移前失败会尝试恢复旧进程。数据库迁移开始后如遇故障，先停止写入，检查数据库迁移记录和服务日志，必要时在空库还原备份并核对后再切换。勿直接用旧程序连接已迁移的数据库。
+
+Certbot 使用独立的 Compose 项目，每 12 小时检查一次，失败后每小时重试。保留 ACME 卷和 TCP 80。通过 `docker compose -p swordman-acme -f deploy/acme.yaml logs --tail 50 renewal` 查看续期情况。证书重载最多需要一小时。常规部署先检查证书权限与有效期，再切换并检查本机管理协议、公网 TLS 和服务版本。

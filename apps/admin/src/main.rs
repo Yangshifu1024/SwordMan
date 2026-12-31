@@ -157,7 +157,7 @@ impl Console {
             .unwrap_or_else(|| Profile {
                 name: "本机开发".into(),
                 port: "22".into(),
-                admin: "9527".into(),
+                admin: "12345".into(),
                 ..Default::default()
             });
         this.load(&profile, w, cx);
