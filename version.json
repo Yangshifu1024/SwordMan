@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "version": "0.8.5",
-  "tag": "v0.8.5",
-  "title": "青墨行 · 千丝引 v0.8.5",
-  "summary": "第一、二章扩充至四十八项纯正武侠主支线委托（全游戏共六十四项），新增完整手柄支持与操作手感、战斗 AI 优化，并上线联网 60 秒场景内无感自动重连与挂机加固。",
+  "version": "0.9.0",
+  "tag": "v0.9.0",
+  "title": "青墨行 · 千丝引 v0.9.0",
+  "summary": "联网江湖改用原生 TCP，旧客户端需要更新才能进入新服。在江湖名册选中角色，按 M 打开「江湖来信」，即可查看公告、活动和属于这名角色的奖励。单机角色和设置可继续使用。",
   "homepage_url": "https://swordman.io/#download",
-  "release_url": "https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.8.5",
+  "release_url": "https://github.com/Yangshifu1024/SwordMan/releases/tag/v0.9.0",
   "downloads": {
-    "windows-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.5/SwordMan-v0.8.5-windows-x86_64-setup.exe",
-    "macos-arm64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.5/SwordMan-v0.8.5-macos-arm64.dmg",
-    "linux-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.8.5/SwordMan-v0.8.5-linux-x86_64.AppImage"
+    "windows-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.0/SwordMan-v0.9.0-windows-x86_64-setup.exe",
+    "macos-arm64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.0/SwordMan-v0.9.0-macos-arm64.dmg",
+    "linux-x86_64": "https://github.com/Yangshifu1024/SwordMan/releases/download/v0.9.0/SwordMan-v0.9.0-linux-x86_64.AppImage"
   }
 }
