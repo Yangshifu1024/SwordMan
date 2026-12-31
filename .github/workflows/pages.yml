@@ -23,6 +23,9 @@ permissions: {}
 jobs:
   build:
     name: Assemble and validate website
+    concurrency:
+      group: website-preview-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

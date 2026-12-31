@@ -136,7 +136,7 @@ cargo run --release --locked -- --field-profile
 
 推送到 `main` 会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。PR 则按各工作流配置的文件路径分别触发检查。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查（PR/主干 macOS 检查固定使用 `macos-15`，避开拥挤的 `macos-latest` 机池；[rerun-unstarted.yml](../.github/workflows/rerun-unstarted.yml) 会在检测到托管运行器 0 步分配超时取消时自动执行 `--failed` 重试，上限 5 次尝试）。服务端执行编译、原子存档测试与 MySQL 8.0 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
 
-推送 `v*.*.*` 标签会启动正式发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时推送分支和标签时，分支任务会跳过，已启动且未完成的分支任务可能被标签工作流取消。删除标签不会执行构建。
+推送 `v*.*.*` 标签会启动正式发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时触发主干和标签构建时，主干检测到版本标签就跳过构建。如果主干已启动，标签任务使用工作流 ID 和提交 SHA 取消同一工作流仍在排队或运行的主干推送任务。查询或取消失败时保留构建并打印警告。删除标签不会执行构建。
 
 - **客户端**并行构建 Windows x86_64、Linux x86_64 和 macOS arm64 安装包。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 验证失败会阻止客户端 Release 发布。
 - **管理中心**独立生成以 `SwordManAdmin-<完整标签>-` 开头的 Windows 安装程序、Linux AppImage 和 macOS DMG。仅在 GitHub Releases 提供三份安装包。打包目录与玩家端分开，官网、玩家更新索引和增量包都不含管理端。
@@ -163,6 +163,8 @@ cargo run --release --locked -- --field-profile
 - **手动重发**　在 `main` 运行 `gh workflow run pages.yml --ref main`。任务从最新正式标签重新组装官网，未发布的主分支页面不会上线，也无需重新打包或部署游戏服务器。
 
 ### CI 缓存
+
+客户端、服务端和 CI 配置检查各自按 PR 编号或 Git 引用分组，官网预览按 PR 编号分组。同组有新提交时取消尚未完成的旧检查，不影响其他 PR。缓存预热按分支保留最新任务。构建取消后仍会留下运行记录。版本标签构建、官网正式部署和生产服务部署不会被新提交中断。
 
 只有 `main` 上的构建可写入共享依赖缓存。PR 和版本标签只读，正式发布仍从标签源码构建。保存前清理工作区自身产物，签名凭据和安装包不进入缓存。[缓存键](../.github/scripts/cache-key.py)区分系统、架构、构建用途和 Rust 编译器，并按依赖及构建配置计算指纹。只改工作区版本号可复用原缓存。在 Actions 运行摘要中查看精确命中（`exact`）、兼容回退（`fallback`）或未命中（`miss`），以及缓存大小、恢复耗时、编译数量和各阶段耗时。
 
