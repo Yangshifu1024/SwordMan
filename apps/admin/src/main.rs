@@ -13,7 +13,7 @@ use connection::{Book, Profile, Worker};
 use forms::{FIELDS, PAGES, actions, labels, text, title};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Root, Theme, ThemeMode, h_flex,
+    ActiveTheme, Root, Theme, ThemeMode, TitleBar, h_flex,
     input::{Input, InputState},
     v_flex,
 };
@@ -753,10 +753,18 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitleBar::title_bar_options()),
+                window_decorations: Some(WindowDecorations::Client),
+                app_id: Some("SwordManAdmin".into()),
                 ..Default::default()
             },
             |window, cx| {
-                window.set_window_title("青墨行 · 管理中心");
+                // 在事件循环接管窗口后再设置系统标题，避免 X11 等待首次外部事件才绘制。
+                window
+                    .spawn(cx, async move |cx| {
+                        let _ = cx.update(|window, _| window.set_window_title("青墨行 · 管理中心"));
+                    })
+                    .detach();
                 let view = cx.new(|cx| Console::new(window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             },

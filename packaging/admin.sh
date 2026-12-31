@@ -7,8 +7,8 @@ mkdir -p target/dist
 stage=$(mktemp -d target/admin.XXXXXXXX)
 flags=()
 case "$RUNNER_OS" in
-  Windows) exe=swordman-admin.exe; icon=packaging/windows/SwordMan.ico; channel=win-x64; suffix=windows-x86_64-setup.exe ;;
-  Linux) flags=(--categories "Utility;"); exe=swordman-admin; icon=packaging/linux/swordman.png; channel=linux-x64; suffix=linux-x86_64.AppImage ;;
+  Windows) exe=swordman-admin.exe; icon=apps/admin/assets/admin.ico; channel=win-x64; suffix=windows-x86_64-setup.exe ;;
+  Linux) flags=(--categories "Utility;"); exe=swordman-admin; icon=apps/admin/assets/admin.png; channel=linux-x64; suffix=linux-x86_64.AppImage ;;
   *) exit 2 ;;
 esac
 mkdir "$stage/bin"

@@ -10,6 +10,21 @@ use std::{
     time::Duration,
 };
 use transport::{Frame, Reader};
+
+fn openssh_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let command = Command::new(program);
+    // GUI 主程序的 windows_subsystem 不会阻止控制台子进程另开窗口。
+    #[cfg(windows)]
+    let command = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = command;
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    };
+    command
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Profile {
@@ -101,7 +116,7 @@ impl Profile {
             s.set_nodelay(true)?;
             return Ok(Link::Local(s));
         }
-        let mut cmd = Command::new("ssh");
+        let mut cmd = openssh_command("ssh");
         cmd.args([
             "-T",
             "-F",
@@ -148,7 +163,7 @@ impl Profile {
     }
     fn fingerprint(&self) -> io::Result<(String, Vec<u8>)> {
         let (port, _) = self.validate()?;
-        let scan = Command::new("ssh-keyscan")
+        let scan = openssh_command("ssh-keyscan")
             .args([
                 "-T",
                 "5",
@@ -164,7 +179,7 @@ impl Profile {
                 "无法读取主机公钥，请在系统 OpenSSH 中核对 known_hosts",
             ));
         }
-        let mut cmd = Command::new("ssh-keygen")
+        let mut cmd = openssh_command("ssh-keygen")
             .args(["-lf", "-", "-E", "sha256"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -272,7 +287,7 @@ impl Worker {
                                 } else {
                                     format!("[{}]:{}", profile.host, profile.port)
                                 };
-                                if Command::new("ssh-keygen")
+                                if openssh_command("ssh-keygen")
                                     .args(["-F", &known])
                                     .output()
                                     .is_ok_and(|o| !o.status.success())

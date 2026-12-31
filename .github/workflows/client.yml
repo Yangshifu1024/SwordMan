@@ -161,6 +161,7 @@ jobs:
         run: |
           cargo +stable clippy --locked -p client --bin swordman -- -D warnings 2>&1 | tee "$BUILD_LOG"
           cargo +stable clippy --locked -p client -p swordman-admin --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p swordman-admin 2>&1 | tee -a "$BUILD_LOG"
 
       - uses: ./.github/actions/save-rust-cache
         if: >-

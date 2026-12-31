@@ -263,7 +263,7 @@ impl Console {
             }
         }
         v_flex().flex_none().h_full().w(px(if small{60.}else{194.})).bg(rgb(0x102b30)).text_color(rgb(0xffffff))
-.child(h_flex().gap_3().px_3().h(px(72.)).flex_none().child(div().px_2().py_1().bg(rgb(0x167c6c)).rounded_lg().text_lg().child("墨")).when(!small,|d|d.child(v_flex().child(div().text_xl().font_weight(FontWeight::BOLD).child("青墨行")).child(div().text_xs().text_color(rgb(0x9ec4c5)).child("管 理 中 心")))))
+.child(h_flex().gap_3().px_3().h(px(72.)).flex_none().child(icons::logo().size(px(36.)).flex_none()).when(!small,|d|d.child(v_flex().child(div().text_xl().font_weight(FontWeight::BOLD).child("青墨行")).child(div().text_xs().text_color(rgb(0x9ec4c5)).child("管 理 中 心")))))
 .child(div().id("navigation").flex_1().min_h_0().overflow_y_scroll().child(menu))
 .child(div().p_2().child(button(cx,"guide",if small{"?"}else{"使用指南"},false,|this,_,_|this.show_detail("使用指南",json!({"查找":"Ctrl / Cmd + K 搜索账号、角色和功能。","操作":"单击选中，双击查看详情，右键打开操作菜单。","确认":"预览核对目标和变更，高风险操作输入服务器名称。","导出":"CSV 文件保存在管理中心配置目录。","管理端版本":env!("CARGO_PKG_VERSION")}))).bg(rgb(0x1b4145)).text_color(rgb(0xe1eeed))))
     }
@@ -486,8 +486,10 @@ impl Render for Console {
         } else {
             rgb(0xf3f6f6)
         };
-        h_flex()
-            .size_full()
+        let content = h_flex()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .relative()
             .bg(base)
             .text_color(cx.theme().foreground)
@@ -562,6 +564,33 @@ impl Render for Console {
                             }),
                     ),
             )
-            .children(modal)
+            .children(modal);
+        // X11 无合成器时 GPUI 会恢复系统边框，避免同时出现两条标题栏。
+        let system_bar =
+            cfg!(target_os = "linux") && matches!(w.window_decorations(), Decorations::Server);
+        v_flex()
+            .size_full()
+            .when(!system_bar, |root| {
+                root.child(
+                    TitleBar::new().bg(cx.theme().background).child(
+                        h_flex()
+                            .gap_2()
+                            .text_sm()
+                            .text_color(cx.theme().foreground)
+                            .child(icons::logo().size(px(20.)))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("青墨行 · 管理中心"),
+                            )
+                            .child(
+                                div()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(" /  {}", PAGES[self.tab])),
+                            ),
+                    ),
+                )
+            })
+            .child(content)
     }
 }

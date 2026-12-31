@@ -21,11 +21,13 @@ name=SwordMan
 exe=swordman
 bundle=com.github.yangshifu1024.swordman
 category=action-games
+icon=assets/icon.png
 if [[ "${ADMIN_BUILD:-}" == 1 ]]; then
   name="SwordMan Admin"
   exe=swordman-admin
   bundle=$bundle.admin
   category=utilities
+  icon=apps/admin/assets/admin.png
 fi
 app="$stage/$name.app"
 icons="$work/SwordMan.iconset"
@@ -33,8 +35,8 @@ mkdir -p "$icons" "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "target/release/$exe" "$app/Contents/MacOS/$exe"
 
 for size in 16 32 128 256 512; do
-  sips -Z "$size" assets/icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
-  sips -Z "$((size * 2))" assets/icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+  sips -Z "$size" "$icon" --out "$icons/icon_${size}x${size}.png" >/dev/null
+  sips -Z "$((size * 2))" "$icon" --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/SwordMan.icns"
 

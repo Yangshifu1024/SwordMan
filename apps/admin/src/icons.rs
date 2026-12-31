@@ -5,11 +5,20 @@ pub struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        let Some(d) = path
-            .strip_prefix("nav-")
-            .and_then(|i| i.parse::<usize>().ok())
-            .and_then(|i| PATHS.get(i))
-        else {
+        // 标题栏组件按路径加载系统按钮。
+        let control = match path {
+            "admin.png" => return Ok(Some(Cow::Borrowed(include_bytes!("../assets/admin.png")))),
+            "icons/window-minimize.svg" => Some("M4 12H20"),
+            "icons/window-maximize.svg" => Some("M5 5H19V19H5Z"),
+            "icons/window-restore.svg" => Some("M8 8V4H20V16H16M4 8H16V20H4Z"),
+            "icons/window-close.svg" => Some("M5 5L19 19M19 5L5 19"),
+            _ => None,
+        };
+        let Some(d) = control.or_else(|| {
+            path.strip_prefix("nav-")
+                .and_then(|i| i.parse::<usize>().ok())
+                .and_then(|i| PATHS.get(i).copied())
+        }) else {
             return Ok(None);
         };
         Ok(Some(Cow::Owned(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{d}"/></svg>"#).into_bytes())))
@@ -39,3 +48,10 @@ const PATHS: &[&str] = &[
     "M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12",
     "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20M9 9a3 3 0 1 1 4 3l-1 2m0 3v.2",
 ];
+
+// 显式使用内嵌资源，避免文件名被 GPUI 解析成网络地址。
+pub fn logo() -> gpui::Img {
+    gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded(
+        "admin.png".into(),
+    )))
+}

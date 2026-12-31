@@ -46,3 +46,32 @@ fn connection_speaks_the_management_protocol() {
     );
     task.join().unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn openssh_child_has_no_console() {
+    const PROBE: &str = "SWORDMAN_TEST_SSH_CONSOLE";
+    if std::env::var_os(PROBE).is_some() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleCP() -> u32;
+        }
+        // SAFETY: 无参数，未附加控制台的进程返回 0。
+        assert_eq!(unsafe { GetConsoleCP() }, 0);
+        println!("console-probe-ok");
+        return;
+    }
+
+    // 复用测试程序作为控制台子进程，同时验证无窗口时仍能通过管道回传数据。
+    let result = openssh_command(std::env::current_exe().unwrap())
+        .env(PROBE, "1")
+        .args([
+            "--exact",
+            "connection::tests::openssh_child_has_no_console",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("console-probe-ok"));
+}
