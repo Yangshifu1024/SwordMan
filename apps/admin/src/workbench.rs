@@ -54,6 +54,7 @@ pub(super) struct Desk {
     pub recent: Vec<Value>,
     pub tasks: Value,
     pub root: FocusHandle,
+    pub tab_scroll: ScrollHandle,
     pub editing: Option<String>,
     pub loaded: Option<chrono::DateTime<chrono::Utc>>,
     pub requested: Option<Value>,
@@ -78,6 +79,7 @@ impl Desk {
             recent: vec![],
             tasks: Value::Null,
             root: cx.focus_handle(),
+            tab_scroll: ScrollHandle::new(),
             editing: None,
             loaded: None,
             requested: None,
@@ -133,6 +135,9 @@ impl Console {
     }
     pub(super) fn jump(&mut self, n: usize, q: &str, w: &mut Window, cx: &mut Context<Self>) {
         self.close_dialog();
+        if n == 9 {
+            self.connections = false;
+        }
         self.visit(n, w, cx);
         if self.tab != n {
             return;
@@ -163,7 +168,8 @@ impl Console {
         }
         self.show_detail("全局搜索", json!({}));
         self.lookup(cx);
-        self.desk.global.update(cx, |s, cx| s.focus(w, cx))
+        let input = self.desk.global.clone();
+        w.on_next_frame(move |w, cx| input.update(cx, |s, cx| s.focus(w, cx)))
     }
     pub(super) fn search_body(&self, cx: &mut Context<Self>) -> Div {
         let q = value(&self.desk.global, cx).trim().to_owned();
@@ -267,7 +273,13 @@ impl Console {
             .find(|(_, pages)| pages.contains(&self.tab))
             .unwrap()
             .0;
-        let mut tabs = h_flex().gap_2().flex_none();
+        let mut tabs = h_flex()
+            .id("tabs")
+            .px_4()
+            .overflow_x_scroll()
+            .track_scroll(&self.desk.tab_scroll)
+            .gap_2()
+            .flex_none();
         for &n in &self.tabs {
             let mut item = h_flex()
                 .flex_none()
@@ -293,7 +305,15 @@ impl Console {
                 item = item.child(link(cx, ("close", n), "×", move |this, w, cx| {
                     this.tabs.retain(|i| *i != n);
                     if this.tab == n {
-                        this.visit(this.tabs.last().copied().unwrap_or(0), w, cx)
+                        this.visit(
+                            if this.online {
+                                this.tabs.last().copied().unwrap_or(0)
+                            } else {
+                                0
+                            },
+                            w,
+                            cx,
+                        )
                     }
                     this.desk.pages[n] = Default::default();
                     this.desk.facets[n] = None;
@@ -358,7 +378,7 @@ impl Console {
                         .text_color(rgb(0xd28535)),
                     ),
             )
-            .child(div().id("tabs").px_4().overflow_x_scroll().child(tabs))
+            .child(tabs)
     }
     fn workspace(&self, cx: &mut Context<Self>) -> Div {
         let mut head = h_flex()

@@ -381,6 +381,9 @@ impl Console {
             width: self.width,
         };
         self.desk.loaded = None;
+        if let Some(i) = self.tabs.iter().position(|&t| t == n) {
+            self.desk.tab_scroll.scroll_to_item(i)
+        }
         self.tab = n;
         let saved = &self.desk.pages[n];
         self.page = saved.page;
@@ -533,7 +536,13 @@ impl Console {
             }
         }
         if self.refresh.elapsed()
-            >= Duration::from_secs(if matches!(self.tab, 5 | 8) { 1 } else { 5 })
+            >= Duration::from_secs(
+                if matches!(self.tab, 5 | 8) || (self.tab == 12 && self.desk.stop.is_some()) {
+                    1
+                } else {
+                    5
+                },
+            )
             && !self.dialog_open()
         {
             self.query(cx)

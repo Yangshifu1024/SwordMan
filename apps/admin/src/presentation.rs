@@ -157,6 +157,9 @@ pub fn display(k: &str, v: &Value) -> String {
         }
         .into();
     }
+    if k == "断开" && v.is_null() {
+        return "连接中".into();
+    }
     if k == "已解除" {
         return if v == 1 { "已解除" } else { "未解除" }.into();
     }

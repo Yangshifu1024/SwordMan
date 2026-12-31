@@ -299,7 +299,23 @@ impl Console {
                 .map(|r| r["当前值"].clone());
             let current = val
                 .as_ref()
-                .map(|v| display("当前值", v))
+                .map(|v| {
+                    if key == "school" {
+                        presentation::SCHOOLS
+                            .into_iter()
+                            .map(|k| {
+                                format!(
+                                    "{} {}",
+                                    label(k),
+                                    if v[k] == false { "关闭" } else { "开放" }
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("　")
+                    } else {
+                        display("当前值", v)
+                    }
+                })
                 .unwrap_or_else(|| "未设置".into());
             let data = json!({"设置":key,"当前值":val.unwrap_or_else(||match key{"school"=>json!({}),"login"|"registration"=>json!(true),_=>json!(1)})});
             out = out.child(
@@ -345,7 +361,11 @@ impl Console {
                 service = service.child(format!(
                     "{}　{}",
                     display("设置", &row["设置"]),
-                    text(&row["当前值"])
+                    if row["设置"] == "stop" {
+                        display("action", &row["当前值"]["action"])
+                    } else {
+                        display("当前值", &row["当前值"])
+                    }
                 ))
             }
         }
