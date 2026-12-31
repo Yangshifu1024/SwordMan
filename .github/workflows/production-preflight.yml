@@ -1,0 +1,62 @@
+name: 生产环境只读预检
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-readonly-preflight
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Yangshifu1024/SwordMan'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/production
+
+      - name: 确认使用当前主干版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+
+      - name: 仅读取服务状态和配置匹配结果
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST || vars.SWORDMAN_SERVER_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER || 'swordman' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/swordman' }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && ((DEPLOY_PORT <= 65535)) || exit 1
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]
+          [[ "$DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ && "$DEPLOY_PATH" != *..* ]]
+          [[ -n "$DEPLOY_SSH_KEY" && -n "$DEPLOY_KNOWN_HOSTS" ]]
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/preflight.XXXXXXXX")
+          trap 'rm -f -- "$scratch/key" "$scratch/known_hosts"; rmdir -- "$scratch"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$scratch/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$scratch/known_hosts"
+          unset DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS
+
+          # 远端脚本经标准输入运行。仅接受约定的检查名和状态值。
+          if ! report=$(ssh -T -i "$scratch/key" -p "$DEPLOY_PORT" \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$scratch/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=15 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$DEPLOY_PATH'" \
+            < .github/production/preflight.sh 2>/dev/null); then
+            echo "::error::生产只读预检无法执行，请检查 SSH 设置与部署目录"
+            exit 1
+          fi
+          printf '%s\n' "$report" | bash .github/production/report.sh | tee -a "$GITHUB_STEP_SUMMARY"
