@@ -3,6 +3,12 @@
 mod connection;
 mod dialog;
 mod forms;
+mod grid;
+mod icons;
+mod panels;
+mod presentation;
+mod views;
+mod workbench;
 use connection::{Book, Profile, Worker};
 use forms::{FIELDS, PAGES, actions, labels, text, title};
 use gpui::{prelude::*, *};
@@ -11,12 +17,15 @@ use gpui_component::{
     input::{Input, InputState},
     v_flex,
 };
+use presentation::{caption, display, row_id, row_name};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+use workbench::{Desk, PageState};
 
 const RELEASES: &str = "https://github.com/Yangshifu1024/SwordMan/releases";
 type Field = Entity<InputState>;
 struct Console {
+    desk: Desk,
     book: Book,
     profile: Vec<Field>,
     worker: Option<Worker>,
@@ -101,8 +110,15 @@ fn button(
         .cursor_pointer()
         .text_sm()
         .child(label.into())
-        .hover(|d| d.bg(rgb(0x226e69)).text_color(rgb(0xffffff)))
+        .hover(move |d| {
+            d.bg(if active {
+                Hsla::from(rgb(0x09564c))
+            } else {
+                Hsla::from(gpui::rgba(0x26ae9a33))
+            })
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
             cb(this, window, cx);
             cx.notify()
         }))
@@ -111,6 +127,7 @@ impl Console {
     fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         let book = Book::load();
         let mut this = Self {
+            desk: Desk::new(w, cx),
             profile: FIELDS.iter().map(|label| field(label, "", w, cx)).collect(),
             worker: None,
             online: false,
@@ -121,7 +138,7 @@ impl Console {
             tab: 0,
             tabs: vec![0],
             page: 0,
-            search: field("搜索账号、名号或功能", "", w, cx),
+            search: field("输入查询关键词", "", w, cx),
             rows: vec![],
             total: 0,
             counts: Value::Null,
@@ -180,7 +197,8 @@ impl Console {
         .detach();
         this
     }
-    fn load(&self, p: &Profile, w: &mut Window, cx: &mut App) {
+    fn load(&mut self, p: &Profile, w: &mut Window, cx: &mut App) {
+        self.desk.editing = Some(p.name.clone());
         for (f, v) in self.profile.iter().zip([
             &p.name,
             &p.host,
@@ -194,6 +212,17 @@ impl Console {
         }
     }
     fn disconnect(&mut self, w: &mut Window, cx: &mut App) {
+        if self.desk.committing {
+            self.notice = "正在等待操作结果".into();
+            return;
+        }
+        self.desk = Desk::new(w, cx);
+        self.view += 1;
+        self.connections = false;
+        self.sort.clear();
+        self.filter = 0;
+        self.trend = 0;
+        self.total = 0;
         self.worker = None;
         self.server.clear();
         self.tabs = vec![0];
@@ -223,6 +252,13 @@ impl Console {
         self.notice = "已断开".into();
     }
     fn connect(&mut self, w: &mut Window, cx: &mut App) {
+        self.save_profile(true, w, cx)
+    }
+    fn save_profile(&mut self, connect: bool, w: &mut Window, cx: &mut App) {
+        if self.desk.committing {
+            self.notice = "正在等待操作结果".into();
+            return;
+        }
         let get = |i: usize| value(&self.profile[i], cx).trim().to_owned();
         let p = Profile {
             name: get(0),
@@ -237,13 +273,51 @@ impl Console {
             self.notice = "请填写名称".into();
             return;
         }
-        self.disconnect(w, cx);
-        self.book.profiles.retain(|q| q.name != p.name);
-        self.book.profiles.insert(0, p.clone());
-        if let Err(e) = self.book.save() {
+        if let Err(e) = p.validate() {
             self.notice = e.to_string();
             return;
         }
+        let editing = self.desk.editing.clone();
+        if self
+            .book
+            .profiles
+            .iter()
+            .any(|q| q.name == p.name && editing.as_deref() != Some(&p.name))
+        {
+            self.notice = "连接名称已存在，请更换名称".into();
+            return;
+        }
+        let mut profiles = self.book.profiles.clone();
+        let index = profiles
+            .iter()
+            .position(|q| Some(&q.name) == editing.as_ref());
+        if let Some(i) = index {
+            profiles.remove(i);
+        }
+        profiles.insert(
+            if connect {
+                0
+            } else {
+                index.unwrap_or(profiles.len())
+            },
+            p.clone(),
+        );
+        let next = Book {
+            auto: self.book.auto,
+            profiles,
+        };
+        if let Err(e) = next.save() {
+            self.notice = e.to_string();
+            return;
+        }
+        self.book = next;
+        if !connect {
+            self.close_dialog();
+            self.notice = "连接配置已保存".into();
+            return;
+        }
+        self.disconnect(w, cx);
+        self.desk.editing = Some(p.name.clone());
         self.notice = format!("正在连接 {} …", p.name);
         self.worker = Some(Worker::start(p))
     }
@@ -255,7 +329,7 @@ impl Console {
             self.notice = "请重新连接服务器".into();
         }
     }
-    fn query(&mut self, cx: &App) {
+    fn query(&mut self, _cx: &App) {
         if !self.online || self.tab == 0 || self.waiting {
             return;
         }
@@ -281,7 +355,12 @@ impl Console {
             && self
                 .last_history
                 .is_some_and(|last| last.elapsed() < Duration::from_secs(60));
-        self.send(json!({"op":op,"line":self.line,"minutes":self.minutes,"offset":self.offset,"metric":self.metric,"live_only":live_only,"data":{"tab":tab,"page":self.page,"q":value(&self.search,cx),"filter":if self.tab==4{1}else{self.filter}}}));
+        if self.tab == 1 && !self.dialog_open() {
+            self.send(json!({"op":"metrics","_route":"dashboard","minutes":60}));
+            self.send(json!({"op":"audit","_route":"recent"}));
+            self.send(json!({"op":"tasks","_route":"dashboard-tasks"}));
+        }
+        self.send(json!({"op":op,"line":self.line,"minutes":self.minutes,"offset":self.offset,"metric":self.metric,"live_only":live_only,"data":{"tab":tab,"page":self.page,"q":self.desk.query.clone(),"filter":if self.tab==4{1}else{self.filter}}}));
     }
     fn visit(&mut self, n: usize, w: &mut Window, cx: &mut App) {
         if n != 0 && !self.online {
@@ -293,18 +372,34 @@ impl Console {
         }
         self.view += 1;
         self.waiting = false;
+        self.desk.pages[self.tab] = PageState {
+            page: self.page,
+            filter: self.filter,
+            query: self.desk.query.clone(),
+            sort: self.sort.clone(),
+            desc: self.desc,
+            width: self.width,
+        };
+        self.desk.loaded = None;
+        if let Some(i) = self.tabs.iter().position(|&t| t == n) {
+            self.desk.tab_scroll.scroll_to_item(i)
+        }
         self.tab = n;
-        self.page = 0;
-        self.filter = 0;
+        let saved = &self.desk.pages[n];
+        self.page = saved.page;
+        self.filter = saved.filter;
+        self.sort = saved.sort.clone();
+        self.desc = saved.desc;
+        self.width = saved.width;
+        self.desk.query = saved.query.clone();
         self.rows.clear();
         self.total = 0;
-        self.sort.clear();
         self.selected = Value::Null;
         self.preview = Value::Null;
         self.action = None;
         self.detail = None;
         self.params.clear();
-        set(&self.search, "", w, cx);
+        set(&self.search, &self.desk.query, w, cx);
         self.query(cx);
     }
     fn poll(&mut self, cx: &mut Context<Self>) {
@@ -314,13 +409,42 @@ impl Console {
             }
             cx.notify();
             if let Some(e) = v["error"].as_str() {
+                if matches!(op.as_str(), "confirm" | "result") {
+                    self.desk.committing = false;
+                }
+                if matches!(
+                    op.as_str(),
+                    "dashboard-tasks" | "dashboard" | "recent" | "accounts-found" | "roles-found"
+                ) {
+                    self.notice = e.into();
+                    continue;
+                }
                 self.notice = e.to_owned();
                 self.waiting = false;
                 self.preview = Value::Null;
                 continue;
             }
             match op.as_str() {
+                "dashboard-tasks" => {
+                    self.desk.tasks = json!(v.as_array().map(|a| if a.len() == 100 {
+                        "100+".into()
+                    } else {
+                        a.len().to_string()
+                    }))
+                }
+                "dashboard" => {
+                    self.desk.history = v["历史"].as_array().cloned().unwrap_or_default()
+                }
+                "recent" => self.desk.recent = v.as_array().cloned().unwrap_or_default(),
+
+                "accounts-found" => {
+                    self.desk.accounts = v["players"].as_array().cloned().unwrap_or_default()
+                }
+                "roles-found" => {
+                    self.desk.roles = v["roles"].as_array().cloned().unwrap_or_default()
+                }
                 "offline" => {
+                    self.desk.committing = false;
                     self.online = false;
                     self.waiting = false;
                     self.preview = Value::Null;
@@ -328,6 +452,7 @@ impl Console {
                 }
                 "fingerprint" => {
                     self.fingerprint = Some(text(&v));
+                    self.show_detail("核对主机指纹", v);
                     self.notice = "请通过可信渠道核对主机指纹后再接受".into();
                 }
                 "hello" => {
@@ -351,6 +476,7 @@ impl Console {
                     self.notice = "请核对操作范围与变更".into();
                 }
                 "confirm" | "result" => {
+                    self.desk.committing = false;
                     self.notice = format!("操作完成  {}", text(&v["key"]));
                     self.show_detail("操作结果", v);
                     self.preview = Value::Null;
@@ -358,7 +484,12 @@ impl Console {
                     self.params.clear();
                     self.query(cx)
                 }
-                "detail" => self.show_detail("角色详情", v),
+                "detail" => {
+                    if let Some(row) = self.desk.requested.take() {
+                        self.selected = row;
+                        self.show_detail("角色详情", v)
+                    }
+                }
                 _ => {
                     self.waiting = false;
                     if v["counts"].is_array() {
@@ -380,19 +511,52 @@ impl Console {
                             .unwrap_or_default()
                     };
                     self.total = v["total"].as_u64().unwrap_or(self.rows.len() as u64);
-                    self.page = v["page"].as_u64().unwrap_or_default() as u32;
+                    if let Some(page) = v["page"].as_u64() {
+                        self.page = page as u32;
+                    }
+                    if self.tab == 5 && !self.rows.iter().any(|r| r["场景"] == self.scene) {
+                        self.scene = self
+                            .rows
+                            .iter()
+                            .filter_map(|r| r["场景"].as_str())
+                            .min()
+                            .unwrap_or_default()
+                            .to_owned();
+                    }
+                    if self.tab == 6 {
+                        for row in &mut self.rows {
+                            presentation::ledger(row);
+                        }
+                    }
+                    if self.tab == 12 {
+                        self.desk.stop = presentation::stop(&self.rows);
+                    }
+                    self.desk.loaded = Some(std::time::SystemTime::now().into());
                 }
             }
         }
         if self.refresh.elapsed()
-            >= Duration::from_secs(if matches!(self.tab, 5 | 8) { 1 } else { 5 })
+            >= Duration::from_secs(
+                if matches!(self.tab, 5 | 8) || (self.tab == 12 && self.desk.stop.is_some()) {
+                    1
+                } else {
+                    5
+                },
+            )
             && !self.dialog_open()
         {
             self.query(cx)
         }
     }
     fn begin(&mut self, label: &'static str, op: &'static str, w: &mut Window, cx: &mut App) {
-        if self.tab == 5 && !matches!(self.selected["类型"].as_str(), Some("首领" | "怪物")) {
+        if !self.online || self.desk.committing {
+            self.notice = "请等待连接或上次操作完成".into();
+            return;
+        }
+        if self.tab == 5
+            && op != "recall"
+            && !matches!(self.selected["类型"].as_str(), Some("首领" | "怪物"))
+        {
             self.notice = "请先选择野外怪物或首领".into();
             return;
         }
@@ -410,6 +574,7 @@ impl Console {
             if let Ok(n) = target.parse::<i64>() {
                 self.view += 1;
                 self.waiting = false;
+                self.desk.requested = Some(self.selected.clone());
                 self.send(json!({"op":"detail","target":n}))
             } else {
                 self.notice = "请先选中角色".into()
@@ -421,6 +586,20 @@ impl Console {
         self.waiting = false;
         self.dialog_scroll = ScrollHandle::new();
         self.notice.clear();
+        self.desk.raw = false;
+        self.desk.audience = 0;
+        self.desk.conditions.clear();
+        if presentation::delivery(op) {
+            self.desk.conditions = [
+                "职业代码（可选）",
+                "最低等级",
+                "最高等级",
+                "注册起始日 YYYY-MM-DD",
+                "注册截止日（不含）",
+            ]
+            .map(|k| field(k, "", w, cx))
+            .to_vec();
+        }
         self.action = Some((label, op));
         self.detail = None;
         self.preview = Value::Null;
@@ -434,53 +613,26 @@ impl Console {
                     return field(key, &self.line.to_string(), w, cx);
                 }
                 let default = match *key {
+                    "设置 login / registration / xp / gold / drop / school" => {
+                        self.selected["设置"].as_str()
+                    }
                     "账号" => self.selected["username"].as_str(),
                     "原操作编号" => self.selected["操作编号"].as_str(),
+                    "倒计时秒数" => Some("60"),
+                    "总有效期秒数" => Some("3600"),
+                    "有效期秒数" => Some("2592000"),
+                    "场景 field 野外 / trial 秘境 / boss 首领" => Some("field"),
+                    _ if key.contains("倍率 1～10") => Some("1"),
                     _ => None,
                 };
+                if op == "setting" && key.starts_with("值 ") {
+                    return field(key, &self.selected["当前值"].to_string(), w, cx);
+                }
                 field(key, default.unwrap_or(""), w, cx)
             })
             .collect()
     }
     fn connect_view(&self, cx: &mut Context<Self>) -> Div {
-        let mut left = v_flex()
-            .w(px(240.))
-            .gap_2()
-            .child(div().text_lg().child("我的服务器"));
-        for (i, profile) in self.book.profiles.iter().enumerate() {
-            let p = profile.clone();
-            left = left.child(button(
-                cx,
-                ("saved", i),
-                p.name.clone(),
-                self.online && i == 0,
-                move |this, w, cx| this.load(&p, w, cx),
-            ))
-        }
-        left = left
-            .child(button(
-                cx,
-                "auto",
-                if self.book.auto {
-                    "✓ 启动时自动连接"
-                } else {
-                    "○ 启动时自动连接"
-                },
-                false,
-                |this, _, _| {
-                    this.book.auto = !this.book.auto;
-                    if let Err(e) = this.book.save() {
-                        this.notice = e.to_string()
-                    }
-                },
-            ))
-            .child(button(
-                cx,
-                "release",
-                "GitHub Releases ↗",
-                false,
-                |_, _, cx| cx.open_url(RELEASES),
-            ));
         let mut right = v_flex()
             .flex_1()
             .max_w(px(570.))
@@ -527,49 +679,21 @@ impl Console {
                     .child(row),
             );
         }
-        if let Some(fp) = &self.fingerprint {
-            right = right.child(fp.clone()).child(button(
-                cx,
-                "trust",
-                "已核实指纹，信任此主机",
-                true,
-                |this, _, _| {
-                    this.fingerprint = None;
-                    this.send(json!({"op":"trust"}))
-                },
-            ));
-        }
-        right = right.child(
-            h_flex()
-                .gap_2()
-                .child(button(
-                    cx,
-                    "connect",
-                    "保存并连接",
-                    true,
-                    |this, w, cx| this.connect(w, cx),
-                ))
-                .child(button(cx, "disconnect", "断开", false, |this, w, cx| {
-                    this.disconnect(w, cx)
-                })),
-        );
-        h_flex()
-            .items_start()
-            .gap_8()
-            .p_5()
-            .child(left)
-            .child(right)
+        right
     }
-    fn sorted(&self, cx: &App) -> Vec<Value> {
+    fn sorted(&self, _cx: &App) -> Vec<Value> {
         let mut rows = self.rows.clone();
         if !matches!(self.tab, 1..=4) {
-            let q = value(&self.search, cx).to_lowercase();
+            let q = self.desk.query.to_lowercase();
             if !q.is_empty() {
                 rows.retain(|row| row.to_string().to_lowercase().contains(&q))
             }
         }
         if self.tab == 5 && !self.scene.is_empty() {
             rows.retain(|r| r["场景"] == self.scene);
+        }
+        if let Some((key, val)) = &self.desk.facets[self.tab] {
+            rows.retain(|r| display(key, &r[key]) == *val)
         }
         if !self.sort.is_empty() {
             rows.sort_by(|a, b| {
@@ -584,89 +708,11 @@ impl Console {
         }
         rows
     }
-    fn table(&self, cx: &mut Context<Self>) -> Div {
-        let mut table = v_flex().flex_none();
-        let data = self.sorted(cx);
-        let Some(first) = data.first().and_then(Value::as_object) else {
-            return table.child(div().p_8().text_color(cx.theme().muted_foreground).child(
-                if self.waiting {
-                    "正在读取…"
-                } else {
-                    "暂无记录"
-                },
-            ));
-        };
-        let columns = first.keys().cloned().collect::<Vec<_>>();
-        let mut header = h_flex().bg(cx.theme().list_head).py_1().flex_none();
-        for (i, k) in columns.iter().enumerate() {
-            let name = k.clone();
-            header = header.child(div().w(px(self.width)).flex_none().child(button(
-                cx,
-                ("column", i),
-                title(k).to_owned(),
-                self.sort == *k,
-                move |this, _, _| {
-                    this.desc = this.sort == name && !this.desc;
-                    this.sort = name.clone();
-                },
-            )));
-        }
-        table = table.child(header);
-        for (i, row) in data.into_iter().enumerate() {
-            let highlight = row == self.selected;
-            let mut line = h_flex()
-                .id(("data", i))
-                .cursor_pointer()
-                .flex_none()
-                .h(px(42.))
-                .bg(if highlight {
-                    cx.theme().list_active
-                } else if i % 2 == 0 {
-                    cx.theme().list
-                } else {
-                    cx.theme().list_even
-                })
-                .hover(|s| s.bg(rgb(0x296963)).text_color(rgb(0xffffff)));
-            for k in &columns {
-                line = line.child(
-                    div()
-                        .w(px(self.width))
-                        .px_2()
-                        .flex_none()
-                        .truncate()
-                        .child(text(&row[k])),
-                )
-            }
-            let selected = row.clone();
-            table = table.child(
-                line.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    this.selected = selected.clone();
-                    if event.click_count() == 2 {
-                        this.show_detail("记录详情", selected.clone());
-                    }
-                    if this.tab == 8
-                        && let Some(name) = selected["name"].as_str()
-                    {
-                        this.metric = name.to_string();
-                        this.request_history(cx);
-                    }
-                    cx.notify()
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, _, _, cx| {
-                        this.selected = row.clone();
-                        this.show_detail("记录详情", row.clone());
-                        cx.notify()
-                    }),
-                ),
-            );
-        }
-        table
-    }
     fn change_line(&mut self, direction: i32, cx: &App) {
         self.line = self.line.saturating_add_signed(direction).clamp(1, 20);
         self.scene.clear();
+        self.page = 0;
+        self.desk.facets[5] = None;
         self.rows.clear();
         self.detail = None;
         self.selected = Value::Null;
@@ -695,506 +741,13 @@ impl Console {
             Err(e) => e.to_string(),
         };
     }
-    fn workspace(&self, cx: &mut Context<Self>) -> Div {
-        let mut main = v_flex().gap_3().flex_1().min_w_0();
-        if self.tab == 1 {
-            let mut stats = h_flex().gap_3();
-            for (i, name) in ["玩家账号", "角色总数", "在线角色", "停用账号"]
-                .iter()
-                .enumerate()
-            {
-                stats = stats.child(
-                    v_flex()
-                        .id(("stat", i))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.visit([2, 3, 4, 2][i], w, cx);
-                            if i == 3 {
-                                this.filter = 2;
-                                this.waiting = false;
-                                this.view += 1;
-                                this.query(cx);
-                            }
-                        }))
-                        .gap_2()
-                        .flex_1()
-                        .rounded_lg()
-                        .bg(cx.theme().sidebar)
-                        .p_4()
-                        .child(div().text_color(cx.theme().muted_foreground).child(*name))
-                        .child(
-                            div()
-                                .text_2xl()
-                                .font_weight(FontWeight::BOLD)
-                                .child(text(&self.counts[i])),
-                        ),
-                )
-            }
-            main = main.child(stats).child("最近注册")
-        }
-        if self.tab == 5 {
-            let mut selector = h_flex()
-                .gap_2()
-                .items_center()
-                .child(button(cx, "back-line", "‹", false, |this, _, cx| {
-                    this.change_line(-1, cx)
-                }))
-                .child(format!("第 {} 线", self.line))
-                .child(button(cx, "forward-line", "›", false, |this, _, cx| {
-                    this.change_line(1, cx)
-                }));
-            let scenes = self
-                .rows
-                .iter()
-                .filter_map(|row| row["场景"].as_str())
-                .collect::<std::collections::BTreeSet<_>>();
-            let selected = if scenes.contains(self.scene.as_str()) {
-                Some(self.scene.as_str())
-            } else {
-                scenes.first().copied()
-            };
-            for (i, scene) in scenes.into_iter().enumerate() {
-                let title = scene.to_owned();
-                selector = selector.child(button(
-                    cx,
-                    ("scene", i),
-                    title.clone(),
-                    Some(scene) == selected,
-                    move |this, _, _| this.scene = title.clone(),
-                ));
-            }
-            let mut map = div()
-                .relative()
-                .h(px(230.))
-                .w_full()
-                .flex_none()
-                .bg(rgb(0x102a31))
-                .rounded_lg()
-                .overflow_hidden();
-            let visible = self
-                .rows
-                .iter()
-                .filter(|r| r["场景"].as_str() == selected)
-                .collect::<Vec<_>>();
-            let coordinate = |v: &Value, k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
-            let range = |k: &str| {
-                visible
-                    .iter()
-                    .map(|v| coordinate(v, k))
-                    .fold((-10_f32, 10_f32), |(min, max), x| (min.min(x), max.max(x)))
-            };
-            let (left, right) = range("X");
-            let (top, bottom) = range("Z");
-            for (i, actor) in visible.into_iter().enumerate() {
-                let x = 0.04 + 0.91 * (coordinate(actor, "X") - left) / (right - left);
-                let y = 0.07 + 0.83 * (coordinate(actor, "Z") - top) / (bottom - top);
-                let (color, size) = match actor["类型"].as_str() {
-                    Some("玩家") => (0x62ecc7, 10.),
-                    Some("首领") => (0xffc477, 14.),
-                    _ => (0xe88780, 6.),
-                };
-                let row = actor.clone();
-                map = map.child(
-                    div()
-                        .id(("point", i))
-                        .absolute()
-                        .left(relative(x))
-                        .top(relative(y))
-                        .rounded_full()
-                        .size(px(size))
-                        .bg(rgb(color))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected = row.clone();
-                            this.show_detail("地图标记", row.clone());
-                            cx.notify();
-                        })),
-                );
-            }
-            main=main.child(div().id("scenes").overflow_x_scroll().flex_none().child(selector)).child(map)
-                .child(div().text_sm().text_color(cx.theme().muted_foreground).child("青色 玩家      红色 怪物      金色 首领      ·      点击标记查看位置与气血"));
-        }
-        if self.tab == 6 && self.totals.is_array() {
-            main = main.child(format!(
-                "可用金币 {}    托管 {}    近 24 小时成交 {}    大额记录 {}",
-                text(&self.totals[0]),
-                text(&self.totals[1]),
-                text(&self.totals[2]),
-                text(&self.totals[3])
-            ));
-        }
-        if self.tab == 9 {
-            main = main.child(button(
-                cx,
-                "audit-type",
-                if self.connections {
-                    "查看操作审计"
-                } else {
-                    "查看连接日志"
-                },
-                false,
-                |this, _, cx| {
-                    this.connections = !this.connections;
-                    this.rows.clear();
-                    this.waiting = false;
-                    this.view += 1;
-                    this.query(cx);
-                },
-            ));
-        }
-        if self.tab == 8 {
-            let mut bar = h_flex().gap_2();
-            for (i, label) in ["在线", "日活", "金币"].into_iter().enumerate() {
-                bar = bar.child(button(
-                    cx,
-                    ("trend", i),
-                    label,
-                    self.metric.is_empty() && self.trend == i,
-                    move |this, _, _| {
-                        this.trend = i;
-                        this.metric.clear();
-                    },
-                ));
-            }
-            for (i, (label, n)) in [
-                ("1 小时", 60),
-                ("24 小时", 1440),
-                ("7 天", 10080),
-                ("30 天", 43200),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                bar = bar.child(button(
-                    cx,
-                    ("period", i),
-                    label,
-                    n == self.minutes,
-                    move |this, _, cx| {
-                        this.minutes = n;
-                        this.offset = 0;
-                        this.request_history(cx);
-                    },
-                ));
-            }
-            bar = bar
-                .flex_wrap()
-                .child(button(
-                    cx,
-                    "prev-period",
-                    "上一时段",
-                    false,
-                    |this, _, cx| {
-                        this.offset = (this.offset + this.minutes).min(43200 - this.minutes);
-                        this.request_history(cx);
-                    },
-                ))
-                .child(button(
-                    cx,
-                    "now-period",
-                    "最近",
-                    self.offset == 0,
-                    |this, _, cx| {
-                        this.offset = 0;
-                        this.request_history(cx);
-                    },
-                ))
-                .child(button(
-                    cx,
-                    "history-csv",
-                    "导出趋势",
-                    false,
-                    |this, _, _| {
-                        let mut rows = this.history.clone();
-                        for row in &mut rows {
-                            if let Some(obj) = row.as_object_mut()
-                                && let Some(v) = obj.remove("指标")
-                                && !this.metric.is_empty()
-                            {
-                                obj.insert(format!("{} P95", this.metric), v);
-                            }
-                        }
-                        this.export(&rows, "历史趋势")
-                    },
-                ));
-            main = main.child(bar);
-        }
-        if self.tab == 8 && !self.history.is_empty() {
-            let series = if self.metric.is_empty() {
-                ["在线", "日活", "金币"][self.trend]
-            } else {
-                "指标"
-            };
-            let name = if self.metric.is_empty() {
-                series.to_owned()
-            } else {
-                format!("{} P95", self.metric)
-            };
-            let begin = text(&self.history.last().unwrap()["时间"]);
-            let end = text(&self.history[0]["时间"]);
-            let max = self
-                .history
-                .iter()
-                .filter_map(|v| v[series].as_u64())
-                .max()
-                .unwrap_or(0)
-                .max(1);
-            let mut chart = h_flex().h(px(110.)).items_end().gap_1();
-            for row in self.history.iter().rev() {
-                let h = row[series].as_u64().unwrap_or_default() as f32 / max as f32;
-                chart = chart.child(
-                    div()
-                        .flex_1()
-                        .rounded_sm()
-                        .bg(rgb(0x218e7d))
-                        .h(px(2. + h * 104.)),
-                )
-            }
-            main = main
-                .child(format!(
-                    "{name}峰值 {max}    {begin} 至 {end} 北京时间    ·    点选下方指标查看历史"
-                ))
-                .child(chart)
-        }
-        let mut tools = h_flex().flex_wrap().gap_2();
-        for (i, &(label, op)) in actions(self.tab).iter().enumerate() {
-            tools = tools.child(button(
-                cx,
-                ("action", i),
-                label,
-                false,
-                move |this, w, cx| this.begin(label, op, w, cx),
-            ))
-        }
-        if matches!(self.tab, 2 | 3) {
-            tools = tools.child(button(
-                cx,
-                "filter",
-                match (self.tab, self.filter) {
-                    (_, 0) => "全部状态",
-                    (2, 1) => "启用",
-                    (2, _) => "停用",
-                    (_, 1) => "在线",
-                    _ => "离线",
-                },
-                self.filter != 0,
-                |this, _, cx| {
-                    this.filter = (this.filter + 1) % 3;
-                    this.page = 0;
-                    this.query(cx)
-                },
-            ))
-        }
-        let mut body = h_flex().items_start().flex_1().min_h_0().gap_3();
-        body = body.child(
-            div()
-                .id("grid")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .overflow_scroll()
-                .text_sm()
-                .child(self.table(cx)),
-        );
-        let mut footer = h_flex()
-            .gap_2()
-            .child(format!("共 {} 条", self.total))
-            .child(button(
-                cx,
-                "row-detail",
-                "查看记录",
-                false,
-                |this, _, _| {
-                    if this.selected.is_null() {
-                        this.notice = "请先选择一条记录".into();
-                    } else {
-                        this.show_detail("记录详情", this.selected.clone());
-                    }
-                },
-            ));
-        if matches!(self.tab, 2..=4) {
-            footer = footer
-                .child(button(cx, "prev", "上一页", false, |this, _, cx| {
-                    this.page = this.page.saturating_sub(1);
-                    this.query(cx)
-                }))
-                .child(format!("{}", self.page + 1))
-                .child(button(cx, "next", "下一页", false, |this, _, cx| {
-                    if u64::from(this.page + 1) * 10 < this.total {
-                        this.page += 1;
-                        this.query(cx)
-                    }
-                }))
-        }
-        footer = footer
-            .child(div().flex_1())
-            .child(button(cx, "narrow", "列宽 −", false, |this, _, _| {
-                this.width = (this.width - 20.).max(78.)
-            }))
-            .child(button(cx, "wide", "列宽 +", false, |this, _, _| {
-                this.width = (this.width + 20.).min(480.)
-            }))
-            .child(button(
-                cx,
-                "csv",
-                "导出本页 CSV",
-                false,
-                |this, _, cx| {
-                    this.export(&this.sorted(cx), PAGES[this.tab]);
-                },
-            ));
-        main.child(tools).child(body).child(footer)
-    }
-}
-impl Render for Console {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut nav = v_flex()
-            .gap_1()
-            .p_3()
-            .w(px(174.))
-            .h_full()
-            .flex_none()
-            .bg(cx.theme().sidebar)
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .py_3()
-                    .px_2()
-                    .child("青墨行  /  管理"),
-            );
-        for (i, name) in PAGES.iter().enumerate() {
-            if matches!(i, 2 | 5 | 8 | 12) {
-                nav = nav.child(div().my_1().h(px(1.)).bg(cx.theme().border))
-            }
-            nav = nav.child(button(
-                cx,
-                ("page", i),
-                *name,
-                self.tab == i,
-                move |this, w, cx| this.visit(i, w, cx),
-            ))
-        }
-        let mut tabs = h_flex().gap_1().flex_wrap();
-        for &n in &self.tabs {
-            tabs = tabs.child(button(
-                cx,
-                ("tab", n),
-                PAGES[n],
-                self.tab == n,
-                move |this, w, cx| this.visit(n, w, cx),
-            ));
-            if n != 0 {
-                tabs = tabs.child(button(cx, ("x", n), "×", false, move |this, w, cx| {
-                    this.tabs.retain(|i| *i != n);
-                    if this.tab == n {
-                        this.visit(0, w, cx)
-                    }
-                }))
-            }
-        }
-        let label = if self.online {
-            format!("●  {}   /   {}", self.book.profiles[0].name, self.server)
-        } else {
-            "○  未连接".to_owned()
-        };
-        let top = h_flex()
-            .gap_2()
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(if self.online {
-                        rgb(0xd5843b)
-                    } else {
-                        rgb(0x7b9490)
-                    })
-                    .child(label),
-            )
-            .child(div().flex_1())
-            .child(div().w(px(250.)).child(Input::new(&self.search)))
-            .child(button(cx, "go", "搜索", false, |this, w, cx| {
-                let q = value(&this.search, cx);
-                if let Some(i) = PAGES.iter().position(|s| !q.is_empty() && s.contains(&q)) {
-                    this.visit(i, w, cx)
-                } else {
-                    this.page = 0;
-                    this.query(cx)
-                }
-            }))
-            .child(button(cx, "refresh", "刷新", false, |this, _, cx| {
-                this.query(cx)
-            }))
-            .child(button(cx, "theme", "明暗", false, |_, w, cx| {
-                Theme::change(
-                    if cx.theme().is_dark() {
-                        ThemeMode::Light
-                    } else {
-                        ThemeMode::Dark
-                    },
-                    Some(w),
-                    cx,
-                )
-            }));
-        let mut body = v_flex()
-            .size_full()
-            .min_w_0()
-            .p_5()
-            .gap_4()
-            .child(top)
-            .child(tabs);
-        if self.tab == 0 {
-            body = body.child(
-                div()
-                    .id("connection")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(self.connect_view(cx)),
-            )
-        } else {
-            body = body.child(self.workspace(cx))
-        }
-        let dialog = self.dialog(window, cx);
-        h_flex()
-            .relative()
-            .size_full()
-            .items_start()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
-                if !this.dialog_open()
-                    && event.keystroke.key == "k"
-                    && (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
-                {
-                    this.search.update(cx, |s, cx| s.focus(w, cx))
-                }
-            }))
-            .child(
-                div()
-                    .id("nav")
-                    .h_full()
-                    .flex_none()
-                    .overflow_y_scroll()
-                    .child(nav),
-            )
-            .child(
-                body.child(
-                    div()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .pt_3()
-                        .text_sm()
-                        .child(self.notice.clone()),
-                ),
-            )
-            .children(dialog)
-    }
 }
 fn main() {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(false)
         .run();
-    Application::new().run(|cx| {
+    Application::new().with_assets(icons::Icons).run(|cx| {
         gpui_component::init(cx);
         let bounds = Bounds::centered(None, size(px(1260.), px(830.)), cx);
         cx.open_window(

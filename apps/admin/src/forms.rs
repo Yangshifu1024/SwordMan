@@ -101,7 +101,7 @@ pub fn labels(action: &str) -> &'static [&'static str] {
         "activity" => &[
             "活动名称",
             "活动说明",
-            "范围 all / 角色列表 / account:编号 / 筛选对象",
+            "请按所选范围填写编号",
             "经验倍率 1～10",
             "金币倍率 1～10",
             "物品倍率 1～10",
@@ -114,7 +114,7 @@ pub fn labels(action: &str) -> &'static [&'static str] {
         "notice" | "daily" | "mail" | "reward" => &[
             "标题",
             "正文",
-            "范围 all / 角色编号列表 / account:编号 / 筛选对象",
+            "请按所选范围填写编号",
             "金币",
             "经验",
             "物品代码",
@@ -295,7 +295,12 @@ pub fn title(f: &str) -> &str {
     }
 }
 pub fn csv(rows: &[Value]) -> String {
-    let Some(first) = rows.first().and_then(Value::as_object) else {
+    let keys = rows
+        .iter()
+        .filter_map(Value::as_object)
+        .flat_map(|o| o.keys())
+        .collect::<std::collections::BTreeSet<_>>();
+    if keys.is_empty() {
         return String::new();
     };
     let cell = |s: &str| {
@@ -307,17 +312,17 @@ pub fn csv(rows: &[Value]) -> String {
         format!("\"{guard}{}\"", s.replace('"', "\"\""))
     };
     let mut out = "\u{feff}".to_string()
-        + &first
-            .keys()
+        + &keys
+            .iter()
             .map(|k| cell(title(k)))
             .collect::<Vec<_>>()
             .join(",");
     for row in rows {
         out.push_str("\r\n");
         out.push_str(
-            &first
-                .keys()
-                .map(|k| cell(&text(&row[k])))
+            &keys
+                .iter()
+                .map(|k| cell(&text(&row[*k])))
                 .collect::<Vec<_>>()
                 .join(","),
         );
