@@ -10182,9 +10182,10 @@ dependencies = [
 
 [[package]]
 name = "swordman-admin"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "chrono",
+ "embed-resource",
  "gpui",
  "gpui-component",
  "serde",
