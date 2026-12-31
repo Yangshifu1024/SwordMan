@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! 青墨行管理中心。所有网络与 OpenSSH I/O 由独立工作线程完成。
 mod connection;
+mod dialog;
 mod forms;
 use connection::{Book, Profile, Worker};
 use forms::{FIELDS, PAGES, actions, labels, text, title};
@@ -13,7 +14,7 @@ use gpui_component::{
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-const RELEASES: &str = "https://github.com/Yangshifu1024/SwordMan/releases/latest";
+const RELEASES: &str = "https://github.com/Yangshifu1024/SwordMan/releases";
 type Field = Entity<InputState>;
 struct Console {
     book: Book,
@@ -42,7 +43,9 @@ struct Console {
     reason: Field,
     verify: Field,
     preview: Value,
-    detail: Value,
+    detail: Option<(&'static str, Value)>,
+    dialog_focus: FocusHandle,
+    dialog_scroll: ScrollHandle,
     refresh: Instant,
     filter: u8,
     waiting: bool,
@@ -133,7 +136,9 @@ impl Console {
             reason: field("填写操作原因", "", w, cx),
             verify: field("输入服务器名称", "", w, cx),
             preview: Value::Null,
-            detail: Value::Null,
+            detail: None,
+            dialog_focus: cx.focus_handle(),
+            dialog_scroll: ScrollHandle::new(),
             refresh: Instant::now(),
             filter: 0,
             waiting: false,
@@ -208,7 +213,7 @@ impl Console {
         self.page = 0;
         self.selected = Value::Null;
         self.action = None;
-        self.detail = Value::Null;
+        self.detail = None;
         self.params.clear();
         self.preview = Value::Null;
         set(&self.search, "", w, cx);
@@ -297,7 +302,7 @@ impl Console {
         self.selected = Value::Null;
         self.preview = Value::Null;
         self.action = None;
-        self.detail = Value::Null;
+        self.detail = None;
         self.params.clear();
         set(&self.search, "", w, cx);
         self.query(cx);
@@ -341,18 +346,19 @@ impl Console {
                     }
                 }
                 "preview" => {
+                    self.dialog_scroll = ScrollHandle::new();
                     self.preview = v;
                     self.notice = "请核对操作范围与变更".into();
                 }
                 "confirm" | "result" => {
                     self.notice = format!("操作完成  {}", text(&v["key"]));
-                    self.detail = v;
+                    self.show_detail("操作结果", v);
                     self.preview = Value::Null;
                     self.action = None;
                     self.params.clear();
                     self.query(cx)
                 }
-                "detail" => self.detail = v,
+                "detail" => self.show_detail("角色详情", v),
                 _ => {
                     self.waiting = false;
                     if v["counts"].is_array() {
@@ -380,7 +386,7 @@ impl Console {
         }
         if self.refresh.elapsed()
             >= Duration::from_secs(if matches!(self.tab, 5 | 8) { 1 } else { 5 })
-            && self.action.is_none()
+            && !self.dialog_open()
         {
             self.query(cx)
         }
@@ -402,6 +408,8 @@ impl Console {
         };
         if op == "detail" {
             if let Ok(n) = target.parse::<i64>() {
+                self.view += 1;
+                self.waiting = false;
                 self.send(json!({"op":"detail","target":n}))
             } else {
                 self.notice = "请先选中角色".into()
@@ -411,8 +419,10 @@ impl Console {
         // 切换表单时丢弃上一表单仍在传输的预览。
         self.view += 1;
         self.waiting = false;
+        self.dialog_scroll = ScrollHandle::new();
+        self.notice.clear();
         self.action = Some((label, op));
-        self.detail = Value::Null;
+        self.detail = None;
         self.preview = Value::Null;
         set(&self.target, &target, w, cx);
         set(&self.reason, "", w, cx);
@@ -550,168 +560,6 @@ impl Console {
             .child(left)
             .child(right)
     }
-    fn form(&self, label: &'static str, op: &'static str, cx: &mut Context<Self>) -> Div {
-        let mut f = v_flex()
-            .p_4()
-            .gap_3()
-            .bg(cx.theme().sidebar)
-            .rounded_lg()
-            .child(div().text_lg().child(label));
-        if self.preview.is_null() {
-            if !matches!(
-                op,
-                "mail"
-                    | "reward"
-                    | "notice"
-                    | "activity"
-                    | "daily"
-                    | "create"
-                    | "undo"
-                    | "setting"
-                    | "open"
-                    | "restart"
-                    | "shutdown"
-                    | "maintenance"
-            ) {
-                f = f.child("目标 ID").child(Input::new(&self.target))
-            }
-            for (k, input) in labels(op).iter().zip(&self.params) {
-                f = f.child(
-                    v_flex()
-                        .gap_1()
-                        .child(div().text_sm().child(*k))
-                        .child(Input::new(input)),
-                )
-            }
-            if matches!(op, "mail" | "notice" | "activity" | "reward" | "daily") {
-                f = f.child(button(
-                    cx,
-                    "import-actors",
-                    "导入名单 · 单列角色 ID",
-                    false,
-                    |this, w, cx| {
-                        let paths = cx.prompt_for_paths(PathPromptOptions {
-                            files: true,
-                            directories: false,
-                            multiple: false,
-                            prompt: None,
-                        });
-                        let input = this.params[2].clone();
-                        let weak = cx.weak_entity();
-                        w.spawn(cx, async move |cx| {
-                            let Ok(Ok(Some(paths))) = paths.await else {
-                                return;
-                            };
-                            let Some(path) = paths.first() else {
-                                return;
-                            };
-                            let result = forms::import_list(path);
-                            let _ = cx.update(|window, cx| {
-                                let _ = weak.update(cx, |this, cx| {
-                                    if this.params.get(2) != Some(&input) {
-                                        return;
-                                    }
-                                    match result {
-                                        Ok(ids) => {
-                                            set(
-                                                &input,
-                                                &ids.iter()
-                                                    .map(i64::to_string)
-                                                    .collect::<Vec<_>>()
-                                                    .join(","),
-                                                window,
-                                                cx,
-                                            );
-                                            this.notice = format!(
-                                                "已导入 {} 个不同角色 ID，实际人数以预览为准",
-                                                ids.len()
-                                            );
-                                        }
-                                        Err(error) => {
-                                            set(&input, "", window, cx);
-                                            this.notice = error;
-                                        }
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                        })
-                        .detach();
-                    },
-                ));
-            }
-            if op == "punish" {
-                f=f.child("频道 world 世界、team 队伍、near 附近、guild 公会、private 私信。全频道禁言使用 mute");
-            }
-            if matches!(op, "item" | "mail" | "reward" | "daily")
-                && let Some(items) = self.items.as_object()
-            {
-                let mut options = h_flex().flex_wrap().gap_1();
-                let n = if op == "item" { 0 } else { 5 };
-                for (i, (name, code)) in items.iter().enumerate() {
-                    let code = text(code);
-                    options = options.child(button(
-                        cx,
-                        ("item", i),
-                        name.clone(),
-                        false,
-                        move |this, w, cx| set(&this.params[n], &code, w, cx),
-                    ));
-                }
-                f = f.child("点选物品填入代码").child(options);
-            }
-            f = f.child(Input::new(&self.reason)).child(button(
-                cx,
-                "preview",
-                "预览影响",
-                true,
-                move |this, _, cx| {
-                    let fields = this.params.iter().map(|v| value(v, cx)).collect::<Vec<_>>();
-                    match forms::request(
-                        op,
-                        &value(&this.target, cx),
-                        &fields,
-                        &value(&this.reason, cx),
-                    ) {
-                        Ok(req) => this.send(req),
-                        Err(e) => this.notice = e,
-                    }
-                },
-            ));
-        } else {
-            let key = text(&self.preview["key"]);
-            f = f
-                .child(format!(
-                    "L{}   ·   {}",
-                    self.preview["risk"],
-                    text(&self.preview["server"])
-                ))
-                .child(serde_json::to_string_pretty(&self.preview["summary"]).unwrap_or_default());
-            if self.preview["risk"] == 3 {
-                f = f.child(Input::new(&self.verify))
-            }
-            f = f.child(button(
-                cx,
-                "confirm",
-                "确认执行",
-                true,
-                move |this, _, cx| {
-                    this.send(json!({"op":"confirm","key":key,"server":value(&this.verify,cx)}));
-                    this.action = None;
-                    this.params.clear();
-                    this.preview = Value::Null;
-                    this.notice = format!("正在核对结果  {key}");
-                },
-            ));
-        }
-        f.child(button(cx, "cancel", "取消", false, |this, _, _| {
-            this.view += 1;
-            this.waiting = false;
-            this.preview = Value::Null;
-            this.params.clear();
-            this.action = None
-        }))
-    }
     fn sorted(&self, cx: &App) -> Vec<Value> {
         let mut rows = self.rows.clone();
         if !matches!(self.tab, 1..=4) {
@@ -791,9 +639,11 @@ impl Console {
             }
             let selected = row.clone();
             table = table.child(
-                line.on_click(cx.listener(move |this, _, _, cx| {
+                line.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     this.selected = selected.clone();
-                    this.detail = selected.clone();
+                    if event.click_count() == 2 {
+                        this.show_detail("记录详情", selected.clone());
+                    }
                     if this.tab == 8
                         && let Some(name) = selected["name"].as_str()
                     {
@@ -806,7 +656,7 @@ impl Console {
                     MouseButton::Right,
                     cx.listener(move |this, _, _, cx| {
                         this.selected = row.clone();
-                        this.detail = row.clone();
+                        this.show_detail("记录详情", row.clone());
                         cx.notify()
                     }),
                 ),
@@ -818,7 +668,7 @@ impl Console {
         self.line = self.line.saturating_add_signed(direction).clamp(1, 20);
         self.scene.clear();
         self.rows.clear();
-        self.detail = Value::Null;
+        self.detail = None;
         self.selected = Value::Null;
         self.waiting = false;
         self.view += 1;
@@ -956,7 +806,7 @@ impl Console {
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected = row.clone();
-                            this.detail = row.clone();
+                            this.show_detail("地图标记", row.clone());
                             cx.notify();
                         })),
                 );
@@ -1146,42 +996,22 @@ impl Console {
                 .text_sm()
                 .child(self.table(cx)),
         );
-        if let Some((label, op)) = self.action {
-            body = body.child(
-                div()
-                    .id("form")
-                    .w(px(340.))
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(self.form(label, op, cx)),
-            )
-        } else if !self.detail.is_null() {
-            body = body.child(
-                div()
-                    .id("detail")
-                    .w(px(330.))
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(
-                        v_flex()
-                            .bg(cx.theme().sidebar)
-                            .rounded_lg()
-                            .p_4()
-                            .gap_2()
-                            .child(button(
-                                cx,
-                                "close-info",
-                                "关闭详情",
-                                false,
-                                |this, _, _| this.detail = Value::Null,
-                            ))
-                            .child(div().text_sm().child(
-                                serde_json::to_string_pretty(&self.detail).unwrap_or_default(),
-                            )),
-                    ),
-            )
-        }
-        let mut footer = h_flex().gap_2().child(format!("共 {} 条", self.total));
+        let mut footer = h_flex()
+            .gap_2()
+            .child(format!("共 {} 条", self.total))
+            .child(button(
+                cx,
+                "row-detail",
+                "查看记录",
+                false,
+                |this, _, _| {
+                    if this.selected.is_null() {
+                        this.notice = "请先选择一条记录".into();
+                    } else {
+                        this.show_detail("记录详情", this.selected.clone());
+                    }
+                },
+            ));
         if matches!(self.tab, 2..=4) {
             footer = footer
                 .child(button(cx, "prev", "上一页", false, |this, _, cx| {
@@ -1217,7 +1047,7 @@ impl Console {
     }
 }
 impl Render for Console {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut nav = v_flex()
             .gap_1()
             .p_3()
@@ -1323,13 +1153,16 @@ impl Render for Console {
         } else {
             body = body.child(self.workspace(cx))
         }
+        let dialog = self.dialog(window, cx);
         h_flex()
+            .relative()
             .size_full()
             .items_start()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
-                if event.keystroke.key == "k"
+                if !this.dialog_open()
+                    && event.keystroke.key == "k"
                     && (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
                 {
                     this.search.update(cx, |s, cx| s.focus(w, cx))
@@ -1353,6 +1186,7 @@ impl Render for Console {
                         .child(self.notice.clone()),
                 ),
             )
+            .children(dialog)
     }
 }
 fn main() {

@@ -7,6 +7,7 @@ on:
       - main
     tags:
       - 'v*.*.*'
+      - '!vadmin-*'
       - '!v*.*.*-preflight.*'
       - '!v*.*.*-ops.*'
   pull_request:
@@ -44,7 +45,7 @@ jobs:
   version:
     if: >-
       github.event.deleted != true &&
-      (github.ref_type != 'tag' || (!contains(github.ref_name, '-preflight.') && !contains(github.ref_name, '-ops.')))
+      (github.ref_type != 'tag' || (!startsWith(github.ref_name, 'vadmin-') && !contains(github.ref_name, '-preflight.') && !contains(github.ref_name, '-ops.')))
     runs-on: ubuntu-24.04
     permissions:
       contents: read

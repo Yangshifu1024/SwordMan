@@ -66,3 +66,9 @@ VELOPACK_CHANNEL=linux-x64 VELOPACK_DIR=target/velopack bash packaging/linux/bui
 chmod +x "$appimage"
 ```
 
+
+## 仅发布管理中心
+
+将 `apps/admin/Cargo.toml` 中的独立版本号和 `Cargo.lock` 中的 `swordman-admin` 条目同步更新，无需修改工作区版本。PR 合并后，经授权在当前主干提交上推送 `vadmin-X.Y.Z` 标签。该命名符合 macOS 签名环境的版本标签限制。
+
+[管理端发布工作流](../.github/workflows/admin.yml) 只构建管理端。三个安装包全部就绪后才发布 GitHub Release，保留玩家版的 Latest 标记和自动更新源。管理端下载请打开 [Releases 列表](https://github.com/Yangshifu1024/SwordMan/releases)。此流程不会发布官网或部署服务器。

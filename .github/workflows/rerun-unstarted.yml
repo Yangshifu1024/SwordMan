@@ -2,7 +2,7 @@ name: Rerun unstarted CI jobs
 
 on:
   workflow_run:
-    workflows: [Build SwordMan client, Warm release cache]
+    workflows: [Publish SwordMan admin, Build SwordMan client, Warm release cache]
     types: [completed]
 
 permissions:
