@@ -68,6 +68,12 @@ pub(crate) fn award(
     floor: u8,
     route: u8,
 ) -> Result<String, String> {
+    award_with_rates(data, trial, floor, route, [1;3])
+}
+
+pub(crate) fn award_with_rates(
+    data: &mut Profile, trial: Trial, floor: u8, route: u8, rates: [u32;3],
+) -> Result<String,String> {
     let book = &mut data.endgame;
     let prior = book.clone();
     let count = &mut book.clears[trial as usize];
@@ -96,6 +102,8 @@ pub(crate) fn award(
         xp *= 2;
         sand *= 2;
     }
+    xp *= u64::from(rates[0]);
+    sand *= rates[2];
     data.progress.gain(xp);
     book.pending = book.pending.checked_add(sand).ok_or("待领材料已满")?;
     book.claim(&mut data.bag);

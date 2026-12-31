@@ -43,6 +43,10 @@ pub(super) fn distribute(
         let Some(hits) = book.hits.remove(&mob) else {
             continue;
         };
+        #[cfg(headless)]
+        if d.manual_reward == Some(false) {
+            continue;
+        }
         let mut totals = BTreeMap::<u64, i64>::new();
         let mut contributors = vec![];
         for (c, v, h) in &actors {

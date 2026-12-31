@@ -13,12 +13,7 @@ use std::{
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
-use tungstenite::{
-    Message,
-    client::{IntoClientRequest, connect_with_config},
-    stream::MaybeTlsStream,
-};
-
+use transport::{Frame, Reader, tls::Client};
 // The distribution workflow binds the endpoint at build time. Never read a
 // runtime setting, command line address or environment override for credentials.
 const ORIGIN: &str = match option_env!("SWORDMAN_ORIGIN") {
@@ -27,20 +22,7 @@ const ORIGIN: &str = match option_env!("SWORDMAN_ORIGIN") {
 };
 
 fn valid_origin(value: &str) -> bool {
-    let Ok(uri) = value.parse::<tungstenite::http::Uri>() else {
-        return false;
-    };
-    if uri.path() != "/" || uri.query().is_some() || value.contains(['@', '#']) {
-        return false;
-    }
-    match uri.host() {
-        Some(host) if !host.is_empty() => {
-            value.starts_with("https://")
-                || (value.starts_with("http://")
-                    && matches!(host, "127.0.0.1" | "localhost" | "[::1]"))
-        }
-        _ => false,
-    }
+    transport::tls::endpoint(value).is_some()
 }
 
 pub(crate) fn server_origin() -> Option<&'static str> {
@@ -89,7 +71,12 @@ pub fn install(app: &mut App) {
         )
         .add_systems(
             Update,
-            (lobby::draw, lobby::switch_page, lobby::draw_roster),
+            (
+                lobby::draw,
+                lobby::switch_page,
+                lobby::draw_roster,
+                lobby::draw_mail,
+            ),
         )
         .add_systems(
             PreUpdate,
@@ -102,14 +89,25 @@ pub fn install(app: &mut App) {
 }
 
 enum Command {
+    Mail {
+        actor: i64,
+        op: &'static str,
+        task: i64,
+        before: i64,
+    },
     Login(String, String, bool),
     Create(u8, String, School),
     Select(String, Option<i32>),
-    Delete { id: String, revision: String },
+    Delete {
+        id: String,
+        revision: String,
+    },
     Refresh,
     Logout,
 }
 enum Event {
+    Mail(Mailbox),
+    Bulletin(String),
     Roster(Vec<Value>),
     Confirm(String, i32),
     Connected,
@@ -273,44 +271,67 @@ fn wait_reconnect_backoff(leave: &Shared, delay: Duration, deadline: Instant) ->
     !leave.lock().unwrap().leave
 }
 
-const RECONNECT_WINDOW: Duration = Duration::from_secs(60);
+const RECONNECT_WINDOW: Duration = Duration::from_secs(30);
 
+#[derive(Default)]
 struct Api {
-    agent: ureq::Agent,
-    cookie: String,
+    connection: Option<Client>,
+    session: String,
+    serial: u64,
+}
+fn rpc(stream: &mut Client, id: u64, op: &str, body: Value) -> std::io::Result<Value> {
+    Frame::new(transport::ACCOUNT, id, &json!({"op":op,"data":body}))?.write(&mut *stream)?;
+    let reply = Reader::default().read(&mut *stream)?;
+    if reply.kind != transport::RESULT || reply.id != id {
+        return Err(std::io::Error::other("请求编号或类型不匹配"));
+    }
+    reply.value()
+}
+pub(crate) fn mode(origin: &str) -> Option<Value> {
+    rpc(&mut Client::connect(origin).ok()?, 1, "mode", Value::Null).ok()
 }
 impl Api {
     fn request(&mut self, route: &str, body: Option<Value>) -> Result<Value> {
-        if !valid_origin(ORIGIN) {
-            return Err("此版本未接入联网服务，请使用正式客户端。".into());
+        let origin = server_origin().ok_or("此版本未接入联网服务，请使用正式客户端。")?;
+        if matches!(route, "register" | "login") {
+            self.session.clear();
+            self.connection = None;
         }
-        let url = format!("{ORIGIN}/api/{route}");
-        let mut r = if let Some(data) = body {
-            self.agent
-                .post(&url)
-                .header("cookie", &self.cookie)
-                .header("x-swordman", "1")
-                .send_json(data)
-        } else {
-            self.agent.get(&url).header("cookie", &self.cookie).call()
+        let mut socket = match self.connection.take() {
+            Some(s) => s,
+            None => {
+                let mut s = Client::connect(origin).map_err(|_| "无法连接游戏服务器")?;
+                if !self.session.is_empty() {
+                    self.serial += 1;
+                    let r = rpc(
+                        &mut s,
+                        self.serial,
+                        "resume",
+                        json!({"session":self.session}),
+                    )
+                    .map_err(|_| "连接中断")?;
+                    if r["error"].is_string() {
+                        self.session.clear();
+                        return Err("请重新登录".into());
+                    }
+                }
+                s
+            }
+        };
+        self.serial += 1;
+        let result = rpc(&mut socket, self.serial, route, body.unwrap_or(Value::Null))
+            .map_err(|_| "连接中断，请刷新确认操作结果")?;
+        self.connection = Some(socket);
+        if let Some(err) = result["error"].as_str() {
+            if result["code"] == "UNAUTHORIZED" {
+                self.session.clear()
+            }
+            return Err(err.to_owned());
         }
-        .map_err(|_| "无法连接服务器")?;
-        if let Some(cookie) = r
-            .headers()
-            .get("set-cookie")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(';').next())
-        {
-            self.cookie = cookie.to_owned();
+        if let Some(token) = result["session"].as_str() {
+            self.session = token.into()
         }
-        if r.status().as_u16() == 401 {
-            self.cookie.clear();
-        }
-        let value: Value = r.body_mut().read_json().map_err(|_| "服务器响应格式错误")?;
-        if !r.status().is_success() {
-            return Err(value["error"].as_str().unwrap_or("请求失败").into());
-        }
-        Ok(value)
+        Ok(result)
     }
     fn execute(
         &mut self,
@@ -326,22 +347,43 @@ impl Api {
                     Some(json!({ "username":username, "password":password })),
                 )?;
             }
+            Command::Mail {
+                actor,
+                op,
+                task,
+                before,
+            } => {
+                let request = json!({"actor":actor,"task":task});
+                if op != "inbox" {
+                    self.request(op, Some(request))?;
+                }
+                let mut rows = self.request("inbox", Some(json!({"actor":actor,"task":before})))?;
+                let rows = rows.as_array_mut().ok_or("邮箱数据有误")?;
+                let index = rows
+                    .iter()
+                    .position(|r| r["id"] == task)
+                    .unwrap_or_default();
+                return Ok(Event::Mail(Mailbox {
+                    actor,
+                    before,
+                    rows: std::mem::take(rows).into(),
+                    index,
+                    offset: 0,
+                }));
+            }
             Command::Logout => {
                 self.request("logout", Some(json!({})))?;
-                self.cookie.clear();
+                self.session.clear();
                 return Ok(Event::SignedOut);
             }
             Command::Create(slot, name, school) => {
                 self.request(
-                    "characters",
+                    "create",
                     Some(json!({"slot":slot,"name":name,"school":school})),
                 )?;
             }
             Command::Delete { id, revision } => {
-                self.request(
-                    "characters/delete",
-                    Some(json!({"id": id, "revision": revision})),
-                )?;
+                self.request("delete", Some(json!({"id": id, "revision": revision})))?;
             }
             Command::Refresh => {}
             Command::Select(id, confirm) => {
@@ -366,9 +408,9 @@ impl Api {
     ) -> Result<()> {
         let mut entered_world = false;
         let mut last_active_epoch = 0u32;
-        let mut reconnecting = false;
+        let mut reconnect_until = None;
         loop {
-            match self.connect(ticket, out, leave, reconnecting) {
+            match self.connect(ticket, out, leave, reconnect_until.is_some()) {
                 Ok(()) => return Ok(()),
                 Err(drop_info) => {
                     entered_world |= drop_info.entered_world;
@@ -379,14 +421,17 @@ impl Api {
                         return Ok(());
                     }
                     if !entered_world
-                        || self.cookie.is_empty()
+                        || self.session.is_empty()
                         || !can_auto_reconnect(drop_info.code, drop_info.had_welcome)
                     {
                         return Err(drop_info.message);
                     }
-                    reconnecting = true;
+                    if drop_info.entered_world {
+                        reconnect_until = None;
+                    }
                     leave.lock().unwrap().reconnecting = true;
-                    let deadline = Instant::now() + RECONNECT_WINDOW;
+                    let deadline =
+                        *reconnect_until.get_or_insert_with(|| Instant::now() + RECONNECT_WINDOW);
                     let mut delay = Duration::from_millis(500);
                     let mut last_err = drop_info.message;
                     let mut acquired = false;
@@ -394,13 +439,16 @@ impl Api {
                         if !wait_reconnect_backoff(leave, delay, deadline) {
                             return Ok(());
                         }
+                        if Instant::now() >= deadline {
+                            break;
+                        }
                         delay = (delay * 2).min(Duration::from_secs(4));
                         let mut pass =
                             match self.request("play", Some(json!({"id": id, "confirm": null}))) {
                                 Ok(v) => v,
                                 Err(e) => {
                                     last_err = e;
-                                    if self.cookie.is_empty() {
+                                    if self.session.is_empty() {
                                         return Err(last_err);
                                     }
                                     continue;
@@ -414,7 +462,7 @@ impl Api {
                                 Ok(v) => v,
                                 Err(e) => {
                                     last_err = e;
-                                    if self.cookie.is_empty() {
+                                    if self.session.is_empty() {
                                         return Err(last_err);
                                     }
                                     continue;
@@ -436,13 +484,13 @@ impl Api {
         }
     }
     fn roster(&mut self) -> Result<Event> {
-        let data = self.request("characters", None)?;
+        let data = self.request("list", None)?;
         Ok(Event::Roster(
             serde_json::from_value(data).map_err(|_| "无法读取名册")?,
         ))
     }
     fn connect(
-        &self,
+        &mut self,
         ticket: &str,
         out: &mpsc::Sender<Event>,
         leave: &Shared,
@@ -455,29 +503,22 @@ impl Api {
             entered_world: false,
             active_epoch: 0,
         };
-        let mut req = format!("{}/ws", ORIGIN.replacen("http", "ws", 1))
-            .into_client_request()
-            .map_err(|_| early("服务地址错误"))?;
-        req.headers_mut().insert(
-            "cookie",
-            self.cookie.parse().map_err(|_| early("请重新登录"))?,
-        );
-        let (mut ws, _) =
-            connect_with_config(req, None, 0).map_err(|_| early("无法建立联机连接"))?;
-        let stream = match ws.get_mut() {
-            MaybeTlsStream::Plain(t) => t,
-            MaybeTlsStream::Rustls(t) => &t.sock,
-            _ => return Err(early("不支持的连接")),
+        let closed = "连接中断，请重新选择角色";
+        let mut socket = self.connection.take().ok_or_else(|| early(closed))?;
+        let mut reader = Reader::default();
+        let mut link = Link::new();
+        let send = |s: &mut Client, text: String| -> std::io::Result<()> {
+            let value: Value = serde_json::from_str(&text)?;
+            Frame::new(transport::GAME, 0, &value)?.write(s)
         };
-        stream.set_nodelay(true).map_err(|_| early("连接错误"))?;
-        stream
-            .set_read_timeout(Some(Duration::from_millis(4)))
-            .map_err(|_| early("连接错误"))?;
-        stream
+        socket
+            .socket()
             .set_write_timeout(Some(Duration::from_secs(15)))
             .map_err(|_| early("连接错误"))?;
-        let mut link = Link::new();
-        let closed = "连接中断，请重新选择角色";
+        socket
+            .socket()
+            .set_read_timeout(Some(Duration::from_millis(4)))
+            .map_err(|_| early("连接错误"))?;
         let mut entered_world = false;
         let fail = |msg: String, link: &Link, entered_world: bool| SessionDrop {
             message: msg,
@@ -486,21 +527,13 @@ impl Api {
             entered_world,
             active_epoch: link.epoch,
         };
-        ws.send(Message::text(link.join(ticket.into())))
+        send(&mut socket, link.join(ticket.into()))
             .map_err(|_| fail(closed.into(), &link, entered_world))?;
         let mut ready = false;
         let mut last = Instant::now();
         let mut nonce = 0u32;
         let mut heartbeat = last;
         let mut awaiting = false;
-        let set_nonblocking =
-            |ws: &mut tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>, nb: bool| {
-                match ws.get_mut() {
-                    MaybeTlsStream::Plain(t) => t.set_nonblocking(nb),
-                    MaybeTlsStream::Rustls(t) => t.sock.set_nonblocking(nb),
-                    _ => Ok(()),
-                }
-            };
         let mut raw_burst: Vec<(u64, u32, u64, String)> = Vec::new();
         loop {
             raw_burst.clear();
@@ -511,17 +544,26 @@ impl Api {
                 leave.lock().unwrap().applied_peers_rev
             };
             for i in 0..32 {
-                match ws.read() {
-                    Ok(message @ (Message::Text(_) | Message::Binary(_))) => {
-                        let res = match message {
-                            Message::Text(text) => link.receive(text.as_str()),
-                            Message::Binary(packet) => link.binary_step(&packet),
-                            _ => unreachable!(),
+                match reader.read(&mut socket) {
+                    Ok(msg) => {
+                        let res = match msg.kind {
+                            transport::GAME => msg
+                                .parse()
+                                .map_err(|_| "游戏消息错误".to_string())
+                                .and_then(|reply| link.reply(reply)),
+                            transport::SNAPSHOT => link.binary_step(&msg.body),
+                            transport::EVENT if ready => {
+                                if let Ok(v) = msg.value()
+                                    && let Some(text) = v["text"].as_str()
+                                {
+                                    let _ = out.send(Event::Bulletin(text.to_string()));
+                                }
+                                last = Instant::now();
+                                continue;
+                            }
+                            _ => Err("游戏帧类型错误".into()),
                         };
                         if let Err(err) = res {
-                            if draining {
-                                let _ = set_nonblocking(&mut ws, false);
-                            }
                             return Err(fail(err, &link, entered_world));
                         }
                         last = Instant::now();
@@ -535,17 +577,17 @@ impl Api {
                         }
                         if !ready {
                             if draining {
-                                let _ = set_nonblocking(&mut ws, false);
+                                let _ = socket.socket().set_nonblocking(false);
                                 draining = false;
                             }
                             if leave.lock().unwrap().leave {
-                                let _ = ws.close(None);
+                                let _ = send(&mut socket, r#"{"kind":"Leave"}"#.into());
                                 return Ok(());
                             }
                             if !is_reconnect {
                                 *leave.lock().unwrap() = Transport::default();
                             }
-                            ws.send(Message::text(r#"{"kind":"EnterMotion"}"#))
+                            send(&mut socket, r#"{"kind":"EnterMotion"}"#.into())
                                 .map_err(|_| fail(closed.into(), &link, entered_world))?;
                             ready = true;
                             break;
@@ -558,23 +600,14 @@ impl Api {
                             raw_burst.push((link.tick, link.ack, peers_rev, frame_text));
                         }
                         if i == 0 {
-                            set_nonblocking(&mut ws, true)
+                            socket
+                                .socket()
+                                .set_nonblocking(true)
                                 .map_err(|_| fail(closed.into(), &link, entered_world))?;
                             draining = true;
                         }
                     }
-                    Ok(Message::Close(_)) => {
-                        if draining {
-                            let _ = set_nonblocking(&mut ws, false);
-                        }
-                        return Err(fail(closed.into(), &link, entered_world));
-                    }
-                    Ok(_) => {
-                        if !draining {
-                            break;
-                        }
-                    }
-                    Err(tungstenite::Error::Io(e))
+                    Err(e)
                         if matches!(
                             e.kind(),
                             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
@@ -584,14 +617,16 @@ impl Api {
                     }
                     Err(_) => {
                         if draining {
-                            let _ = set_nonblocking(&mut ws, false);
+                            let _ = socket.socket().set_nonblocking(false);
                         }
                         return Err(fail(closed.into(), &link, entered_world));
                     }
                 }
             }
             if draining {
-                set_nonblocking(&mut ws, false)
+                socket
+                    .socket()
+                    .set_nonblocking(false)
                     .map_err(|_| fail(closed.into(), &link, entered_world))?;
             }
             if !raw_burst.is_empty() {
@@ -607,7 +642,7 @@ impl Api {
                     let mut t = leave.lock().unwrap();
                     if t.leave {
                         drop(t);
-                        let _ = ws.close(None);
+                        let _ = send(&mut socket, r#"{"kind":"Leave"}"#.into());
                         return Ok(());
                     }
                     if t.epoch == 0 {
@@ -641,9 +676,7 @@ impl Api {
             if last.elapsed() > Duration::from_secs(25) {
                 return Err(fail("连接超时".into(), &link, entered_world));
             }
-            if !ready {
-                continue;
-            }
+
             let (stop, pending) = {
                 let mut t = leave.lock().unwrap();
                 let pending = if t.epoch == link.epoch {
@@ -654,11 +687,10 @@ impl Api {
                 (t.leave, pending)
             };
             for msg in pending {
-                ws.send(Message::text(msg))
-                    .map_err(|_| fail(closed.into(), &link, entered_world))?;
+                send(&mut socket, msg).map_err(|_| fail(closed.into(), &link, entered_world))?;
             }
             if stop {
-                let _ = ws.close(None);
+                let _ = send(&mut socket, r#"{"kind":"Leave"}"#.into());
                 return Ok(());
             }
             if nonce == 0
@@ -666,7 +698,7 @@ impl Api {
             {
                 awaiting = true;
                 nonce = nonce.wrapping_add(1);
-                ws.send(Message::text(link.ping(nonce)))
+                send(&mut socket, link.ping(nonce))
                     .map_err(|_| fail(closed.into(), &link, entered_world))?;
                 heartbeat = Instant::now();
             }
@@ -675,15 +707,7 @@ impl Api {
 }
 
 fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, leave: Shared) {
-    let config = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build();
-    let mut api = Api {
-        agent: config.into(),
-        cookie: String::new(),
-    };
+    let mut api = Api::default();
     for cmd in rx {
         let auth_request = matches!(cmd, Command::Login(..));
         let create_slot = match cmd {
@@ -696,11 +720,11 @@ fn worker(rx: mpsc::Receiver<Command>, tx: mpsc::Sender<Event>, leave: Shared) {
                 if auth_request {
                     Event::AuthFailed(reason)
                 } else if let Some(slot) = create_slot
-                    && !api.cookie.is_empty()
+                    && !api.session.is_empty()
                 {
                     Event::CreateFailed(slot, reason)
                 } else {
-                    let restore = if api.cookie.is_empty() {
+                    let restore = if api.session.is_empty() {
                         Event::SignedOut
                     } else {
                         api.roster().unwrap_or(Event::SignedOut)
@@ -819,11 +843,20 @@ impl Modifiers {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct Mailbox {
+    actor: i64,
+    before: i64,
+    rows: Arc<[Value]>,
+    index: usize,
+    offset: usize,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
     Account,
     Password,
     Repeat,
     Pick,
+    Mail(Mailbox),
     Delete,
     Create(u8),
     Confirm(String, i32),
@@ -916,6 +949,7 @@ impl Panel {
                 self.input_with_mods(KeyCode::Enter, "", false, false)
             }
             (Step::Pick | Step::Create(_), Logout) => self.send(Command::Logout),
+            (Step::Pick, Secondary) => self.open_mail(),
             (Step::Pick, Refresh) => self.send(Command::Refresh),
             (Step::Pick, Delete) if self.deletable().is_some() => {
                 self.notice.clear();
@@ -1052,6 +1086,8 @@ impl Panel {
     fn apply_event(&mut self, msg: Event) {
         self.notice.clear();
         match msg {
+            Event::Mail(m) => self.step = Step::Mail(m),
+            Event::Bulletin(message) => self.notice = message,
             Event::SignedOut => {
                 self.step = Step::Account;
                 self.register = false;
@@ -1102,6 +1138,20 @@ impl Panel {
                 crate::diagnostics::step("联网请求失败或连接中断");
                 self.notice = e;
             }
+        }
+    }
+
+    fn open_mail(&mut self) {
+        if let Some(actor) = self
+            .role(self.selected)
+            .and_then(|r| r["id"].as_str()?.parse().ok())
+        {
+            self.send(Command::Mail {
+                actor,
+                op: "inbox",
+                task: 0,
+                before: 0,
+            });
         }
     }
 
@@ -1164,6 +1214,10 @@ impl Panel {
                     return;
                 }
                 let slot = match key {
+                    KeyM => {
+                        self.open_mail();
+                        return;
+                    }
                     Digit1 => 1,
                     Digit2 => 2,
                     Digit3 => 3,
@@ -1183,6 +1237,61 @@ impl Panel {
                     _ => return,
                 };
                 self.choose(slot);
+            }
+            Step::Mail(mut mail) if !repeat => {
+                let task = mail
+                    .rows
+                    .get(mail.index)
+                    .and_then(|r| r["id"].as_i64())
+                    .unwrap_or(0);
+                let action = match key {
+                    Escape => return self.send(Command::Refresh),
+                    KeyA => "claim_all",
+                    KeyR if task > 0 => "claim",
+                    Enter if task > 0 => "read",
+                    Delete if task > 0 => "discard",
+                    Home => {
+                        mail.before = 0;
+                        "inbox"
+                    }
+                    ArrowRight if mail.index + 1 == 30 => {
+                        mail.before = task;
+                        "inbox"
+                    }
+                    ArrowRight if mail.index + 1 < mail.rows.len() => {
+                        mail.index += 1;
+                        mail.offset = 0;
+                        self.step = Step::Mail(mail);
+                        return;
+                    }
+                    ArrowLeft if mail.index > 0 => {
+                        mail.index -= 1;
+                        mail.offset = 0;
+                        self.step = Step::Mail(mail);
+                        return;
+                    }
+                    ArrowUp | ArrowDown => {
+                        let max = mail
+                            .rows
+                            .get(mail.index)
+                            .and_then(|v| v["body"].as_str())
+                            .map_or(0, |t| t.chars().count().saturating_sub(1) / 100);
+                        mail.offset = if key == ArrowUp {
+                            mail.offset.saturating_sub(1)
+                        } else {
+                            (mail.offset + 1).min(max)
+                        };
+                        self.step = Step::Mail(mail);
+                        return;
+                    }
+                    _ => return,
+                };
+                self.send(Command::Mail {
+                    actor: mail.actor,
+                    op: action,
+                    task,
+                    before: mail.before,
+                })
             }
             Step::Delete => {
                 if repeat {
@@ -1333,7 +1442,10 @@ fn update(
         panel.input_with_mods(ev.key_code, chars, mods.shift, ev.repeat);
     }
 
-    let click = !ime_busy && displayed == panel.step && mouse.just_pressed(MouseButton::Left);
+    let click = !matches!(panel.step, Step::Mail(_))
+        && !ime_busy
+        && displayed == panel.step
+        && mouse.just_pressed(MouseButton::Left);
     if click
         && let Some((control, _, _)) = buttons.iter().find(|(control, c, node)| {
             node.display != Display::None

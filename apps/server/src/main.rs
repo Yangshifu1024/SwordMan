@@ -1,33 +1,31 @@
-use axum::serve::{Listener, ListenerExt};
 use std::{
-    env,
-    io::{self, Read, Write},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
+    env, io,
+    net::{Ipv4Addr, SocketAddr},
     time::Duration,
 };
 use tokio::net::TcpListener;
-
-fn probe(bind: SocketAddr) -> io::Result<()> {
-    let ip = match bind.ip() {
-        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
-        ip => ip,
-    };
-    let target = SocketAddr::new(ip, bind.port());
-    let mut stream = TcpStream::connect_timeout(&target, Duration::from_secs(2))?;
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
-    let mut response = [0_u8; 64];
-    let n = stream.read(&mut response)?;
-    let head = std::str::from_utf8(&response[..n]).unwrap_or("");
-    if head.starts_with("HTTP/1.1 200 ") || head.starts_with("HTTP/1.0 200 ") {
-        Ok(())
-    } else {
-        Err(io::Error::other("healthcheck failed"))
+fn tls() -> io::Result<Option<transport::tls::TlsAcceptor>> {
+    match (
+        env::var("SWORDMAN_TLS_CERT").ok().filter(|s| !s.is_empty()),
+        env::var("SWORDMAN_TLS_KEY").ok().filter(|s| !s.is_empty()),
+    ) {
+        (None, None) => Ok(None),
+        (Some(chain), Some(key)) => transport::tls::acceptor(&chain, &key).map(Some),
+        _ => Err(io::Error::other("必须同时设置 TLS 证书与私钥")),
     }
 }
-
+async fn probe(addr: SocketAddr) -> io::Result<()> {
+    let mut socket = tokio::net::TcpStream::connect(addr).await?;
+    transport::Frame::new(transport::HEALTH, 1, &())?
+        .send(&mut socket)
+        .await?;
+    let r = transport::Frame::read(&mut socket, 4096).await?;
+    if r.kind == transport::RESULT && r.id == 1 && r.value()?["healthy"] == true {
+        Ok(())
+    } else {
+        Err(io::Error::other("服务未就绪"))
+    }
+}
 async fn shutdown_signal() {
     #[cfg(unix)]
     {
@@ -51,9 +49,17 @@ async fn main() -> io::Result<()> {
         .unwrap_or_else(|_| "127.0.0.1:8080".into())
         .parse()
         .map_err(|_| io::Error::other("invalid SWORDMAN_BIND"))?;
+    let admin_port: u16 = env::var("SWORDMAN_ADMIN_PORT")
+        .unwrap_or_else(|_| "9527".into())
+        .parse()
+        .map_err(io::Error::other)?;
+    if admin_port == 0 || admin_port == addr.port() {
+        return Err(io::Error::other("管理端口须独立且非零"));
+    }
+    let admin = SocketAddr::from((Ipv4Addr::LOCALHOST, admin_port));
     let command = env::args().nth(1);
     if command.as_deref() == Some("healthcheck") {
-        return probe(addr);
+        return tokio::time::timeout(Duration::from_secs(2), probe(admin)).await?;
     }
     let db = match env::var("DATABASE_URL") {
         Ok(url) => Some(
@@ -69,39 +75,40 @@ async fn main() -> io::Result<()> {
         }
     };
     if let Some(command) = command {
-        let db = db.as_ref().unwrap();
-        match command.as_str() {
-            "bootstrap-admin" => {
-                let name = env::args().nth(2).ok_or_else(|| {
-                    io::Error::other("bootstrap-admin USERNAME (password via stdin)")
-                })?;
-                let mut secret = String::new();
-                io::stdin().read_line(&mut secret)?;
-                server::bootstrap(db, name, secret.trim_end_matches(['\r', '\n']).to_owned())
-                    .await
-                    .map_err(io::Error::other)?;
-            }
-            "migrate" => (),
-            _ => return Err(io::Error::other("unknown command")),
-        }
-        return Ok(());
+        return if command == "migrate" {
+            Ok(())
+        } else {
+            Err(io::Error::other("可用命令 migrate、healthcheck"))
+        };
     }
-    let admin_path = server::admin_path_from_env().map_err(io::Error::other)?;
-    let (app, shutdown) = server::service_with_admin_path(db, &admin_path);
-    let listener = TcpListener::bind(addr).await?.tap_io(|socket| {
-        // An acknowledgement or control frame should not wait for the next snapshot.
-        if let Err(err) = socket.set_nodelay(true) {
-            eprintln!("TCP_NODELAY: {err}");
-        }
-    });
-    println!("SwordMan listening on {}", listener.local_addr()?);
-    let stop = shutdown.stopper();
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            let _ = stop.send(true);
-        })
-        .await?;
+    let (tx, rx) = tokio::sync::watch::channel(tls()?);
+    if tx.borrow().is_some() {
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+                match tls() {
+                    Ok(Some(next)) => {
+                        if tx.send(Some(next)).is_err() {
+                            break;
+                        }
+                    }
+                    _ => eprintln!("证书重载失败，继续使用现有证书"),
+                }
+            }
+        });
+    }
+    let player = TcpListener::bind(addr).await?;
+    let operator = TcpListener::bind(admin).await?;
+    let (service, shutdown) = server::service(db);
+    println!("SwordMan TCP {addr} · 管理 {admin}");
+    let result = tokio::select! {
+        result=service.serve(player,operator,rx)=>result,
+        _=shutdown_signal()=>Ok(()),
+    };
+    let restart = shutdown.restarting();
     shutdown.drain().await;
-    Ok(())
+    if restart {
+        std::process::exit(75);
+    }
+    result
 }

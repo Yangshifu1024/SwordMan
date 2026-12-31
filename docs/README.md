@@ -18,6 +18,7 @@
 | --- | --- |
 | 玩法、成长、经济、武功进阶与登录取名 | [游戏设计文档 v1.3](design/game-design.md) · [武功进阶](design/game-design.md#skill-progression) · [分阶段验收](design/game-design.md#delivery) · [登录原型](ui/login.html) |
 | 门派配置、单机与联机权威边界及协议契约 | [门派与联机扩展设计](design/gameplay-architecture.md) · [门派配置](design/gameplay-architecture.md#schools) · [权威边界与 WSS 契约](design/gameplay-architecture.md#boundary) |
+| 管理中心、运营规则与 TCP 迁移 | [35 项设计决策及验收标准](design/admin.md) |
 | 网络同步优化与百人首领短测 | [SM05 网络同步优化方案](design/network-sm05.md) · [九轮短测与回放](design/network-sm05.md#sm05-benchmark) |
 | 战斗界面与客户端增量更新 | [战斗界面、动作条与聊天验收](design/ui-upgrade.md) · [联网原生客户端增量更新调研](design/incremental-updates.md) |
 

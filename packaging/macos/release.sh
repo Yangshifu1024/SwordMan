@@ -167,3 +167,13 @@ fi
 for pkg in "${current_pkgs[@]}"; do
   cp "$pkg" "$dist_dir/"
 done
+
+# 独立签名、公证和发布，不生成玩家更新源。
+image="$work/SwordManAdmin-$GITHUB_REF_NAME-macos-arm64.dmg"
+ADMIN_BUILD=1 bash packaging/macos/build.sh "$image" "$identity"
+notarize_and_wait "$image" "管理中心 DMG"
+staple_image
+xcrun stapler validate "$image"
+codesign --verify --strict "$image"
+hdiutil verify "$image"
+mv "$image" "$dist_dir/"

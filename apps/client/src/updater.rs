@@ -578,8 +578,7 @@ fn run_check() -> (
     };
 
     let server = crate::native_online::server_origin().and_then(|origin| {
-        let url = format!("{origin}/api/mode");
-        fetch_json::<ServerMode>(&agent, &url).ok()
+        serde_json::from_value::<ServerMode>(crate::native_online::mode(origin)?).ok()
     });
 
     let read_only = executable_for_relaunch()

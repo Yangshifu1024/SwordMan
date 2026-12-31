@@ -41,6 +41,18 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pages.check_release(TAG, release() | {"assets": release()["assets"][:-1]}, [TAG])
 
+    def test_admin_is_release_only(self):
+        item = release()
+        admin = [
+            {k: v.replace("SwordMan-", "SwordManAdmin-") if isinstance(v, str) else v
+             for k, v in asset.items()}
+            for asset in item["assets"]
+        ]
+        pages.check_release(TAG, item | {"assets": item["assets"] + admin}, [TAG])
+        self.assertTrue(pages.downloads(TAG).isdisjoint(a["browser_download_url"] for a in admin))
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            pages.check_release(TAG, item | {"assets": admin}, [TAG])
+
     def test_unreachable_installer_blocks_deployment(self):
         with patch.object(pages, "api", side_effect=[json.dumps(release()), TAG, "a" * 40]), \
              patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(22, "curl")), \

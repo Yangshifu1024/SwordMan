@@ -11,6 +11,8 @@ services:
       MYSQL_USER: swordman
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-swordman_local_dev}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_local_dev}
+    ports:
+      - "127.0.0.1:${DB_PORT:-3307}:3306"
     volumes:
       - mysqldata:/var/lib/mysql
     healthcheck:
@@ -31,13 +33,20 @@ services:
       target: ${SERVER_TARGET:-source}
     environment:
       DATABASE_URL: ${DATABASE_URL:?Provide a MySQL 8.0 DATABASE_URL}
-      ADMIN_PATH: ${ADMIN_PATH:-/admin}
+      SWORDMAN_ADMIN_PORT: "${SWORDMAN_ADMIN_PORT:-9527}"
+      SWORDMAN_BIND: "${SWORDMAN_BIND:-127.0.0.1:8080}"
+      SWORDMAN_SERVER_NAME: "${SWORDMAN_SERVER_NAME:-青墨行}"
+      SWORDMAN_TLS_CERT: "${SWORDMAN_TLS_CERT:-}"
+      SWORDMAN_TLS_KEY: "${SWORDMAN_TLS_KEY:-}"
       SWORDMAN_EMBROIDERER: "${SWORDMAN_EMBROIDERER:-1}"
       SWORDMAN_UMBRELLA: "${SWORDMAN_UMBRELLA:-1}"
       SWORDMAN_ARCHER: "${SWORDMAN_ARCHER:-1}"
-    ports:
-      - "127.0.0.1:${PORT:-8080}:8080"
-    stop_grace_period: 15s
+    network_mode: host
+    volumes:
+      - ./tls:/run/swordman/tls:ro
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    stop_grace_period: 30s
     ulimits:
       nofile:
         soft: 8192
@@ -53,27 +62,6 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
-    restart: unless-stopped
-  proxy:
-    profiles: [production]
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on:
-      server:
-        condition: service_healthy
-    environment:
-      GAME_HOST: ${GAME_HOST:-localhost}
-      ADMIN_ALLOW: ${ADMIN_ALLOW:-127.0.0.1/32}
-      ADMIN_GUARD_PATH: ${ADMIN_GUARD_PATH:-/admin}
-    ports: ["80:80", "443:443"]
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddydata:/data
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "5"
+    restart: on-failure
 volumes:
-  caddydata:
   mysqldata:

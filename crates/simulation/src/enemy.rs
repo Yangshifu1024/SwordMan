@@ -24,6 +24,10 @@ use std::{
 pub struct MobId(u64);
 
 impl MobId {
+    #[cfg(headless)]
+    pub(crate) fn number(self) -> u64 {
+        self.0
+    }
     fn fresh() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(
@@ -138,6 +142,8 @@ impl Arena {
         epoch: u32,
     ) {
         if let Some(pop) = &mut self.wild {
+            #[cfg(headless)]
+            self.mobs.retain(|m| m.manual_reward.is_none() || m.hp > 0);
             pop.prepare(&mut self.mobs, targets);
         }
         // prepare() may have replaced a life. Inactive living actors still
@@ -240,6 +246,9 @@ impl Default for ThreatEntry {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Demon {
+    #[cfg(headless)]
+    #[serde(skip)]
+    pub(crate) manual_reward: Option<bool>,
     pub air_ward: bool,
     id: MobId,
     pub kind: Kind,
@@ -289,6 +298,8 @@ impl Demon {
     pub fn new(x: f32, z: f32, hp: i32, delay: u8) -> Self {
         let pos = vec3(x, 0.003, z);
         Self {
+            #[cfg(headless)]
+            manual_reward: None,
             id: MobId::fresh(),
             air_ward: false,
             kind: Kind::Guard,

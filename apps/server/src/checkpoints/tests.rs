@@ -214,9 +214,59 @@ async fn gold_audit_and_wallet_fences_are_atomic() -> Result<(), sqlx::Error> {
     .await?;
     assert_eq!(row, ("earned".into(), 15, 1, "initial".into(), 1));
     assert_eq!(writer.last[&10].saved.gold, 15);
+    verify_profile_fences(&db).await?;
     sqlx::raw_sql("DROP TABLE economy_events, economy, characters, sessions, accounts;")
         .execute(&db)
         .await?;
+    Ok(())
+}
+
+// 与上面的隔离库测试共用临时表，避免两个测试并行建表。
+async fn verify_profile_fences(db: &MySqlPool) -> Result<(), sqlx::Error> {
+    let mut conn = db.acquire().await?;
+    sqlx::raw_sql(
+        "INSERT INTO accounts VALUES (2,0);
+         INSERT INTO sessions VALUES (X'02',2,UTC_TIMESTAMP(6)+INTERVAL 1 HOUR),
+                                     (X'03',1,UTC_TIMESTAMP(6)-INTERVAL 1 HOUR);
+         INSERT INTO characters
+         SELECT n, IF(n=15,2,1), IF(n=12,2,1),
+             CASE n WHEN 15 THEN X'02' WHEN 16 THEN X'03' WHEN 17 THEN X'02' ELSE X'01' END,
+             IF(n=13, UTC_TIMESTAMP(6)-INTERVAL 1 SECOND, UTC_TIMESTAMP(6)+INTERVAL 1 HOUR),
+             'initial', 0,1,0,0,UTC_TIMESTAMP(6),IF(n=14,UTC_TIMESTAMP(6)+INTERVAL 1 HOUR,NULL)
+         FROM (SELECT 11 n UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14
+               UNION ALL SELECT 15 UNION ALL SELECT 16 UNION ALL SELECT 17 UNION ALL SELECT 18) ids;"
+    ).execute(&mut *conn).await?;
+    let mut frames: Vec<_> = (11..=18).map(|id| frame(id, 1)).collect();
+    Arc::get_mut(&mut frames[0]).unwrap().saved.profile = "甲，恢复".into();
+    let mut store = Store::default();
+    let valid = BTreeSet::from([11, 18]);
+    // 混合批次只提交仍有控制权的两行，旧代次、过期租约、托管、停用和会话异常均不得写入。
+    assert_eq!(
+        commit_profiles(&mut conn, &frames, &mut store).await?,
+        valid
+    );
+    assert!(
+        commit_profiles(&mut conn, &frames[1..7], &mut store)
+            .await?
+            .is_empty()
+    );
+    let rows: Vec<(i64, String, i64)> =
+        sqlx::query_as("SELECT id,world_state,revision FROM characters WHERE id>=11 ORDER BY id")
+            .fetch_all(&mut *conn)
+            .await?;
+    assert_eq!(rows.len(), 8);
+    for (id, profile, rev) in rows {
+        let expected = match id {
+            11 => "甲，恢复",
+            18 => "start",
+            _ => "initial",
+        };
+        assert_eq!(profile, expected);
+        assert_eq!(rev, i64::from(valid.contains(&(id as u64))));
+    }
+    // 正常批次无须回读或二次提交。
+    let two = [frames[0].clone(), frames[7].clone()];
+    assert_eq!(commit_profiles(&mut conn, &two, &mut store).await?, valid);
     Ok(())
 }
 

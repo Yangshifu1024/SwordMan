@@ -1,12 +1,5 @@
-//! Opaque cookies are never persisted in clear. Player and operator sessions
-//! are independent, including when both consoles run in the same browser.
+//! 会话只在加密玩家连接中传递，数据库保存摘要。
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
-use axum::{
-    Json,
-    extract::State,
-    http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
-};
 use rand_core::{OsRng, RngCore};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,19 +9,15 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 pub type Result<T> = std::result::Result<T, Fault>;
-pub struct Fault(pub StatusCode, pub String);
-impl IntoResponse for Fault {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({"error":self.1}))).into_response()
-    }
-}
+#[derive(Debug)]
+pub struct Fault(pub &'static str, pub String);
 impl From<sqlx::Error> for Fault {
     fn from(error: sqlx::Error) -> Self {
         if error
             .as_database_error()
             .is_some_and(|e| e.is_unique_violation())
         {
-            return Fault(StatusCode::CONFLICT, "账号、角色名或栏位已被使用".into());
+            return Fault("CONFLICT", "账号、角色名或栏位已被使用".into());
         }
         match &error {
             sqlx::Error::ColumnDecode { index, source } => {
@@ -45,27 +34,21 @@ impl From<sqlx::Error> for Fault {
                 eprintln!("database error: {other}");
             }
         }
-        // Keep connection strings, SQL details and supplied values out of HTTP.
+        // Keep connection strings, SQL details and supplied values out of protocol errors.
         unavailable()
     }
 }
 pub fn unavailable() -> Fault {
-    Fault(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "服务暂不可用，请稍后重试".into(),
-    )
+    Fault("SERVICE_UNAVAILABLE", "服务暂不可用，请稍后重试".into())
 }
 pub fn bad(message: impl Into<String>) -> Fault {
-    Fault(StatusCode::BAD_REQUEST, message.into())
+    Fault("BAD_REQUEST", message.into())
 }
 pub fn expired() -> Fault {
-    Fault(StatusCode::UNAUTHORIZED, "请重新登录".into())
+    Fault("UNAUTHORIZED", "请重新登录".into())
 }
 fn busy() -> Fault {
-    Fault(
-        StatusCode::TOO_MANY_REQUESTS,
-        "请求过于频繁，请稍后再试".into(),
-    )
+    Fault("TOO_MANY_REQUESTS", "请求过于频繁，请稍后再试".into())
 }
 
 #[derive(Clone)]
@@ -73,12 +56,29 @@ pub struct Accounts {
     pub db: MySqlPool,
     pub world: Arc<crate::world::Host>,
     workers: Arc<Semaphore>,
+    pub kicks: tokio::sync::broadcast::Sender<(Option<i64>, Option<i64>)>,
+    pub admission: Arc<tokio::sync::RwLock<()>>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Credentials {
     pub username: String,
     pub password: String,
+}
+
+pub fn validate_credentials(c: &Credentials) -> Result<String> {
+    let name = c.username.trim().to_ascii_lowercase();
+    if !(3..=32).contains(&name.len())
+        || !name
+            .bytes()
+            .all(|v| v.is_ascii_alphanumeric() || matches!(v, b'-' | b'_'))
+    {
+        return Err(bad("账号须为 3–32 位英文字母、数字、下划线或短横线"));
+    }
+    if !(12..=128).contains(&c.password.chars().count()) || c.password.trim().is_empty() {
+        return Err(bad("密码须为 12–128 个字符"));
+    }
+    Ok(name)
 }
 
 pub fn digest(raw: &str) -> Vec<u8> {
@@ -110,49 +110,37 @@ impl Accounts {
         Self {
             db,
             world,
+            admission: Default::default(),
+            kicks: tokio::sync::broadcast::channel(256).0,
             workers: Arc::new(Semaphore::new(4)),
         }
     }
 
-    // Use a separate command for first installation. A normal restart cannot
-    // silently add administrators or reset an existing password.
-    pub async fn bootstrap(&self, credentials: Credentials) -> Result<()> {
-        let (name, hash) = self.prepare(credentials).await?;
-        let mut conn = self.db.acquire().await?;
-        let locked: Option<i64> =
-            sqlx::query_scalar("SELECT GET_LOCK('swordman_bootstrap_admin', 10)")
-                .fetch_one(&mut *conn)
-                .await?;
-        if locked != Some(1) {
-            return Err(unavailable());
-        }
-        let outcome: Result<()> = async {
-            let mut tx = sqlx::Connection::begin(&mut *conn).await?;
-            let exists: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE is_admin=1)")
-                    .fetch_one(&mut *tx)
-                    .await?;
-            if exists {
-                return Err(bad("管理员已初始化"));
-            }
-            let res =
-                sqlx::query("INSERT INTO accounts(username,password_hash,is_admin) VALUES(?,?,1)")
-                    .bind(name)
-                    .bind(hash)
-                    .execute(&mut *tx)
-                    .await?;
-            let id = res.last_insert_id() as i64;
-            audit(&mut tx, id, "初始化管理员", id).await?;
-            tx.commit().await?;
-            Ok(())
-        }
-        .await;
-        let _ = sqlx::query("SELECT RELEASE_LOCK('swordman_bootstrap_admin')")
-            .execute(&mut *conn)
-            .await;
-        outcome
+    pub fn disconnect(&self, account: Option<i64>) {
+        let _ = self.kicks.send((account, None));
     }
-
+    // 清退时保留原租约和会话直到模拟线程提交最后一次检查点。
+    pub async fn drain(
+        &self,
+        account: Option<i64>,
+        actor: Option<i64>,
+    ) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        let guard = self.admission.clone().write_owned().await;
+        let _ = self.kicks.send((account, actor));
+        let wait = async {
+            loop {
+                let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM characters WHERE (account=? OR id=?) AND controller IS NOT NULL AND lease_until>UTC_TIMESTAMP(6))")
+                    .bind(account).bind(actor).fetch_one(&self.db).await?;
+                if !active {
+                    return Ok(guard);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(8), wait)
+            .await
+            .map_err(|_| bad("角色仍在落盘，请稍后重新预览"))?
+    }
     async fn password(&self, password: String, stored: Option<String>) -> Result<String> {
         let permit = self
             .workers
@@ -182,60 +170,24 @@ impl Accounts {
     }
 
     pub async fn prepare(&self, c: Credentials) -> Result<(String, String)> {
-        let name = c.username.trim().to_ascii_lowercase();
-        if !(3..=32).contains(&name.len())
-            || !name
-                .bytes()
-                .all(|v| v.is_ascii_alphanumeric() || matches!(v, b'-' | b'_'))
-        {
-            return Err(bad("账号须为 3–32 位英文字母、数字、下划线或短横线"));
-        }
-        if !(12..=128).contains(&c.password.chars().count()) || c.password.trim().is_empty() {
-            return Err(bad("密码须为 12–128 个字符"));
-        }
+        let name = validate_credentials(&c)?;
         Ok((name, self.password(c.password, None).await?))
     }
 
-    pub async fn user(&self, headers: &HeaderMap, admin: bool) -> Result<(i64, String)> {
-        let token = from_cookie(headers, admin).ok_or_else(expired)?;
+    pub async fn user(&self, token: &[u8]) -> Result<(i64, String)> {
         sqlx::query_as(
             "SELECT a.id,a.username FROM sessions s JOIN accounts a ON a.id=s.account
-            WHERE s.digest=? AND s.expires>UTC_TIMESTAMP(6) AND a.enabled=1 AND a.is_admin=?",
+            WHERE s.digest=? AND s.expires>UTC_TIMESTAMP(6) AND a.enabled=1 AND a.is_admin=0",
         )
         .bind(token)
-        .bind(admin)
         .fetch_optional(&self.db)
         .await?
         .ok_or_else(expired)
     }
 }
-fn key(admin: bool) -> &'static str {
-    if admin { "sm_admin" } else { "sm_player" }
-}
-pub fn from_cookie(headers: &HeaderMap, admin: bool) -> Option<Vec<u8>> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|v| v.trim().split_once('='))
-        .find(|(k, v)| *k == key(admin) && v.len() == 64)
-        .map(|(_, raw)| digest(raw))
-}
-fn cookie(admin: bool, secret: &str) -> String {
-    let ttl = if secret.is_empty() { 0 } else { 43200 };
-    format!(
-        "{}={secret}; Path=/; Max-Age={ttl}; HttpOnly; SameSite=Strict; Secure",
-        key(admin)
-    )
-}
-
 /// Signup can only create a non-privileged player. Insert, audit and first
 /// session commit together so a failed request never leaves a partial account.
-pub async fn register(
-    State(state): State<Accounts>,
-    Json(c): Json<Credentials>,
-) -> Result<Response> {
+pub async fn register(state: &Accounts, c: Credentials) -> Result<Value> {
     let (name, hash) = state.prepare(c).await?;
     let mut tx = state.db.begin().await?;
     let res = sqlx::query("INSERT INTO accounts(username,password_hash) VALUES(?,?)")
@@ -245,26 +197,17 @@ pub async fn register(
         .await?;
     let id = res.last_insert_id() as i64;
     audit(&mut tx, id, "注册账号", id).await?;
-    issue::<false>(tx, id, name).await
+    issue(tx, id, name).await
 }
 
-pub async fn login<const ADMIN: bool>(
-    State(state): State<Accounts>,
-    Json(c): Json<Credentials>,
-) -> Result<Response> {
+pub async fn login(state: &Accounts, c: Credentials) -> Result<Value> {
     let name = c.username.trim().to_ascii_lowercase();
-    let invalid = || {
-        Fault(
-            StatusCode::UNAUTHORIZED,
-            "账号或密码错误，或账号已停用".into(),
-        )
-    };
+    let invalid = || Fault("UNAUTHORIZED", "账号或密码错误，或账号已停用".into());
     let found = sqlx::query_as::<_, (i64, String, bool)>(
         "SELECT id,password_hash,COALESCE(retry_after>UTC_TIMESTAMP(6),0)
-        FROM accounts WHERE username=? AND is_admin=? AND enabled=1",
+        FROM accounts WHERE username=? AND is_admin=0 AND enabled=1",
     )
     .bind(&name)
-    .bind(ADMIN)
     .fetch_optional(&state.db)
     .await?;
     if matches!(found, Some((_, _, true))) {
@@ -300,7 +243,12 @@ pub async fn login<const ADMIN: bool>(
     if result.rows_affected() != 1 {
         return Err(invalid());
     }
-    issue::<ADMIN>(tx, id, name).await
+    // 持有账号行锁后再次确认处罚，避免并发封禁与登录产生新会话。
+    let ban:Option<(String,String)>=sqlx::query_as("SELECT reason,COALESCE(CONCAT(TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(),until_at),' 秒后解除'),'永久') FROM punishments WHERE account=? AND kind='ban' AND revoked=0 AND (until_at IS NULL OR until_at>UTC_TIMESTAMP()) LIMIT 1").bind(id).fetch_optional(&mut *tx).await?;
+    if let Some((reason, until)) = ban {
+        return Err(bad(format!("账号已封禁，{until}，原因 {reason}")));
+    }
+    issue(tx, id, name).await
 }
 
 /// 独立小事务，避免登录请求承担历史过期会话和外键级联的清理成本。
@@ -332,11 +280,8 @@ pub async fn clean_sessions(db: MySqlPool, world: std::sync::Weak<crate::world::
     }
 }
 
-async fn issue<const ADMIN: bool>(
-    mut tx: Transaction<'_, MySql>,
-    id: i64,
-    name: String,
-) -> Result<Response> {
+async fn issue(mut tx: Transaction<'_, MySql>, id: i64, name: String) -> Result<Value> {
+    crate::operations::daily(&mut tx, id).await?;
     let token = secret();
     sqlx::query(
         "INSERT INTO sessions(digest,account,expires) VALUES(?,?,DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 12 HOUR))",
@@ -345,35 +290,32 @@ async fn issue<const ADMIN: bool>(
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    if ADMIN {
-        audit(&mut tx, id, "管理员登录", id).await?;
-    }
     tx.commit().await?;
-    Ok((
-        [(header::SET_COOKIE, cookie(ADMIN, &token))],
-        Json(json!({"username":name})),
-    )
-        .into_response())
+    Ok(json!({"username":name,"session":token}))
 }
-
-pub async fn logout<const ADMIN: bool>(
-    State(state): State<Accounts>,
-    headers: HeaderMap,
-) -> Result<Response> {
-    if let Some(token) = from_cookie(&headers, ADMIN) {
-        sqlx::query(
-            "DELETE s FROM sessions s JOIN accounts a ON s.account=a.id
-            WHERE s.digest=? AND a.is_admin=?",
+pub async fn logout(state: &Accounts, token: &[u8]) -> Result<Value> {
+    // 入场使用会话共享锁。名册和游戏连接共享令牌时，先等游戏连接释放最后一次存档。
+    let mut tx = state.db.begin().await?;
+    let account: Option<i64> =
+        sqlx::query_scalar("SELECT account FROM sessions WHERE digest=? FOR UPDATE")
+            .bind(token)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if account.is_some() {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM characters WHERE controller=? AND lease_until>UTC_TIMESTAMP(6))",
         )
         .bind(token)
-        .bind(ADMIN)
-        .execute(&state.db)
+        .fetch_one(&mut *tx)
         .await?;
+        if active {
+            return Err(bad("角色仍在线或正在保存，请先下线再退出账号"));
+        }
+        sqlx::query("DELETE FROM sessions WHERE digest=?")
+            .bind(token)
+            .execute(&mut *tx)
+            .await?;
     }
-    Ok(([(header::SET_COOKIE, cookie(ADMIN, ""))], Json(json!({}))).into_response())
-}
-
-pub async fn me(State(state): State<Accounts>, headers: HeaderMap) -> Result<Json<Value>> {
-    let (_, name) = state.user(&headers, false).await?;
-    Ok(Json(json!({"username":name})))
+    tx.commit().await?;
+    Ok(json!({}))
 }

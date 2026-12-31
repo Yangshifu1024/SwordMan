@@ -12,6 +12,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - apps/client/**
+      - apps/admin/**
       - crates/**
       - assets/**
       - packaging/**
@@ -125,7 +126,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++ pkg-config libasound2-dev libudev-dev libx11-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-xkb-dev libxcb-xinput-dev libfontconfig-dev libx11-xcb-dev libssl-dev
 
       - name: Install Rust toolchain
         run: |
@@ -139,9 +140,9 @@ jobs:
         shell: bash
         run: |
           cargo +stable fmt --all -- --check
-          cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
-          cargo +stable clippy --locked -p client -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
-          cargo +stable test --locked -p game-core -p protocol -p swordman-simulation 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable clippy --locked -p client -p swordman-admin -p transport -p swordman-simulation -p protocol -p game-core -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable clippy --locked -p client -p swordman-admin -p transport -p swordman-simulation -p protocol -p game-core --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable test --locked -p swordman-admin -p transport -p game-core -p protocol -p swordman-simulation 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable test --locked -p client --lib 2>&1 | tee -a "$BUILD_LOG"
           cargo +stable test --locked -p client --bin swordman -- settings:: authority:: multiplayer:: auto:: hud:: loot:: input:: login:: native_online:: updater:: launcher:: chime:: diagnostics:: tests::endgame tests::instances 2>&1 | tee -a "$BUILD_LOG"
 
@@ -181,7 +182,7 @@ jobs:
         shell: bash
         run: |
           cargo +stable clippy --locked -p client --bin swordman -- -D warnings 2>&1 | tee "$BUILD_LOG"
-          cargo +stable clippy --locked -p client --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
+          cargo +stable clippy --locked -p client -p swordman-admin --all-targets -- -D warnings 2>&1 | tee -a "$BUILD_LOG"
 
       - uses: ./.github/actions/save-rust-cache
         if: >-
@@ -215,6 +216,9 @@ jobs:
         id: cache
         with:
           profile: client-release
+
+      - name: Build admin binary
+        run: cargo +stable build --release --locked -p swordman-admin
 
       - name: Build Windows binary with icon
         env:
@@ -284,6 +288,10 @@ jobs:
           $assetsMeta = "target/velopack/assets.$channel.json"
           if (Test-Path $assetsMeta) { Copy-Item $assetsMeta target/dist/ -Force }
 
+      - name: Package standalone admin installer for GitHub Releases
+        shell: bash
+        run: bash packaging/admin.sh
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: swordman-dist-windows
@@ -312,7 +320,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++ pkg-config desktop-file-utils libasound2-dev libudev-dev libx11-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 squashfs-tools binutils
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-xkb-dev libxcb-xinput-dev libfontconfig-dev libx11-xcb-dev libssl-dev squashfs-tools binutils
 
       - name: Install Rust toolchain
         run: |
@@ -329,7 +337,7 @@ jobs:
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
         shell: bash
-        run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
+        run: cargo +stable build --release --locked -p client -p swordman-admin --bins 2>&1 | tee "$BUILD_LOG"
 
       - name: Package Linux AppImage and Velopack feed
         shell: bash
@@ -377,6 +385,10 @@ jobs:
             cp "target/velopack/assets.${CHANNEL}.json" target/dist/
           fi
 
+      - name: Package standalone admin installer for GitHub Releases
+        shell: bash
+        run: bash packaging/admin.sh
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: swordman-dist-linux
@@ -414,7 +426,7 @@ jobs:
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
         shell: bash
-        run: cargo +stable check --locked -p client --bin swordman 2>&1 | tee "$BUILD_LOG"
+        run: cargo +stable check --locked -p client -p swordman-admin --bins 2>&1 | tee "$BUILD_LOG"
 
       - uses: ./.github/actions/save-rust-cache
         if: >-
@@ -453,7 +465,7 @@ jobs:
         env:
           SWORDMAN_ORIGIN: ${{ needs.version.outputs.origin }}
         shell: bash
-        run: cargo +stable build --release --locked --bin swordman 2>&1 | tee "$BUILD_LOG"
+        run: cargo +stable build --release --locked -p client -p swordman-admin --bins 2>&1 | tee "$BUILD_LOG"
 
       - name: Install vpk and fetch previous Velopack baseline
         shell: bash
@@ -543,6 +555,9 @@ jobs:
             suffix="-rc"
           fi
           required=(
+            "dist/SwordManAdmin-$GITHUB_REF_NAME-windows-x86_64-setup.exe"
+            "dist/SwordManAdmin-$GITHUB_REF_NAME-linux-x86_64.AppImage"
+            "dist/SwordManAdmin-$GITHUB_REF_NAME-macos-arm64.dmg"
             "dist/$WINDOWS_PACKAGE"
             "dist/$MACOS_PACKAGE"
             "dist/$LINUX_PACKAGE"

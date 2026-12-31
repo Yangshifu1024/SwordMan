@@ -11,11 +11,44 @@ import secrets
 import random
 import statistics
 import struct
+import sys
 import time
 import zlib
 from collections import Counter
-import aiohttp
+from swordman_tcp import Pool, ADMIN
 from scale_workload import Workload
+
+
+# 只在显式要求时切换 JSON 实现。计时点、逐帧重建和校验在两种模式下保持一致。
+loads = json.loads
+
+
+def cpu_times():
+    """Linux 虚拟机宿主机占用的 CPU 时间，与当前压测进程的 CPU 时间分开记录。"""
+    try:
+        with open("/proc/stat", encoding="ascii") as source:
+            values = list(map(int, source.readline().split()[1:9]))
+        return sum(values), values[7]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def observed_rate(ticks, tick_span, elapsed, hold):
+    """只用帧号对应的收帧时刻计算步频，负载本身仍持续整个输入窗口。"""
+    if min(tick_span, elapsed) < hold or tick_span <= 0 or elapsed <= 0:
+        raise RuntimeError("帧或负载采样时长不足")
+    print(f"采样 {ticks} 步，收帧跨度 {tick_span:.4f} s，输入循环跨度 {elapsed:.4f} s"
+          f"，旧口径 {ticks/elapsed:.3f} Hz")
+    return ticks / tick_span
+
+
+def validate(samples, hz, down):
+    """与性能文档一致。用未四舍五入的延迟和流量判断，以免临界值误报通过。"""
+    p95 = samples[int(.95 * len(samples))] * 1000
+    p99 = samples[int(.99 * len(samples))] * 1000
+    if round(hz, 1) != 60.0 or p95 > 100 or p99 > 150 or down > 25_000:
+        raise RuntimeError(f"未达百人验收标准 {hz:.2f} Hz, P95 {p95:.2f} ms, P99 {p99:.2f} ms, {down:.1f} B/s/人")
+
 
 
 def decode(data, prev):
@@ -117,7 +150,7 @@ def motion(previous, mode, body):
 
 def crowd(previous):
     if isinstance(previous, bytes):
-        return json.loads(previous)
+        return loads(previous)
     text, rows = previous
     pieces = iter(text.split(b"\x01"))
     out = bytearray(next(pieces))
@@ -132,7 +165,7 @@ def crowd(previous):
             out.extend(str(n).encode())
             out.extend(next(pieces))
     assert next(pieces, None) is None
-    return json.loads(out)
+    return loads(out)
 
 
 def reconstruct(previous,mode,body):
@@ -187,10 +220,65 @@ async def delayed_frames(ws, delay):
 
 async def delayed_send(ws, message, delay):
     await asyncio.sleep(delay)
-    await ws.send_json(message)
+    await ws.send(message)
 
 
-async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, stream_v3, rtt_ms, jitter_ms, archers, umbrellas, embroiderers, synchronized, ack_trace=None):
+async def monitor(port, stop, verify):
+    """按管理中心刷新频率同时查看分线地图、实时性能和历史趋势。"""
+    samples = max_online = 0
+    async with Pool(port) as control:
+        admin = await control.connect()
+        while not stop.is_set():
+            started = time.monotonic()
+            metrics = await admin.request("metrics", kind=ADMIN, live_only=samples % 60 != 0)
+            assert isinstance(metrics["实时"], list)
+            rows = await admin.request("world", kind=ADMIN, line=1)
+            assert isinstance(rows, list)
+            max_online = max(max_online, sum(row["类型"] == "玩家" for row in rows))
+            samples += 1
+            try:
+                await asyncio.wait_for(stop.wait(), max(0, 1 - (time.monotonic() - started)))
+            except asyncio.TimeoutError:
+                pass
+    assert max_online > 0, "监控期间未获得任何在线角色的地图快照"
+    if verify and max_online != 100:
+        raise RuntimeError(f"分线地图峰值仅有 {max_online} 人")
+    print("管理端监控采样次数", samples, "分线地图最多可见玩家", max_online, flush=True)
+
+
+async def native_load(executable, port, users, hold, field):
+    """仅通过子进程的标准输入传递临时会话，子进程输出每条输入的纳秒耗时。"""
+    process = await asyncio.create_subprocess_exec(executable, stdin=asyncio.subprocess.PIPE,
+                                                   stdout=asyncio.subprocess.PIPE)
+    config = json.dumps(dict(port=port, users=users, hold=hold, field=field)).encode()
+    before = cpu_times()
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(config), hold + 60)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    after = cpu_times()
+    if process.returncode:
+        raise RuntimeError(f"原生压测进程退出 {process.returncode}")
+    data = json.loads(output)
+    elapsed = data["elapsed"]
+    samples = sorted(t / 1e9 for t in data["samples_ns"])
+    assert elapsed >= hold and len(samples) >= 400 and len(samples) % 100 == 0
+    assert data["frames"] > 0 and (not field or data["arrows"] > 0)
+    hz = observed_rate(data["ticks"], data["tick_span"], elapsed, hold)
+    down = data["bytes"] / elapsed / 100
+    print("verified full crowd 100", "frames", data["frames"], "peak arrows", data["arrows"])
+    print("100 acks", len(samples), "p50/p95/p99/max ms",
+          *(round(1000*v, 1) for v in (statistics.median(samples), samples[int(.95*len(samples))],
+                                      samples[int(.99*len(samples))], max(samples))),
+          "Hz", round(hz, 1), "bytes/s/player", round(down), "elapsed", round(elapsed, 1))
+    if before and after and after[0] > before[0]:
+        print(f"CPU steal（含进线） {(after[1] - before[1]) / (after[0] - before[0]):.1%}")
+    validate(samples, hz, down)
+
+
+async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, stream_v2, stream_v3, rtt_ms, jitter_ms, archers, umbrellas, embroiderers, synchronized, ack_trace=None, monitor_port=None, verify=False, native_client=None, settle_seconds=0):
     workload = Workload(scenario, fixture_db) if scenario in ("mixed","raid") else None
     randomizer = random.Random(186)
 
@@ -199,7 +287,6 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
 
     if rtt_ms:
         print("artificial RTT ms", rtt_ms, "one-way jitter +/- ms", jitter_ms)
-    root = f'http://127.0.0.1:{port}'
     run = secrets.token_hex(2)
     users, sockets, lines, timings, sent = [], [], {}, {}, {}
     errors = []
@@ -212,6 +299,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
     spawn = {}
     visible = 0
     arrivals = []
+    last_rx = 0.
     counts = []
     preparing = True
     peak = None
@@ -220,23 +308,17 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
     if trace:
         origin_us = time.time_ns() // 1000 - time.monotonic_ns() // 1000
         trace.writerow(("actor", "epoch", "sequence", "tick", "sent_us", "received_us", "ack_us", "processed_us"))
-    async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar(),
-                                     connector=aiohttp.TCPConnector(limit=2100)) as http:
+    async with Pool(port) as pool:
         async def create(i):
             name = f'{run}{i:04}'
-            async with http.post(root+'/api/register', headers={'x-swordman':'1'},
-                                 json=dict(username='bench'+name,password=secrets.token_hex(16))) as res:
-                res.raise_for_status()
-                h = {'Cookie':res.cookies.output(header='',attrs=[]).strip().split(';')[0],
-                     'x-swordman':'1'}
+            h = (await pool.call("register", dict(username='bench'+name,password=secrets.token_hex(16))))["session"]
             school = ("Archer" if i < archers else "Umbrella" if i < archers + umbrellas
                       else "Embroiderer" if i < archers + umbrellas + embroiderers else "Swordsman")
-            async with http.post(root+'/api/characters',headers=h,json=dict(slot=1,name=name,school=school)) as res:
-                res.raise_for_status()
-                return h,(await res.json())['id']
+            actor = await pool.call("create", dict(slot=1,name=name,school=school),h)
+            return h,actor["id"]
 
         async def read(i,ws):
-            nonlocal total,visible,peak
+            nonlocal total,visible,peak,last_rx
             peers=b''
             prev = b''
             # The first connection is replaced when seeding a field. Start from the
@@ -245,43 +327,45 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
             capture = open(path, "wb") if path else None
             try:
                 stream = delayed_frames(ws, delay) if rtt_ms else ws
-                async for msg in stream:
+                async for msg, wire_size in stream:
                     received = time.monotonic()
-                    if msg.type==aiohttp.WSMsgType.BINARY:
-                        total+=len(msg.data)
-                        magic,epoch,tick,ack,pos,size,mode=struct.unpack_from("<4sIQIIIB",msg.data)
+                    if isinstance(msg,bytes):
+                        total+=wire_size
+                        magic,epoch,tick,ack,pos,size,mode=struct.unpack_from("<4sIQIIIB",msg)
                         assert magic==(b'SM01' if stream_v1 else b'SM02' if stream_v2 else b'SM03' if stream_v3 else b'SM04') and tick>ticks.get(i,0)
                         if not preparing:
                             traffic["personal"] += size
-                            traffic["peers"] += len(msg.data)-29-size
-                            traffic["header"] += 29
+                            traffic["peers"] += len(msg)-29-size
+                            traffic["header"] += 29 + wire_size - len(msg)  # SM04 头与原生传输帧头
                             traffic["full"] += int(mode in (1,5))
                             traffic["frames"] += 1
                         ticks[i]=tick
-                        prev=personal(prev,msg.data[29:29+size])
+                        prev=personal(prev,msg[29:29+size])
                         # Validate an entire representative crowd stream. Avoid
                         # decoding the same cell 100 times on the load generator.
                         if i==0:
                             if capture:
-                                capture.write(struct.pack("<I", len(msg.data)))
-                                capture.write(msg.data)
-                            peers=reconstruct(peers,mode,msg.data[29+size:])
+                                capture.write(struct.pack("<I", len(msg)))
+                                capture.write(msg)
+                            peers=reconstruct(peers,mode,msg[29+size:])
                             if peers:
                                 assert prev[pos:pos+2]==b"[]"
                                 if not preparing and len(arrivals) % 20 == 0:
                                     visible = len(crowd(peers))
                                     counts.append(visible)
                     else:
-                        total += len(msg.data.encode())
-                        frame = msg.json()
+                        total += wire_size
+                        frame = msg
                         if frame['kind']=='Pong':
                             continue
                         assert frame['kind']=='Frame',frame.get('code')
                         ticks[i]=int(frame["tick"])
                         prev=decode(frame['data'],prev)
                         ack=frame['ack']
+                    if i == 0:
+                        last_rx = received
                     if i == 0 and not preparing:
-                        arrivals.append(time.monotonic())
+                        arrivals.append(received)
                         if embroiderers and peers and len(arrivals) % 3 == 0:
                             poses = [row[2]["combat"].get("silk", {}).get("action") for row in crowd(peers)]
                             traffic["peak_silk"] = max(traffic["peak_silk"], sum(map(bool, poses)))
@@ -291,7 +375,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                             live = sum(bool(row[2]["combat"].get("rain", {}).get("flight")) for row in crowd(peers))
                             traffic["peak_umbrellas"] = max(traffic["peak_umbrellas"], live)
                         if archers:
-                            flights = json.loads(prev)[6].get("flights", [])
+                            flights = loads(prev)[6].get("flights", [])
                             traffic["peak_arrows"] = max(traffic["peak_arrows"], len(flights))
                             traffic["arrow_frames"] += int(bool(flights))
                     # Every personal delta advances its baseline. Parse game
@@ -305,7 +389,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                             peak = (timings[i], i, seq, ticks[i], received - sent[i])
                     if ((workload or scenario == "field") and acknowledged
                             or i not in lines or (preparing and scenario != "town") or scenario == "crowd"):
-                        state=json.loads(prev)
+                        state=loads(prev)
                         if workload:
                             if not preparing and scenario == "mixed":
                                 expected = {"Field":"Chama"} if i < 90 else "Town"
@@ -331,15 +415,14 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
 
         async def connect(i, overflow=False):
             h,actor=users[i]
-            async with http.post(root+'/api/play',headers=h,json=dict(id=actor)) as res:
-                ticket=(await res.json())['ticket']
-            ws=await http.ws_connect(root+'/ws',headers=h)
-            await ws.send_json(dict(kind='Join',version=4,ticket=ticket))
-            welcome=await ws.receive_json()
+            ws = await pool.connect(h)
+            ticket = (await ws.request("play", dict(id=actor)))["ticket"]
+            await ws.send(dict(kind='Join',version=4,ticket=ticket))
+            welcome=await ws.receive()
             assert welcome['kind']=='Welcome',welcome
-            await ws.send_json(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse' if stream_v2 else 'EnterFields' if stream_v3 else 'EnterMotion'))
+            await ws.send(dict(kind='EnterDelta' if legacy else 'EnterStream' if stream_v1 else 'EnterSparse' if stream_v2 else 'EnterFields' if stream_v3 else 'EnterMotion'))
             if overflow:
-                reply = await asyncio.wait_for(ws.receive_json(), 10)
+                reply = await asyncio.wait_for(ws.receive(), 10)
                 assert reply["kind"] == "Error", reply["kind"]
                 await ws.close()
                 return
@@ -350,7 +433,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 await asyncio.sleep(4)
                 for ws,_,_ in sockets:
                     if not ws.closed:
-                        await ws.send_json(dict(kind='Ping',nonce=1))
+                        await ws.send(dict(kind='Ping',nonce=1))
 
         async def wait(values,n):
             for _ in range(300):
@@ -367,8 +450,15 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 print('registered',len(users),flush=True)
         if limit == 2000:
             users.append(await create(2000))
+        if settle_seconds:
+            print(f"账号准备完毕，等待 {settle_seconds} 秒后登录", flush=True)
+            await asyncio.sleep(settle_seconds)
         ping=asyncio.create_task(heartbeat())
+        stop = asyncio.Event()
+        watching = asyncio.create_task(monitor(monitor_port, stop, verify)) if monitor_port else None
         try:
+            if native_client:
+                return await native_load(native_client, port, users, hold, scenario == "field")
             for n in (min(100,limit),500,1000,2000):
                 if n>limit: break
                 for start in range(len(sockets),n,25):
@@ -392,7 +482,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 if scenario == "spread":
                     seq += 1
                     for i,(ws,epoch,_) in enumerate(sockets):
-                        await ws.send_json(dict(kind="Operation",epoch=epoch,sequence=seq,
+                        await ws.send(dict(kind="Operation",epoch=epoch,sequence=seq,
                                                 data=json.dumps({"Social":{"Line":1+i%4}})))
                     for _ in range(100):
                         if all(lines[i]==1+i%4 for i in range(n)): break
@@ -407,7 +497,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                               "seconds; exclude inactive windows and retest", flush=True)
                     seq += 1
                     for ws,epoch,_ in sockets:
-                        await ws.send_json(workload.operation(epoch,seq,"Raid"))
+                        await ws.send(workload.operation(epoch,seq,"Raid"))
                     for _ in range(100):
                         if all("Trial" in scene for scene,_ in placement.values()): break
                         await asyncio.sleep(.05)
@@ -421,7 +511,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         for i,(ws,epoch,_) in enumerate(sockets[:fighters]):
                             scene,z=placement[i]
                             if scene!="Town": continue
-                            await ws.send_json(dict(kind="Intent",version=2,epoch=epoch,sequence=seq,
+                            await ws.send(dict(kind="Intent",version=2,epoch=epoch,sequence=seq,
                                 axis=[0,int(z<54)],travel="Interact" if z>=54 else None,
                                 pressed=0,held=0,jump=False,medicine=False))
                         if all(scene=={"Field":"Chama"} for scene,_ in (placement[i] for i in range(fighters))): break
@@ -432,16 +522,19 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                 counts.clear()
                 traffic.clear()
                 preparing=False
+                cpu_before = cpu_times()
+                client_before = time.process_time()
                 started=time.monotonic()
                 first=total
                 start_tick=ticks[0]
+                first_rx = window_rx = last_rx
                 samples=[]
                 peak = None
                 window_start, window_tick, window_bytes, offset = started, start_tick, first, 0
                 raid_active = raid_total = 0
                 first_input = seq + 1
                 room = placement[0][0] if scenario == "raid" else None
-                while time.monotonic()-started<hold or len(samples)<4*n:
+                while time.monotonic()-started<hold or last_rx-first_rx<hold or len(samples)<4*n:
                     seq+=1
                     round_start = time.monotonic()
                     timings.clear()
@@ -489,7 +582,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         if rtt_ms:
                             scheduled.append(delayed_send(ws,message,delay()))
                         else:
-                            await ws.send_json(message)
+                            await ws.send(message)
                     if scheduled:
                         await asyncio.gather(*scheduled)
                     await wait(timings,n)
@@ -507,15 +600,16 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                     await asyncio.sleep(max(.2, .28 - (time.monotonic() - round_start)))
                     now = time.monotonic()
                     span = now - window_start
-                    if hold >= 60 and (span >= 30 or now - started >= hold):
+                    if hold >= 60 and (span >= 30 or now - started >= hold) and last_rx > window_rx:
                         part = sorted(samples[offset:])
                         print("window", json.dumps(dict(
                             elapsed=round(now-started, 2), n=len(part),
                             p95=round(part[int(.95*len(part))]*1000, 1),
                             p99=round(part[int(.99*len(part))]*1000, 1),
-                            hz=round((ticks[0]-window_tick)/span, 2),
+                            hz=round((ticks[0]-window_tick)/(last_rx-window_rx), 2),
                             down=round((total-window_bytes)/span/n),
                             active_rounds=raid_active if scenario == "raid" else None)), flush=True)
+                        window_rx = last_rx
                         window_start, window_tick, window_bytes, offset = now, ticks[0], total, len(samples)
                         raid_active = 0
                 assert not errors,errors[:3]
@@ -540,6 +634,7 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                         assert counts and min(counts)>0 and max(counts)==90, counts
                 samples.sort()
                 elapsed=time.monotonic()-started
+                hz = observed_rate(ticks[0] - start_tick, last_rx - first_rx, elapsed, hold)
                 if traffic:
                     print("B/s/player", {k:round(traffic[k]/elapsed/n) for k in ("personal","peers","header")},
                           "full peer blocks",traffic["full"], "of", traffic["frames"])
@@ -560,7 +655,13 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
                       send_to_read_us=round(to_read*1e6), over_150ms=sum(t > .15 for t in samples))))
                 print(n,'acks',len(samples),'p50/p95/p99/max ms',
                       *(round(1000*v,1) for v in [statistics.median(samples),samples[int(.95*len(samples))],samples[int(.99*len(samples))],max(samples)]),
-                      'Hz',round((ticks[0]-start_tick)/elapsed,1),'bytes/s/player',round((total-first)/elapsed/n),'elapsed',round(elapsed,1),flush=True)
+                      'Hz',round(hz,1),'bytes/s/player',round((total-first)/elapsed/n),'elapsed',round(elapsed,1),flush=True)
+                cpu_after = cpu_times()
+                if cpu_before and cpu_after and cpu_after[0] > cpu_before[0]:
+                    steal = (cpu_after[1] - cpu_before[1]) / (cpu_after[0] - cpu_before[0])
+                    print(f"CPU steal {steal:.1%}  压测进程 {(time.process_time()-client_before)/elapsed:.2f} 核")
+                if verify:
+                    validate(samples, hz, (total-first)/elapsed/n)
                 if workload:
                     if scenario == "raid" and umbrellas:
                         print("umbrella contributors", sum(i < umbrellas for i in workload.contributors),
@@ -573,9 +674,18 @@ async def main(port, hold, limit, scenario, fixture_db, legacy, stream_v1, strea
             assert not errors, errors[:3]
             print("PASS 2001st admission refused")
         finally:
+            stop.set()
             ping.cancel()
             await asyncio.gather(*(ws.close() for ws,_,_ in sockets),return_exceptions=True)
             await asyncio.gather(*(task for _,_,task in sockets),return_exceptions=True)
+            if watching:
+                if sys.exception() is None:
+                    await watching
+                else:
+                    # 压测已失败时保留首个异常，同时输出监控结束情况。
+                    result, = await asyncio.gather(watching, return_exceptions=True)
+                    if isinstance(result, Exception):
+                        print("监控未完成", result, file=sys.stderr)
 
 
 if __name__=='__main__':
@@ -586,6 +696,7 @@ if __name__=='__main__':
     parser.add_argument("--scenario",choices=("town","spread","field","crowd","mixed","raid"),default="town")
     parser.add_argument("--ack-trace", type=argparse.FileType("x", encoding="utf-8"),
                         help="将每次输入确认的时间戳写入新的 CSV 文件")
+    parser.add_argument("--monitor-port", type=int, help="另开管理连接，每秒查询分线地图与性能指标")
     parser.add_argument("--fixture-db", help="fresh local NAME_test database for mixed or raid")
     parser.add_argument("--stream-v3", action="store_true", help="use EnterFields")
     parser.add_argument("--stream-v2", action="store_true", help="use EnterSparse")
@@ -597,7 +708,21 @@ if __name__=='__main__':
     parser.add_argument("--umbrellas",type=int,default=0,help="umbrella characters after archers")
     parser.add_argument("--embroiderers",type=int,default=0,help="needle users after umbrella users")
     parser.add_argument("--synchronized",action="store_true",help="cast skills on the same round")
+    parser.add_argument("--verify", action="store_true", help="按百人 SM04 城镇或野外验收门槛检查，未通过时以非零状态退出")
+    parser.add_argument("--fast-client", action="store_true", help="使用可选的 uvloop 和 orjson 降低压测端排队开销")
+    parser.add_argument("--settle-seconds", type=int, default=0, help="批量注册完成后、首次登录前的等待秒数")
+    parser.add_argument("--native-client", metavar="PATH", help="使用 release 示例 scale 驱动百人验收")
     args=parser.parse_args()
+    if args.settle_seconds < 0:
+        parser.error("登录前等待时间不能为负数")
+    if args.native_client and (not args.verify or args.fast_client or args.ack_trace or args.rtt_ms
+                               or args.umbrellas or args.embroiderers or args.synchronized
+                               or args.archers != (50 if args.scenario == "field" else 0)):
+        parser.error("原生压测端仅支持 --verify，城镇全剑客或野外 --archers 50，不支持其他负载选项")
+    if args.verify and (not __debug__ or args.limit != 100 or args.hold < 15
+                        or args.scenario not in ("town", "field")
+                        or args.legacy or args.stream_v1 or args.stream_v2 or args.stream_v3):
+        parser.error("验收需启用断言，使用 100 人城镇或野外 SM04，采样至少 15 秒")
     if not 0 <= args.embroiderers <= args.limit - args.archers - args.umbrellas:
         parser.error("invalid embroiderer count")
     if not 0 <= args.umbrellas <= args.limit - args.archers:
@@ -614,4 +739,14 @@ if __name__=='__main__':
         parser.error("choose only one protocol")
     if args.scenario in ("mixed","raid") and (args.limit!=100 or args.hold<10 or not args.fixture_db):
         parser.error("mixed and raid require 100 users, >=10 seconds and --fixture-db")
-    asyncio.run(main(**vars(args)))
+    runner = asyncio.run
+    if vars(args).pop("fast_client"):
+        try:
+            import orjson
+            import uvloop
+        except ImportError:
+            parser.error("--fast-client 需要 uvloop 和 orjson")
+        print(f"压测端 uvloop {uvloop.__version__}, orjson {orjson.__version__}", flush=True)
+        loads = orjson.loads
+        runner = uvloop.run
+    runner(main(**vars(args)))

@@ -521,6 +521,26 @@ fn changes(old: &str, new: &str, fields: bool) -> Option<Vec<u8>> {
     changes_inner(old, new, fields, fields)
 }
 
+// 野外同一支箭或怪物的多个数字常在同一帧变化。把相邻改动合成一条已有的
+// 字面量指令，减少逐字段变长整数解析。直接引用新帧的字节范围，不复制中间片段。
+struct PersonalEdit {
+    skip: usize,
+    remove: usize,
+    start: usize,
+    end: usize,
+}
+impl PersonalEdit {
+    fn emit(self, out: &mut Vec<u8>, new: &[u8]) {
+        literal(
+            out,
+            self.skip,
+            self.remove,
+            &new[self.start..self.end],
+            false,
+        );
+    }
+}
+
 fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option<Vec<u8>> {
     if old.len() > MAX_FRAME || new.len() > MAX_FRAME {
         return None;
@@ -548,6 +568,7 @@ fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option
     let mut prior = left.split_inclusive(|&b| b == b',');
     let mut current = right.split_inclusive(|&b| b == b',');
     let mut dict = None;
+    let mut pending: Option<PersonalEdit> = None;
     while let Some(mut part) = current.next() {
         let Some(mut before) = prior.next() else {
             if !allow_tail {
@@ -643,7 +664,26 @@ fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option
             skip = tail;
         } else {
             let remove = before.len() - prefix - suffix;
-            if fields && insert.len() >= 96 {
+            if !fields && allow_tail {
+                let gap = skip + prefix;
+                let end = new.len() - right.len() - suffix;
+                if gap <= 8
+                    && let Some(edit) = &mut pending
+                {
+                    edit.remove += gap + remove;
+                    edit.end = end;
+                } else {
+                    let next = PersonalEdit {
+                        skip: gap,
+                        remove,
+                        start: end - insert.len(),
+                        end,
+                    };
+                    if let Some(edit) = pending.replace(next) {
+                        edit.emit(&mut out, new.as_bytes());
+                    }
+                }
+            } else if fields && insert.len() >= 96 {
                 dict.get_or_insert_with(|| Dictionary::new(old.as_bytes()))
                     .emit(&mut out, skip + prefix, remove, insert);
             } else {
@@ -654,6 +694,9 @@ fn changes_inner(old: &str, new: &str, fields: bool, allow_tail: bool) -> Option
         if out.len() > MAX_FRAME {
             return None;
         }
+    }
+    if let Some(edit) = pending {
+        edit.emit(&mut out, new.as_bytes());
     }
     if !left.is_empty() || !right.is_empty() {
         if !allow_tail {
@@ -793,6 +836,23 @@ fn apply(old: &str, patch: &[u8]) -> Option<String> {
     apply_into(old, patch, &mut out)?;
     Some(out)
 }
+/// 还原 SM02～SM04 的个人增量。压测时共享人群只需由同格的一名观察者完成
+/// 整帧解码，其余连接仍逐帧检查个人基线。实际游戏连接应使用完整 Decoder。
+pub fn restore_personal_into(previous: &str, body: &[u8], out: &mut String) -> Option<()> {
+    if previous.len() > MAX_FRAME || body.len() > MAX_FRAME {
+        return None;
+    }
+    match body {
+        [1, bytes @ ..] if !previous.is_empty() => relative_into(previous, bytes, out),
+        [2, bytes @ ..] if !previous.is_empty() => relative_into(
+            previous,
+            &decompress_to_vec_with_limit(bytes, MAX_FRAME).ok()?,
+            out,
+        ),
+        [1 | 2, ..] => None,
+        _ => restore_into(previous, std::str::from_utf8(body).ok()?, out),
+    }
+}
 #[derive(Default)]
 pub struct Decoder {
     motion: Option<Motion>,
@@ -856,21 +916,17 @@ impl Decoder {
         let at = word(packet, 20)? as usize;
         let end = 29 + word(packet, 24)? as usize;
         let body = packet.get(29..end)?;
-        match body {
-            [1, bytes @ ..] if sparse && !self.personal.is_empty() => {
-                relative_into(&self.personal, bytes, &mut self.personal_scratch)?;
+        if sparse {
+            restore_personal_into(&self.personal, body, &mut self.personal_scratch)?;
+        } else {
+            if matches!(body, [1 | 2, ..]) {
+                return None;
             }
-            [2, bytes @ ..] if sparse && !self.personal.is_empty() => relative_into(
-                &self.personal,
-                &decompress_to_vec_with_limit(bytes, MAX_FRAME).ok()?,
-                &mut self.personal_scratch,
-            )?,
-            [1 | 2, ..] => return None,
-            _ => restore_into(
+            restore_into(
                 &self.personal,
                 std::str::from_utf8(body).ok()?,
                 &mut self.personal_scratch,
-            )?,
+            )?;
         };
 
         let tail = &packet[end..];

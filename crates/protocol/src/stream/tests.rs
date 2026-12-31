@@ -80,6 +80,30 @@ fn swing_path_can_appear_and_disappear_without_a_full_block() {
     }
 }
 #[test]
+fn personal_edits_merge_short_gaps_and_preserve_exact_bytes() {
+    // 两个改动之间保留 8 字节，合并后只读一次距离、删除长度和写入长度。
+    let patch = diff_personal("1,abcdef,2", "3,abcdef,4").unwrap();
+    assert_eq!(&patch[..3], &[0, 10, 10]);
+    assert_eq!(&patch[3..], b"3,abcdef,4");
+    for n in [0, 1, 7, 8, 9, 63, 254, 255, 300] {
+        let unchanged = "x".repeat(n);
+        let a = format!("甲,1,2,{unchanged},-1.00,0,99,甲,乙,尾");
+        let b = format!("申,11,,{unchanged},-1.01,10,1,串,乙,尾,新增");
+        for (old, new) in [(&a, &b), (&b, &a)] {
+            let patch = diff_personal(old, new).unwrap();
+            assert_eq!(relative(old, &patch).as_ref(), Some(new));
+            for (tag, bytes) in [(1, patch.clone()), (2, compress_to_vec(&patch, 1))] {
+                let body = [&[tag], bytes.as_slice()].concat();
+                let mut restored = String::new();
+                restore_personal_into(old, &body, &mut restored).unwrap();
+                assert_eq!(&restored, new);
+                assert!(restore_personal_into("", &body, &mut restored).is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn personal_diff_handles_trailing_combat_array_changes() {
     let base = format!(
         r#"[{{"bag":"{}"}},{{"life":100}},[{{"id":1,"hp":20}}]]"#,

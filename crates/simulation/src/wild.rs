@@ -406,6 +406,45 @@ impl Region {
 }
 
 impl Arena {
+    #[cfg(headless)]
+    pub(crate) fn manage_mob(&mut self, id: u64, action: &str) -> Result<(), String> {
+        let i = self
+            .mobs
+            .iter()
+            .position(|mob| mob.id().number() == id && mob.hp > 0)
+            .ok_or("目标已离场")?;
+        let original = &self.mobs[i];
+        let home = original.home.ok_or("仅支持野外目标")?;
+        match action {
+            "despawn" if original.manual_reward.is_some() => {
+                self.mobs.remove(i);
+            }
+            "despawn" if !original.kind.is_leader() && !original.kind.is_boss() => {
+                self.mobs[i].hp = 0
+            }
+            "refresh_mob" => {
+                let mut replacement = home.spawn(home.pos, original.kind, original.level, 45);
+                replacement.manual_reward = original.manual_reward;
+                self.mobs[i] = replacement;
+            }
+            "spawn" | "extra_spawn" => {
+                if self
+                    .mobs
+                    .iter()
+                    .filter(|m| m.manual_reward.is_some())
+                    .count()
+                    >= 20
+                {
+                    return Err("该场景手工生成数量已达上限".into());
+                }
+                let mut extra = home.spawn(home.pos, original.kind, original.level, 45);
+                extra.manual_reward = Some(action == "extra_spawn");
+                self.mobs.push(extra);
+            }
+            _ => return Err("常规首领不可直接清理".into()),
+        }
+        Ok(())
+    }
     pub fn reset_boss(&mut self) -> bool {
         let Some(boss) = self.mobs.iter_mut().find(|m| m.kind.is_boss() && m.hp == 0) else {
             return false;
@@ -416,6 +455,8 @@ impl Arena {
     }
 
     pub fn vacant_tick(&mut self) {
+        #[cfg(headless)]
+        self.mobs.retain(|m| m.manual_reward.is_none() || m.hp > 0);
         if let Some(pop) = &mut self.wild {
             if pop.vacant_idle {
                 return;
@@ -456,6 +497,10 @@ impl Population {
     fn respawn(&mut self, mobs: &mut [Demon], targets: &[Target<'_>]) {
         for i in 0..mobs.len() {
             let m = &mobs[i];
+            #[cfg(headless)]
+            if m.manual_reward.is_some() {
+                continue;
+            }
             if m.hp > 0 || m.kind.is_boss() {
                 continue;
             }

@@ -1,7 +1,7 @@
 """Linux four-CPU acceptance harness using an isolated, temporary PostgreSQL.
 Use --cgroup-parent for a combined CPU and memory limit including page cache.
 Without delegation, hard limits cover user address spaces only.
-Run as an unprivileged user. Requires util-linux, PostgreSQL tools and aiohttp.
+Run as an unprivileged user. Requires util-linux, PostgreSQL tools.
 """
 import argparse
 import contextlib
@@ -13,7 +13,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
+import asyncio
+from swordman_tcp import Pool
 
 MIB = 1024**2
 PG_PROCESSES, PG_MIB = 36, 192
@@ -55,11 +56,13 @@ def verify(pid, cpus, mib, pg=False):
         raise RuntimeError("database process limit missing")
 
 
-def healthy(url):
+def healthy(port):
+    async def probe():
+        async with Pool(port) as pool:
+            return await asyncio.wait_for(pool.call("mode"), 1)
     try:
-        with urllib.request.urlopen(url, timeout=1) as resp:
-            return resp.status == 200
-    except OSError:
+        return bool(asyncio.run(probe()))
+    except (OSError, asyncio.IncompleteReadError):
         return False
 
 
@@ -146,7 +149,7 @@ def run(args, env, tmp, prefix):
                                 TOKIO_WORKER_THREADS="3",MALLOC_ARENA_MAX="2")
                 with process(affinity+["prlimit",f"--as={SERVER_MIB*MIB}",args.server],
                              settings,args.output/(name+".host")) as server:
-                    ready(server,lambda:healthy(f"http://127.0.0.1:{args.port}/healthz"))
+                    ready(server,lambda:healthy(args.port))
                     verify(server.pid,service,SERVER_MIB)
                     cmd = ["taskset","-c",str(cpus[4]),sys.executable,"-u",
                            str(Path(__file__).with_name("test-scale.py")),str(args.port),str(seconds),

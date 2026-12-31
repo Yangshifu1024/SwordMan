@@ -1,6 +1,8 @@
 # SwordMan 联网原生客户端增量更新调研与实施建议
 
-> **实施状态（2026-12）**：已按确认方案落地 **三端统一 Velopack（`1.2.161`）+ 单二进制内置轻量 2D 启动器 + 静态 `https://swordman.io/version.json` + 服务端 `/api/mode`（`min_join_version`）兼容协商 + 手动下载兜底**。
+> **协议更新**　本文的增量更新源只分发玩家客户端。服务端版本探测已改用 TCP 的 `mode` 请求，原有 HTTP 示例仅用于说明历史设计。独立[管理中心](admin.md)只在 GitHub Releases 发布。
+
+> **实施状态（2026-12）**：已按确认方案落地 **三端统一 Velopack（`1.2.161`）+ 单二进制内置轻量 2D 启动器 + 静态 `https://swordman.io/version.json` + 原生 TCP `mode` 请求（`min_join_version`）兼容协商 + 手动下载兜底**。
 > - Windows：`SwordMan-vX.Y.Z-windows-x86_64-setup.exe`（通道 `win-x64` / `win-x64-rc`）
 > - macOS：`SwordMan-vX.Y.Z-macos-arm64.dmg`（`vpk pack --noInst` 签名并公证 `*-Portable.zip` 与 DMG，通道 `osx-arm64` / `osx-arm64-rc`）
 > - Linux：`SwordMan-vX.Y.Z-linux-x86_64.AppImage`（取消 DEB/RPM，**不内置中文字体**，改用系统路径与 `fc-match :lang=zh-cn` 动态回退，通道 `linux-x64` / `linux-x64-rc`）
@@ -42,7 +44,7 @@
 | [城镇模型](../../crates/simulation/src/town/models.rs)、[视图](../../apps/client/src/view.rs)、[界面](../../apps/client/src/hud.rs) 使用嵌入资源 | 一张图或模型变化都可能重新链接整个程序。现阶段给 assets 目录发新文件并不会改变已嵌入的内容 |
 | [客户端工作流](../../.github/workflows/client.yml)、[服务器地址校验](../../.github/scripts/server-origin.mjs)、[官网](../../website/index.html) | 数字安装版本会舍弃标签后缀。历史流程允许覆盖 Release 资产，官网写死版本链接。新链路必须防止相同版本名对应不同字节，官网继续提供独立恢复入口 |
 
-**部署约束**　保留 GitHub Pages 的 `swordman.io` 与浏览器管理后台。游戏服务与更新服务采用自建环境。下文的 `updates.swordman.io` 是建议新增的主机名，尚未分配。游戏源仍由 Actions 在编译期注入，客户端没有改服选项。补丁和公告均无权改变凭据提交地址。
+**调研时的部署约束**　当时的网站使用 GitHub Pages，管理端使用浏览器。现行部署见[联网指南](../online.md#自建生产环境)。游戏服务与更新服务采用自建环境。下文的 `updates.swordman.io` 是建议新增的主机名，尚未分配。游戏源仍由 Actions 在编译期注入，客户端没有改服选项。补丁和公告均无权改变凭据提交地址。
 
 <a id="benchmark"></a>
 ## 3. 用已发布版本验证差分值不值得做

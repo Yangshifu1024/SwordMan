@@ -13,6 +13,7 @@ path = "src/lib.rs"
 name = "online"
 
 [dependencies]
+transport.workspace = true
 base64 = "0.23"
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "complex_script_segmentation", "system_clipboard"] }
@@ -43,9 +44,6 @@ objc2 = "0.6.5"
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
 raw-window-handle = "0.6.2"
 
-[dependencies.tungstenite]
-version = "0.29"
-features = ["rustls-tls-webpki-roots"]
 [dependencies.ureq]
 version = "3"
 default-features = false

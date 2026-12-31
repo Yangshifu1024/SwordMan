@@ -51,7 +51,13 @@ impl Realm {
                         endgame: player.ledger.clone(),
                         ..default()
                     };
-                    match rewards::award(&mut data, kind, run.floor, run.route) {
+                    #[cfg(not(headless))]
+                    let rates = [1; 3];
+                    #[cfg(headless)]
+                    let rates = world
+                        .get_resource::<operator::Operations>()
+                        .map_or([1; 3], |ops| ops.trial_rates(id, false));
+                    match rewards::award_with_rates(&mut data, kind, run.floor, run.route, rates) {
                         Ok(msg) => staged.push((id, data, msg)),
                         Err(err) => {
                             world.get_mut::<Journal>(player.entity).unwrap().note(err);
@@ -177,6 +183,8 @@ impl Realm {
                 .unwrap()
                 .phase = Phase::Cleared;
         }
+        #[cfg(headless)]
+        let operations = world.get_resource::<operator::Operations>().cloned();
         for (&id, p) in &mut self.players {
             let mut e = world.entity_mut(p.entity);
             if dead {
@@ -206,16 +214,24 @@ impl Realm {
             {
                 continue;
             }
-            let Some(pending) = p.ledger.pending.checked_add(10) else {
+            #[cfg(not(headless))]
+            let rates = [1u32; 3];
+            #[cfg(headless)]
+            let rates = operations
+                .as_ref()
+                .map_or([1; 3], |ops| ops.trial_rates(id, true));
+            let xp = 4000 * u64::from(rates[0]);
+            let sand = 10 * rates[2];
+            let Some(pending) = p.ledger.pending.checked_add(sand) else {
                 continue;
             };
             p.last_raid = self.raid.round;
             p.ledger.pending = pending;
             p.ledger.claim(&mut e.get_mut::<Bag>().unwrap());
-            e.get_mut::<Progress>().unwrap().gain(4000);
+            e.get_mut::<Progress>().unwrap().gain(xp);
             e.get_mut::<Journal>()
                 .unwrap()
-                .note("世界首领 · 巅峰 +4000  淬锋砂 +10".into());
+                .note(format!("世界首领 · 巅峰 +{xp}  淬锋砂 +{sand}"));
         }
     }
 }

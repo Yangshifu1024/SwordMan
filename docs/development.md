@@ -6,7 +6,7 @@
 
 ## 桌面联网版
 
-工作区使用 [apps/client](../apps/client/) 和 [apps/server](../apps/server/) 两个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理后台、桌面连接与自建部署见[联网指南](online.md)。容量验收见[百人联机压测基线](performance/README.md#server-scale)。默认 Cargo 命令只处理客户端，服务器和共享库测试使用 `cargo test --locked -p server -p game-core -p protocol`。
+工作区使用 [玩家端](../apps/client/)、[服务端](../apps/server/) 和 [GPUI 管理中心](../apps/admin/) 三个应用，通用规则与协议放在 [crates](../crates/)。联网账号、管理中心、桌面连接与自建部署见[联网指南](online.md)。容量验收见[百人联机压测基线](performance/README.md#server-scale)。默认 Cargo 命令只处理客户端，全量检查使用 `cargo test --workspace --locked`。管理中心使用系统 OpenSSH，安装包单独发布到 GitHub Releases。
 
 ## 本地异常诊断
 
@@ -19,7 +19,7 @@
 
 ## 从源码启动
 
-项目使用 Rust 2024、Bevy 0.20.1 和 Avian3D 0.8。安装 Rust stable，在仓库根目录运行下列命令。Linux 系统依赖可参考 [客户端构建工作流](../.github/workflows/client.yml)。
+项目使用 Rust 2024、Bevy 0.20.1 和 Avian3D 0.8。安装 Rust stable，在仓库根目录运行下列命令。Linux 系统依赖可参考 [客户端构建工作流](../.github/workflows/client.yml)。编译 GPUI 管理中心或运行全工作区测试时，需要同时安装 XKB 与 X11 的开发包，Ubuntu 可安装 `libxkbcommon-dev`、`libxkbcommon-x11-dev`、`libxcb-xkb-dev`、`libxcb-xinput-dev` 和 `libx11-xcb-dev`。
 
 ```sh
 cargo run --release --locked
@@ -29,6 +29,7 @@ cargo run --release --locked
 
 | 启动目标 | 命令 |
 | --- | --- |
+| [管理中心](online.md#管理中心) | `cargo run --release --locked -p swordman-admin` |
 | 轻量启动器（默认无参启动） | `cargo run --release --locked -- --launcher` |
 | 跳过启动器直入单机 / 联网 | `cargo run --release --locked -- --offline` / `--online` |
 | 临时满级剑客，开放所有传送点 | `cargo run --release --locked -- tour` |
@@ -138,9 +139,10 @@ cargo run --release --locked -- --field-profile
 推送 `v*.*.*` 标签会启动正式发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时推送分支和标签时，分支任务会跳过，已启动且未完成的分支任务可能被标签工作流取消。删除标签不会执行构建。
 
 - **客户端**并行构建 Windows x86_64、Linux x86_64 和 macOS arm64 安装包。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 验证失败会阻止客户端 Release 发布。
-- **服务端**完成联机回归后，推送同标签 GHCR 镜像并自动部署至生产服务器（连接独立云 MySQL 8.0）。从旧 PostgreSQL 版本升级或迁至新服务器时请核对[独立云 MySQL 8.0 部署说明](online.md#自建生产环境)。
+- **管理中心**独立生成以 `SwordManAdmin-<完整标签>-` 开头的 Windows 安装程序、Linux AppImage 和 macOS DMG。仅在 GitHub Releases 提供三份安装包。打包目录与玩家端分开，官网、玩家更新索引和增量包都不含管理端。
+- **服务端**完成联机回归后，推送同标签 GHCR 镜像。等待三平台玩家包与官网更新清单匹配本次标签后，再部署至生产服务器（连接独立云 MySQL 8.0）。从旧 PostgreSQL 版本升级或迁至新服务器时请核对[独立云 MySQL 8.0 部署说明](online.md#自建生产环境)。
 
-三个安装包及对应 Velopack 更新文件的文件名都包含完整标签或基础版本。以 [v0.8.5](releases/v0.8.5.md) 为例，发布后在 **Releases → Assets** 下应看到以下主安装包（同时附带各通道 `releases.<channel>.json` 与 `SwordMan-<version>-<channel>-full.nupkg`，有上一版基线时另附 `*-delta.nupkg`）。
+三个玩家安装包及对应 Velopack 更新文件的文件名都包含完整标签或基础版本。以 [v0.8.5](releases/v0.8.5.md) 为例，发布后在 **Releases → Assets** 下应看到以下主安装包（同时附带各通道 `releases.<channel>.json` 与 `SwordMan-<version>-<channel>-full.nupkg`，有上一版基线时另附 `*-delta.nupkg`）。
 
 | 平台 | 安装包 | 更新通道 |
 | --- | --- | --- |
@@ -148,7 +150,7 @@ cargo run --release --locked -- --field-profile
 | macOS Apple 芯片 | `SwordMan-v0.8.5-macos-arm64.dmg` | `osx-arm64` / `osx-arm64-rc` |
 | Linux x86_64 AppImage | `SwordMan-v0.8.5-linux-x86_64.AppImage` | `linux-x64` / `linux-x64-rc` |
 
-主安装包与各通道 Velopack 索引、完整包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 千丝引 v0.8.5` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。候选版标签（含 `-`）会自动标记为 prerelease。
+三平台玩家和管理中心的安装包、各玩家通道的 Velopack 索引与完整包全部就绪后，工作流以 `docs/releases/<完整标签>.md` 生成 GitHub Release。首行采用 `# 青墨行 · 千丝引 v0.8.5` 这样的格式，标题末尾须与完整标签一致，整个文件作为发布说明。缺少对应文件时由 GitHub 自动生成说明。重跑会替换同名附件，保留已有的标题和说明。如果对应版本仍是草稿，上传成功后会发布该草稿。候选版标签（含 `-`）会自动标记为 prerelease。
 
 也可以在 **Actions → Build SwordMan client** 的运行记录中从 **Artifacts** 下载各平台的构建产物。打包命令、安装版本号和图标源文件见[安装包维护说明](../packaging/README.md)。
 

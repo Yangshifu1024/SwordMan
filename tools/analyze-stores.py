@@ -9,7 +9,7 @@ PHASES = {
     "build_select": "构造锁定查询", "select": "锁定查询往返",
     "build_update": "构造角色更新", "update": "角色更新往返",
     "audit": "金币流水处理", "ledger": "账本更新", "journal": "结算流水处理",
-    "commit": "提交往返", "directory": "独立目录写入", "done": "任务收尾",
+    "commit": "提交往返（含自动提交的更新）", "verify": "部分命中核对", "directory": "独立目录写入", "done": "任务收尾",
     "notify": "返回模拟线程", "total": "存档总耗时",
 }
 

@@ -84,6 +84,9 @@ impl Link {
             return Err("消息过长".into());
         }
         let reply = serde_json::from_str::<Reply>(text).map_err(|_| "消息格式错误")?;
+        self.reply(reply)
+    }
+    pub fn reply(&mut self, reply: Reply) -> Result<(), String> {
         match reply {
             Reply::Welcome {
                 version,
