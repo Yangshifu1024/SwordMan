@@ -34,6 +34,16 @@ class DedupTests(unittest.TestCase):
             self.assertTrue(ci_dedup.should_run(event, ref, REPO, SHA, 50))
         self.output.assert_not_called()
 
+    def test_preflight_does_not_package_or_supersede_main(self):
+        tag = f"{TAG}-preflight.1"
+        for event in ("push", "workflow_dispatch"):
+            self.assertFalse(ci_dedup.should_run(event, tag, REPO, SHA, 50))
+        self.output.assert_not_called()
+        self.output.return_value = f"{SHA}\t{tag}^{{}}\n"
+        self.assertTrue(ci_dedup.should_run("push", MAIN, REPO, SHA, 50))
+        self.output.return_value += f"{SHA}\t{TAG}\n"
+        self.assertFalse(ci_dedup.should_run("push", MAIN, REPO, SHA, 50))
+
     def test_main_skips_matching_lightweight_and_annotated_release_tags(self):
         for tag in ("v0.9.0", "v0.9.0-rc.1^{}", "v0.9.0+build.1^{}"):
             self.output.return_value = f"{SHA}\trefs/tags/{tag}\n"

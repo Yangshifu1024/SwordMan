@@ -7,6 +7,7 @@ on:
       - main
     tags:
       - 'v*.*.*'
+      - '!v*.*.*-preflight.*'
   pull_request:
     paths:
       - Cargo.toml
@@ -40,7 +41,9 @@ env:
 
 jobs:
   gate:
-    if: github.event.deleted != true
+    if: >-
+      github.event.deleted != true &&
+      (github.ref_type != 'tag' || !contains(github.ref_name, '-preflight.'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read

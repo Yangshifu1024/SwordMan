@@ -18,7 +18,7 @@ def release_tag(repo, sha):
         commit, ref = line.split()
         # 带注释标签解引用后的记录以 ^{} 结尾。
         tag = ref.removeprefix("refs/tags/").removesuffix("^{}")
-        if commit == sha and VERSION.fullmatch(tag):
+        if commit == sha and "-preflight." not in tag and VERSION.fullmatch(tag):
             return tag
     return None
 
@@ -41,6 +41,8 @@ def matching_runs(repo, sha, run_id):
 
 
 def should_run(event, ref, repo, sha, run_id):
+    if ref.startswith("refs/tags/") and "-preflight." in ref:
+        return False
     if event != "push":
         return True
     if ref == "refs/heads/main":

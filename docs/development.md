@@ -136,7 +136,9 @@ cargo run --release --locked -- --field-profile
 
 推送到 `main` 会触发[客户端工作流](../.github/workflows/client.yml)和[服务端工作流](../.github/workflows/server.yml)。PR 则按各工作流配置的文件路径分别触发检查。客户端执行格式与 Clippy 检查、共享库及客户端库测试、选定的主程序测试和 Windows、macOS 编译检查（PR/主干 macOS 检查固定使用 `macos-15`，避开拥挤的 `macos-latest` 机池；[rerun-unstarted.yml](../.github/workflows/rerun-unstarted.yml) 会在检测到托管运行器 0 步分配超时取消时自动执行 `--failed` 重试，上限 5 次尝试）。服务端执行编译、原子存档测试与 MySQL 8.0 联机回归。要跑完整工作区，请用[本地测试命令](#测试与截图)。
 
-推送 `v*.*.*` 标签会启动正式发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时触发主干和标签构建时，主干检测到版本标签就跳过构建。如果主干已启动，标签任务使用工作流 ID 和提交 SHA 取消同一工作流仍在排队或运行的主干推送任务。查询或取消失败时保留构建并打印警告。删除标签不会执行构建。
+生产只读预检使用保留的 `vX.Y.Z-preflight.N` 标签，N 从 1 开始。创建标签前仍须单独获得授权。只将其指向已审查并合并到当前 `main` 的提交，且该提交必须包含预检标签排除规则。推送预检标签不会打包、发布、部署或取消主干检查。通过 GitHub Actions 选择「生产环境只读预检」，在对应标签上手动运行。环境保护保持生效，标签与当前主干不一致时拒绝连接。检查成功仅代表预检已执行，仍需核对报告中的缺项和未验证项。
+
+其他 `v*.*.*` 标签会启动发布。标签的数字版本须与工作区 [Cargo.toml](../Cargo.toml) 一致。同一提交同时触发主干和标签构建时，主干检测到版本标签就跳过构建。如果主干已启动，标签任务使用工作流 ID 和提交 SHA 取消同一工作流仍在排队或运行的主干推送任务。查询或取消失败时保留构建并打印警告。删除标签不会执行构建。
 
 - **客户端**并行构建 Windows x86_64、Linux x86_64 和 macOS arm64 安装包。首次发布需配置 [macOS 签名与公证](../packaging/macos/README.md)。DMG 验证失败会阻止客户端 Release 发布。
 - **管理中心**独立生成以 `SwordManAdmin-<完整标签>-` 开头的 Windows 安装程序、Linux AppImage 和 macOS DMG。仅在 GitHub Releases 提供三份安装包。打包目录与玩家端分开，官网、玩家更新索引和增量包都不含管理端。
