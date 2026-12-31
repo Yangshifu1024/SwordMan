@@ -22,11 +22,12 @@ on:
       - .github/workflows/server.yml
       - .github/actions/**
       - .github/scripts/cache-key.py
+      - .github/scripts/ci_dedup.py
       - .github/scripts/build-summary.mjs
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-server-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
@@ -45,40 +46,19 @@ jobs:
       contents: read
       actions: write
     outputs:
-      run: ${{ steps.dedup.outputs.run }}
+      run: ${{ steps.dedup.outputs.run || 'true' }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - name: Deduplicate branch and release tag runs
         id: dedup
-        shell: bash
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" != "tag" ]]; then
-            matched=$(git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*.*.*' | awk -v sha="$GITHUB_SHA" '
-              $1 == sha {
-                ref = $2
-                sub(/^refs\/tags\//, "", ref)
-                sub(/\^\{\}$/, "", ref)
-                if (ref ~ /^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$/) print ref
-              }
-            ' | head -n 1)
-            if [[ -n "$matched" ]]; then
-              echo "Commit $GITHUB_SHA already has release tag $matched; skipping branch CI."
-              echo "run=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "run=true" >> "$GITHUB_OUTPUT"
-            fi
-          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            ids=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=30" \
-              --jq '.workflow_runs[] | select(.name == env.GITHUB_WORKFLOW and .id != (env.GITHUB_RUN_ID | tonumber) and .head_branch == "main" and .status != "completed") | .id')
-            for id in $ids; do
-              echo "Cancelling superseded main CI run $id for commit $GITHUB_SHA"
-              gh run cancel "$id" -R "$GITHUB_REPOSITORY" || true
-            done
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: python3 -B .github/scripts/ci_dedup.py
 
   verify:
     name: Build and test server with MySQL 8.0
