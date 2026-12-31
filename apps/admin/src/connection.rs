@@ -61,7 +61,7 @@ impl Drop for Link {
     }
 }
 impl Profile {
-    fn validate(&self) -> io::Result<(u16, u16)> {
+    pub(super) fn validate(&self) -> io::Result<(u16, u16)> {
         let port = |v: &str| {
             v.parse::<u16>()
                 .ok()
@@ -245,6 +245,11 @@ impl Worker {
                         .as_object_mut()
                         .and_then(|obj| obj.remove("_view"))
                         .and_then(|v| v.as_u64());
+                    // 路由标记仅用于本地拆分多组查询，不进入管理协议。
+                    let route = call
+                        .as_object_mut()
+                        .and_then(|o| o.remove("_route"))
+                        .and_then(|v| v.as_str().map(str::to_owned));
                     let result = link.call(id, &call);
                     match result {
                         Ok(v) => {
@@ -252,7 +257,7 @@ impl Worker {
                                 first = false;
                                 delay = 1;
                             }
-                            if feedback.send((op, v, view)).is_err() {
+                            if feedback.send((route.unwrap_or(op), v, view)).is_err() {
                                 return;
                             }
                         }
