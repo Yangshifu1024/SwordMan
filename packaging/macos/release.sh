@@ -81,6 +81,33 @@ notarize_and_wait() {
   xcrun notarytool log "$id" "${auth[@]}" | jq '{status,issues}'
 }
 
+# Allow time for an accepted ticket to reach Apple's lookup service.
+staple_image() {
+  local delay
+  for delay in 0 10 30 60; do
+    sleep "$delay"
+    if xcrun stapler staple "$image"; then return 0; fi
+  done
+  return 1
+}
+
+publish_admin() {
+  # 独立签名、公证和发布，不生成玩家更新源。
+  image="$work/SwordManAdmin-${ADMIN_TAG:-$GITHUB_REF_NAME}-macos-arm64.dmg"
+  ADMIN_BUILD=1 bash packaging/macos/build.sh "$image" "$identity"
+  notarize_and_wait "$image" "管理中心 DMG"
+  staple_image
+  xcrun stapler validate "$image"
+  codesign --verify --strict "$image"
+  hdiutil verify "$image"
+  mv "$image" "$dist_dir/"
+}
+
+if [[ "${ADMIN_ONLY:-}" == 1 ]]; then
+  publish_admin
+  exit 0
+fi
+
 app_dir="$work/SwordMan.app"
 bash packaging/macos/build.sh --app-only "$app_dir"
 
@@ -133,15 +160,6 @@ codesign --verify --strict "$image"
 
 notarize_and_wait "$image" "DMG"
 
-# Allow time for an accepted ticket to reach Apple's lookup service.
-staple_image() {
-  local delay
-  for delay in 0 10 30 60; do
-    sleep "$delay"
-    if xcrun stapler staple "$image"; then return 0; fi
-  done
-  return 1
-}
 staple_image
 xcrun stapler validate "$image"
 codesign --verify --strict "$image"
@@ -168,12 +186,4 @@ for pkg in "${current_pkgs[@]}"; do
   cp "$pkg" "$dist_dir/"
 done
 
-# 独立签名、公证和发布，不生成玩家更新源。
-image="$work/SwordManAdmin-$GITHUB_REF_NAME-macos-arm64.dmg"
-ADMIN_BUILD=1 bash packaging/macos/build.sh "$image" "$identity"
-notarize_and_wait "$image" "管理中心 DMG"
-staple_image
-xcrun stapler validate "$image"
-codesign --verify --strict "$image"
-hdiutil verify "$image"
-mv "$image" "$dist_dir/"
+publish_admin

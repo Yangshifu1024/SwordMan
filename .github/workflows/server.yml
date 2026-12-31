@@ -7,6 +7,7 @@ on:
       - main
     tags:
       - 'v*.*.*'
+      - '!vadmin-*'
       - '!v*.*.*-preflight.*'
       - '!v*.*.*-ops.*'
       - '!v0.9.1'  # 本次仅更新桌面安装包，生产镜像保持 v0.9.0
@@ -45,7 +46,7 @@ jobs:
   gate:
     if: >-
       github.event.deleted != true &&
-      (github.ref_type != 'tag' || (!contains(github.ref_name, '-preflight.') && !contains(github.ref_name, '-ops.')))
+      (github.ref_type != 'tag' || (!startsWith(github.ref_name, 'vadmin-') && !contains(github.ref_name, '-preflight.') && !contains(github.ref_name, '-ops.')))
     runs-on: ubuntu-24.04
     permissions:
       contents: read

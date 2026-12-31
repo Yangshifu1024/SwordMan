@@ -10182,7 +10182,7 @@ dependencies = [
 
 [[package]]
 name = "swordman-admin"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "gpui",
  "gpui-component",

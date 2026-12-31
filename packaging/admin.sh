@@ -2,6 +2,7 @@
 # 构建目录单独创建，仅复制程序本身。官网和玩家更新源不收录管理端。
 set -euo pipefail
 export PATH="$HOME/.dotnet/tools:$PATH"
+tag=${ADMIN_TAG:-$GITHUB_REF_NAME}
 mkdir -p target/dist
 stage=$(mktemp -d target/admin.XXXXXXXX)
 flags=()
@@ -12,9 +13,9 @@ case "$RUNNER_OS" in
 esac
 mkdir "$stage/bin"
 cp "target/release/$exe" "$stage/bin/"
-vpk pack --packId SwordManAdmin --packVersion "${GITHUB_REF_NAME#v}" --packDir "$stage/bin" \
+vpk pack --packId SwordManAdmin --packVersion "${tag#v}" --packDir "$stage/bin" \
   --mainExe "$exe" --channel "$channel" --outputDir "$stage/out" --packTitle "SwordMan Admin" --icon "$icon" "${flags[@]}"
 shopt -s nullglob
 assets=("$stage"/out/*Setup.exe "$stage"/out/*.AppImage)
 [[ ${#assets[@]} == 1 ]]
-cp "${assets[0]}" "target/dist/SwordManAdmin-$GITHUB_REF_NAME-$suffix"
+cp "${assets[0]}" "target/dist/SwordManAdmin-$tag-$suffix"
